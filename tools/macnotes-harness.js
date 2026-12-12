@@ -57,6 +57,12 @@
  *       stabilization), engine capture honours settings + snapshots
  *       min/max on the stroke, flashcard sets persist/list/delete,
  *       pen settings persist. localStorage is stubbed; no network.
+ *   (l) flashcard folders + manual sets: folder create/rename/delete
+ *       (sets move to Loose, never deleted), ~10 sets per folder,
+ *       set colour validation, old AI sets stay readable/loose, and
+ *       the 4-line template parser (word/pronunciation/meaning/
+ *       example, blank-line split, line-numbered errors, duplicate
+ *       warnings, CRLF) with front/back derivation.
  *   (l) coffee cup + exam countdown: exams CRUD/nearest/days-until,
  *       study-session log + stats aggregation (library scan, streak,
  *       week, flashcard sets, prefs), pixel-room countdown label +
@@ -2077,6 +2083,188 @@ function roomZonesChecks() {
     return 'normalized, persisted, listed, deleted; corrupt reads empty';
   });
 
+  check('flashcard template: 4-line cards parse, blank line splits', () => {
+    const store = new Map();
+    const sandbox = {
+      console, setTimeout, clearTimeout,
+      localStorage: {
+        getItem: (k) => (store.has(k) ? store.get(k) : null),
+        setItem: (k, v) => store.set(k, String(v)),
+        removeItem: (k) => store.delete(k),
+      },
+    };
+    sandbox.window = sandbox;
+    vm.createContext(sandbox);
+    vm.runInContext(readRepo('renderer/ai.js'), sandbox, { filename: 'renderer/ai.js' });
+    const ai = sandbox.window.MacNotesAI;
+    const parsed = ai.parseFlashcardTemplate(
+      '\n  apple  \r\n/ˈæp.əl/\nquả táo\nShe eats an apple every morning.\r\n' +
+      '\r\n\r\nlibrary\n/ˈlaɪ.brər.i/\nthư viện\nThe library closes at nine.\n\n');
+    assert(parsed.ok && parsed.errors.length === 0 && parsed.cards.length === 2,
+      'valid template must parse: ' + JSON.stringify(parsed));
+    const card = parsed.cards[0];
+    assert(card.word === 'apple' && card.pronunciation === '/ˈæp.əl/' &&
+           card.meaning === 'quả táo' &&
+           card.example === 'She eats an apple every morning.',
+      'template fields wrong: ' + JSON.stringify(card));
+    assert(card.front === 'apple\n/ˈæp.əl/' &&
+           card.back === 'quả táo\nShe eats an apple every morning.',
+      'front must be word+pronunciation, back meaning+example: ' +
+        JSON.stringify(card));
+    return 'CRLF/extra blank lines tolerated, fields + front/back exact';
+  });
+
+  check('flashcard template: wrong line counts report their lines', () => {
+    const store = new Map();
+    const sandbox = {
+      console, setTimeout, clearTimeout,
+      localStorage: {
+        getItem: (k) => (store.has(k) ? store.get(k) : null),
+        setItem: (k, v) => store.set(k, String(v)),
+        removeItem: (k) => store.delete(k),
+      },
+    };
+    sandbox.window = sandbox;
+    vm.createContext(sandbox);
+    vm.runInContext(readRepo('renderer/ai.js'), sandbox, { filename: 'renderer/ai.js' });
+    const ai = sandbox.window.MacNotesAI;
+    const bad = ai.parseFlashcardTemplate(
+      'only\nthree\nlines\n\na\nb\nc\nd\ne\n\napple\n/x/\nquả táo\nAn apple.');
+    assert(!bad.ok && bad.cards.length === 1,
+      'bad blocks must block saving, good card still previews: ' +
+        JSON.stringify(bad));
+    assert(bad.errors.length === 2 && bad.errors[0].line === 1 &&
+           bad.errors[0].endLine === 3 && /Card 1 \(lines 1–3\) has 3 lines/.test(bad.errors[0].message) &&
+           bad.errors[1].line === 5 && bad.errors[1].endLine === 9 &&
+           /Card 2 \(lines 5–9\) has 5 lines/.test(bad.errors[1].message),
+      'errors must name card + line range: ' + JSON.stringify(bad.errors));
+    const empty = ai.parseFlashcardTemplate('  \n\n');
+    assert(!empty.ok && empty.errors.length === 1 && empty.errors[0].line === 1,
+      'empty input must error at line 1: ' + JSON.stringify(empty));
+    const dup = ai.parseFlashcardTemplate(
+      'apple\n/x/\nquả táo\nAn apple.\n\nApple\n/y/\nquả táo\nAnother apple.');
+    assert(dup.ok && dup.warnings.length === 1 && dup.warnings[0].line === 6 &&
+           /already appears on line 1/.test(dup.warnings[0].message),
+      'duplicate word must warn with both lines: ' + JSON.stringify(dup));
+    const many = Array.from({ length: 101 }, (_, i) =>
+      'w' + i + '\n/p/\nm\nex').join('\n\n');
+    const capped = ai.parseFlashcardTemplate(many);
+    assert(!capped.ok && capped.cards.length === 100 &&
+           capped.errors.some((e) => /at most 100 cards/.test(e.message)),
+      'over-cap template must error, not truncate silently');
+    return '3/5-line blocks, empty, duplicate and >100 all reported by line';
+  });
+
+  check('flashcard folders: CRUD, manual set + colour, old AI sets loose', () => {
+    const store = new Map();
+    const sandbox = {
+      console, setTimeout, clearTimeout,
+      localStorage: {
+        getItem: (k) => (store.has(k) ? store.get(k) : null),
+        setItem: (k, v) => store.set(k, String(v)),
+        removeItem: (k) => store.delete(k),
+      },
+    };
+    sandbox.window = sandbox;
+    vm.createContext(sandbox);
+    // A pre-folder AI set exactly as 0.6.7 stored it.
+    store.set('macnotes-flashcard-sets', JSON.stringify([
+      { id: 'old1', title: 'DSA', scope: 'notebook', createdAt: 1000,
+        cards: [{ front: 'Big-O?', back: 'Growth bound' }], quiz: [] },
+    ]));
+    vm.runInContext(readRepo('renderer/ai.js'), sandbox, { filename: 'renderer/ai.js' });
+    const ai = sandbox.window.MacNotesAI;
+    const old = ai.listFlashcardSets()[0];
+    assert(old && old.source === 'ai' && old.folderId === null &&
+           /^#[0-9A-F]{6}$/.test(old.color) &&
+           old.cards[0].front === 'Big-O?',
+      'old AI set must normalize loose with a colour: ' + JSON.stringify(old));
+    assert(ai.flashcardSetsInFolder(null).length === 1, 'old set must be loose');
+
+    assert(ai.createFlashcardFolder('   ') === null, 'blank folder name refused');
+    const folder = ai.createFlashcardFolder('English for IT');
+    assert(folder && folder.id && store.has('macnotes-flashcard-folders'),
+      'folder not created/persisted');
+    const added = ai.addManualFlashcardSet({
+      title: 'Topic 1', color: '#8fb8dd', folderId: folder.id,
+      text: 'apple\n/ˈæp.əl/\nquả táo\nShe eats an apple.',
+    });
+    assert(added.set && added.set.source === 'manual' &&
+           added.set.scope === 'manual' && added.set.folderId === folder.id &&
+           added.set.color === '#8FB8DD' &&
+           added.set.cards[0].word === 'apple' &&
+           added.set.cards[0].front === 'apple\n/ˈæp.əl/',
+      'manual set wrong: ' + JSON.stringify(added));
+    assert(ai.flashcardSetsInFolder(folder.id).length === 1 &&
+           ai.flashcardSetsInFolder(null).length === 1,
+      'folder/loose split wrong');
+    const badColor = ai.addManualFlashcardSet({
+      title: 'Topic 2', color: 'red; background:url(x)', folderId: folder.id,
+      text: 'pear\n/peər/\nquả lê\nA pear.',
+    });
+    assert(badColor.set && /^#[0-9A-F]{6}$/.test(badColor.set.color),
+      'junk colour must fall back to the palette: ' + JSON.stringify(badColor));
+    const badText = ai.addManualFlashcardSet({
+      title: 'Broken', folderId: folder.id, text: 'only\ntwo',
+    });
+    assert(!badText.set && badText.errors && badText.errors[0].line === 1,
+      'broken template must not save: ' + JSON.stringify(badText));
+    assert(ai.addManualFlashcardSet({
+      title: 'Ghost', folderId: 'no-such-folder', text: 'a\nb\nc\nd',
+    }).error, 'missing folder must error');
+
+    assert(ai.renameFlashcardFolder(folder.id, 'ESP') &&
+           ai.listFlashcardFolders()[0].name === 'ESP', 'rename failed');
+    assert(ai.renameFlashcardFolder(folder.id, '  ') === null &&
+           ai.listFlashcardFolders()[0].name === 'ESP',
+      'blank rename must keep the old name');
+    const removed = ai.deleteFlashcardFolder(folder.id);
+    assert(removed && removed.moved === 2 &&
+           ai.listFlashcardFolders().length === 0 &&
+           ai.flashcardSetsInFolder(null).length === 3 &&
+           ai.listFlashcardSets().every((set) => set.folderId === null),
+      'deleting a folder must move sets to Loose, not delete them');
+    assert(ai.deleteFlashcardFolder(folder.id) === null,
+      'deleting a missing folder must return null');
+    store.set('macnotes-flashcard-folders', '{corrupt json');
+    assert(ai.listFlashcardFolders().length === 0,
+      'corrupt folder storage must read as empty');
+    return 'folder CRUD + colour + manual save; old sets loose; delete moves sets';
+  });
+
+  check('flashcard folders: a folder holds about 10 sets, then refuses', () => {
+    const store = new Map();
+    const sandbox = {
+      console, setTimeout, clearTimeout,
+      localStorage: {
+        getItem: (k) => (store.has(k) ? store.get(k) : null),
+        setItem: (k, v) => store.set(k, String(v)),
+        removeItem: (k) => store.delete(k),
+      },
+    };
+    sandbox.window = sandbox;
+    vm.createContext(sandbox);
+    vm.runInContext(readRepo('renderer/ai.js'), sandbox, { filename: 'renderer/ai.js' });
+    const ai = sandbox.window.MacNotesAI;
+    const folder = ai.createFlashcardFolder('Cap test');
+    for (let i = 0; i < 10; i++) {
+      const out = ai.addManualFlashcardSet({
+        title: 'Set ' + i, folderId: folder.id,
+        text: 'word' + i + '\n/p/\nmeaning\nexample',
+      });
+      assert(out.set, 'set ' + i + ' should fit: ' + JSON.stringify(out));
+    }
+    const eleventh = ai.addManualFlashcardSet({
+      title: 'Set 10', folderId: folder.id, text: 'word10\n/p/\nmeaning\nexample',
+    });
+    assert(!eleventh.set && /already holds 10 sets/.test(eleventh.error || ''),
+      '11th set must be refused with a reason: ' + JSON.stringify(eleventh));
+    assert(ai.flashcardSetsInFolder(folder.id).length === 10 &&
+           ai.listFlashcardSets().length === 10,
+      'refused set must not be stored anywhere');
+    return '10 sets fit, 11th refused and not stored';
+  });
+
   check('pen settings: persistence round-trip via localStorage', () => {
     const store = new Map();
     const sandbox = {
@@ -2115,6 +2303,12 @@ function roomZonesChecks() {
            appJs.includes('PenSettings.open'), 'pen cup zone not wired in app.js');
     assert(aiJs.includes('saveFlashcardSet({') &&
            aiJs.includes('No flashcard sets yet'), 'AI save / empty state missing');
+    assert(aiJs.includes('+ New folder') && aiJs.includes('+ New set') &&
+           aiJs.includes('Rename folder') && aiJs.includes('Delete folder') &&
+           aiJs.includes('Loose sets') && aiJs.includes('Set colour') &&
+           aiJs.includes('parseFlashcardTemplate') &&
+           aiJs.includes('macnotes-flashcard-folders'),
+      'flashcard folder library / manual-set UI missing');
     assert(appJs.includes('flashcardCount: flashcardSetCount()'),
       'desk stack badge count not fed to the room');
     return 'stack -> library, cup -> pen dialog, AI saves sets, badge fed';
