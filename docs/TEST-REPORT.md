@@ -693,3 +693,56 @@ Verification on the merged tree:
 Not verified: real AI calls with real keys (mocked), real tablet
 pressure on the right spread sheet / scratch canvas, packaged-app
 launch on the owner's Mac (unsigned; right-click -> Open first launch).
+## Season + cat + shape beautify QA (2026-12-12, feat/season-cat)
+
+Branch `feat/season-cat` off `main` @ `22ac30e` (release 0.5.0); lands
+in a release after 0.6.0. Not merged/released by this work item.
+
+- **Shape beautify** (`renderer/draw.js`): template-matching recogniser
+  (arc-length resample + aspect-free normalisation for closed shapes,
+  rotation search for arrow/triangle, chord test for lines, corner gate
+  so diamonds/houses stay freehand, ambiguity margin). Pen/pencil/ink
+  strokes in notebooks and pen strokes on the whiteboard snap on
+  release; ✨ Beautify toggle in both toolbars (persisted
+  `localStorage['macnotes-beautify']`, default on); one undo restores
+  the rough stroke, a second removes it. New clean shape kinds
+  arrow/star/heart also added as explicit shape tools; all shape kinds
+  render through one `shapeVertices` source (page, thumbnails,
+  whiteboard, pin previews, eraser splitting, JSON persistence).
+- **Seasonal room** (`renderer/pixel-home.js`): header picker
+  (Cozy default / Tet / Christmas / Halloween), manual + persisted.
+  Tet: lanterns, peach-blossom branches, falling petals, couplets,
+  kumquat tree, red envelope + gold coins. Christmas: garland lights,
+  wreath, stockings, pine tree, gifts, falling snow. Halloween:
+  pumpkins, bats, cobweb + spider, ghost, drifting leaves.
+- **Mochi the cat** (`renderer/room-life.js`, pure logic): click her in
+  the room to pet her — synthesized WebAudio meow (no audio files,
+  mutable) + bounce/sparkles/notes animation. Treats earned by studying
+  (1 per 10 notebook/whiteboard minutes while visible, 1 per 5 distinct
+  pages edited per day, deduped); feeding restores fullness/happiness;
+  both decay slowly in real time. Panel with bars, Feed/Pet, mute.
+  State in `localStorage['macnotes-room-life-v1']` (theme precedent;
+  not part of the library backup zip).
+
+Harness extended with 9 checks (section l): recogniser accepts all 7
+kinds and rejects scribble/arc/zigzag/diamond/house/tiny; engine
+snap + two-step undo/redo + toggle via simulated pointer events;
+arrow/star/heart vertices/eraser/JSON; cat seasons/normalize/decay/
+mood, pet cooldown, feed rules, study/page treat credit with dedupe;
+meow graph with a fake AudioContext (muted = silent); per-theme decor
+colours drawn + cat hit zone; app wiring. **111/111 checks passed**
+(101 pre-existing + room-life syntax + 9 new).
+
+Screenshots (headless Electron, inspected as images):
+`docs/shots/season-tet.png` (Mochi happy + fish bowl),
+`season-christmas.png`, `season-halloween.png` (1920x1200),
+`shape-beautify.png` (1600x940, rough vs snapped for all 7 kinds +
+scribble stays freehand). Regenerate:
+`node tools/render-season-cat-demo.js`.
+
+Not verified: real-Mac smoke test (meow audio output, pen feel of
+beautify with the Deco 640, header layout with the two new 132px
+controls at the owner's window size). Known limits: beautify snaps on
+release (no hold-to-preview); a very wide ellipse or a shape drawn in
+two strokes will not snap; study minutes count while a notebook/
+whiteboard is open and visible, even if idle.

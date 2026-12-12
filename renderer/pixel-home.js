@@ -16,7 +16,16 @@
    Ambient animation is stepped (quantised time) for a pixel-faithful feel:
    lamp flicker, plant sway, mug steam, clock, cat breathing,
    drifting clouds / twinkling stars, floating "Z"s. The loop throttles
-   and pauses when the home view is hidden. */
+   and pauses when the home view is hidden.
+   Seasonal decor (data.season: 'default' | 'tet' | 'christmas' |
+   'halloween', manual picker in the header, persisted by app.js):
+   Tet = lanterns, peach-blossom branches + falling petals, couplets,
+   kumquat tree; Christmas = garland lights, wreath, stockings, pine
+   tree, falling snow; Halloween = pumpkins, bats, cobweb, ghost.
+   Mochi the cat is a hit zone: click to pet her (app.js plays the
+   synthesized meow + feeds her treats earned by studying); she
+   bounces with sparkles/notes when happy and dreams of fish when
+   hungry (data.cat = {fullness, happiness, treats}). */
 (function () {
  'use strict';
   var W = 480, H = 300;
@@ -71,7 +80,9 @@
   var canvas = null, ctx = null, cb = {};
   var data = { bookcases: [], notebooksByBc: {}, pinNotes: [], remindCount: 0,
     musicPlaying: false, flashcardCount: 0, exams: [], timerRunning: false,
-    };
+    season: 'default', cat: { fullness: 72, happiness: 68, treats: 2 } };
+  var catHappyUntil = 0;   // performance.now() deadline for pet/feed bounce
+  var catFeedUntil = 0;    // fish-bowl moment after feeding
   var hover = null;          // hovered hit-zone
   var pop = null;            // {id, start} click bounce
   var sparkles = [];         // click sparkle particles
@@ -390,6 +401,13 @@
       w: DESK_CAL_RECT.w + 4, h: DESK_CAL_RECT.h + 4,
       tip: exam ? 'Calendar — desk calendar · ' + countdownLabel(exam) : 'Calendar — desk calendar',
       action: function () { cb.onZone && cb.onZone('calendar'); } });
+    var cat = data.cat || {};
+    zones.push({ id: 'cat', kind: 'cat', x: 238, y: 234, w: 64, h: 42,
+      tip: 'Mochi the cat — click to pet her · fullness ' +
+        Math.round(cat.fullness == null ? 72 : cat.fullness) + '% · happiness ' +
+        Math.round(cat.happiness == null ? 68 : cat.happiness) + '% · ' +
+        (cat.treats || 0) + ' treats',
+      action: function () { cb.onCat && cb.onCat(); } });
     zones.push({ id: 'flashcards', x: DESK_STACK_RECT.x - 2, y: DESK_STACK_RECT.y - 2,
       w: DESK_STACK_RECT.w + 4, h: DESK_STACK_RECT.h + 4,
       tip: 'Flashcard sets — saved cards & quizzes' +
@@ -483,7 +501,13 @@
   }
 
   function drawBunting(P, step) {
-    var cols = ['#F3C6D3', '#CEB5D4', '#F5E2AC', '#A8DFCF', '#B7D4EE', '#F8CBA8'];
+    var cols = data.season === 'tet'
+      ? ['#D6455B', '#E9C46A', '#F2A7BC', '#D6455B', '#E9C46A', '#F2A7BC']
+      : data.season === 'christmas'
+      ? ['#2E7D6B', '#D6455B', '#F5E2AC', '#2E7D6B', '#D6455B', '#F5E2AC']
+      : data.season === 'halloween'
+      ? ['#7048E8', '#F08C00', '#2B2135', '#7048E8', '#F08C00', '#2B2135']
+      : ['#F3C6D3', '#CEB5D4', '#F5E2AC', '#A8DFCF', '#B7D4EE', '#F8CBA8'];
     var x0 = 118, x1 = 332;
     for (var x = x0; x <= x1; x++) {
       var t = (x - x0) / (x1 - x0);
@@ -613,6 +637,8 @@
     px(cx + 2, cy + 1, dark);
   }
   function drawPlant(P, step) {
+    if (data.season === 'tet') { drawKumquat(step); return; }
+    if (data.season === 'christmas') { drawPineTree(step); return; }
     /* Owner 0.4.1: the floor plant is a pot of tulips. */
     var sway = (step % 6 < 3) ? 0 : 1;
     ellipse(17, 222, 16, 3, 'rgba(90,45,30,0.25)');
@@ -1068,43 +1094,108 @@
     R(pxp, py - 9, 10, 2, '#8FB8DC');
   }
 
-  function drawCat(step) {
-    // sleeping cat curled on the sofa's right cushion
+  function drawCat(step, now) {
+    // Mochi, curled on the sofa's right cushion. Click to pet her:
+    // happy = bounce + sparkles + music notes; hungry = fish dream.
+    now = now || 0;
+    var cat = data.cat || {};
+    var happy = now < catHappyUntil;
+    var feeding = now < catFeedUntil;
+    var hungry = !happy && !feeding &&
+      (cat.fullness == null ? 72 : cat.fullness) < 25;
     var breathe = (step % 8 < 4) ? 0 : -1;
-    var cx = 286, cy = 261 + breathe;
+    var bounce = happy ? -Math.round(Math.abs(Math.sin(now / 130)) * 4) : 0;
+    var cx = 286, cy = 261 + breathe + bounce;
     var fur = '#F2B183', furDark = '#E89A63', cream = '#FDEBD8';
-    // tail wrapping around, tip flicks
-    var flick = (step % 10 === 0) ? -2 : 0;
+    // tail wrapping around, tip flicks (wags fast when happy)
+    var flick = happy ? (step % 2 === 0 ? -3 : 1) : (step % 10 === 0 ? -2 : 0);
     line(cx + 14, cy + 6, cx + 24, cy + 4 + flick, furDark, 3);
     circle(cx + 25, cy + 3 + flick, 2, furDark);
     // body + head
     ellipse(cx, cy + 3, 17, 8, fur);
     ellipse(cx + 2, cy + 6, 12, 5, cream);
     circle(cx - 14, cy - 2, 8, fur);
-    // ears
-    [[cx - 20, cy - 12], [cx - 9, cy - 13]].forEach(function (e) {
+    // ears (perked when happy, drooped when hungry)
+    var earLift = happy ? -2 : hungry ? 2 : 0;
+    [[cx - 20, cy - 12 + earLift], [cx - 9, cy - 13 + earLift]].forEach(function (e) {
       R(e[0], e[1] + 4, 5, 2, fur); R(e[0] + 1, e[1] + 2, 3, 2, fur); px(e[0] + 2, e[1], fur);
       px(e[0] + 2, e[1] + 3, '#E88CA0');
     });
     // stripes
     [cx - 2, cx + 4, cx + 10].forEach(function (sx) { R(sx, cy - 4, 2, 5, furDark); });
-    // closed eyes + nose + whiskers
-    R(cx - 18, cy - 1, 4, 1, '#8A5A3B'); R(cx - 11, cy - 1, 4, 1, '#8A5A3B');
-    px(cx - 14, cy + 2, '#C65D7B');
-    line(cx - 21, cy + 2, cx - 25, cy + 1, '#D9B98F'); line(cx - 7, cy + 2, cx - 3, cy + 1, '#D9B98F');
-    // paws
-    ellipse(cx - 8, cy + 9, 5, 2, fur); ellipse(cx + 4, cy + 10, 5, 2, fur);
-    // floating Zzz
-    for (var i = 0; i < 2; i++) {
-      var t = (step + i * 4) % 8;
-      ctx.globalAlpha = 0.9 - t * 0.1;
-      drawText('z', cx - 6 + t, cy - 18 - t * 2, isDark() ? '#C9BEE8' : '#7E5FA8',
-        { size: i ? 11 : 8, weight: 800, italic: true });
+    if (happy || feeding) {
+      // delighted ^ ^ eyes + open smile + blush
+      line(cx - 19, cy, cx - 16, cy - 3, '#8A5A3B', 2);
+      line(cx - 16, cy - 3, cx - 13, cy, '#8A5A3B', 2);
+      line(cx - 12, cy, cx - 9, cy - 3, '#8A5A3B', 2);
+      line(cx - 9, cy - 3, cx - 6, cy, '#8A5A3B', 2);
+      ellipse(cx - 13, cy + 4, 3, 2, '#C65D7B');
+      ellipse(cx - 20, cy + 3, 3, 2, 'rgba(232,140,160,0.8)');
+      ellipse(cx - 5, cy + 3, 3, 2, 'rgba(232,140,160,0.8)');
+    } else if (hungry) {
+      // awake, hopeful eyes
+      circle(cx - 17, cy - 1, 2, '#4A2B3A');
+      circle(cx - 10, cy - 1, 2, '#4A2B3A');
+      px(cx - 17, cy - 2, '#FFFFFF'); px(cx - 10, cy - 2, '#FFFFFF');
+      px(cx - 14, cy + 2, '#C65D7B');
+      R(cx - 15, cy + 5, 3, 1, '#8A5A3B');
+    } else {
+      // closed sleeping eyes + nose
+      R(cx - 18, cy - 1, 4, 1, '#8A5A3B'); R(cx - 11, cy - 1, 4, 1, '#8A5A3B');
+      px(cx - 14, cy + 2, '#C65D7B');
     }
-    ctx.globalAlpha = 1;
+    line(cx - 21, cy + 2, cx - 25, cy + 1, '#D9B98F'); line(cx - 7, cy + 2, cx - 3, cy + 1, '#D9B98F');
+    // paws (one raised, waving, when happy)
+    ellipse(cx - 8, cy + 9, 5, 2, fur);
+    if (happy) {
+      line(cx + 2, cy + 6, cx + 8, cy - 4 + (step % 2 ? 2 : 0), fur, 4);
+      circle(cx + 9, cy - 5 + (step % 2 ? 2 : 0), 3, cream);
+    } else {
+      ellipse(cx + 4, cy + 10, 5, 2, fur);
+    }
+    if (happy || feeding) {
+      // sparkles + floating music notes (no hearts: owner 0.4.2)
+      for (var i = 0; i < 4; i++) {
+        var t = ((now / 240) + i * 0.9) % 3.6;
+        ctx.globalAlpha = Math.max(0, 1 - t / 3.6);
+        star4(cx - 24 + i * 15, Math.round(cy - 20 - t * 6),
+          ['#E9C46A', '#F2A7BC', '#A8DFCF', '#CEB5D4'][i]);
+      }
+      ctx.globalAlpha = 0.95;
+      drawText('♪', cx + 18, cy - 24 - (step % 4), '#C65D7B',
+        { size: 13, weight: 800 });
+      drawText('♪', cx - 30, cy - 16 - ((step + 2) % 4), '#7E5FA8',
+        { size: 10, weight: 800 });
+      ctx.globalAlpha = 1;
+      if (feeding) {
+        // fish bowl appears in front of her
+        ellipse(cx - 16, cy + 13, 9, 3, '#4E7AB1');
+        R(cx - 25, cy + 10, 18, 3, '#7FA8C9');
+        ellipse(cx - 16, cy + 9, 5, 2, '#F08C00');
+        px(cx - 20, cy + 9, '#E67700'); px(cx - 13, cy + 8, '#2B2135');
+      }
+    } else if (hungry) {
+      // thought bubble: dreaming of fish
+      circle(cx - 28, cy - 16, 3, 'rgba(255,255,255,0.9)');
+      circle(cx - 34, cy - 24, 5, 'rgba(255,255,255,0.95)');
+      ellipse(cx - 42, cy - 36, 15, 11, 'rgba(255,255,255,0.97)');
+      ellipse(cx - 44, cy - 36, 7, 4, '#F08C00');
+      R(cx - 36, cy - 39, 4, 6, '#E67700');
+      px(cx - 48, cy - 37, '#2B2135');
+      line(cx - 44, cy - 40, cx - 44, cy - 32, '#E67700');
+    } else {
+      // floating Zzz
+      for (var z = 0; z < 2; z++) {
+        var zt = (step + z * 4) % 8;
+        ctx.globalAlpha = 0.9 - zt * 0.1;
+        drawText('z', cx - 6 + zt, cy - 18 - zt * 2, isDark() ? '#C9BEE8' : '#7E5FA8',
+          { size: z ? 11 : 8, weight: 800, italic: true });
+      }
+      ctx.globalAlpha = 1;
+    }
   }
 
-  function drawSofa(P, step) {
+  function drawSofa(P, step, now) {
     ellipse(240, 292, 92, 5, 'rgba(90,45,30,0.28)');
     R(168, 284, 6, 8, P.woodDark); R(306, 284, 6, 8, P.woodDark);
     // back with cut corners
@@ -1137,7 +1228,7 @@
     R(228, 270, 2, 9, '#D9B98F');
     R(217, 273, 8, 1, '#C9A9B8'); R(217, 276, 8, 1, '#C9A9B8');
     R(233, 273, 8, 1, '#C9A9B8'); R(233, 276, 8, 1, '#C9A9B8');
-    drawCat(step);
+    drawCat(step, now);
   }
 
   function drawTable(P, step) {
@@ -1157,6 +1248,246 @@
     px(236, 273, '#8A5A3B'); px(245, 274, '#8A5A3B');
   }
 
+
+
+  /* ---------- seasonal decor (manual theme picker) ---------- */
+  function lantern(cx, topY, step) {
+    var sway = (step % 6 < 3) ? 0 : 1;
+    var x = cx + sway, y = topY + 8;
+    line(cx, 0, x, y - 4, '#8A5A3B');
+    R(x - 4, y - 4, 9, 3, '#E9C46A'); outline(x - 4, y - 4, 9, 3, '#B8860B');
+    ellipse(x, y + 6, 11, 9, '#D6455B');
+    ellipse(x, y + 6, 8, 9, '#E03131');
+    ellipse(x, y + 6, 4, 9, '#F08C8C');
+    R(x - 4, y + 14, 9, 3, '#E9C46A'); outline(x - 4, y + 14, 9, 3, '#B8860B');
+    // gold character-ish strokes + tassel
+    R(x - 1, y + 2, 3, 1, '#FFE9A8'); R(x, y + 4, 1, 5, '#FFE9A8');
+    R(x - 2, y + 7, 5, 1, '#FFE9A8');
+    line(x, y + 17, x, y + 24, '#E9C46A');
+    R(x - 2, y + 24, 5, 6, '#D6455B');
+    ctx.globalAlpha = isDark() ? 0.22 : 0.12;
+    circle(x, y + 6, 17, '#FFDF9E');
+    ctx.globalAlpha = 1;
+  }
+  function peachBlossom(cx, cy, r) {
+    var cols = ['#F8CBA8', '#F2A7BC', '#E88CA0', '#FBDCE6'];
+    for (var i = 0; i < 5; i++) {
+      var a = (i / 5) * Math.PI * 2 - Math.PI / 2;
+      circle(cx + Math.round(Math.cos(a) * r), cy + Math.round(Math.sin(a) * r),
+        Math.max(2, r - 1), cols[i % cols.length]);
+    }
+    circle(cx, cy, 2, '#FFF3F7');
+    px(cx, cy, '#E9C46A');
+  }
+  function peachBranch(x0, y0, dir, step) {
+    var sway = (step % 8 < 4) ? 0 : 1;
+    line(x0, y0, x0 + dir * 52, y0 + 16 + sway, '#6E4525', 3);
+    line(x0 + dir * 20, y0 + 6, x0 + dir * 44, y0 - 6 + sway, '#6E4525', 2);
+    line(x0 + dir * 34, y0 + 11, x0 + dir * 62, y0 + 22 + sway, '#6E4525', 2);
+    [[8, 2, 4], [22, -4, 5], [36, 8, 4], [48, 16, 5], [58, 24, 4], [30, 16, 3]]
+      .forEach(function (b) {
+        peachBlossom(x0 + dir * b[0], y0 + b[1] + sway, b[2]);
+      });
+    // buds
+    [[14, 8], [42, 2], [64, 18]].forEach(function (b) {
+      circle(x0 + dir * b[0], y0 + b[1] + sway, 2, '#E88CA0');
+    });
+  }
+  function couplet(x, y) {
+    R(x, y, 13, 54, '#C92A42'); outline(x, y, 13, 54, '#8A1F30');
+    R(x, y, 13, 3, '#E9C46A'); R(x, y + 51, 13, 3, '#E9C46A');
+    // gold calligraphy-ish stroke clusters (decorative, not text)
+    [8, 22, 36].forEach(function (dy, idx) {
+      // asymmetric calligraphy-ish clusters (never a plain cross)
+      R(x + 2, y + dy, 9, 2, '#FFE9A8');
+      R(x + 3 + idx, y + dy + 2, 2, 7, '#FFE9A8');
+      R(x + 3, y + dy + 5, 6, 2, '#FFE9A8');
+      line(x + 8, y + dy + 3, x + 10, y + dy + 8, '#FFE9A8', 2);
+      px(x + 10, y + dy - 2, '#FFE9A8');
+    });
+  }
+  function drawKumquat(step) {
+    ellipse(17, 222, 16, 3, 'rgba(90,45,30,0.25)');
+    line(17, 200, 17, 172, '#6E4525', 3);
+    line(17, 186, 7, 172, '#6E4525', 2);
+    line(17, 184, 27, 170, '#6E4525', 2);
+    var sway = (step % 6 < 3) ? 0 : 1;
+    ellipse(17 + sway, 160, 17, 15, '#2E7D4F');
+    ellipse(8 + sway, 168, 10, 9, '#35965F');
+    ellipse(26 + sway, 166, 10, 10, '#277A49');
+    ellipse(17 + sway, 150, 11, 9, '#3FA866');
+    var rand = seedRand('kumquat');
+    for (var i = 0; i < 16; i++) {
+      var fx = 4 + Math.floor(rand() * 27) + sway;
+      var fy = 146 + Math.floor(rand() * 30);
+      circle(fx, fy, 3, '#F08C00');
+      px(fx - 1, fy - 1, '#FFD8A8');
+    }
+    // red-and-gold pot with a lucky diamond
+    R(4, 198, 26, 5, '#C92A42'); outline(4, 198, 26, 5, '#8A1F30');
+    for (var r = 0; r < 17; r++) R(6 + Math.floor(r / 6), 203 + r, 22 - Math.floor(r / 3), 1, '#B02338');
+    px(17, 207, '#FFE9A8'); R(15, 208, 5, 3, '#FFE9A8'); px(17, 212, '#FFE9A8');
+    px(17, 209, '#C92A42');
+  }
+  function drawPineTree(step) {
+    ellipse(17, 222, 16, 3, 'rgba(90,45,30,0.25)');
+    R(14, 204, 7, 10, '#6E4525');
+    [[18, 138, 7], [18, 156, 11], [18, 176, 14], [18, 196, 16]].forEach(function (tier) {
+      for (var r = 0; r < 16; r++) {
+        var half = Math.floor(tier[2] * (r + 2) / 17);
+        R(tier[0] - half, tier[1] + r, half * 2 + 1, 1, r % 5 === 4 ? '#277A49' : '#2E7D4F');
+      }
+    });
+    // ornaments + twinkling lights + star
+    var cols = ['#D6455B', '#E9C46A', '#B7D4EE', '#F2A7BC'];
+    var rand = seedRand('pine');
+    for (var i = 0; i < 18; i++) {
+      var oy = 146 + Math.floor(rand() * 58);
+      var spread = 4 + (oy - 140) / 4;
+      var ox = 18 + Math.floor((rand() * 2 - 1) * spread);
+      ctx.globalAlpha = ((step + i) % 4 < 2) ? 1 : 0.45;
+      circle(ox, oy, 2, cols[i % cols.length]);
+    }
+    ctx.globalAlpha = 1;
+    star4(18, 132, '#E9C46A');
+    R(5, 212, 24, 8, '#C92A42'); outline(5, 212, 24, 8, '#8A1F30');
+    R(15, 212, 4, 8, '#FFE9A8');
+  }
+  function pumpkin(cx, cy, r) {
+    ellipse(cx, cy, r, Math.round(r * 0.82), '#F08C00');
+    ellipse(cx, cy, Math.round(r * 0.62), Math.round(r * 0.8), '#E67700');
+    ellipse(cx, cy, Math.round(r * 0.3), Math.round(r * 0.78), '#F59F00');
+    R(cx - 2, cy - r - 3, 4, 5, '#2E7D4F');
+    // carved grin
+    var ey = cy - Math.round(r * 0.25);
+    R(cx - Math.round(r * 0.55), ey, 4, 3, '#5C2E00');
+    R(cx + Math.round(r * 0.35), ey, 4, 3, '#5C2E00');
+    for (var i = -2; i <= 2; i++) {
+      R(cx + i * Math.round(r * 0.28) - 1,
+        cy + Math.round(r * 0.3) - Math.abs(i), 3, 3, '#5C2E00');
+    }
+    ctx.globalAlpha = isDark() ? 0.3 : 0.12;
+    circle(cx, cy, r + 5, '#FFDF9E');
+    ctx.globalAlpha = 1;
+  }
+  function bat(cx, cy, step, phase) {
+    var flap = ((step + phase) % 4 < 2) ? 0 : 3;
+    ellipse(cx, cy, 3, 3, '#2B2135');
+    line(cx - 2, cy, cx - 10, cy - 4 + flap, '#2B2135', 2);
+    line(cx - 10, cy - 4 + flap, cx - 13, cy + 1 + flap, '#2B2135', 2);
+    line(cx + 2, cy, cx + 10, cy - 4 + flap, '#2B2135', 2);
+    line(cx + 10, cy - 4 + flap, cx + 13, cy + 1 + flap, '#2B2135', 2);
+    px(cx - 1, cy - 1, '#F08C00'); px(cx + 1, cy - 1, '#F08C00');
+  }
+  function drawSeasonBack(P, step, now) {
+    if (data.season === 'tet') {
+      peachBranch(-2, 30, 1, step);
+      peachBranch(482, 26, -1, step);
+      lantern(128, 4, step);
+      lantern(408, 2, step + 3);
+      couplet(114, 222);
+      couplet(322, 222);
+      // red envelopes + gold coins on the coffee table edge
+      R(196, 268, 12, 7, '#C92A42'); outline(196, 268, 12, 7, '#8A1F30');
+      px(202, 271, '#FFE9A8');
+      circle(292, 274, 3, '#E9C46A'); circle(299, 276, 3, '#F5C86B');
+      px(292, 274, '#B8860B'); px(299, 276, '#B8860B');
+    } else if (data.season === 'christmas') {
+      // garland lights along the bunting line
+      var cols = ['#D6455B', '#E9C46A', '#2E7D6B', '#4E7AB1', '#F2A7BC'];
+      for (var i = 0; i <= 16; i++) {
+        var t = i / 16;
+        var gx = Math.round(118 + t * 214);
+        var gy = Math.round(6 + Math.sin(t * Math.PI) * 10) + 10;
+        ctx.globalAlpha = ((step + i) % 4 < 2) ? 1 : 0.4;
+        circle(gx, gy, 2, cols[i % cols.length]);
+        ctx.globalAlpha = 0.25;
+        circle(gx, gy, 4, cols[i % cols.length]);
+      }
+      ctx.globalAlpha = 1;
+      // wreath on the window
+      var wx = 433, wy = 52;
+      circle(wx, wy, 13, '#2E7D4F');
+      circle(wx, wy, 8, P.skyA);
+      var rand = seedRand('wreath');
+      for (var k = 0; k < 10; k++) {
+        var a = rand() * Math.PI * 2;
+        circle(wx + Math.round(Math.cos(a) * 11), wy + Math.round(Math.sin(a) * 11),
+          2, k % 2 ? '#D6455B' : '#E9C46A');
+      }
+      R(wx - 4, wy + 11, 8, 4, '#D6455B');
+      px(wx, wy + 13, '#FFE9A8');
+      // stockings on the desk front
+      [386, 404, 422].forEach(function (sx, idx) {
+        var col = ['#D6455B', '#2E7D6B', '#E9C46A'][idx];
+        R(sx, 208, 9, 4, '#FFF9F0');
+        R(sx + 1, 212, 7, 11, col);
+        R(sx + 1, 220, 11, 5, col);
+        outline(sx + 1, 212, 7, 13, 'rgba(70,35,45,0.35)');
+      });
+      // gift boxes by the sofa
+      R(118, 272, 20, 16, '#2E7D6B'); outline(118, 272, 20, 16, '#1F5C3A');
+      R(126, 272, 4, 16, '#FFE9A8'); R(118, 278, 20, 3, '#FFE9A8');
+      R(124, 258, 14, 12, '#D6455B'); outline(124, 258, 14, 12, '#8A1F30');
+      R(129, 258, 3, 12, '#FFF9F0');
+    } else if (data.season === 'halloween') {
+      // cobweb top-left corner
+      var web = isDark() ? 'rgba(230,225,245,0.8)' : 'rgba(120,110,140,0.7)';
+      [[44, 4], [34, 22], [16, 36], [2, 44]].forEach(function (pt) {
+        line(2, 2, pt[0], pt[1], web);
+      });
+      [12, 24, 36].forEach(function (r) {
+        line(2 + r, 4, 2 + Math.round(r * 0.72), 2 + Math.round(r * 0.72), web);
+        line(2 + Math.round(r * 0.72), 2 + Math.round(r * 0.72), 4, 2 + r, web);
+      });
+      circle(30, 34, 3, '#2B2135');
+      line(30, 24, 30, 31, web);
+      bat(150 + ((step * 2) % 24), 30, step, 0);
+      bat(330 - ((step * 2) % 20), 24, step, 2);
+      bat(366, 130 + (step % 4 < 2 ? 0 : 2), step, 1);
+      // little ghost by the window
+      var gy2 = 84 + (step % 6 < 3 ? 0 : -2);
+      ellipse(416, gy2, 9, 8, 'rgba(255,255,255,0.92)');
+      R(407, gy2, 19, 12, 'rgba(255,255,255,0.92)');
+      [409, 415, 421].forEach(function (fx) { px(fx, gy2 + 13, 'rgba(255,255,255,0.92)'); });
+      px(412, gy2 - 1, '#2B2135'); px(419, gy2 - 1, '#2B2135');
+      ellipse(416, gy2 + 4, 2, 3, '#2B2135');
+      // pumpkins: floor by the plant + one on the desk
+      pumpkin(52, 262, 15);
+      pumpkin(80, 272, 10);
+      pumpkin(462, 190, 9);
+    }
+  }
+  /* Falling foreground particles: Tet peach-blossom petals, Christmas
+     snow, Halloween drifting leaves. Deterministic per particle so
+     frames are stable; positions advance with `now`. */
+  function drawSeasonFall(step, now) {
+    var kind = data.season;
+    if (kind === 'default') return;
+    var count = kind === 'tet' ? 30 : kind === 'christmas' ? 42 : 14;
+    var rand = seedRand('fall-' + kind);
+    for (var i = 0; i < count; i++) {
+      var seedX = rand(), seedY = rand(), seedS = rand();
+      var speed = kind === 'christmas' ? 0.011 : 0.017;
+      var y = ((seedY * 320 + now * speed * (0.55 + seedS)) % 320) - 10;
+      var x = seedX * 480 + Math.sin(now / 700 + i * 1.7) * (kind === 'tet' ? 9 : 5);
+      if (kind === 'tet') {
+        var cols = ['#FBDCE6', '#F2A7BC', '#F8CBA8', '#E88CA0'];
+        ctx.globalAlpha = 0.75 + seedS * 0.25;
+        var flip = ((step + i) % 4 < 2);
+        if (flip) { R(x, y, 4, 2, cols[i % 4]); px(x + 1, y + 2, cols[i % 4]); }
+        else { R(x, y, 2, 4, cols[i % 4]); px(x + 2, y + 1, cols[i % 4]); }
+      } else if (kind === 'christmas') {
+        ctx.globalAlpha = 0.55 + seedS * 0.45;
+        R(x, y, seedS > 0.6 ? 3 : 2, seedS > 0.6 ? 3 : 2, '#FFFFFF');
+      } else {
+        ctx.globalAlpha = 0.8;
+        R(x, y, 4, 2, i % 2 ? '#F08C00' : '#7048E8');
+        px(x + 2, y + 2, i % 2 ? '#E67700' : '#5F3DC4');
+      }
+    }
+    ctx.globalAlpha = 1;
+  }
 
   function drawScene(now, date) {
     if (!ctx) return;
@@ -1182,13 +1513,15 @@
     drawVinylShelf(P, step, now);
     drawLamp(P, step);
     drawDesk(P, now, date, step);
+    drawSeasonBack(P, step, now);
     // sofa + coffee table (incl. cat) shifted left as one group;
     // neither has a hit zone, so zone geometry is unaffected
     ctx.save();
     ctx.translate(SOFA_DX * SS, 0);
-    drawSofa(P, step);
+    drawSofa(P, step, now);
     drawTable(P, step);
     ctx.restore();
+    drawSeasonFall(step, now);
     // click sparkles
     sparkles = sparkles.filter(function (s) { return now - s.start < 520; });
     sparkles.forEach(function (s) {
@@ -1201,7 +1534,7 @@
     });
     // No zone caption pills (owner 0.4.4) — hover tooltips name the zones.
     // hover glow outline (spines draw their own)
-    if (hover && hover.kind !== 'spine' && hover.kind !== 'plus') {
+    if (hover && hover.kind !== 'spine' && hover.kind !== 'plus' && hover.kind !== 'cat') {
       ctx.globalAlpha = 0.9;
       outline(hover.x - 2, hover.y - 4, hover.w + 4, hover.h + 4, isDark() ? '#F3C6D3' : '#FFFFFF');
       ctx.globalAlpha = 1;
@@ -1336,6 +1669,8 @@
       if (typeof d.flashcardCount === 'number') data.flashcardCount = d.flashcardCount;
       if (d.exams) data.exams = d.exams;
       if (typeof d.timerRunning === 'boolean') data.timerRunning = d.timerRunning;
+      if (d.season) data.season = d.season;
+      if (d.cat) data.cat = d.cat;
       buildZones();
       if (ctx) drawScene(performance.now(), new Date());
     },
@@ -1344,12 +1679,32 @@
       if (visible) { fitCanvas(); lastDraw = 0; }
     },
     refresh: function () { if (ctx) drawScene(performance.now(), new Date()); },
+    setSeason: function (season) {
+      data.season = season || 'default';
+      if (ctx) drawScene(performance.now(), new Date());
+    },
+    getSeason: function () { return data.season; },
+    /* Pet/feed feedback: bounce + sparkles for ~1.6s. The meow and
+       the state change live in app.js / room-life.js. */
+    petCat: function () {
+      catHappyUntil = performance.now() + 1600;
+      if (ctx) drawScene(performance.now(), new Date());
+    },
+    feedCat: function () {
+      catHappyUntil = performance.now() + 2000;
+      catFeedUntil = performance.now() + 2000;
+      if (ctx) drawScene(performance.now(), new Date());
+    },
     /* demo / screenshot hook: draw one frame into a real canvas ctx
        sized W*SS x H*SS (see tools/render-pixel-demo.js) */
     _draw: function (c, opts) {
       var prevCtx = ctx, prevData = data, prevHover = hover;
       ctx = c;
       if (opts && opts.data) data = opts.data;
+      if (opts && opts.season) data.season = opts.season;
+      if (opts && opts.cat) data.cat = opts.cat;
+      if (opts && opts.catHappy) catHappyUntil = ((opts && opts.now) || 0) + 1600;
+      if (opts && opts.catFeed) catFeedUntil = ((opts && opts.now) || 0) + 2000;
       hover = (opts && opts.hover) || null;
       if (opts && opts.callbacks) cb = opts.callbacks;
       drawScene((opts && opts.now) || 0, (opts && opts.date) || new Date());
