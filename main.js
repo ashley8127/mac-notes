@@ -9,7 +9,20 @@ const Store = require('./main/storage.js');
 let mainWindow = null;
 
 function getBaseDir() {
-  return path.join(app.getPath('userData'), 'notebooks');
+  // Home = library root: ~/Library/Application Support/MacNotes on macOS.
+  return app.getPath('userData');
+}
+
+// Organizer module (calendar / whiteboard / reminders) is written by a
+// parallel worker; load lazily so a missing module fails with a clear
+// IPC error instead of crashing the app at startup.
+let Organizer = null;
+function org() {
+  if (!Organizer) {
+    try { Organizer = require('./main/organizer.js'); }
+    catch (e) { throw new Error('Organizer chưa sẵn sàng: ' + e.message); }
+  }
+  return Organizer;
 }
 
 function createWindow() {
@@ -88,17 +101,36 @@ function safe(fn) {
 function registerIpc() {
   const baseDir = getBaseDir();
 
-  ipcMain.handle('storage:list-notebooks', safe(() => Store.listNotebooks(baseDir)));
-  ipcMain.handle('storage:create-notebook', safe((e, title) => Store.createNotebook(baseDir, title)));
-  ipcMain.handle('storage:rename-notebook', safe((e, id, title) => Store.renameNotebook(baseDir, id, title)));
-  ipcMain.handle('storage:delete-notebook', safe((e, id) => Store.deleteNotebook(baseDir, id)));
-  ipcMain.handle('storage:get-notebook', safe((e, id) => Store.getNotebook(baseDir, id)));
-  ipcMain.handle('storage:save-page', safe((e, notebookId, page) => Store.savePage(baseDir, notebookId, page)));
-  ipcMain.handle('storage:add-page', safe((e, notebookId, kind, pdfRef) => Store.addPage(baseDir, notebookId, kind, pdfRef)));
-  ipcMain.handle('storage:delete-page', safe((e, notebookId, pageId) => Store.deletePage(baseDir, notebookId, pageId)));
-  ipcMain.handle('storage:move-page', safe((e, notebookId, pageId, newIndex) => Store.movePage(baseDir, notebookId, pageId, newIndex)));
-  ipcMain.handle('storage:save-asset', safe((e, notebookId, name, dataBase64) => Store.saveAsset(baseDir, notebookId, name, dataBase64)));
-  ipcMain.handle('storage:read-asset', safe((e, notebookId, relPath) => Store.readAsset(baseDir, notebookId, relPath)));
+  ipcMain.handle('storage:list-bookcases', safe(() => Store.listBookcases(baseDir)));
+  ipcMain.handle('storage:create-bookcase', safe((e, title) => Store.createBookcase(baseDir, title)));
+  ipcMain.handle('storage:rename-bookcase', safe((e, id, title) => Store.renameBookcase(baseDir, id, title)));
+  ipcMain.handle('storage:delete-bookcase', safe((e, id) => Store.deleteBookcase(baseDir, id)));
+  ipcMain.handle('storage:list-notebooks', safe((e, bcId) => Store.listNotebooks(baseDir, bcId)));
+  ipcMain.handle('storage:create-notebook', safe((e, bcId, title) => Store.createNotebook(baseDir, bcId, title)));
+  ipcMain.handle('storage:rename-notebook', safe((e, bcId, id, title) => Store.renameNotebook(baseDir, bcId, id, title)));
+  ipcMain.handle('storage:delete-notebook', safe((e, bcId, id) => Store.deleteNotebook(baseDir, bcId, id)));
+  ipcMain.handle('storage:get-notebook', safe((e, bcId, id) => Store.getNotebook(baseDir, bcId, id)));
+  ipcMain.handle('storage:save-page', safe((e, bcId, notebookId, page) => Store.savePage(baseDir, bcId, notebookId, page)));
+  ipcMain.handle('storage:add-page', safe((e, bcId, notebookId, kind, pdfRef) => Store.addPage(baseDir, bcId, notebookId, kind, pdfRef)));
+  ipcMain.handle('storage:delete-page', safe((e, bcId, notebookId, pageId) => Store.deletePage(baseDir, bcId, notebookId, pageId)));
+  ipcMain.handle('storage:move-page', safe((e, bcId, notebookId, pageId, newIndex) => Store.movePage(baseDir, bcId, notebookId, pageId, newIndex)));
+  ipcMain.handle('storage:save-asset', safe((e, bcId, notebookId, name, dataBase64) => Store.saveAsset(baseDir, bcId, notebookId, name, dataBase64)));
+  ipcMain.handle('storage:read-asset', safe((e, bcId, notebookId, relPath) => Store.readAsset(baseDir, bcId, notebookId, relPath)));
+
+  ipcMain.handle('organizer:get-day-note', safe((e, date) => org().getDayNote(baseDir, date)));
+  ipcMain.handle('organizer:save-day-note', safe((e, date, text) => org().saveDayNote(baseDir, date, text)));
+  ipcMain.handle('organizer:list-month-notes', safe((e, yyyyMm) => org().listMonthNotes(baseDir, yyyyMm)));
+  ipcMain.handle('organizer:get-whiteboard', safe(() => org().getWhiteboard(baseDir)));
+  ipcMain.handle('organizer:save-whiteboard', safe((e, data) => org().saveWhiteboard(baseDir, data)));
+  ipcMain.handle('organizer:list-reminders', safe(() => org().listReminders(baseDir)));
+  ipcMain.handle('organizer:add-reminder', safe((e, text, due) => org().addReminder(baseDir, text, due)));
+  ipcMain.handle('organizer:toggle-reminder', safe((e, id, done) => org().toggleReminder(baseDir, id, done)));
+  ipcMain.handle('organizer:delete-reminder', safe((e, id) => org().deleteReminder(baseDir, id)));
+  ipcMain.handle('organizer:get-pinboard', safe(() => org().getPinboard(baseDir)));
+  ipcMain.handle('organizer:save-pinboard', safe((e, data) => org().savePinboard(baseDir, data)));
+  ipcMain.handle('organizer:add-pin-note', safe((e, text, color, x, y) => org().addPinNote(baseDir, text, color, x, y)));
+  ipcMain.handle('organizer:update-pin-note', safe((e, id, patch) => org().updatePinNote(baseDir, id, patch)));
+  ipcMain.handle('organizer:delete-pin-note', safe((e, id) => org().deletePinNote(baseDir, id)));
 
   ipcMain.handle('dialog:open-pdf', safe(async () => {
     const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {

@@ -7,7 +7,7 @@
   const PAGE_W = 794, PAGE_H = 1123;
 
   const state = {
-    notebooks: [], currentNb: null, currentPageIdx: 0,
+    bookcases: [], currentBc: null, notebooks: [], currentNb: null, currentPageIdx: 0,
     tool: 'pen', color: '#111111', size: 3, zoom: 1,
     engine: null, pdfDoc: null, pdfData: null, saveTimer: null, dirty: false,
   };
@@ -30,7 +30,7 @@
     const page = currentPage(); if (!page) return;
     if (state.engine) page.strokes = state.engine.getStrokes();
     collectOverlayIntoPage(page);
-    try { await Store.savePage(state.currentNb.meta.id, page); state.dirty = false; setStatus('Đã lưu ✓ ' + new Date().toLocaleTimeString('vi-VN')); }
+    try { await Store.savePage(state.currentBc, state.currentNb.meta.id, page); state.dirty = false; setStatus('Đã lưu ✓ ' + new Date().toLocaleTimeString('vi-VN')); }
     catch (e) { setStatus('Lỗi lưu: ' + e.message); }
   }
 
@@ -40,8 +40,19 @@
   }
 
   /* ---------- sidebar ---------- */
+  async function refreshBookcases() {
+    state.bookcases = await Store.listBookcases();
+    const sel = $('bc-select'); sel.innerHTML = '';
+    for (const bc of state.bookcases) {
+      const opt = document.createElement('option');
+      opt.value = bc.id; opt.textContent = bc.title + ' (' + bc.notebookCount + ')';
+      sel.appendChild(opt);
+    }
+    if (state.currentBc) sel.value = state.currentBc;
+  }
+
   async function refreshNotebooks() {
-    state.notebooks = await Store.listNotebooks();
+    state.notebooks = await Store.listNotebooks(state.currentBc);
     const list = $('nb-list'); list.innerHTML = '';
     for (const nb of state.notebooks) {
       const item = el('div', 'nb-item' + (state.currentNb && state.currentNb.meta.id === nb.id ? ' active' : ''), nb.title);
@@ -63,7 +74,7 @@
         e.preventDefault();
         const from = parseInt(e.dataTransfer.getData('text/plain'), 10);
         if (from !== i) {
-          await Store.movePage(state.currentNb.meta.id, state.currentNb.pages[from].id, i);
+          await Store.movePage(state.currentBc, state.currentNb.meta.id, state.currentNb.pages[from].id, i);
           await reloadNotebookKeepPage(state.currentNb.pages[from].id);
         }
       };
@@ -73,7 +84,7 @@
 
   async function openNotebook(id) {
     await saveCurrentPage();
-    state.currentNb = await Store.getNotebook(id);
+    state.currentNb = await Store.getNotebook(state.currentBc, id);
     state.currentPageIdx = 0;
     $('nb-title').textContent = state.currentNb.meta.title;
     await refreshNotebooks();
@@ -82,7 +93,7 @@
   }
 
   async function reloadNotebookKeepPage(pageId) {
-    state.currentNb = await Store.getNotebook(state.currentNb.meta.id);
+    state.currentNb = await Store.getNotebook(state.currentBc, state.currentNb.meta.id);
     const idx = state.currentNb.pages.findIndex((p) => p.id === pageId);
     state.currentPageIdx = idx === -1 ? 0 : idx;
     renderPageList();
@@ -117,7 +128,7 @@
     state.pdfDoc = null; state.pdfData = null;
     if (page.kind !== 'pdf' || !page.pdf) return;
     try {
-      const b64 = await window.macNotes.storage.readAsset(state.currentNb.meta.id, page.pdf.file);
+      const b64 = await window.macNotes.storage.readAsset(state.currentBc, state.currentNb.meta.id, page.pdf.file);
       const data = b64ToBytes(b64);
       state.pdfData = data;
       const doc = await window.PDF.load(data);
@@ -137,7 +148,7 @@
       im.dataset.id = img.id;
       const tag = document.createElement('img');
       tag.style.width = '100%'; tag.style.height = '100%'; tag.draggable = false;
-      window.macNotes.storage.readAsset(state.currentNb.meta.id, img.src)
+      window.macNotes.storage.readAsset(state.currentBc, state.currentNb.meta.id, img.src)
         .then((b64) => { tag.src = 'data:' + mimeFromName(img.src) + ';base64,' + b64; })
         .catch(() => {});
       im.appendChild(tag);
@@ -220,7 +231,7 @@
       const res = await window.macNotes.dialog.openImage();
       if (!res || res.canceled) return;
       const page = currentPage();
-      const rel = await Store.saveAsset(state.currentNb.meta.id, res.name, res.dataBase64);
+      const rel = await Store.saveAsset(state.currentBc, state.currentNb.meta.id, res.name, res.dataBase64);
       page.images.push({ id: crypto.randomUUID(), x: 60, y: 60, w: 300, h: 200, src: rel });
       renderOverlay(page); markDirty();
     };
@@ -284,7 +295,7 @@
     }
     for (const img of page.images || []) {
       try {
-        const b64 = await window.macNotes.storage.readAsset(state.currentNb.meta.id, img.src);
+        const b64 = await window.macNotes.storage.readAsset(state.currentBc, state.currentNb.meta.id, img.src);
         const im = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = 'data:' + mimeFromName(img.src) + ';base64,' + b64; });
         ctx.drawImage(im, img.x, img.y, img.w, img.h);
       } catch (e) { /* skip missing image */ }
@@ -331,10 +342,46 @@
 
   /* ---------- notebook/page actions ---------- */
   function wireSidebar() {
+    $('btn-new-bookcase').onclick = async () => {
+      const title = window.prompt('Tên giá sách mới:', 'Giá sách mới');
+      if (title == null) return;
+      const bc = await Store.createBookcase(title);
+      state.currentBc = bc.id;
+      await refreshBookcases();
+      await refreshNotebooks();
+      if (!state.notebooks.length) {
+        const meta = await Store.createNotebook(state.currentBc, 'Notebook đầu tiên');
+        await refreshNotebooks();
+        await openNotebook(meta.id);
+      } else { await openNotebook(state.notebooks[0].id); }
+    };
+    $('btn-rename-bookcase').onclick = async () => {
+      const bc = state.bookcases.find((x) => x.id === state.currentBc);
+      if (!bc) return;
+      const title = window.prompt('Đổi tên giá sách:', bc.title);
+      if (title == null || !title.trim()) return;
+      await Store.renameBookcase(bc.id, title.trim());
+      await refreshBookcases();
+    };
+    $('btn-delete-bookcase').onclick = async () => {
+      const bc = state.bookcases.find((x) => x.id === state.currentBc);
+      if (!bc) return;
+      if (!window.confirm('Xóa giá sách "' + bc.title + '" và toàn bộ sổ tay bên trong? Không khôi phục được.')) return;
+      await Store.deleteBookcase(bc.id);
+      state.currentBc = null; state.currentNb = null;
+      await init();
+    };
+    $('bc-select').onchange = async (e) => {
+      await saveCurrentPage();
+      state.currentBc = e.target.value;
+      await refreshNotebooks();
+      if (state.notebooks.length) await openNotebook(state.notebooks[0].id);
+      else { state.currentNb = null; renderPageList(); }
+    };
     $('btn-new-notebook').onclick = async () => {
       const title = window.prompt('Tên notebook mới:', 'Notebook mới');
       if (title == null) return;
-      const meta = await Store.createNotebook(title);
+      const meta = await Store.createNotebook(state.currentBc, title);
       await refreshNotebooks();
       await openNotebook(meta.id);
     };
@@ -342,7 +389,7 @@
       if (!state.currentNb) return;
       const title = window.prompt('Đổi tên notebook:', state.currentNb.meta.title);
       if (title == null || !title.trim()) return;
-      await Store.renameNotebook(state.currentNb.meta.id, title.trim());
+      await Store.renameNotebook(state.currentBc, state.currentNb.meta.id, title.trim());
       state.currentNb.meta.title = title.trim();
       $('nb-title').textContent = title.trim();
       await refreshNotebooks();
@@ -350,25 +397,25 @@
     $('btn-delete-notebook').onclick = async () => {
       if (!state.currentNb) return;
       if (!window.confirm('Xóa notebook "' + state.currentNb.meta.title + '"? Không khôi phục được.')) return;
-      await Store.deleteNotebook(state.currentNb.meta.id);
+      await Store.deleteNotebook(state.currentBc, state.currentNb.meta.id);
       state.currentNb = null;
       await init();
     };
     $('btn-add-page').onclick = async () => {
-      const page = await Store.addPage(state.currentNb.meta.id, 'blank', null);
-      state.currentNb = await Store.getNotebook(state.currentNb.meta.id);
+      const page = await Store.addPage(state.currentBc, state.currentNb.meta.id, 'blank', null);
+      state.currentNb = await Store.getNotebook(state.currentBc, state.currentNb.meta.id);
       renderPageList();
       await selectPage(state.currentNb.pages.length - 1);
     };
     $('btn-add-page-pdf').onclick = async () => {
       const res = await window.macNotes.dialog.openPdf();
       if (!res || res.canceled) return;
-      const rel = await Store.saveAsset(state.currentNb.meta.id, res.name, res.dataBase64);
+      const rel = await Store.saveAsset(state.currentBc, state.currentNb.meta.id, res.name, res.dataBase64);
       const doc = await window.PDF.load(b64ToBytes(res.dataBase64));
       const count = await window.PDF.pageCount(doc);
       const n = Math.min(count, 100);
-      for (let i = 0; i < n; i++) await Store.addPage(state.currentNb.meta.id, 'pdf', { file: rel, pageIndex: i });
-      state.currentNb = await Store.getNotebook(state.currentNb.meta.id);
+      for (let i = 0; i < n; i++) await Store.addPage(state.currentBc, state.currentNb.meta.id, 'pdf', { file: rel, pageIndex: i });
+      state.currentNb = await Store.getNotebook(state.currentBc, state.currentNb.meta.id);
       renderPageList();
       await selectPage(state.currentNb.pages.length - n);
       setStatus('Đã thêm PDF ' + n + ' trang');
@@ -377,8 +424,8 @@
       const page = currentPage(); if (!page) return;
       if (!window.confirm('Xóa trang này?')) return;
       try {
-        await Store.deletePage(state.currentNb.meta.id, page.id);
-        state.currentNb = await Store.getNotebook(state.currentNb.meta.id);
+        await Store.deletePage(state.currentBc, state.currentNb.meta.id, page.id);
+        state.currentNb = await Store.getNotebook(state.currentBc, state.currentNb.meta.id);
         state.currentPageIdx = Math.min(state.currentPageIdx, state.currentNb.pages.length - 1);
         renderPageList();
         await selectPage(state.currentPageIdx);
@@ -391,9 +438,17 @@
     wireToolbar();
     wireSidebar();
     setTool('pen');
+    await refreshBookcases();
+    if (!state.bookcases.length) {
+      const bc = await Store.createBookcase('Giá sách của tôi');
+      await refreshBookcases();
+      state.currentBc = bc.id;
+    } else {
+      state.currentBc = state.bookcases[0].id;
+    }
     await refreshNotebooks();
     if (!state.notebooks.length) {
-      const meta = await Store.createNotebook('Notebook đầu tiên');
+      const meta = await Store.createNotebook(state.currentBc, 'Notebook đầu tiên');
       await refreshNotebooks();
       await openNotebook(meta.id);
     } else {

@@ -1,17 +1,22 @@
 /* MacNotes storage layer (main process, Node).
-   Layout under baseDir (app.getPath('userData') + '/notebooks'):
-     notebooks/<nbId>/meta.json
-     notebooks/<nbId>/pages/<pageId>.json
-     notebooks/<nbId>/assets/<file>
+   Home = library. Layout under baseDir (app.getPath('userData'),
+   i.e. ~/Library/Application Support/MacNotes on macOS):
+     bookcases/<bcId>/meta.json                         {id, title, createdAt, updatedAt}
+     bookcases/<bcId>/notebooks/<nbId>/meta.json        {id, title, createdAt, updatedAt, pageOrder}
+     bookcases/<bcId>/notebooks/<nbId>/pages/<pageId>.json
+     bookcases/<bcId>/notebooks/<nbId>/assets/<file>
+   Hierarchy: Library > Bookcase > Notebook > Page.
    All functions are synchronous and throw Errors with clear messages;
    main.js converts those to {error} IPC replies. */
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 
-function nbDir(baseDir, id) { return path.join(baseDir, id); }
-function metaPath(baseDir, id) { return path.join(nbDir(baseDir, id), 'meta.json'); }
-function pagePath(baseDir, nbId, pageId) { return path.join(nbDir(baseDir, nbId), 'pages', pageId + '.json'); }
+function bcDir(baseDir, bcId) { return path.join(baseDir, 'bookcases', bcId); }
+function nbDir(baseDir, bcId, nbId) { return path.join(bcDir(baseDir, bcId), 'notebooks', nbId); }
+function bcMetaPath(baseDir, bcId) { return path.join(bcDir(baseDir, bcId), 'meta.json'); }
+function nbMetaPath(baseDir, bcId, nbId) { return path.join(nbDir(baseDir, bcId, nbId), 'meta.json'); }
+function pagePath(baseDir, bcId, nbId, pageId) { return path.join(nbDir(baseDir, bcId, nbId), 'pages', pageId + '.json'); }
 
 function readJson(file, fallback) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); }
@@ -26,9 +31,9 @@ function writeJsonAtomic(file, obj) {
   fs.renameSync(tmp, file);
 }
 
-function touchMeta(baseDir, meta) {
+function touchMeta(metaFile, meta) {
   meta.updatedAt = new Date().toISOString();
-  writeJsonAtomic(metaPath(baseDir, meta.id), meta);
+  writeJsonAtomic(metaFile, meta);
   return meta;
 }
 
@@ -41,11 +46,67 @@ function newPage(id, kind, pdfRef) {
   };
 }
 
-function listNotebooks(baseDir) {
-  if (!fs.existsSync(baseDir)) return [];
+function requireBookcase(baseDir, bcId) {
+  const meta = readJson(bcMetaPath(baseDir, bcId), null);
+  if (!meta || !meta.id) throw new Error('Bookcase không tồn tại: ' + bcId);
+  return meta;
+}
+
+function requireNotebook(baseDir, bcId, nbId) {
+  requireBookcase(baseDir, bcId);
+  const meta = readJson(nbMetaPath(baseDir, bcId, nbId), null);
+  if (!meta || !meta.id) throw new Error('Notebook không tồn tại: ' + nbId);
+  return meta;
+}
+
+/* ---------------- Bookcases ---------------- */
+
+function listBookcases(baseDir) {
+  const root = path.join(baseDir, 'bookcases');
+  if (!fs.existsSync(root)) return [];
   const out = [];
-  for (const name of fs.readdirSync(baseDir)) {
-    const meta = readJson(metaPath(baseDir, name), null);
+  for (const name of fs.readdirSync(root)) {
+    const meta = readJson(bcMetaPath(baseDir, name), null);
+    if (!meta || !meta.id) continue;
+    const nbRoot = path.join(bcDir(baseDir, name), 'notebooks');
+    let count = 0;
+    if (fs.existsSync(nbRoot)) count = fs.readdirSync(nbRoot).filter((n) => readJson(nbMetaPath(baseDir, name, n), null)).length;
+    out.push({ id: meta.id, title: meta.title, updatedAt: meta.updatedAt, notebookCount: count });
+  }
+  out.sort((a, b) => String(a.updatedAt || '').localeCompare(String(b.updatedAt || '')));
+  return out;
+}
+
+function createBookcase(baseDir, title) {
+  const id = crypto.randomUUID();
+  const now = new Date().toISOString();
+  const meta = { id, title: (title || '').trim() || 'Bookcase mới', createdAt: now, updatedAt: now };
+  fs.mkdirSync(path.join(bcDir(baseDir, id), 'notebooks'), { recursive: true });
+  writeJsonAtomic(bcMetaPath(baseDir, id), meta);
+  return meta;
+}
+
+function renameBookcase(baseDir, id, title) {
+  const meta = requireBookcase(baseDir, id);
+  meta.title = (title || '').trim() || meta.title;
+  return touchMeta(bcMetaPath(baseDir, id), meta);
+}
+
+function deleteBookcase(baseDir, id) {
+  requireBookcase(baseDir, id);
+  fs.rmSync(bcDir(baseDir, id), { recursive: true, force: true });
+  return { ok: true };
+}
+
+/* ---------------- Notebooks (inside a bookcase) ---------------- */
+
+function listNotebooks(baseDir, bcId) {
+  requireBookcase(baseDir, bcId);
+  const root = path.join(bcDir(baseDir, bcId), 'notebooks');
+  if (!fs.existsSync(root)) return [];
+  const out = [];
+  for (const name of fs.readdirSync(root)) {
+    const meta = readJson(nbMetaPath(baseDir, bcId, name), null);
     if (!meta || !meta.id) continue;
     out.push({ id: meta.id, title: meta.title, updatedAt: meta.updatedAt, pageCount: (meta.pageOrder || []).length });
   }
@@ -53,75 +114,73 @@ function listNotebooks(baseDir) {
   return out;
 }
 
-function createNotebook(baseDir, title) {
+function createNotebook(baseDir, bcId, title) {
+  requireBookcase(baseDir, bcId);
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
   const meta = { id, title: (title || '').trim() || 'Notebook mới', createdAt: now, updatedAt: now, pageOrder: [] };
-  fs.mkdirSync(path.join(nbDir(baseDir, id), 'pages'), { recursive: true });
-  fs.mkdirSync(path.join(nbDir(baseDir, id), 'assets'), { recursive: true });
-  writeJsonAtomic(metaPath(baseDir, id), meta);
-  const page = addPage(baseDir, id, 'blank', null);
+  fs.mkdirSync(path.join(nbDir(baseDir, bcId, id), 'pages'), { recursive: true });
+  fs.mkdirSync(path.join(nbDir(baseDir, bcId, id), 'assets'), { recursive: true });
+  writeJsonAtomic(nbMetaPath(baseDir, bcId, id), meta);
+  const page = addPage(baseDir, bcId, id, 'blank', null);
   return { ...meta, pageOrder: [page.id] };
 }
 
-function renameNotebook(baseDir, id, title) {
-  const meta = readJson(metaPath(baseDir, id), null);
-  if (!meta) throw new Error('Notebook không tồn tại: ' + id);
+function renameNotebook(baseDir, bcId, id, title) {
+  const meta = requireNotebook(baseDir, bcId, id);
   meta.title = (title || '').trim() || meta.title;
-  return touchMeta(baseDir, meta);
+  return touchMeta(nbMetaPath(baseDir, bcId, id), meta);
 }
 
-function deleteNotebook(baseDir, id) {
-  fs.rmSync(nbDir(baseDir, id), { recursive: true, force: true });
+function deleteNotebook(baseDir, bcId, id) {
+  requireNotebook(baseDir, bcId, id);
+  fs.rmSync(nbDir(baseDir, bcId, id), { recursive: true, force: true });
   return { ok: true };
 }
 
-function getNotebook(baseDir, id) {
-  const meta = readJson(metaPath(baseDir, id), null);
-  if (!meta) throw new Error('Notebook không tồn tại: ' + id);
+function getNotebook(baseDir, bcId, id) {
+  const meta = requireNotebook(baseDir, bcId, id);
   const pages = [];
   for (const pid of meta.pageOrder || []) {
-    const p = readJson(pagePath(baseDir, id, pid), null);
+    const p = readJson(pagePath(baseDir, bcId, id, pid), null);
     if (p) pages.push(p);
   }
   return { meta, pages };
 }
 
-function savePage(baseDir, notebookId, page) {
+/* ---------------- Pages ---------------- */
+
+function savePage(baseDir, bcId, notebookId, page) {
   if (!page || !page.id) throw new Error('Page không có id');
-  const meta = readJson(metaPath(baseDir, notebookId), null);
-  if (!meta) throw new Error('Notebook không tồn tại: ' + notebookId);
-  writeJsonAtomic(pagePath(baseDir, notebookId, page.id), page);
+  const meta = requireNotebook(baseDir, bcId, notebookId);
+  writeJsonAtomic(pagePath(baseDir, bcId, notebookId, page.id), page);
   if (!(meta.pageOrder || []).includes(page.id)) {
     meta.pageOrder = [...(meta.pageOrder || []), page.id];
   }
-  touchMeta(baseDir, meta);
+  touchMeta(nbMetaPath(baseDir, bcId, notebookId), meta);
   return { ok: true };
 }
 
-function addPage(baseDir, notebookId, kind, pdfRef) {
-  const meta = readJson(metaPath(baseDir, notebookId), null);
-  if (!meta) throw new Error('Notebook không tồn tại: ' + notebookId);
+function addPage(baseDir, bcId, notebookId, kind, pdfRef) {
+  const meta = requireNotebook(baseDir, bcId, notebookId);
   const page = newPage(crypto.randomUUID(), kind, pdfRef);
-  writeJsonAtomic(pagePath(baseDir, notebookId, page.id), page);
+  writeJsonAtomic(pagePath(baseDir, bcId, notebookId, page.id), page);
   meta.pageOrder = [...(meta.pageOrder || []), page.id];
-  touchMeta(baseDir, meta);
+  touchMeta(nbMetaPath(baseDir, bcId, notebookId), meta);
   return page;
 }
 
-function deletePage(baseDir, notebookId, pageId) {
-  const meta = readJson(metaPath(baseDir, notebookId), null);
-  if (!meta) throw new Error('Notebook không tồn tại: ' + notebookId);
+function deletePage(baseDir, bcId, notebookId, pageId) {
+  const meta = requireNotebook(baseDir, bcId, notebookId);
   if ((meta.pageOrder || []).length <= 1) throw new Error('Không xóa được trang cuối cùng');
-  fs.rmSync(pagePath(baseDir, notebookId, pageId), { force: true });
+  fs.rmSync(pagePath(baseDir, bcId, notebookId, pageId), { force: true });
   meta.pageOrder = (meta.pageOrder || []).filter((x) => x !== pageId);
-  touchMeta(baseDir, meta);
+  touchMeta(nbMetaPath(baseDir, bcId, notebookId), meta);
   return { ok: true };
 }
 
-function movePage(baseDir, notebookId, pageId, newIndex) {
-  const meta = readJson(metaPath(baseDir, notebookId), null);
-  if (!meta) throw new Error('Notebook không tồn tại: ' + notebookId);
+function movePage(baseDir, bcId, notebookId, pageId, newIndex) {
+  const meta = requireNotebook(baseDir, bcId, notebookId);
   const order = [...(meta.pageOrder || [])];
   const old = order.indexOf(pageId);
   if (old === -1) throw new Error('Trang không tồn tại: ' + pageId);
@@ -129,24 +188,17 @@ function movePage(baseDir, notebookId, pageId, newIndex) {
   const idx = Math.max(0, Math.min(newIndex | 0, order.length));
   order.splice(idx, 0, pageId);
   meta.pageOrder = order;
-  touchMeta(baseDir, meta);
+  touchMeta(nbMetaPath(baseDir, bcId, notebookId), meta);
   return meta;
 }
 
-function readAsset(baseDir, notebookId, relPath) {
-  const rel = String(relPath || '').replace(/^assets\//, '');
-  if (!rel || rel.includes('..') || path.isAbsolute(rel)) throw new Error('Asset path không hợp lệ: ' + relPath);
-  const file = path.join(nbDir(baseDir, notebookId), 'assets', rel);
-  if (!fs.existsSync(file)) throw new Error('Asset không tồn tại: ' + relPath);
-  return fs.readFileSync(file).toString('base64');
-}
+/* ---------------- Assets ---------------- */
 
-function saveAsset(baseDir, notebookId, name, dataBase64) {
-  const meta = readJson(metaPath(baseDir, notebookId), null);
-  if (!meta) throw new Error('Notebook không tồn tại: ' + notebookId);
+function saveAsset(baseDir, bcId, notebookId, name, dataBase64) {
+  requireNotebook(baseDir, bcId, notebookId);
   let safe = String(name || 'asset').replace(/[^A-Za-z0-9._-]/g, '_').replace(/^\.+/, '');
   if (!safe) safe = 'asset';
-  const dir = path.join(nbDir(baseDir, notebookId), 'assets');
+  const dir = path.join(nbDir(baseDir, bcId, notebookId), 'assets');
   fs.mkdirSync(dir, { recursive: true });
   let target = path.join(dir, safe);
   if (fs.existsSync(target)) {
@@ -159,4 +211,17 @@ function saveAsset(baseDir, notebookId, name, dataBase64) {
   return 'assets/' + safe;
 }
 
-module.exports = { listNotebooks, createNotebook, renameNotebook, deleteNotebook, getNotebook, savePage, addPage, deletePage, movePage, saveAsset, readAsset };
+function readAsset(baseDir, bcId, notebookId, relPath) {
+  requireNotebook(baseDir, bcId, notebookId);
+  const rel = String(relPath || '').replace(/^assets\//, '');
+  if (!rel || rel.includes('..') || path.isAbsolute(rel)) throw new Error('Asset path không hợp lệ: ' + relPath);
+  const file = path.join(nbDir(baseDir, bcId, notebookId), 'assets', rel);
+  if (!fs.existsSync(file)) throw new Error('Asset không tồn tại: ' + relPath);
+  return fs.readFileSync(file).toString('base64');
+}
+
+module.exports = {
+  listBookcases, createBookcase, renameBookcase, deleteBookcase,
+  listNotebooks, createNotebook, renameNotebook, deleteNotebook, getNotebook,
+  savePage, addPage, deletePage, movePage, saveAsset, readAsset,
+};

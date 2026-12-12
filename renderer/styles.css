@@ -244,3 +244,14 @@ html, body {
   pointer-events: none;
 }
 #overlay > * { pointer-events: auto; }
+
+/* ---------- Bookcase selector (temporary minimal UI) ---------- */
+.bc-select {
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid #e5e0da;
+  background: #fff;
+  font-size: 13px;
+  margin: 2px 0 8px;
+}
