@@ -233,6 +233,28 @@ folder.
   Screenshots: `docs/shots/season-tet.png`, `season-christmas.png`,
   `season-halloween.png` (regenerate with
   `node tools/render-season-cat-demo.js`).
+- **Study tools** (`renderer/study.js` pure logic + app.js UI):
+  - **Semester goals** pinned as cards on the Pinboard (title, target,
+    unit, progress bar, +/- steppers, drag to move, edit/delete); reaching
+    the target stamps the goal achieved and fires a fireworks celebration.
+  - **Timed mock exam** (Pinboard or notebook header): pick a saved
+    quiz/flashcard set or a notebook (one blank-answer page per notebook
+    page), set a time limit, answer with a question navigator, and the
+    exam auto-submits at time up. Choice questions score automatically;
+    blank answers show the expected text for self-marking. Results are
+    saved with recent-attempt history. Sets come from the AI panel
+    ("Save set for mock exam") or manual entry (`Q:` / `A)` / `Answer:` /
+    `Why:` blocks, or `Front :: Back` flashcards).
+  - **Auto table of contents** (notebook header, Contents): built from
+    page titles, markdown/large-text headings and first text boxes, with
+    a Regenerate button; clicking an entry jumps to its page.
+  - **Weekly study timetable** (Pinboard header): Mon-Sun drag-and-drop
+    hour grid (06:00-23:00, click a cell to add, click a block to edit).
+    Every block syncs a reminder for its next session - moving or
+    deleting the block moves or deletes that reminder.
+  Screenshots: `docs/shots/goals-pinboard.png`, `goals-fireworks.png`,
+  `timetable.png`, `mock-exam.png`, `mock-exam-review.png`,
+  `toc-panel.png` (regenerate with `node tools/render-study-demo.js`).
 - Settings: check for updates (see Updating MacNotes below; a quiet
   launch check only dots the Settings button when an update is waiting),
   **Google Drive backup** (connect once, auto-upload after changes,
@@ -661,6 +683,10 @@ pinboard.json                   ({notes: [{id, text, color, x, y, strokes, image
 flashcards.json                 ({cards: [{id, bcId, nbId, notebookTitle, front, back,
                                   srs: {ease, intervalDays, reps, lapses, dueAt, ...}}],
                                   settings: {remindersEnabled, quietStart, quietEnd}})
+goals.json                      ({goals: [{id, title, target, progress, unit, color, x, y, achievedAt}]})
+timetable.json                  ({blocks: [{id, title, day (0=Mon), start, end, color, reminderId}]})
+study.json                      ({sets: [{id, title, source, cards, quiz}],
+                                  attempts: [{id, title, correct, total, percent, autoSubmitted, review}]})
 settings.json                   ({backupFolder, autoBackup, shortcuts})
 custom-papers.json              ({papers: [{id, name, bg, style, spacing,
                                   lineColor, marginLeft/Right/Top/Bottom}]})

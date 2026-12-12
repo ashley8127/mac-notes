@@ -84,5 +84,18 @@
     logStudySession: (session) => opt(orgBridge, 'logStudySession', [session]),
     saveStudyPrefs: (prefs) => opt(orgBridge, 'saveStudyPrefs', [prefs]),
     notify: (title, body) => opt(orgBridge, 'notify', [title, body]),
+    listGoals: () => opt(orgBridge, 'listGoals', []),
+    addGoal: (goal) => opt(orgBridge, 'addGoal', [goal]),
+    updateGoal: (id, patch) => opt(orgBridge, 'updateGoal', [id, patch]),
+    deleteGoal: (id) => opt(orgBridge, 'deleteGoal', [id]),
+    getTimetable: () => opt(orgBridge, 'getTimetable', []),
+    addTimetableBlock: (block) => opt(orgBridge, 'addTimetableBlock', [block]),
+    updateTimetableBlock: (id, patch) => opt(orgBridge, 'updateTimetableBlock', [id, patch]),
+    deleteTimetableBlock: (id) => opt(orgBridge, 'deleteTimetableBlock', [id]),
+    listQuizSets: () => opt(orgBridge, 'listQuizSets', []),
+    saveQuizSet: (set) => opt(orgBridge, 'saveQuizSet', [set]),
+    deleteQuizSet: (id) => opt(orgBridge, 'deleteQuizSet', [id]),
+    listExamAttempts: () => opt(orgBridge, 'listExamAttempts', []),
+    saveExamAttempt: (attempt) => opt(orgBridge, 'saveExamAttempt', [attempt]),
   };
 })();

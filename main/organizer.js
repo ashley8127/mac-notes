@@ -8,6 +8,10 @@
      pinboard.json               {notes: [{id, text, color, x, y, strokes, image, createdAt}], updatedAt}
      exams.json                  {exams: [{id, name, date, createdAt}]}  (desk-calendar countdown)
      study.json                  {sessions, flashcardSets, prefs}        (coffee-cup stats + timer)
+     goals.json                  {goals: [{id, title, target, progress, unit, color, x, y, createdAt, achievedAt}]}
+     timetable.json              {blocks: [{id, title, day, start, end, color, reminderId, createdAt}]}
+     study.json                  {sets: [{id, title, source, cards, quiz, createdAt}],
+                                  attempts: [{id, title, source, correct, total, percent, ...}]}
    All functions are synchronous and throw Errors with clear messages. */
 const fs = require('fs');
 const path = require('path');
@@ -625,6 +629,289 @@ function getStudyStats(baseDir, now) {
     prefs: study.prefs,
   };
 }
+/* ---------------- Semester goals (pinned on the pinboard) ---------------- */
+
+function goalsFile(baseDir) { return path.join(baseDir, 'goals.json'); }
+
+function readGoals(baseDir) {
+  const data = readJson(goalsFile(baseDir), null);
+  return data && Array.isArray(data.goals) ? data.goals : [];
+}
+function writeGoals(baseDir, list) { writeJsonAtomic(goalsFile(baseDir), { goals: list }); }
+
+function checkGoalTitle(title) {
+  const clean = String(title == null ? '' : title).trim();
+  if (!clean) throw new Error('Goal needs a title');
+  return clean.slice(0, 120);
+}
+function checkGoalNumber(value, field, allowZero) {
+  const n = Number(value);
+  if (!isFinite(n) || n < 0 || (!allowZero && n === 0)) {
+    throw new Error('Goal ' + field + ' must be a number ' + (allowZero ? 'of 0 or more' : 'above 0'));
+  }
+  return n;
+}
+/* achievedAt is stamped the moment progress first reaches the target
+   and cleared again if progress drops back below it. */
+function stampGoal(goal) {
+  if (goal.progress >= goal.target) { if (!goal.achievedAt) goal.achievedAt = nowIso(); }
+  else goal.achievedAt = null;
+  return goal;
+}
+
+function listGoals(baseDir) { return readGoals(baseDir); }
+
+function addGoal(baseDir, goal) {
+  goal = goal || {};
+  const g = stampGoal({
+    id: crypto.randomUUID(),
+    title: checkGoalTitle(goal.title),
+    target: checkGoalNumber(goal.target, 'target', false),
+    progress: goal.progress == null ? 0 : checkGoalNumber(goal.progress, 'progress', true),
+    unit: String(goal.unit == null ? '' : goal.unit).trim().slice(0, 24),
+    color: String(goal.color || '#FFC9D6'),
+    x: Number(goal.x) || 0, y: Number(goal.y) || 0,
+    createdAt: nowIso(), achievedAt: null,
+  });
+  const list = readGoals(baseDir);
+  list.push(g);
+  writeGoals(baseDir, list);
+  return g;
+}
+
+function updateGoal(baseDir, id, patch) {
+  const list = readGoals(baseDir);
+  const g = list.find((x) => x.id === id);
+  if (!g) throw new Error('Goal not found: ' + id);
+  patch = patch || {};
+  if ('title' in patch) g.title = checkGoalTitle(patch.title);
+  if ('target' in patch) g.target = checkGoalNumber(patch.target, 'target', false);
+  if ('progress' in patch) g.progress = checkGoalNumber(patch.progress, 'progress', true);
+  if ('unit' in patch) g.unit = String(patch.unit == null ? '' : patch.unit).trim().slice(0, 24);
+  if ('color' in patch) g.color = String(patch.color || g.color);
+  if (patch.x != null && isFinite(Number(patch.x))) g.x = Number(patch.x);
+  if (patch.y != null && isFinite(Number(patch.y))) g.y = Number(patch.y);
+  stampGoal(g);
+  writeGoals(baseDir, list);
+  return g;
+}
+
+function deleteGoal(baseDir, id) {
+  const list = readGoals(baseDir);
+  if (!list.some((x) => x.id === id)) throw new Error('Goal not found: ' + id);
+  writeGoals(baseDir, list.filter((x) => x.id !== id));
+  return { ok: true };
+}
+
+/* ---------------- Weekly study timetable ----------------
+   Blocks repeat weekly (day: 0 = Monday .. 6 = Sunday). Every block
+   syncs with Reminders: creating/moving/editing a block (re)creates a
+   reminder for its next occurrence, deleting the block deletes that
+   reminder. The reminder id is stored on the block so the pair never
+   drifts apart. */
+
+function timetableFile(baseDir) { return path.join(baseDir, 'timetable.json'); }
+const DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+function readTimetable(baseDir) {
+  const data = readJson(timetableFile(baseDir), null);
+  return data && Array.isArray(data.blocks) ? data.blocks : [];
+}
+function writeTimetable(baseDir, list) { writeJsonAtomic(timetableFile(baseDir), { blocks: list }); }
+
+function checkBlockDay(day) {
+  const d = Number(day);
+  if (!Number.isInteger(d) || d < 0 || d > 6) throw new Error('Timetable day must be 0 (Mon) to 6 (Sun)');
+  return d;
+}
+function checkBlockTimes(start, end) {
+  const s = checkEventTime(start, 'start');
+  const e = checkEventTime(end, 'end');
+  if (!s || !e) throw new Error('Timetable block needs a start and end time (HH:MM)');
+  if (e <= s) throw new Error('Timetable block must end after it starts');
+  return { start: s, end: e };
+}
+/* Next local occurrence of a weekly block as a reminders-style due
+   string (yyyy-mm-ddTHH:MM, local time). If the block is later today
+   it is today, otherwise the same weekday next week. */
+function nextTimetableDue(day, start, from) {
+  const d = checkBlockDay(day);
+  const t = checkEventTime(start, 'start');
+  if (!t) throw new Error('Timetable block needs a start time (HH:MM)');
+  const now = from ? new Date(from) : new Date();
+  const [hh, mm] = t.split(':').map(Number);
+  const target = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hh, mm, 0, 0);
+  const todayIdx = (now.getDay() + 6) % 7; // JS Sun=0 -> Mon=0..Sun=6
+  let add = (d - todayIdx + 7) % 7;
+  if (add === 0 && target.getTime() <= now.getTime()) add = 7;
+  target.setDate(target.getDate() + add);
+  const pad = (n) => String(n).padStart(2, '0');
+  return target.getFullYear() + '-' + pad(target.getMonth() + 1) + '-' + pad(target.getDate()) +
+    'T' + pad(target.getHours()) + ':' + pad(target.getMinutes());
+}
+function syncBlockReminder(baseDir, block) {
+  if (block.reminderId) {
+    try { deleteReminder(baseDir, block.reminderId); } catch (e) { /* already gone */ }
+    block.reminderId = null;
+  }
+  const text = 'Study: ' + block.title + ' (' + DAY_NAMES[block.day] + ' ' +
+    block.start + '-' + block.end + ')';
+  block.reminderId = addReminder(baseDir, text, nextTimetableDue(block.day, block.start)).id;
+  return block;
+}
+
+function getTimetable(baseDir) {
+  return {
+    blocks: readTimetable(baseDir).slice().sort((a, b) =>
+      a.day - b.day || String(a.start).localeCompare(String(b.start))),
+  };
+}
+
+function addTimetableBlock(baseDir, block) {
+  block = block || {};
+  const times = checkBlockTimes(block.start, block.end);
+  const b = {
+    id: crypto.randomUUID(),
+    title: checkEventTitle(block.title),
+    day: checkBlockDay(block.day),
+    start: times.start, end: times.end,
+    color: String(block.color || '#C5DBF5'),
+    reminderId: null, createdAt: nowIso(),
+  };
+  syncBlockReminder(baseDir, b);
+  const list = readTimetable(baseDir);
+  list.push(b);
+  writeTimetable(baseDir, list);
+  return b;
+}
+
+function updateTimetableBlock(baseDir, id, patch) {
+  const list = readTimetable(baseDir);
+  const b = list.find((x) => x.id === id);
+  if (!b) throw new Error('Timetable block not found: ' + id);
+  patch = patch || {};
+  if ('title' in patch) b.title = checkEventTitle(patch.title);
+  if ('day' in patch) b.day = checkBlockDay(patch.day);
+  if ('start' in patch || 'end' in patch) {
+    const times = checkBlockTimes(
+      'start' in patch ? patch.start : b.start,
+      'end' in patch ? patch.end : b.end);
+    b.start = times.start; b.end = times.end;
+  }
+  if ('color' in patch) b.color = String(patch.color || b.color);
+  syncBlockReminder(baseDir, b); // reminder follows the block
+  writeTimetable(baseDir, list);
+  return b;
+}
+
+function deleteTimetableBlock(baseDir, id) {
+  const list = readTimetable(baseDir);
+  const b = list.find((x) => x.id === id);
+  if (!b) throw new Error('Timetable block not found: ' + id);
+  if (b.reminderId) {
+    try { deleteReminder(baseDir, b.reminderId); } catch (e) { /* already gone */ }
+  }
+  writeTimetable(baseDir, list.filter((x) => x.id !== id));
+  return { ok: true };
+}
+
+/* ---------------- Quiz / flashcard sets + mock exam attempts ---------------- */
+
+function studyFile(baseDir) { return path.join(baseDir, 'study.json'); }
+
+function readStudy(baseDir) {
+  const data = readJson(studyFile(baseDir), null);
+  return {
+    sets: data && Array.isArray(data.sets) ? data.sets : [],
+    attempts: data && Array.isArray(data.attempts) ? data.attempts : [],
+  };
+}
+function writeStudy(baseDir, data) { writeJsonAtomic(studyFile(baseDir), data); }
+
+function cleanCards(cards) {
+  return (Array.isArray(cards) ? cards : []).slice(0, 200)
+    .filter((c) => c && String(c.front || '').trim())
+    .map((c) => ({ front: String(c.front).slice(0, 2000), back: String(c.back || '').slice(0, 4000) }));
+}
+function cleanQuiz(quiz) {
+  return (Array.isArray(quiz) ? quiz : []).slice(0, 200)
+    .filter((q) => q && String(q.question || '').trim() &&
+      Array.isArray(q.choices) && q.choices.length >= 2 && q.choices.length <= 6 &&
+      Number.isInteger(q.answerIndex) && q.answerIndex >= 0 && q.answerIndex < q.choices.length)
+    .map((q) => ({
+      question: String(q.question).slice(0, 2000),
+      choices: q.choices.map((c) => String(c).slice(0, 500)),
+      answerIndex: q.answerIndex,
+      explanation: String(q.explanation || '').slice(0, 2000),
+    }));
+}
+
+function listQuizSets(baseDir) { return readStudy(baseDir).sets; }
+
+function saveQuizSet(baseDir, set) {
+  set = set || {};
+  const title = String(set.title == null ? '' : set.title).trim();
+  if (!title) throw new Error('Quiz set needs a title');
+  const cards = cleanCards(set.cards);
+  const quiz = cleanQuiz(set.quiz);
+  if (!cards.length && !quiz.length) {
+    throw new Error('Quiz set needs at least one flashcard or quiz question');
+  }
+  const data = readStudy(baseDir);
+  const existing = set.id ? data.sets.find((x) => x.id === set.id) : null;
+  const saved = {
+    id: existing ? existing.id : crypto.randomUUID(),
+    title: title.slice(0, 120),
+    source: String(set.source || 'manual').slice(0, 60),
+    cards, quiz,
+    createdAt: existing ? existing.createdAt : nowIso(),
+    updatedAt: nowIso(),
+  };
+  if (existing) data.sets[data.sets.indexOf(existing)] = saved;
+  else data.sets.push(saved);
+  writeStudy(baseDir, data);
+  return saved;
+}
+
+function deleteQuizSet(baseDir, id) {
+  const data = readStudy(baseDir);
+  if (!data.sets.some((x) => x.id === id)) throw new Error('Quiz set not found: ' + id);
+  data.sets = data.sets.filter((x) => x.id !== id);
+  writeStudy(baseDir, data);
+  return { ok: true };
+}
+
+function listExamAttempts(baseDir) {
+  return readStudy(baseDir).attempts.slice()
+    .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+}
+
+function saveExamAttempt(baseDir, attempt) {
+  attempt = attempt || {};
+  const total = Number(attempt.total);
+  const correct = Number(attempt.correct);
+  if (!Number.isInteger(total) || total <= 0) throw new Error('Exam attempt needs a question total');
+  if (!Number.isInteger(correct) || correct < 0 || correct > total) {
+    throw new Error('Exam score must be between 0 and the question total');
+  }
+  const data = readStudy(baseDir);
+  const saved = {
+    id: crypto.randomUUID(),
+    title: String(attempt.title || 'Mock exam').slice(0, 120),
+    source: String(attempt.source || '').slice(0, 60),
+    correct, total,
+    percent: Math.round((correct / total) * 100),
+    durationSec: Math.max(0, Math.round(Number(attempt.durationSec) || 0)),
+    autoSubmitted: !!attempt.autoSubmitted,
+    review: Array.isArray(attempt.review) ? attempt.review.slice(0, 200) : [],
+    createdAt: nowIso(),
+  };
+  data.attempts.push(saved);
+  if (data.attempts.length > 100) data.attempts = data.attempts.slice(-100);
+  writeStudy(baseDir, data);
+  return saved;
+}
+
 
 module.exports = {
   getDayNote, saveDayNote, listMonthNotes,
@@ -634,4 +921,7 @@ module.exports = {
   getPinboard, savePinboard, addPinNote, addPinPicture, updatePinNote, deletePinNote,
   listExams, addExam, deleteExam, daysUntil, nearestExam,
   getStudyPrefs, saveStudyPrefs, logStudySession, recordFlashcardSet, getStudyStats,
+  listGoals, addGoal, updateGoal, deleteGoal,
+  getTimetable, addTimetableBlock, updateTimetableBlock, deleteTimetableBlock, nextTimetableDue,
+  listQuizSets, saveQuizSet, deleteQuizSet, listExamAttempts, saveExamAttempt,
 };

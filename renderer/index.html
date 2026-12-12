@@ -119,6 +119,10 @@
       <div class="row-gap">
         <button id="btn-add-pin" class="pill-btn">＋ Sticky note</button>
         <button id="btn-pin-picture" class="pill-btn"><span class="mn-ic" data-icon="image"></span> Pin a picture</button>
+        <button id="btn-pin-picture" class="pill-btn">🖼️ Pin a picture</button>
+        <button id="btn-add-goal" class="pill-btn">🎯 Semester goal</button>
+        <button id="btn-timetable" class="pill-btn">📅 Timetable</button>
+        <button id="btn-mock-exam" class="pill-btn">⏱️ Mock exam</button>
         <button class="pill-btn panel-close" data-close-panel>← Back to room</button>
       </div>
     </div>
@@ -247,6 +251,7 @@
       <button id="btn-cat-mute" class="pill-btn" aria-pressed="false">🔊 Meow on</button>
     </div>
     <p class="muted small">Studying earns treats: 1 per 10 minutes in a notebook or on the whiteboard, 1 per 5 pages edited. Click Mochi in the room to pet her — she meows.</p>
+    <p class="muted small">Drag to move · ✎ to draw on a note · double-click to edit its text · 🎯 goal cards track semester progress</p>
   </section>
 </div>
 
@@ -270,6 +275,12 @@
     <button id="btn-study" class="pill-btn" title="Flashcard decks and spaced-repetition review"><span class="mn-ic" data-icon="cards"></span> Study</button>
     <button id="btn-share" class="pill-btn" title="Share this notebook as a .macnotes file with a QR code"><span class="mn-ic" data-icon="share"></span> Share</button>
     <button id="btn-story" class="pill-btn" title="Export this page as a pretty 9:16 story image"><span class="mn-ic" data-icon="image"></span> Story</button>
+    <button id="btn-overview" class="pill-btn" title="View all pages">▦ Overview</button>
+    <button id="btn-toc" class="pill-btn" title="Auto table of contents">📑 Contents</button>
+    <button id="btn-nb-exam" class="pill-btn" title="Timed mock exam from this notebook or a saved quiz set">⏱️ Mock exam</button>
+    <span id="nb-status" class="status">Saved</span>
+    <button id="btn-lock-notebook" class="pill-btn hidden" title="Lock this notebook again">🔒 Lock</button>
+    <button id="btn-ai" class="pill-btn" title="AI tools: recognize handwriting, summarize, ask, flashcards">✨ AI</button>
     <button id="btn-export-png" class="pill-btn">Export PNG</button>
     <button id="btn-export-pdf" class="pill-btn solid">Export PDF</button>
   </header>
@@ -326,6 +337,17 @@
 
   <div class="nb-body">
     <aside class="page-strip" id="page-strip">
+    <aside id="toc-panel" class="toc-panel hidden" aria-label="Table of contents">
+      <div class="card-head"><h3>📑 Contents</h3>
+        <span class="row-gap">
+          <button id="btn-toc-regen" class="pill-btn" title="Rebuild from page titles, headings and text boxes">↻ Regenerate</button>
+          <button id="btn-toc-close" class="icon-btn" title="Close contents">×</button>
+        </span>
+      </div>
+      <div id="toc-list" class="toc-list"></div>
+      <p class="muted small">Built from page titles, headings and text boxes. Click an entry to jump to its page.</p>
+    </aside>
+    <aside class="page-strip">
       <div class="card-head"><h3>Pages</h3><button id="btn-add-page" class="icon-btn" title="Add page">＋</button></div>
       <div id="page-list" class="page-list"></div>
       <button id="btn-add-page-pdf" class="pill-btn">＋ Page from PDF</button>
@@ -437,6 +459,7 @@
 <script src="music.js"></script>
 <script src="pen-settings.js"></script>
 <script src="room-life.js"></script>
+<script src="study-helpers.js"></script>
 <script src="ai.js"></script>
 <script src="qr.js"></script>
 <script src="study.js"></script>
