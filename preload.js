@@ -63,6 +63,7 @@ contextBridge.exposeInMainWorld('macNotes', {
   ai: {
     status: () => ipcRenderer.invoke('ai:status'),
     setKey: (key) => ipcRenderer.invoke('ai:set-key', key),
+    setSettings: (settings) => ipcRenderer.invoke('ai:set-settings', settings),
     recognize: (imageBase64) => ipcRenderer.invoke('ai:recognize', imageBase64),
     summarize: (input) => ipcRenderer.invoke('ai:summarize', input),
     chat: (input) => ipcRenderer.invoke('ai:chat', input),

@@ -9,8 +9,8 @@ Silicon (arm64) macOS.
 A CollaNote-style, local-first note-taking app for macOS. Notebooks, handwriting
 with pen-tablet pressure support, PDF annotation, autosave — no account,
 no cloud sync. Two features reach the network, only as described below:
-the AI tools send note content to Google only when you press an AI
-button, and the in-app updater contacts GitHub to check for / download
+the AI tools send note content to your chosen AI provider only when
+you press an AI button, and the in-app updater contacts GitHub to check for / download
 new releases.
 
 ## Features
@@ -125,11 +125,15 @@ new releases.
   page to insert it.
 - Search across notebooks from the header; autosave; export page PNG /
   notebook PDF (template + stickers composited).
-- **AI tools (Gemini)** — the **✨ AI** button in a notebook opens a panel
-  with handwriting recognition, page/notebook summary, Q&A chat about the
-  notebook, and flashcards + a short quiz. Zero setup for the owner (Mie
-  provisions the key file; see "AI features" below). Screenshots:
-  `docs/shots/ai-panel.png` / `ai-flashcards.png`.
+- **AI tools (Gemini / Claude / OpenAI-compatible)** — the **✨ AI** button in a
+  notebook opens a panel with handwriting recognition, page/notebook
+  summary, Q&A chat about the notebook, and flashcards + a short quiz.
+  Zero setup for the owner (Mie provisions the Gemini key file), and
+  Settings → AI can switch provider, API endpoint, model (dropdown +
+  custom) and key. See "AI features" below. Screenshots:
+  `docs/shots/ai-panel.png` / `ai-flashcards.png` /
+  `ai-settings-light.png` / `ai-settings-dark.png` /
+  `ai-settings-claude.png` / `ai-settings-openai.png`.
 - **Profile**: first launch offers to create one (name, optional photo
   or initial avatar, accent colour; "Later" is remembered, never nags).
   Edit/delete any time in Settings; the accent tints the app and a chip
@@ -156,12 +160,13 @@ new releases.
 Deferred (not in this round): two-page spread view. Out of scope:
 lecture audio recording.
 
-## AI features (Gemini)
+## AI features (Gemini / Claude / OpenAI-compatible)
 
 Open any notebook and tap **✨ AI** (top right, next to Export PNG):
 
 - **✍️ Recognize handwriting** — renders the current page to an image and
-  transcribes it with Gemini vision, in the original language of the
+  transcribes it with the provider's vision model, in the original
+  language of the
   notes. The text shows in an editable panel with **Copy** and
   **Insert as text box on page**; it is also saved with the page
   (`page.aiText`) so the other AI tools can use it.
@@ -178,34 +183,60 @@ If a page/notebook has no text yet, Summarize / Ask / Flashcards offer
 to **recognize the current page first** instead of failing. Every tool
 has loading and error states (rate limit, offline, bad key, ...).
 
-**Privacy:** note content is sent to Google only when an AI button is
-pressed — nothing is sent in the background. The API key stays on the
-Mac, is never shown in the UI, and is excluded from library backup zips.
+**Privacy:** note content is sent to your chosen AI provider only when
+an AI button is pressed — nothing is sent in the background. The API
+key stays on the Mac, is never shown in the UI, and is excluded from
+library backup zips.
 
-**Setup — nothing for the owner to do.** Mie provisions the key directly
-on the Mac after install. Settings only shows the status
-("AI is set up ✓" / "AI isn't set up yet — ask Mie to set it up for
-you") with an optional field to change the key. If no key file exists,
-the AI panel shows that same friendly message instead of demanding a
-key.
+**Setup — nothing for the owner to do.** Mie provisions the Gemini key
+directly on the Mac after install (defaults: Gemini,
+`gemini-3.5-flash`), and Settings shows "AI is set up ✓". If no key
+exists, the AI panel shows a friendly "ask Mie to set it up" message
+instead of demanding a key.
+
+**Settings → AI (optional, for switching providers):** a prominent
+**Current model** card at the top always names the exact model AI
+tools will use (e.g. "Claude (Anthropic) · claude-sonnet-4-5"); it
+updates live while you edit provider/model/key, and the AI tools
+dialog header names the model too. Provider choice (Gemini /
+Claude (Anthropic) — key from console.anthropic.com, models
+`claude-sonnet-4-5` (default), `claude-haiku-4-5`, `claude-opus-4-5`,
+`claude-sonnet-4-6` / OpenAI-compatible — OpenAI, OpenRouter, Ollama,
+LM Studio, ...), API endpoint/base URL, model (dropdown of sensible
+defaults plus "Custom model…" free text), and API key (blank keeps
+the saved key; local endpoints usually need none). Each provider's
+endpoint/model/key are remembered separately in `ai-config.json`
+(0600, excluded from backups). Handwriting recognition needs a
+vision-capable model (all listed Claude models are).
+Screenshots: `docs/shots/ai-settings-light.png`,
+`ai-settings-dark.png`, `ai-settings-claude.png`,
+`ai-settings-openai.png` (regenerate with
+`node tools/render-ai-settings.js`, mocked bridge — no network, no key).
+A Claude key can also be provisioned as `{"anthropicApiKey": "..."}`
+in the same file (selects Claude + `claude-sonnet-4-5` by default).
 
 For Mie (provisioning): get a free Gemini API key from Google AI Studio
 (https://aistudio.google.com/apikey), then write it to the app data
-folder over SSH — never commit it to this repo:
+folder over SSH — never commit it to this repo. **The real userData
+folder is `mac-notes`, not `MacNotes`** (Electron derives it from the
+package.json `name`; `build.productName` only names the .app bundle —
+writing only to `MacNotes/` was the 0.5.0 "AI isn't set up yet" bug;
+the app now checks both folders, but provision to the real one):
 
 ```sh
-mkdir -p ~/Library/Application\ Support/MacNotes
-cat > ~/Library/Application\ Support/MacNotes/ai-config.json <<'EOF'
+mkdir -p ~/Library/Application\ Support/mac-notes
+cat > ~/Library/Application\ Support/mac-notes/ai-config.json <<'EOF'
 {"geminiApiKey": "PASTE_KEY_HERE"}
 EOF
-chmod 600 ~/Library/Application\ Support/MacNotes/ai-config.json
+chmod 600 ~/Library/Application\ Support/mac-notes/ai-config.json
 ```
 
-The model is `gemini-3.5-flash`, with an automatic fallback chain
-(`gemini-2.5-flash`, then `gemini-2.0-flash`) if a model returns 404.
-An optional `"model"` field in `ai-config.json` overrides the head of
-the chain. Screenshots regenerate with `node tools/render-ai-demo.js`
-(mocked Gemini — no network, no key).
+The default model is `gemini-3.5-flash`, with an automatic fallback
+chain (`gemini-2.5-flash`, then `gemini-2.0-flash`) if it returns 404.
+An optional `"model"` field in `ai-config.json` picks a specific model
+instead (its 404 is reported, not silently swapped). Screenshots
+regenerate with `node tools/render-ai-demo.js` (mocked — no network,
+no key).
 
 ## Status (2026-12-12)
 - **Backend v1: done.** Data layer + IPC for all 5 library zones
@@ -283,6 +314,21 @@ the chain. Screenshots regenerate with `node tools/render-ai-demo.js`
   file. Screenshots `docs/shots/ai-panel.png`,
   `docs/shots/ai-flashcards.png`. Merged to `main` after verifier
   review; a real-key smoke test on the owner's Mac is still pending.
+- **AI settings + provisioned-key fix (2026-12-13, `feat/ai-settings`,
+  unreleased):** 0.5.0 said "AI isn't set up yet" because Electron
+  userData is `~/Library/Application Support/mac-notes` (package.json
+  name) while the key was provisioned under `MacNotes/`; the app now
+  checks both folders (and migrates on save), plus Settings → AI
+  gained provider (Gemini / OpenAI-compatible), endpoint, model
+  dropdown + custom model, and key fields. Harness 112/112 (mocked
+  fetch, both providers). Screenshots `docs/shots/ai-settings-*.png`.
+- **Claude provider + current-model display (2026-12-13,
+  `feat/ai-claude`, unreleased):** Claude (Anthropic) added as a
+  third AI provider (Messages API, vision, model dropdown + custom);
+  Settings → AI shows a prominent Current model card naming the
+  exact model in use, live-updated while editing, and the AI tools
+  dialog header names the model too. Harness 119/119 (mocked fetch,
+  all three providers). Screenshot `docs/shots/ai-settings-claude.png`.
 - **0.5.0 in-app updater (2026-12-12):** Settings → **Check for
   updates** checks GitHub Releases for `ashley8127/mac-notes` (quiet
   launch check only dots the Settings button), downloads the release
@@ -392,7 +438,7 @@ Screenshots: `docs/shots/updater-settings-light.png` /
   AI with mocked Gemini). Living report: `docs/TEST-REPORT.md`.
 - Not yet verified on a real Mac: actual pen pressure on macOS, native
   file dialogs, PDF pixel rendering, and persistence in
-  `~/Library/Application Support/MacNotes`. First real-Mac test is the
+  `~/Library/Application Support/mac-notes`. First real-Mac test is the
   owner's smoke test (draw with the pen, open + annotate a PDF, export).
 
 ## Roadmap
@@ -404,10 +450,12 @@ Screenshots: `docs/shots/updater-settings-light.png` /
 
 ## Storage (local-first)
 Everything lives under the app's userData directory
-(`~/Library/Application Support/MacNotes/` on macOS). No cloud sync, no
+(`~/Library/Application Support/mac-notes/` on macOS — Electron
+userData follows the package.json `name`). No cloud sync, no
 account. Nothing leaves the machine in the background except the
 updater's quiet GitHub release check (and only once a token is saved);
-note content goes to Google only when you press an AI button, and the
+note content goes to your AI provider only when you press an AI
+button, and the
 updater contacts GitHub when you check for / install an update.
 
 ```

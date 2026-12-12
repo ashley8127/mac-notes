@@ -1,6 +1,6 @@
 /* MacNotes organizer layer (main process, Node).
    Home zones beyond bookcases, all local-first under baseDir
-   (app.getPath('userData') = ~/Library/Application Support/MacNotes):
+   (app.getPath('userData') = ~/Library/Application Support/mac-notes):
      calendar/<yyyy-mm-dd>.json  {date, text, updatedAt}
      calendar/events.json        [{id, title, date, start, end, createdAt}]
      whiteboard.json             {strokes, texts, images, camera:{x,y,zoom}, updatedAt}

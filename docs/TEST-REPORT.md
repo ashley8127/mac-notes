@@ -534,3 +534,100 @@ test after merge/release).
   `sidebar-hidden.png`.
 - Not verified: real tablet pressure on the right sheet / scratch canvas,
   PDF-backed pages in spread (code path shared with single view).
+## AI settings + provisioned-key bug fix (2026-12-13, feat/ai-settings)
+
+Root cause of 0.5.0 "AI isn't set up yet" despite provisioning:
+Electron derives userData from the package.json top-level name
+("mac-notes"; build.productName "MacNotes" only names the .app
+bundle), so the app reads ~/Library/Application Support/mac-notes/
+while the key was provisioned under .../MacNotes/. Verified locally:
+Electron with this package.json reports name=mac-notes and a
+mac-notes userData dir. Fix in main/ai.js: config lookup checks the
+real userData dir first, then sibling app-data folders (MacNotes,
+mac-notes, ...), merging field-by-field; saving AI settings migrates
+the merged config into userData; "Remove key" scrubs every candidate
+file so a sibling copy cannot resurrect. No app rename (that would
+move userData and orphan the library). Defensive parsing also
+accepts apiKey/key/token field names, BOM, smart quotes, trailing
+commas, nested {"ai": {...}} and a bare-key file; an unreadable or
+keyless config file is now diagnosed in Settings instead of the
+generic not-set-up message.
+
+Settings -> AI upgrade: provider choice (Gemini /
+OpenAI-compatible), API endpoint/base URL, model dropdown +
+"Custom model..." free text, API key (blank keeps saved; never
+echoed back). Per-provider endpoint/model/key remembered separately
+in ai-config.json (0600, backup-excluded). All four AI features run
+through the chosen provider: Gemini native generateContent
+(x-goog-api-key header, inline_data image) and OpenAI-compatible
+/chat/completions (Bearer key, image_url data URI, JSON
+response_format with one retry without it for servers that reject
+it). Local endpoints (Ollama/LM Studio) work keyless. Explicitly
+chosen models are respected (404 reported); the default
+gemini-3.5-flash keeps its 404 fallback chain. Provisioned Gemini
+key keeps working zero-setup (Gemini + gemini-3.5-flash defaults).
+
+Harness extended with 11 checks (mocked fetch only, fake keys):
+provisioned sibling-folder key recognized + used, migration on save
++ remove-scrubs-both, 7 defensive config shapes + broken-file
+diagnosis, OpenAI-compatible settings persistence, vision
+image_url/Bearer request shape, summarize/chat/flashcards +
+response_format retry, 401/404/network errors with key redaction,
+provider switching keeps both keys, explicit-model 404 not swapped,
+settings validation + full-URL normalization, local keyless
+endpoint. Harness 112/112. Screenshots
+docs/shots/ai-settings-{light,dark,openai}.png via
+tools/render-ai-settings.js (headless Electron, mocked bridge,
+DOM assertions on status/provider/endpoint/model/key field),
+inspected as images. Not yet verified: a real call with the
+provisioned key on the owner's Mac, and a real OpenAI-compatible
+endpoint (both mocked here).
+
+## Claude provider + current-model display (2026-12-13, feat/ai-claude)
+
+Based on feat/ai-settings @ 3c67821. Claude (Anthropic) added as a
+third provider alongside Gemini and OpenAI-compatible: Anthropic
+Messages API (POST {endpoint}/messages, default
+https://api.anthropic.com/v1, x-api-key + anthropic-version:
+2023-06-01 headers, max_tokens 8192), vision via base64 image
+content block (image first, then prompt), model dropdown
+(claude-sonnet-4-5 default, claude-haiku-4-5, claude-opus-4-5,
+claude-sonnet-4-6) + "Custom model..." free text (dated ids like
+claude-sonnet-4-5-20250929 work). All four AI features
+(recognize/summarize/chat/flashcards+quiz) run through Claude;
+flashcard JSON is prompt-driven and parsed by the existing tolerant
+parser. Per-provider endpoint/model/key remembered separately in
+ai-config.json (0600, backup-excluded, never echoed/logged, redacted
+from errors incl. sk-ant- keys); pasted .../v1/messages URLs reduce
+to the base; a provisioned {"anthropicApiKey": "..."}-only file (or
+provider:"anthropic") selects Claude zero-setup; local
+Anthropic-compatible endpoints work keyless; 401/404/429/529
+(overloaded)/refusal/network errors are friendly and name the model.
+
+Model-name display: Settings -> AI now opens with a prominent
+"Current model" card naming provider + exact model (e.g. "Claude
+(Anthropic) - claude-sonnet-4-5", "This is the model AI tools use -
+API key saved"). It updates live as provider/model/custom-model/key
+are edited: an unsaved selection says "Not saved yet ... Currently
+in use: <saved model>", and typing a key says which model that key
+will run once saved. The AI tools dialog header banner also names
+the model ("Model: claude-sonnet-4-5 (Claude (Anthropic)) - AI is
+ready").
+
+Harness extended with 7 mocked-fetch Anthropic checks (fake key, no
+real API call): settings persistence + status model display + 0600 +
+no leak, recognize vision request shape (headers, image block,
+max_tokens), summarize/chat/flashcards + custom dated model,
+401/404/429/529/refusal/network errors with key redaction,
+three-provider switching keeps each key/model and removing the
+Claude key leaves Gemini/OpenAI intact, anthropicApiKey-only
+provisioning + provider alias, local keyless endpoint. Wiring check
+now also asserts the Claude provider button, Current model card and
+dialog model banner. Harness 119/119. Screenshots
+docs/shots/ai-settings-{light,dark,openai,claude}.png via
+tools/render-ai-settings.js (headless Electron, mocked bridge; the
+Claude shot selects Claude, checks the unsaved-selection note, saves,
+and asserts the card names claude-sonnet-4-5 as the model in use
+with the key field blank), inspected as images. Not yet verified: a
+real Anthropic API call with a real key (mocked here; needs
+owner/Mie smoke test).
