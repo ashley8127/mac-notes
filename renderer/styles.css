@@ -960,3 +960,55 @@ html[data-theme="dark"] .ai-bubble.user{color:#2A1830}
 .study-set-row .pill-btn{flex:0 0 auto}
 .study-empty p:last-child{margin-bottom:0}
 .ai-saved-note{margin:0 0 8px;font-weight:700}
+/* ---------- exam countdown (calendar panel + desk badge) ---------- */
+.exam-box{margin-top:14px;border-top:1.5px dashed var(--border);padding-top:12px;
+  display:flex;flex-direction:column;gap:9px}
+.exam-box h3{font-size:16px;color:var(--accent-strong)}
+.exam-box p{margin:0}
+.exam-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.exam-list li{display:flex;gap:8px;align-items:center;background:var(--accent-soft);
+  border-radius:12px;padding:7px 11px;font-size:13px}
+.exam-list li.past{opacity:.5}
+.exam-list .exam-days{margin-left:auto;font-weight:800;color:var(--accent-strong);white-space:nowrap}
+.exam-list li button{border:none;background:transparent;color:var(--danger);font-size:15px}
+.exam-box input[type=date]{flex:0 1 160px}
+
+/* ---------- coffee cup: study stats + timer ---------- */
+.zone-panel.zone-coffee{width:500px}
+.timer-box{background:linear-gradient(150deg,var(--card-pink),var(--card-soft));
+  border:1.5px solid var(--border);border-radius:20px;padding:16px 18px;text-align:center;
+  display:flex;flex-direction:column;align-items:center;gap:8px}
+html[data-theme="dark"] .timer-box{background:linear-gradient(150deg,var(--card-pink),var(--card-soft))}
+.timer-phase{font-weight:800;color:var(--accent-strong);font-size:14px}
+.timer-clock{font-family:var(--serif);font-weight:700;font-size:56px;line-height:1;
+  color:var(--text);font-variant-numeric:tabular-nums}
+.timer-cycle{min-height:16px}
+.timer-controls{justify-content:center}
+.timer-pomodoro{display:flex;gap:9px;align-items:center;cursor:pointer;margin-top:4px}
+.timer-pomodoro input{width:19px;height:19px;accent-color:var(--accent)}
+.timer-settings{display:flex;gap:14px;flex-wrap:wrap;justify-content:center;align-items:center;font-size:13px}
+.timer-settings input[type=number]{width:68px;text-align:center}
+.timer-settings.hidden{display:none}
+.timer-box p{margin:0}
+.coffee-subhead{margin:16px 0 8px;color:var(--accent-strong);font-size:16px}
+h4.coffee-subhead{font-size:13px;font-family:var(--sans);font-weight:800}
+.stat-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.stat-card{background:var(--accent-soft);border:1px solid var(--border);border-radius:16px;
+  padding:10px 8px;text-align:center;min-width:0}
+.stat-card b{display:block;font-size:19px;color:var(--accent-strong);line-height:1.15;
+  overflow-wrap:anywhere}
+.stat-card span{font-size:11px;color:var(--muted);font-weight:700}
+.stat-bars{display:flex;align-items:flex-end;gap:8px;height:104px;padding:4px 2px 0}
+.stat-bar{flex:1;display:flex;flex-direction:column;align-items:center;gap:4px;min-width:0;height:100%;
+  justify-content:flex-end}
+.stat-bar .bar{width:100%;max-width:38px;border-radius:8px 8px 3px 3px;min-height:4px;
+  background:linear-gradient(180deg,var(--card-pink2),var(--accent))}
+.stat-bar.today .bar{background:linear-gradient(180deg,var(--accent),var(--accent-strong))}
+.stat-bar .bar-val{font-size:10.5px;font-weight:800;color:var(--muted)}
+.stat-bar .bar-day{font-size:10.5px;font-weight:700;color:var(--muted)}
+.stat-bar.today .bar-day{color:var(--accent-strong)}
+.session-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.session-list li{display:flex;gap:8px;align-items:center;background:var(--card);
+  border:1px solid var(--border);border-radius:12px;padding:7px 11px;font-size:13px}
+.session-list .s-when{margin-left:auto;color:var(--muted);font-size:12px;white-space:nowrap}
+@media(max-width:560px){.stat-grid{grid-template-columns:repeat(2,1fr)}.timer-clock{font-size:46px}}

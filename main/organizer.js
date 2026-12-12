@@ -6,6 +6,8 @@
      whiteboard.json             {strokes, texts, images, camera:{x,y,zoom}, updatedAt}
      reminders.json              {reminders: [{id, text, due, done, createdAt, notifiedAt}]}
      pinboard.json               {notes: [{id, text, color, x, y, strokes, image, createdAt}], updatedAt}
+     exams.json                  {exams: [{id, name, date, createdAt}]}  (desk-calendar countdown)
+     study.json                  {sessions, flashcardSets, prefs}        (coffee-cup stats + timer)
    All functions are synchronous and throw Errors with clear messages. */
 const fs = require('fs');
 const path = require('path');
@@ -370,10 +372,266 @@ function deletePinNote(baseDir, id) {
   return { ok: true };
 }
 
+/* ---------------- Exams (desk-calendar countdown) ---------------- */
+
+function examsFile(baseDir) { return path.join(baseDir, 'exams.json'); }
+
+function readExams(baseDir) {
+  const data = readJson(examsFile(baseDir), null);
+  const list = Array.isArray(data) ? data
+    : (data && Array.isArray(data.exams) ? data.exams : []);
+  return list.filter((e) => e && e.id && e.name && /^\d{4}-\d{2}-\d{2}$/.test(String(e.date || '')));
+}
+
+function writeExams(baseDir, list) { writeJsonAtomic(examsFile(baseDir), { exams: list }); }
+
+function listExams(baseDir) {
+  return readExams(baseDir).slice().sort((a, b) =>
+    a.date.localeCompare(b.date) || String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
+}
+
+function addExam(baseDir, exam) {
+  exam = exam || {};
+  const name = String(exam.name == null ? '' : exam.name).trim();
+  if (!name) throw new Error('Exam needs a name');
+  const entry = {
+    id: crypto.randomUUID(),
+    name: name.slice(0, 60),
+    date: checkEventDate(exam.date),
+    createdAt: nowIso(),
+  };
+  const list = readExams(baseDir);
+  list.push(entry);
+  writeExams(baseDir, list);
+  return entry;
+}
+
+function deleteExam(baseDir, id) {
+  const list = readExams(baseDir);
+  if (!list.some((x) => x.id === id)) throw new Error('Exam not found: ' + id);
+  writeExams(baseDir, list.filter((x) => x.id !== id));
+  return { ok: true };
+}
+
+/* Whole days from the local calendar day of `from` until `dateKey`
+   (yyyy-mm-dd): 0 = today, 1 = tomorrow, negative = past. UTC-midnight
+   arithmetic on the date keys only, so DST never skews the count. */
+function daysUntil(dateKey, from) {
+  checkDate(dateKey);
+  const f = from instanceof Date ? from : new Date(from || Date.now());
+  const a = Date.UTC(f.getFullYear(), f.getMonth(), f.getDate());
+  const [y, m, d] = String(dateKey).split('-').map(Number);
+  return Math.round((Date.UTC(y, m - 1, d) - a) / 86400000);
+}
+
+/* Nearest exam that is today or in the future (past exams are kept in
+   the list but never shown on the desk calendar). */
+function nearestExam(baseDir, from) {
+  const upcoming = listExams(baseDir)
+    .map((e) => ({ ...e, daysLeft: daysUntil(e.date, from) }))
+    .filter((e) => e.daysLeft >= 0)
+    .sort((a, b) => a.daysLeft - b.daysLeft);
+  return upcoming[0] || null;
+}
+
+/* ---------------- Study stats + timer (coffee cup) ---------------- */
+
+function studyFile(baseDir) { return path.join(baseDir, 'study.json'); }
+
+const DEFAULT_STUDY_PREFS = {
+  pomodoro: false,        // OPTIONAL: off = plain stopwatch/countdown
+  plainMode: 'countdown', // 'stopwatch' | 'countdown' (Pomodoro off)
+  focusMin: 25, breakMin: 5, countdownMin: 30,
+};
+
+function normalizeStudyPrefs(prefs) {
+  const p = prefs && typeof prefs === 'object' ? prefs : {};
+  const mins = (v, fallback, max) => {
+    const n = Math.round(Number(v));
+    return isFinite(n) && n >= 1 && n <= max ? n : fallback;
+  };
+  return {
+    pomodoro: !!p.pomodoro,
+    plainMode: p.plainMode === 'stopwatch' ? 'stopwatch' : 'countdown',
+    focusMin: mins(p.focusMin, DEFAULT_STUDY_PREFS.focusMin, 240),
+    breakMin: mins(p.breakMin, DEFAULT_STUDY_PREFS.breakMin, 120),
+    countdownMin: mins(p.countdownMin, DEFAULT_STUDY_PREFS.countdownMin, 480),
+  };
+}
+
+function readStudy(baseDir) {
+  const data = readJson(studyFile(baseDir), null) || {};
+  return {
+    sessions: Array.isArray(data.sessions) ? data.sessions : [],
+    flashcardSets: Array.isArray(data.flashcardSets) ? data.flashcardSets : [],
+    prefs: normalizeStudyPrefs(data.prefs),
+  };
+}
+
+function writeStudy(baseDir, study) { writeJsonAtomic(studyFile(baseDir), study); }
+
+function getStudyPrefs(baseDir) { return readStudy(baseDir).prefs; }
+
+function saveStudyPrefs(baseDir, prefs) {
+  const study = readStudy(baseDir);
+  study.prefs = normalizeStudyPrefs({ ...study.prefs, ...(prefs || {}) });
+  writeStudy(baseDir, study);
+  return study.prefs;
+}
+
+const SESSION_MODES = ['pomodoro-focus', 'pomodoro-break', 'stopwatch', 'countdown'];
+
+/* One finished (or paused/reset) timer segment. Breaks are logged for
+   the session history but never counted as study time. Segments under
+   10 seconds are ignored by the renderer; the cap here just stops a
+   corrupt payload from inflating the stats. */
+function logStudySession(baseDir, session) {
+  session = session || {};
+  const seconds = Math.round(Number(session.seconds));
+  if (!isFinite(seconds) || seconds <= 0) throw new Error('Study session needs a positive duration');
+  if (seconds > 12 * 3600) throw new Error('Study session is too long (max 12 hours)');
+  const mode = SESSION_MODES.includes(session.mode) ? session.mode : 'stopwatch';
+  const endedAt = session.endedAt && !isNaN(Date.parse(session.endedAt))
+    ? new Date(session.endedAt).toISOString() : nowIso();
+  const entry = {
+    id: crypto.randomUUID(), mode, seconds,
+    startedAt: new Date(Date.parse(endedAt) - seconds * 1000).toISOString(),
+    endedAt, completed: !!session.completed,
+  };
+  const study = readStudy(baseDir);
+  study.sessions.push(entry);
+  if (study.sessions.length > 2000) study.sessions = study.sessions.slice(-2000);
+  writeStudy(baseDir, study);
+  return entry;
+}
+
+/* AI flashcard sets are generated on demand and not stored as decks,
+   so the stats count sets made (recorded by main.js after a
+   successful generation) plus how many cards they held. */
+function recordFlashcardSet(baseDir, info) {
+  info = info || {};
+  const entry = {
+    id: crypto.randomUUID(),
+    title: String(info.title == null ? '' : info.title).trim().slice(0, 120),
+    cards: Math.max(0, Math.round(Number(info.cards)) || 0),
+    createdAt: nowIso(),
+  };
+  const study = readStudy(baseDir);
+  study.flashcardSets.push(entry);
+  writeStudy(baseDir, study);
+  return entry;
+}
+
+function localDateKey(d) {
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') +
+    '-' + String(d.getDate()).padStart(2, '0');
+}
+
+/* Scan the library on disk for notebook/page counts and page-edit
+   days. A page's edit day is its stamped updatedAt (savePage) or,
+   for pages saved before that stamp existed, the file mtime. */
+function scanLibrary(baseDir) {
+  const out = { notebooks: 0, pages: 0, pageEditDays: {} };
+  const bcRoot = path.join(baseDir, 'bookcases');
+  if (!fs.existsSync(bcRoot)) return out;
+  for (const bcId of fs.readdirSync(bcRoot)) {
+    const nbRoot = path.join(bcRoot, bcId, 'notebooks');
+    if (!fs.existsSync(nbRoot)) continue;
+    for (const nbId of fs.readdirSync(nbRoot)) {
+      const meta = readJson(path.join(nbRoot, nbId, 'meta.json'), null);
+      if (!meta || !meta.id) continue;
+      out.notebooks++;
+      const pagesDir = path.join(nbRoot, nbId, 'pages');
+      for (const pid of meta.pageOrder || []) {
+        out.pages++;
+        const file = path.join(pagesDir, pid + '.json');
+        let when = null;
+        const page = readJson(file, null);
+        if (page && page.updatedAt && !isNaN(Date.parse(page.updatedAt))) {
+          when = new Date(page.updatedAt);
+        } else {
+          try { when = fs.statSync(file).mtime; } catch { /* page file gone */ }
+        }
+        if (when) {
+          const key = localDateKey(when);
+          out.pageEditDays[key] = (out.pageEditDays[key] || 0) + 1;
+        }
+      }
+    }
+  }
+  return out;
+}
+
+/* Everything the coffee-cup panel shows, computed in one pass.
+   `now` is injectable for tests. Week = Monday..Sunday (local). */
+function getStudyStats(baseDir, now) {
+  const at = now instanceof Date ? now : new Date(now || Date.now());
+  const todayKey = localDateKey(at);
+  const monday = new Date(at.getFullYear(), at.getMonth(), at.getDate() - ((at.getDay() + 6) % 7));
+  const weekStartKey = localDateKey(monday);
+  const study = readStudy(baseDir);
+  const lib = scanLibrary(baseDir);
+
+  const focus = study.sessions.filter((s) => s.mode !== 'pomodoro-break');
+  const secondsOn = {};
+  let studySecondsToday = 0, studySecondsWeek = 0, studySecondsTotal = 0;
+  for (const s of focus) {
+    const key = localDateKey(new Date(s.endedAt));
+    secondsOn[key] = (secondsOn[key] || 0) + (Number(s.seconds) || 0);
+    studySecondsTotal += Number(s.seconds) || 0;
+    if (key === todayKey) studySecondsToday += Number(s.seconds) || 0;
+    if (key >= weekStartKey && key <= todayKey) studySecondsWeek += Number(s.seconds) || 0;
+  }
+
+  const pagesEditedOn = (key) => lib.pageEditDays[key] || 0;
+  let pagesEditedWeek = 0;
+  for (const key of Object.keys(lib.pageEditDays)) {
+    if (key >= weekStartKey && key <= todayKey) pagesEditedWeek += lib.pageEditDays[key];
+  }
+
+  /* Streak: consecutive days (ending today, or yesterday if today has
+     nothing yet) with a timer session or a page edit. */
+  const active = (key) => (secondsOn[key] || 0) > 0 || pagesEditedOn(key) > 0;
+  let streakDays = 0;
+  const cursor = new Date(at.getFullYear(), at.getMonth(), at.getDate());
+  if (!active(localDateKey(cursor))) cursor.setDate(cursor.getDate() - 1);
+  while (active(localDateKey(cursor))) {
+    streakDays++;
+    cursor.setDate(cursor.getDate() - 1);
+  }
+
+  const last7Days = [];
+  for (let i = 6; i >= 0; i--) {
+    const d = new Date(at.getFullYear(), at.getMonth(), at.getDate() - i);
+    const key = localDateKey(d);
+    last7Days.push({
+      date: key, weekday: d.getDay(),
+      studySeconds: secondsOn[key] || 0, pagesEdited: pagesEditedOn(key),
+    });
+  }
+
+  return {
+    notebooks: lib.notebooks,
+    pages: lib.pages,
+    pagesEditedToday: pagesEditedOn(todayKey),
+    pagesEditedWeek,
+    studySecondsToday, studySecondsWeek, studySecondsTotal,
+    sessionsToday: focus.filter((s) => localDateKey(new Date(s.endedAt)) === todayKey).length,
+    streakDays,
+    flashcardSets: study.flashcardSets.length,
+    flashcardCards: study.flashcardSets.reduce((n, s) => n + (Number(s.cards) || 0), 0),
+    last7Days,
+    recentSessions: study.sessions.slice(-8).reverse(),
+    prefs: study.prefs,
+  };
+}
+
 module.exports = {
   getDayNote, saveDayNote, listMonthNotes,
   listEvents, addEvent, updateEvent, deleteEvent,
   getWhiteboard, saveWhiteboard,
   listReminders, addReminder, toggleReminder, deleteReminder, markReminderNotified,
   getPinboard, savePinboard, addPinNote, addPinPicture, updatePinNote, deletePinNote,
+  listExams, addExam, deleteExam, daysUntil, nearestExam,
+  getStudyPrefs, saveStudyPrefs, logStudySession, recordFlashcardSet, getStudyStats,
 };

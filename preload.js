@@ -59,6 +59,13 @@ contextBridge.exposeInMainWorld('macNotes', {
     addPinPicture: (dataUrl, x, y) => ipcRenderer.invoke('organizer:add-pin-picture', dataUrl, x, y),
     updatePinNote: (id, patch) => ipcRenderer.invoke('organizer:update-pin-note', id, patch),
     deletePinNote: (id) => ipcRenderer.invoke('organizer:delete-pin-note', id),
+    listExams: () => ipcRenderer.invoke('organizer:list-exams'),
+    addExam: (exam) => ipcRenderer.invoke('organizer:add-exam', exam),
+    deleteExam: (id) => ipcRenderer.invoke('organizer:delete-exam', id),
+    getStudyStats: () => ipcRenderer.invoke('organizer:get-study-stats'),
+    logStudySession: (session) => ipcRenderer.invoke('organizer:log-study-session', session),
+    saveStudyPrefs: (prefs) => ipcRenderer.invoke('organizer:save-study-prefs', prefs),
+    notify: (title, body) => ipcRenderer.invoke('organizer:notify', title, body),
   },
   ai: {
     status: () => ipcRenderer.invoke('ai:status'),

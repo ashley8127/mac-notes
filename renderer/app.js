@@ -47,7 +47,10 @@
     saveTimer: null, flipping: false,
     spread: false, sidebar: true,
     scratch: { on: false, strokes: [], drawing: null, erasing: null },
-    calCursor: null, calSelected: null, calNotes: {}, calEvents: [],
+    calCursor: null, calSelected: null, calNotes: {}, calEvents: [], exams: [],
+    studyPrefs: { pomodoro: false, plainMode: 'countdown', focusMin: 25, breakMin: 5, countdownMin: 30 },
+    timer: { running: false, phase: 'focus', elapsedSec: 0, unloggedSec: 0,
+      segmentStartMs: null, cycle: 0, interval: null, done: false },
     pinNotes: [], settings: { autoBackup: false, backupFolder: '', shortcuts: [] },
     profile: null, profilePromptDismissed: false, settingsLoaded: false,
     updater: { currentVersion: '', hasToken: false, lastCheck: null, busy: false, installing: false },
@@ -568,7 +571,8 @@
         (d.getMonth() !== cursor.getMonth() ? ' other' : '') +
         (key === todayKey ? ' today' : '') +
         (key === state.calSelected ? ' selected' : ''), String(d.getDate()));
-      const has = state.calNotes[key] || state.calEvents.some((ev) => ev.date === key);
+      const has = state.calNotes[key] || state.calEvents.some((ev) => ev.date === key) ||
+        state.exams.some((ex) => ex.date === key);
       if (has) btn.appendChild(el('span', 'dot'));
       btn.onclick = async () => { state.calSelected = key; renderCalendarGrid(); await renderCalDetail(); };
       grid.appendChild(btn);
@@ -622,6 +626,290 @@
       $('event-title').value = ''; await refreshReminders(); toast('Reminder created 🔔');
     };
   }
+
+  /* ---------------- exam countdown ---------------- */
+  function examDaysLeft(dateKeyStr) {
+    const now = new Date();
+    const a = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+    const parts = String(dateKeyStr).split('-').map(Number);
+    return Math.round((Date.UTC(parts[0], parts[1] - 1, parts[2]) - a) / 86400000);
+  }
+  function examDaysLabel(days) {
+    if (days === 0) return 'today!';
+    if (days === 1) return 'tomorrow';
+    if (days > 1) return days + ' days left';
+    return days === -1 ? 'yesterday' : (-days) + ' days ago';
+  }
+  async function refreshExams() {
+    try { state.exams = await Organizer.listExams(); }
+    catch (e) { state.exams = []; /* older backend: no countdown */ }
+    if (window.PixelHome) window.PixelHome.setData({ exams: state.exams });
+    renderExams();
+  }
+  function renderExams() {
+    const list = $('exam-list'); if (!list) return;
+    list.innerHTML = '';
+    if (!state.exams.length) {
+      list.appendChild(el('li', null, 'No exams yet — add one and it counts down on the desk 🎓'));
+      return;
+    }
+    state.exams.forEach((ex) => {
+      const days = examDaysLeft(ex.date);
+      const li = el('li', days < 0 ? 'past' : null);
+      li.appendChild(el('b', null, ex.name));
+      li.appendChild(el('span', 'muted', ex.date));
+      li.appendChild(el('span', 'exam-days', examDaysLabel(days)));
+      const del = el('button', null, '×'); del.title = 'Delete exam';
+      del.onclick = async () => {
+        try { await Organizer.deleteExam(ex.id); await refreshExams(); renderCalendarGrid(); }
+        catch (e) { toast(e.message); }
+      };
+      li.appendChild(del); list.appendChild(li);
+    });
+  }
+  function wireExams() {
+    $('btn-add-exam').onclick = async () => {
+      const name = $('exam-name').value.trim();
+      const date = $('exam-date').value || state.calSelected;
+      if (!name) { toast('Type the exam name first'); return; }
+      if (!date) { toast('Pick the exam date first'); return; }
+      try {
+        await Organizer.addExam({ name, date });
+        $('exam-name').value = '';
+        await refreshExams(); renderCalendarGrid();
+        toast('Exam added — watch the desk calendar 🎓');
+      } catch (e) { toast(e.message); }
+    };
+    $('exam-name').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') $('btn-add-exam').click();
+    });
+  }
+
+  /* ---------------- coffee cup: study stats + timer ----------------
+     Pomodoro is an optional toggle: on = focus/break cycles, off =
+     a plain stopwatch or countdown. Finished/paused/reset segments
+     of 10s+ are logged and feed the stats; breaks never count as
+     study time. The timer keeps running with the panel closed (the
+     desk mug steams harder), and completion sends a gentle toast +
+     system notification. */
+  function fmtDuration(sec) {
+    sec = Math.round(sec || 0);
+    if (sec < 60) return sec + ' sec';
+    const min = Math.round(sec / 60);
+    if (min < 60) return min + ' min';
+    return Math.floor(min / 60) + ' h ' + pad(min % 60);
+  }
+  function fmtClock(sec) {
+    sec = Math.max(0, Math.ceil(sec));
+    const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s2 = sec % 60;
+    return (h ? h + ':' + pad(m) : pad(m)) + ':' + pad(s2);
+  }
+  function timerTargetSec() {
+    const p = state.studyPrefs;
+    if (p.pomodoro) return (state.timer.phase === 'break' ? p.breakMin : p.focusMin) * 60;
+    return p.plainMode === 'countdown' ? p.countdownMin * 60 : null; // stopwatch
+  }
+  function timerMode() {
+    if (state.studyPrefs.pomodoro) {
+      return state.timer.phase === 'break' ? 'pomodoro-break' : 'pomodoro-focus';
+    }
+    return state.studyPrefs.plainMode;
+  }
+  function timerElapsedSec() {
+    const t = state.timer;
+    return t.elapsedSec + (t.running && t.segmentStartMs
+      ? (Date.now() - t.segmentStartMs) / 1000 : 0);
+  }
+  function foldTimerSegment() {
+    const t = state.timer;
+    if (t.running && t.segmentStartMs) {
+      const seg = (Date.now() - t.segmentStartMs) / 1000;
+      t.elapsedSec += seg; t.unloggedSec += seg; t.segmentStartMs = null;
+    }
+  }
+  async function logTimerSegment(completed) {
+    const t = state.timer;
+    const sec = Math.round(t.unloggedSec);
+    t.unloggedSec = 0;
+    if (sec < 10) return;
+    try {
+      await Organizer.logStudySession({ mode: timerMode(), seconds: sec, completed: !!completed });
+    } catch (e) { /* older backend: timer still works, stats just miss it */ }
+  }
+  function renderTimer() {
+    const t = state.timer, p = state.studyPrefs;
+    const target = timerTargetSec();
+    const elapsed = timerElapsedSec();
+    $('timer-clock').textContent = fmtClock(target == null ? elapsed : target - elapsed);
+    $('timer-phase').textContent = t.done ? 'Done — nice work 🌸'
+      : p.pomodoro ? (t.phase === 'break' ? '☕ Break time' : '🎯 Focus time')
+      : p.plainMode === 'stopwatch' ? '⏱️ Stopwatch' : '⏳ Countdown';
+    $('timer-cycle').textContent = p.pomodoro
+      ? 'Cycle ' + (t.cycle + 1) + ' · ' + p.focusMin + ' min focus / ' + p.breakMin + ' min break'
+      : '';
+    $('btn-timer-toggle').textContent = t.running ? '⏸ Pause' : (elapsed > 0 && !t.done ? '▶ Resume' : '▶ Start');
+    $('timer-settings-pomodoro').classList.toggle('hidden', !p.pomodoro);
+    $('timer-settings-plain').classList.toggle('hidden', p.pomodoro);
+    $('timer-countdown-wrap').classList.toggle('hidden', p.plainMode !== 'countdown');
+  }
+  function setTimerRunning(running) {
+    const t = state.timer;
+    t.running = running;
+    if (window.PixelHome) window.PixelHome.setData({ timerRunning: running });
+    clearInterval(t.interval); t.interval = null;
+    if (running) t.interval = setInterval(tickTimer, 250);
+    renderTimer();
+  }
+  function tickTimer() {
+    const target = timerTargetSec();
+    if (target != null && timerElapsedSec() >= target) { completeTimerPhase(); return; }
+    renderTimer();
+  }
+  async function completeTimerPhase() {
+    const t = state.timer, p = state.studyPrefs;
+    if (t.completing) return; // tick keeps firing while the log writes
+    t.completing = true;
+    foldTimerSegment();
+    const wasBreak = p.pomodoro && t.phase === 'break';
+    await logTimerSegment(true);
+    t.elapsedSec = 0;
+    if (p.pomodoro) {
+      if (!wasBreak) t.cycle++;
+      t.phase = wasBreak ? 'focus' : 'break';
+      t.segmentStartMs = Date.now(); // next phase starts right away
+      const msg = wasBreak ? 'Break over — back to focus 🎯' : 'Focus done — take a break ☕';
+      toast(msg);
+      try { await Organizer.notify('MacNotes study timer', msg); } catch (e) { /* toast already shown */ }
+      renderTimer();
+    } else {
+      t.done = true;
+      setTimerRunning(false);
+      toast('Time is up — nice work 🌸');
+      try { await Organizer.notify('MacNotes study timer', 'Time is up — nice work!'); }
+      catch (e) { /* toast already shown */ }
+    }
+    t.completing = false;
+    if (!$('zone-coffee').classList.contains('hidden')) refreshCoffeeStats();
+  }
+  async function toggleTimer() {
+    const t = state.timer;
+    if (t.running) {
+      foldTimerSegment();
+      setTimerRunning(false);
+      await logTimerSegment(false);
+      if (!$('zone-coffee').classList.contains('hidden')) refreshCoffeeStats();
+      return;
+    }
+    if (t.done) { t.done = false; t.elapsedSec = 0; t.cycle = 0; t.phase = 'focus'; }
+    t.segmentStartMs = Date.now();
+    setTimerRunning(true);
+  }
+  async function resetTimer() {
+    const t = state.timer;
+    foldTimerSegment();
+    setTimerRunning(false);
+    await logTimerSegment(false);
+    t.elapsedSec = 0; t.cycle = 0; t.phase = 'focus'; t.done = false;
+    renderTimer();
+    if (!$('zone-coffee').classList.contains('hidden')) refreshCoffeeStats();
+  }
+  function applyStudyPrefsToInputs() {
+    const p = state.studyPrefs;
+    $('timer-pomodoro').checked = !!p.pomodoro;
+    $('timer-focus-min').value = p.focusMin;
+    $('timer-break-min').value = p.breakMin;
+    $('timer-plain-mode').value = p.plainMode;
+    $('timer-countdown-min').value = p.countdownMin;
+  }
+  async function saveStudyPrefsFromInputs() {
+    const num = (id, fallback) => {
+      const n = Math.round(Number($(id).value));
+      return isFinite(n) && n >= 1 ? n : fallback;
+    };
+    state.studyPrefs = {
+      pomodoro: $('timer-pomodoro').checked,
+      plainMode: $('timer-plain-mode').value === 'stopwatch' ? 'stopwatch' : 'countdown',
+      focusMin: num('timer-focus-min', 25),
+      breakMin: num('timer-break-min', 5),
+      countdownMin: num('timer-countdown-min', 30),
+    };
+    /* New settings apply to the next phase; an idle timer re-reads
+       its target right away. */
+    if (!state.timer.running && state.timer.elapsedSec === 0) {
+      state.timer.phase = 'focus'; state.timer.done = false;
+    }
+    renderTimer();
+    try { state.studyPrefs = await Organizer.saveStudyPrefs(state.studyPrefs); }
+    catch (e) { /* older backend: prefs apply for this session */ }
+    applyStudyPrefsToInputs(); renderTimer();
+  }
+  function wireCoffee() {
+    $('btn-timer-toggle').onclick = toggleTimer;
+    $('btn-timer-reset').onclick = resetTimer;
+    ['timer-pomodoro', 'timer-focus-min', 'timer-break-min',
+      'timer-plain-mode', 'timer-countdown-min'].forEach((id) => {
+      $(id).addEventListener('change', saveStudyPrefsFromInputs);
+    });
+    renderTimer();
+  }
+  async function refreshCoffeeStats() {
+    let stats = null;
+    try { stats = await Organizer.getStudyStats(); } catch (e) { /* older backend */ }
+    const grid = $('stat-grid'), bars = $('stat-bars'), list = $('session-list');
+    grid.innerHTML = ''; bars.innerHTML = ''; list.innerHTML = '';
+    if (!stats) {
+      grid.appendChild(el('div', 'stat-card', 'Stats need a newer backend'));
+      return;
+    }
+    if (stats.prefs) { state.studyPrefs = stats.prefs; applyStudyPrefsToInputs(); renderTimer(); }
+    const cards = [
+      [stats.notebooks, 'Notebooks'], [stats.pages, 'Pages'],
+      ['🔥 ' + stats.streakDays, stats.streakDays === 1 ? 'Day streak' : 'Days streak'],
+      [stats.pagesEditedToday, 'Pages edited today'],
+      [stats.pagesEditedWeek, 'Pages edited this week'],
+      [stats.flashcardSets, 'Flashcard sets made'],
+      [fmtDuration(stats.studySecondsToday), 'Study today'],
+      [fmtDuration(stats.studySecondsWeek), 'Study this week'],
+      [fmtDuration(stats.studySecondsTotal), 'Study all time'],
+    ];
+    cards.forEach(([value, label]) => {
+      const card = el('div', 'stat-card');
+      card.appendChild(el('b', null, String(value)));
+      card.appendChild(el('span', null, label));
+      grid.appendChild(card);
+    });
+    const maxMin = Math.max(1, ...stats.last7Days.map((d) => d.studySeconds / 60));
+    const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    stats.last7Days.forEach((d, i) => {
+      const wrap = el('div', 'stat-bar' + (i === 6 ? ' today' : ''));
+      const mins = Math.round(d.studySeconds / 60);
+      wrap.appendChild(el('span', 'bar-val', mins ? String(mins) : ''));
+      const bar = el('div', 'bar');
+      bar.style.height = Math.max(4, Math.round((d.studySeconds / 60) / maxMin * 62)) + 'px';
+      bar.title = d.date + ' · ' + fmtDuration(d.studySeconds) + ' · ' +
+        d.pagesEdited + (d.pagesEdited === 1 ? ' page edited' : ' pages edited');
+      wrap.appendChild(bar);
+      wrap.appendChild(el('span', 'bar-day', i === 6 ? 'Today' : dayNames[d.weekday]));
+      bars.appendChild(wrap);
+    });
+    if (!stats.recentSessions.length) {
+      list.appendChild(el('li', null, 'No sessions yet — start the timer above ☕'));
+    }
+    const modeLabels = {
+      'pomodoro-focus': '🎯 Focus', 'pomodoro-break': '☕ Break',
+      stopwatch: '⏱️ Stopwatch', countdown: '⏳ Countdown',
+    };
+    stats.recentSessions.forEach((sess) => {
+      const li = el('li');
+      li.appendChild(el('b', null, modeLabels[sess.mode] || sess.mode));
+      li.appendChild(el('span', null, fmtDuration(sess.seconds) + (sess.completed ? ' ✓' : '')));
+      li.appendChild(el('span', 's-when',
+        new Date(sess.endedAt).toLocaleString('en-GB',
+          { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })));
+      list.appendChild(li);
+    });
+  }
+
 
   /* ---------------- reminds ---------------- */
   async function refreshReminders() {
@@ -2938,7 +3226,7 @@
   /* ---------------- init ---------------- */
   /* Zone panels float over the room; room objects open them. */
   function openPanel(name) {
-    ['calendar', 'reminds', 'pinboard', 'music'].forEach((zone) => {
+    ['calendar', 'reminds', 'pinboard', 'music', 'coffee'].forEach((zone) => {
       $('zone-' + zone).classList.toggle('hidden', zone !== name);
     });
     $('panel-backdrop').classList.toggle('hidden', !name);
@@ -2979,6 +3267,8 @@
           return;
         }
         openPanel(zone);
+        if (zone === 'coffee') refreshCoffeeStats();
+        if (zone === 'calendar') { renderExams(); $('exam-date').value = state.calSelected || ''; }
       },
       onDropPdf: async (bc, file) => {
         await importPdfBookData(bc, file.name.replace(/\.pdf$/i, ''), await fileToBase64(file));
@@ -3037,6 +3327,8 @@
     wireSearch();
     wireHome();
     wireCalendar();
+    wireExams();
+    wireCoffee();
     wireReminders();
     wirePinboard();
     wireWhiteboard();
@@ -3049,10 +3341,18 @@
     await loadSettings();
     await loadUpdater();
     await refreshLibrary();
+    await refreshExams();
     await refreshCalendar();
     await refreshReminders();
     await refreshPinboard();
     await loadWhiteboard();
+    try {
+      const stats = await Organizer.getStudyStats();
+      if (stats && stats.prefs) {
+        state.studyPrefs = stats.prefs;
+        applyStudyPrefsToInputs(); renderTimer();
+      }
+    } catch (e) { /* older backend: default timer settings */ }
     showView('home');
     setStatus('Ready 🌸');
     maybePromptProfile();

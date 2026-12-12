@@ -18,7 +18,7 @@
 <div id="view-home" class="view">
   <div class="room-stage" id="room-stage">
     <canvas id="pixel-canvas" width="1920" height="1200" tabindex="0" role="img"
-         aria-label="A cozy pixel-art library room. Click the bookshelves, desk calendar, book stack, pen cup, standing whiteboard, pinboard, clock or vinyl record crate to explore. Tab through the room objects and press Enter to open one."></canvas>
+         aria-label="A cozy pixel-art library room. Click the bookshelves, desk calendar, book stack, pen cup, coffee cup, standing whiteboard, pinboard, clock or vinyl record crate to explore. Tab through the room objects and press Enter to open one."></canvas>
 
     <!-- floating controls -->
     <header class="room-header">
@@ -71,6 +71,18 @@
       <div class="row-gap">
         <button id="btn-add-event" class="pill-btn solid">＋ Add event</button>
         <button id="btn-add-reminder-from-cal" class="pill-btn">🔔 Remind me that day</button>
+      </div>
+    </div>
+    <div class="exam-box">
+      <h3>🎓 Exam countdown</h3>
+      <p class="muted small">The nearest exam shows on the desk calendar in the room, counting down every day.</p>
+      <ul id="exam-list" class="exam-list"></ul>
+      <div class="event-form">
+        <input id="exam-name" type="text" placeholder="Exam name (e.g. ESP)" maxlength="60">
+        <input id="exam-date" type="date">
+      </div>
+      <div class="row-gap">
+        <button id="btn-add-exam" class="pill-btn solid">＋ Add exam</button>
       </div>
     </div>
   </section>
@@ -147,6 +159,48 @@
     <p class="muted small">The bundled soundtrack plays fully offline. You can also add
       your own direct stream URL above. Music keeps playing while you write — use the
       mini player at the bottom of the screen to pause or stop it.</p>
+  </section>
+
+  <section class="card zone-panel zone-coffee hidden" id="zone-coffee" aria-label="Study stats and timer panel">
+    <div class="card-head">
+      <h2>☕ Study corner</h2>
+      <button class="pill-btn panel-close" data-close-panel>← Back to room</button>
+    </div>
+
+    <div class="timer-box">
+      <div class="timer-phase" id="timer-phase">Ready when you are</div>
+      <div class="timer-clock" id="timer-clock">30:00</div>
+      <div class="timer-cycle muted small" id="timer-cycle"></div>
+      <div class="row-gap timer-controls">
+        <button id="btn-timer-toggle" class="pill-btn solid big">▶ Start</button>
+        <button id="btn-timer-reset" class="pill-btn big">↺ Reset</button>
+      </div>
+      <label class="timer-pomodoro">
+        <input id="timer-pomodoro" type="checkbox">
+        <span><b>Pomodoro</b> <span class="muted small">focus / break cycles (optional)</span></span>
+      </label>
+      <div class="timer-settings" id="timer-settings-pomodoro">
+        <label>Focus <input id="timer-focus-min" type="number" min="1" max="240" value="25"> min</label>
+        <label>Break <input id="timer-break-min" type="number" min="1" max="120" value="5"> min</label>
+      </div>
+      <div class="timer-settings" id="timer-settings-plain">
+        <label>Mode
+          <select id="timer-plain-mode">
+            <option value="countdown">Countdown</option>
+            <option value="stopwatch">Stopwatch</option>
+          </select>
+        </label>
+        <label id="timer-countdown-wrap">For <input id="timer-countdown-min" type="number" min="1" max="480" value="30"> min</label>
+      </div>
+      <p class="muted small">The mug steams while the timer runs — close this panel and keep studying.</p>
+    </div>
+
+    <h3 class="coffee-subhead">📊 Your study stats</h3>
+    <div class="stat-grid" id="stat-grid"></div>
+    <h4 class="coffee-subhead small">Last 7 days · study minutes</h4>
+    <div class="stat-bars" id="stat-bars"></div>
+    <h4 class="coffee-subhead small">Recent sessions</h4>
+    <ul class="session-list" id="session-list"></ul>
   </section>
 </div>
 

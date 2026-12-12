@@ -52,7 +52,20 @@ new releases.
   - **Bookcase**: create / rename / delete, palette picker, import
     a PDF as a book on the shelf (button or drag & drop from Finder).
   - **Calendar**: month grid, day notes, events (add/delete), quick
-    reminder for the selected day.
+    reminder for the selected day, and an **exam countdown**: add exams
+    (name + date) and the nearest one shows on the desk in the room
+    (“ESP · 12 days”, then “tomorrow” / “today!”), updating daily;
+    clicking the badge opens the Calendar. Screenshots:
+    `docs/shots/exam-countdown-room.png` /
+    `docs/shots/exam-countdown-calendar.png`.
+  - **Coffee cup (study corner)**: click the mug on the desk for study
+    stats (notebooks/pages, pages edited today/this week, study time
+    today/this week/all time, streak days, flashcard sets made,
+    last-7-days bars, recent sessions) and a study timer — plain
+    stopwatch/countdown, with **Pomodoro focus/break cycles as an
+    optional toggle**. Sessions feed the stats, completion sends a
+    gentle notification, and the mug steams harder while it runs.
+    Screenshot: `docs/shots/coffee-study-panel.png`.
   - **Whiteboard**: infinite canvas with pan/zoom camera
     (strokes in world coordinates), pen/highlighter/eraser/text/images,
     undo/redo, autosave.
@@ -538,7 +551,8 @@ Three layers, no build step (vanilla JS + HTML/CSS):
 Storage layout (see Storage above): Library > Bookcase > Notebook > Page;
 one folder per bookcase/notebook, `meta.json` (title, page order), one JSON
 file per page under `pages/`, imported PDFs and images under `assets/`.
-Calendar notes, whiteboard, reminders and pinboard are separate top-level
+Calendar notes, whiteboard, reminders, pinboard, exams (`exams.json`) and
+study sessions/prefs (`study.json`) are separate top-level
 JSON files, so each zone can be backed up or reset independently.
 
 ## Keyboard shortcuts

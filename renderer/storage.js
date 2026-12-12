@@ -74,5 +74,12 @@
     addPinPicture: (dataUrl, x, y) => opt(orgBridge, 'addPinPicture', [dataUrl, x, y]),
     updatePinNote: (id, patch) => orgBridge().updatePinNote(id, patch),
     deletePinNote: (id) => orgBridge().deletePinNote(id),
+    listExams: () => opt(orgBridge, 'listExams', []),
+    addExam: (exam) => opt(orgBridge, 'addExam', [exam]),
+    deleteExam: (id) => opt(orgBridge, 'deleteExam', [id]),
+    getStudyStats: () => opt(orgBridge, 'getStudyStats', []),
+    logStudySession: (session) => opt(orgBridge, 'logStudySession', [session]),
+    saveStudyPrefs: (prefs) => opt(orgBridge, 'saveStudyPrefs', [prefs]),
+    notify: (title, body) => opt(orgBridge, 'notify', [title, body]),
   };
 })();

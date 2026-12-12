@@ -57,6 +57,10 @@
  *       stabilization), engine capture honours settings + snapshots
  *       min/max on the stroke, flashcard sets persist/list/delete,
  *       pen settings persist. localStorage is stubbed; no network.
+ *   (l) coffee cup + exam countdown: exams CRUD/nearest/days-until,
+ *       study-session log + stats aggregation (library scan, streak,
+ *       week, flashcard sets, prefs), pixel-room countdown label +
+ *       coffee/exam-badge zones, panel/timer wiring.
  *   (k) in-app updater (main/updater.js) with mocked fetch/fs only —
  *       no real network: version compare, asset selection, GitHub
  *       error states (private-repo 404, token, rate limit, network),
@@ -1843,7 +1847,8 @@ function roomPolishChecks() {
   check('room: no zone caption pills, hover tooltips remain', () => {
     assert(!/function tag\(/.test(pixelSrc) && !/\btag\(P,/.test(pixelSrc),
       'zone caption pill (tag) still drawn in pixel-home.js');
-    for (const tip of ["tip: 'Whiteboard'", "tip: 'Reminders", "tip: 'Pinboard", "tip: 'Calendar"]) {
+    for (const tip of ["tip: 'Whiteboard'", "tip: 'Reminders", "tip: 'Pinboard",
+      "'Calendar — desk calendar'", "'Coffee — study stats & timer'"]) {
       assert(pixelSrc.includes(tip), 'hover tooltip missing: ' + tip);
     }
     return 'Calendar/Whiteboard/Pinboard/Reminders pills gone; zone tooltips kept';
@@ -1911,14 +1916,15 @@ function roomZonesChecks() {
     assert(at(...centre(g.DESK_STACK_RECT)) === 'flashcards', 'book stack centre is not Flashcard sets');
     assert(at(...centre(g.DESK_CUP_RECT)) === 'pen-settings', 'pen cup centre is not Pen settings');
     assert(at(...centre(g.REMIND_RECT)) === 'reminds', 'reminders board centre is not Reminders');
-    // Desk body / drawers / mug must not open Calendar (the old whole-desk zone).
+    // Desk body / drawers must not open Calendar (the old whole-desk
+    // zone); the mug is the Coffee (study stats & timer) zone.
     assert(at(416, 230) === null, 'desk drawers still hit a zone: ' + at(416, 230));
-    assert(at(452, 194) === null, 'mug still hits a zone: ' + at(452, 194));
+    assert(at(452, 194) === 'coffee', 'mug centre is not Coffee: ' + at(452, 194));
     assert(at(380, 230) === null, 'desk front still hits a zone: ' + at(380, 230));
     for (const tip of ['Calendar — desk calendar', 'Flashcard sets', 'Pen settings']) {
       assert(zones.some((z) => z.tip.includes(tip)), 'hover tooltip missing: ' + tip);
     }
-    return 'calendar/flashcards/pen-settings/reminds hit their objects only';
+    return 'calendar/flashcards/pen-settings/coffee/reminds hit their objects only';
   });
 
   check('pen settings: defaults reproduce the original widths exactly', () => {
@@ -2085,6 +2091,175 @@ function roomZonesChecks() {
     return 'stack -> library, cup -> pen dialog, AI saves sets, badge fed';
   });
 }
+
+// ------------------------------------------- (l) coffee cup + exams
+function coffeeChecks() {
+  const org = require(path.join(repoRoot, 'main', 'organizer.js'));
+  const storage = require(path.join(repoRoot, 'main', 'storage.js'));
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-coffee-'));
+  try {
+    check('exams: add/list/delete round-trip, sorted by date', () => {
+      org.addExam(tmp, { name: 'OOP', date: '2026-12-16' });
+      const esp = org.addExam(tmp, { name: 'ESP', date: '2026-12-13' });
+      const list = org.listExams(tmp);
+      assert(list.length === 2 && list[0].name === 'ESP' && list[1].name === 'OOP',
+        'exams not sorted: ' + JSON.stringify(list));
+      org.deleteExam(tmp, esp.id);
+      assert(org.listExams(tmp).length === 1, 'deleteExam failed');
+      let threw = null;
+      try { org.deleteExam(tmp, esp.id); } catch (err) { threw = err; }
+      assert(threw, 'deleting a missing exam should throw');
+      return 'exams.json round-trip, date-sorted';
+    });
+    check('exams: validation rejects empty name and impossible dates', () => {
+      for (const bad of [{ name: '  ', date: '2026-12-13' },
+        { name: 'ESP', date: '2026-02-30' }, { name: 'ESP', date: '13/12/2026' }]) {
+        let threw = null;
+        try { org.addExam(tmp, bad); } catch (err) { threw = err; }
+        assert(threw, 'accepted bad exam ' + JSON.stringify(bad));
+      }
+      return 'name + real yyyy-mm-dd date enforced';
+    });
+    check('exams: daysUntil + nearestExam (today/tomorrow/past, multiple)', () => {
+      const from = new Date(2026, 11, 13, 23, 30); // Sun Dec 13, late evening
+      assert(org.daysUntil('2026-12-13', from) === 0, 'today should be 0');
+      assert(org.daysUntil('2026-12-14', from) === 1, 'tomorrow should be 1');
+      assert(org.daysUntil('2026-12-25', from) === 12, 'Dec 25 should be 12 days');
+      assert(org.daysUntil('2026-12-10', from) === -3, 'past should be negative');
+      org.addExam(tmp, { name: 'OS', date: '2026-12-20' });
+      org.addExam(tmp, { name: 'DSA', date: '2026-12-10' }); // past: never nearest
+      const nearest = org.nearestExam(tmp, from);
+      assert(nearest && nearest.name === 'OOP' && nearest.daysLeft === 3,
+        'nearest should be OOP in 3 days: ' + JSON.stringify(nearest));
+      return 'nearest upcoming wins; past exams skipped';
+    });
+    check('study: prefs default Pomodoro OFF, save/load + clamping', () => {
+      const prefs = org.getStudyPrefs(tmp);
+      assert(prefs.pomodoro === false && prefs.focusMin === 25 && prefs.breakMin === 5,
+        'defaults wrong: ' + JSON.stringify(prefs));
+      const saved = org.saveStudyPrefs(tmp,
+        { pomodoro: true, plainMode: 'stopwatch', focusMin: 50, breakMin: 0, countdownMin: 9999 });
+      assert(saved.pomodoro === true && saved.plainMode === 'stopwatch' && saved.focusMin === 50,
+        'saved prefs wrong: ' + JSON.stringify(saved));
+      assert(saved.breakMin === 5 && saved.countdownMin === 30,
+        'out-of-range minutes not clamped to defaults: ' + JSON.stringify(saved));
+      assert(org.getStudyPrefs(tmp).focusMin === 50, 'prefs did not persist');
+      return 'Pomodoro optional (off by default); minutes validated';
+    });
+    check('study: session log validation (positive, capped, mode kept)', () => {
+      for (const bad of [{ mode: 'stopwatch', seconds: 0 },
+        { mode: 'stopwatch', seconds: -5 }, { mode: 'stopwatch', seconds: 13 * 3600 }]) {
+        let threw = null;
+        try { org.logStudySession(tmp, bad); } catch (err) { threw = err; }
+        assert(threw, 'accepted bad session ' + JSON.stringify(bad));
+      }
+      const entry = org.logStudySession(tmp,
+        { mode: 'pomodoro-focus', seconds: 1500, completed: true,
+          endedAt: new Date(2026, 11, 13, 10, 0).toISOString() });
+      assert(entry.mode === 'pomodoro-focus' && entry.seconds === 1500 && entry.completed,
+        'bad session entry: ' + JSON.stringify(entry));
+      return 'sessions validated; focus segment logged';
+    });
+    check('study: stats aggregate library + sessions + streak + flashcards', () => {
+      // Library: 1 bookcase, 1 notebook, 2 pages; stamp one page edited
+      // today (Sun Dec 13) and one yesterday via savePage updatedAt.
+      const bc = storage.createBookcase(tmp, 'Study');
+      const nb = storage.createNotebook(tmp, bc.id, 'ESP');
+      const page2 = storage.addPage(tmp, bc.id, nb.id, 'blank', null);
+      const got = storage.getNotebook(tmp, bc.id, nb.id);
+      const p1 = got.pages[0];
+      storage.savePage(tmp, bc.id, nb.id, { ...p1, strokes: [] });
+      const stamped = storage.getNotebook(tmp, bc.id, nb.id).pages
+        .find((pg) => pg.id === p1.id);
+      assert(typeof stamped.updatedAt === 'string' && stamped.updatedAt,
+        'savePage did not stamp page updatedAt');
+      // Pin both pages' edit days on disk (the harness machine's real
+      // clock is not Dec 13): page 1 today, page 2 yesterday. The
+      // stamp itself carries the day; mtime is only the fallback.
+      const p1file = path.join(tmp, 'bookcases', bc.id, 'notebooks', nb.id,
+        'pages', p1.id + '.json');
+      const p1disk = JSON.parse(fs.readFileSync(p1file, 'utf8'));
+      p1disk.updatedAt = new Date(2026, 11, 13, 9, 0).toISOString();
+      fs.writeFileSync(p1file, JSON.stringify(p1disk), 'utf8');
+      const p2file = path.join(tmp, 'bookcases', bc.id, 'notebooks', nb.id,
+        'pages', page2.id + '.json');
+      const p2 = JSON.parse(fs.readFileSync(p2file, 'utf8'));
+      p2.updatedAt = new Date(2026, 11, 12, 9, 0).toISOString();
+      fs.writeFileSync(p2file, JSON.stringify(p2), 'utf8');
+      // Sessions: focus today (25m, above) + yesterday (30m) + break today (5m).
+      org.logStudySession(tmp, { mode: 'countdown', seconds: 1800, completed: true,
+        endedAt: new Date(2026, 11, 12, 11, 0).toISOString() });
+      org.logStudySession(tmp, { mode: 'pomodoro-break', seconds: 300, completed: true,
+        endedAt: new Date(2026, 11, 13, 10, 5).toISOString() });
+      org.recordFlashcardSet(tmp, { title: 'ESP', cards: 12 });
+      org.recordFlashcardSet(tmp, { title: 'OOP', cards: 8 });
+
+      const now = new Date(2026, 11, 13, 12, 0); // Sunday: week = Mon Dec 7..Sun 13
+      const stats = org.getStudyStats(tmp, now);
+      assert(stats.notebooks === 1 && stats.pages === 2,
+        `library counts ${stats.notebooks} notebooks / ${stats.pages} pages`);
+      assert(stats.pagesEditedToday === 1 && stats.pagesEditedWeek === 2,
+        `pages edited today/week = ${stats.pagesEditedToday}/${stats.pagesEditedWeek}`);
+      assert(stats.studySecondsToday === 1500,
+        'break counted as study or focus missed: ' + stats.studySecondsToday);
+      assert(stats.studySecondsWeek === 3300 && stats.studySecondsTotal === 3300,
+        `study week/total = ${stats.studySecondsWeek}/${stats.studySecondsTotal}`);
+      assert(stats.streakDays === 2, 'streak should be 2 days, got ' + stats.streakDays);
+      assert(stats.flashcardSets === 2 && stats.flashcardCards === 20,
+        `flashcards ${stats.flashcardSets} sets / ${stats.flashcardCards} cards`);
+      assert(stats.last7Days.length === 7 &&
+        stats.last7Days[6].studySeconds === 1500 && stats.last7Days[5].studySeconds === 1800,
+        'last7Days wrong: ' + JSON.stringify(stats.last7Days));
+      assert(stats.recentSessions.length === 3 &&
+        stats.recentSessions[0].mode === 'pomodoro-break',
+        'recent sessions wrong: ' + JSON.stringify(stats.recentSessions.map((x) => x.mode)));
+      return 'counts, week, streak, bars data and session log all aggregate';
+    });
+    check('coffee: pixel-room countdown label + zones (coffee before calendar)', () => {
+      const PixelHome = require(path.join(repoRoot, 'renderer', 'pixel-home.js'));
+      const exams = [{ name: 'ESP', date: '2026-12-25' }, { name: 'OOP', date: '2026-12-16' }];
+      const c = PixelHome._countdown(exams, new Date(2026, 11, 13));
+      assert(c && c.label === 'OOP · 3 days', 'countdown label: ' + JSON.stringify(c));
+      assert(PixelHome._countdown([{ name: 'ESP', date: '2026-12-13' }],
+        new Date(2026, 11, 13)).label === 'ESP · today!', 'today label wrong');
+      assert(PixelHome._countdown([{ name: 'ESP', date: '2026-12-14' }],
+        new Date(2026, 11, 13)).label === 'ESP · tomorrow', 'tomorrow label wrong');
+      assert(PixelHome._countdown([{ name: 'Old', date: '2026-12-01' }],
+        new Date(2026, 11, 13)) === null, 'past-only exams should give no badge');
+      PixelHome.setData({ exams });
+      const ids = PixelHome._zones().map((z) => z.id);
+      assert(ids.includes('coffee') && ids.includes('exam-badge'),
+        'coffee/exam-badge zones missing: ' + ids.join(','));
+      assert(ids.indexOf('coffee') < ids.indexOf('calendar') &&
+        ids.indexOf('exam-badge') < ids.indexOf('calendar'),
+        'coffee/badge zones must win over the desk/calendar zone: ' + ids.join(','));
+      const src = readRepo('renderer/pixel-home.js');
+      assert(src.includes('data.timerRunning') && src.includes('steam(mx + 3'),
+        'mug steam boost while timer runs missing');
+      return '"OOP · 3 days" badge; mug + badge clickable inside desk zone';
+    });
+    check('coffee: panel, exam form and timer wiring present', () => {
+      const html = readRepo('renderer/index.html');
+      const appJs = readRepo('renderer/app.js');
+      const css = readRepo('renderer/styles.css');
+      for (const id of ['zone-coffee', 'timer-clock', 'timer-pomodoro', 'btn-timer-toggle',
+        'btn-timer-reset', 'stat-grid', 'stat-bars', 'session-list',
+        'exam-list', 'exam-name', 'exam-date', 'btn-add-exam']) {
+        assert(html.includes('id="' + id + '"'), 'index.html missing #' + id);
+      }
+      assert(appJs.includes("zone === 'coffee'") && appJs.includes('refreshCoffeeStats'),
+        'coffee zone does not open the stats panel');
+      assert(appJs.includes('logStudySession') && appJs.includes('completeTimerPhase') &&
+        appJs.includes('Organizer.notify'), 'timer log/complete/notify wiring missing');
+      assert(css.includes('.zone-panel.zone-coffee{') && css.includes('.stat-bars{') &&
+        css.includes('.exam-box{'), 'coffee/exam CSS missing');
+      return 'coffee panel + exam countdown form + timer fully wired';
+    });
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
 
 // ------------------------------------------------- (k) in-app updater
 // All network is mocked fetch; all filesystem work happens in temp
@@ -2936,7 +3111,7 @@ function integrationChecks() {
 
   check('integration: room zones + AI tabs/providers coexist', () => {
     const pixel = readRepo('renderer/pixel-home.js');
-    for (const id of ['vinyl', 'flashcards', 'pen-settings', 'calendar', 'reminds']) {
+    for (const id of ['vinyl', 'flashcards', 'pen-settings', 'calendar', 'reminds', 'coffee', 'exam-badge']) {
       assert(pixel.includes("id: '" + id + "'"), 'room zone missing: ' + id);
     }
     assert((pixel.match(/id: 'reminds'/g) || []).length === 1, 'duplicate reminds zone');
@@ -2978,6 +3153,7 @@ async function main() {
   musicChecks();
   pagesChecks();
   roomZonesChecks();
+  coffeeChecks();
   await updaterChecks();
   profileChecks();
   integrationChecks();
