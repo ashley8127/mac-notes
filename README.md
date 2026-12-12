@@ -35,8 +35,9 @@ new releases.
   bookcase options, the dashed “+” spine for a new notebook, the hanging sign
   for a new bookcase. The desk calendar opens the Calendar panel, the standing
   office whiteboard (metal frame, caster wheels, marker tray) the Whiteboard, the cork pinboard (mirroring your real sticky notes) the
-  Pinboard panel, and the wall clock (live time + open-reminder badge) the
-  Reminders panel; panels float over the room with a “Back to room” button.
+  Pinboard panel, the wall clock (live time + open-reminder badge) the
+  Reminders panel, and the vinyl record crate under the whiteboard the
+  Focus music player; panels float over the room with a “Back to room” button.
   Search / settings / day-evening toggle float over the scene; the theme is
   persisted in `localStorage['macnotes-theme']` (evening = navy/plum room,
   moonlight window, lamps glowing).
@@ -56,6 +57,26 @@ new releases.
     (older yellow picture notes display white too; text stickies keep their
     colours), draw on a papernote (editor overlay reusing the draw engine).
     Screenshots: `docs/shots/pinboard-light.png` / `pinboard-dark.png`.
+  - **Focus music**: click the vinyl crate (colourful sleeves + a black
+    disc, under the whiteboard beside the tulips; hover tooltip “Focus
+    music”). A bundled soundtrack ships inside the app
+    (`renderer/music/*.opus`, audio-only, ~80 kbps) and plays **fully
+    offline**: Genshin Impact OST discs (Fontaine “Fountain of Belleau”
+    Disc 1, “Where Roads Are Pledged to Cross” Disc 1, Snezhnaya “Where
+    Mercy Endures” Disc 4, Fontaine “Cantus Aeternus” Disc 3, Inazuma
+    “Realm of Tranquil Eternity” Disc 3) plus cozy Undertale piano with
+    rain. Track list, play/pause, next/prev, stop, seek/progress, volume,
+    shuffle and loop (off / playlist / one track); the vinyl disc spins
+    in the panel, the mini player and the room while playing. Playback
+    continues while navigating (mini player bar on every view). Extra
+    direct stream URLs (mp3/ogg/radio) can be added in the player;
+    YouTube/embed links are saved but badged “Unsupported” (they cannot
+    play in-app). Sources, volume, loop/shuffle and the last track
+    persist in `settings.json`. Screenshots:
+    `docs/shots/vinyl-room-light.png` / `vinyl-room-dark.png` /
+    `vinyl-player.png` (regenerate with `node tools/render-vinyl-demo.js`).
+    Everything except the AI tools works offline — no web fonts or CDN;
+    the quiet update check fails silently without network.
 - Notebooks: create with cover style/color + paper template/pattern; edit
   later; password lock UI (privacy lock, unlock prompt, re-lock button).
 - Pages (A4): thumbnail strip, insert page between pages, page-flip

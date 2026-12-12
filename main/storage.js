@@ -630,6 +630,36 @@ function readAsset(baseDir, bcId, notebookId, relPath) {
 
 function settingsFile(baseDir) { return path.join(baseDir, 'settings.json'); }
 
+/* Focus-music player settings: a configurable list of stream/URL
+   sources (the owner supplies the real links later), the volume and
+   the last selected track. Sanitized on every read/write so a hand-
+   edited settings.json can never break the player: at most 100
+   sources, http(s) URLs only, volume clamped to 0..1. */
+function sanitizeMusic(raw) {
+  const music = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const sources = [];
+  if (Array.isArray(music.sources)) {
+    for (const s of music.sources.slice(0, 100)) {
+      if (!s || typeof s !== 'object') continue;
+      const url = typeof s.url === 'string' ? s.url.trim().slice(0, 2048) : '';
+      if (!/^https?:\/\//i.test(url)) continue;
+      sources.push({
+        id: typeof s.id === 'string' && s.id ? s.id.slice(0, 80) : 'src-' + (sources.length + 1),
+        title: typeof s.title === 'string' ? s.title.trim().slice(0, 200) : '',
+        url,
+      });
+    }
+  }
+  const volume = typeof music.volume === 'number' && Number.isFinite(music.volume)
+    ? Math.min(1, Math.max(0, music.volume)) : 0.8;
+  // lastTrackId may name a bundled track (not in `sources`); the
+  // renderer validates it against bundled + user tracks.
+  const lastTrackId = typeof music.lastTrackId === 'string' && music.lastTrackId
+    ? music.lastTrackId.slice(0, 80) : null;
+  const loop = ['off', 'all', 'one'].includes(music.loop) ? music.loop : 'off';
+  return { sources, volume, lastTrackId, loop, shuffle: !!music.shuffle };
+}
+
 function getSettings(baseDir) {
   const data = readJson(settingsFile(baseDir), null) || {};
   return {
@@ -637,6 +667,7 @@ function getSettings(baseDir) {
     autoBackup: !!data.autoBackup,
     shortcuts: data.shortcuts && typeof data.shortcuts === 'object' && !Array.isArray(data.shortcuts)
       ? data.shortcuts : {},
+    music: sanitizeMusic(data.music),
   };
 }
 
@@ -655,6 +686,12 @@ function saveSettings(baseDir, patch) {
       throw new Error('Invalid shortcuts (needs an object)');
     }
     settings.shortcuts = patch.shortcuts;
+  }
+  if ('music' in patch) {
+    if (!patch.music || typeof patch.music !== 'object' || Array.isArray(patch.music)) {
+      throw new Error('Invalid music settings (needs an object)');
+    }
+    settings.music = sanitizeMusic(patch.music);
   }
   writeJsonAtomic(settingsFile(baseDir), settings);
   return settings;
