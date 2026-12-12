@@ -43,6 +43,9 @@
  *       top-bar sizing stay), no decorative fake spines/stacks and
  *       exactly one lily-vase draw site, hanging sign lowered, sofa
  *       group shifted left.
+ *   (l) scratch paper + pages sidebar + two-page spread: spread
+ *       pairing/navigation math (renderer/spread.js), toolbar/panel/
+ *       toggle wiring, scratch strokes never reach the Store.
  *   (k) in-app updater (main/updater.js) with mocked fetch/fs only —
  *       no real network: version compare, asset selection, GitHub
  *       error states (private-repo 404, token, rate limit, network),
@@ -754,14 +757,18 @@ function a4Checks() {
     assert(m, 'paper-canvas with explicit width/height not found in index.html');
     assert(Number(m[1]) === A4_W && Number(m[2]) === A4_H,
       `paper-canvas = ${m[1]}x${m[2]}, expected ${A4_W}x${A4_H}`);
-    for (const sel of ['#page-wrap', '#paper-canvas,#pdf-canvas,#draw-canvas']) {
+    const mr = htmlSrc.match(/<canvas id="paper-canvas-r" width="(\d+)" height="(\d+)"/);
+    assert(mr && Number(mr[1]) === A4_W && Number(mr[2]) === A4_H,
+      'spread right paper-canvas-r missing or not 794x1123 in index.html');
+    for (const sel of ['#page-wrap,#page-wrap-r',
+      '#paper-canvas,#pdf-canvas,#draw-canvas,#paper-canvas-r,#pdf-canvas-r,#draw-canvas-r']) {
       const rule = cssSrc.match(new RegExp(
         sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\{[^}]*width:(\\d+)px;height:(\\d+)px'));
       assert(rule, `no width/height rule for ${sel} in styles.css`);
       assert(Number(rule[1]) === A4_W && Number(rule[2]) === A4_H,
         `${sel} = ${rule[1]}x${rule[2]}px, expected ${A4_W}x${A4_H}px`);
     }
-    return 'paper-canvas, #page-wrap and stacked canvases all 794x1123';
+    return 'both spread sheets + stacked canvases all 794x1123';
   });
 
   check('a4: no page-size choice UI (index.html + app.js)', () => {
@@ -940,7 +947,7 @@ function englishUiChecks() {
       'renderer/app.js', 'renderer/pixel-home.js', 'renderer/paper.js',
       'renderer/palettes.js', 'renderer/draw.js', 'renderer/pdf.js',
       'renderer/storage.js', 'renderer/ai.js', 'renderer/music.js',
-      'main.js', 'main/storage.js',
+      'renderer/spread.js', 'main.js', 'main/storage.js',
       'main/organizer.js', 'main/updater.js', 'main/ai.js',
       'tools/render-pixel-demo.js',
     ];
@@ -2084,6 +2091,86 @@ function profileChecks() {
   });
 }
 
+// ------------------------------------------------- (l) scratch/spread/sidebar
+function pagesChecks() {
+  const SpreadView = require(path.join(repoRoot, 'renderer', 'spread.js'));
+
+  check('spread: pairing is (1,2),(3,4),… with odd last page alone', () => {
+    const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    assert(eq(SpreadView.spreadPages(0, 5), [0, 1]), 'first spread of 5');
+    assert(eq(SpreadView.spreadPages(1, 5), [0, 1]), 'right page maps to its spread');
+    assert(eq(SpreadView.spreadPages(3, 5), [2, 3]), 'second spread of 5');
+    assert(eq(SpreadView.spreadPages(4, 5), [4, null]), 'odd last page has no facing page');
+    assert(eq(SpreadView.spreadPages(0, 1), [0, null]), 'single-page notebook');
+    assert(eq(SpreadView.spreadPages(5, 6), [4, 5]), 'even last spread is full');
+    assert(SpreadView.spreadCount(5) === 3 && SpreadView.spreadCount(6) === 3 &&
+      SpreadView.spreadCount(1) === 1 && SpreadView.spreadCount(0) === 0, 'spreadCount');
+    return 'pairs (0,1)(2,3)(4,–) for 5 pages; 1-page and even counts ok';
+  });
+
+  check('spread: next/prev navigation stops at first/last spread', () => {
+    assert(SpreadView.nextSpreadStart(0, 5) === 2, 'next from first');
+    assert(SpreadView.nextSpreadStart(3, 5) === 4, 'next into odd last spread');
+    assert(SpreadView.nextSpreadStart(4, 5) === null, 'no spread after the last');
+    assert(SpreadView.prevSpreadStart(4, 5) === 2, 'prev from odd last');
+    assert(SpreadView.prevSpreadStart(1, 5) === null, 'no spread before the first');
+    assert(SpreadView.nextSpreadStart(0, 1) === null &&
+      SpreadView.prevSpreadStart(0, 1) === null, 'single page: nowhere to flip');
+    assert(SpreadView.clampIdx(99, 5) === 4 && SpreadView.clampIdx(-3, 5) === 0,
+      'clampIdx bounds');
+    assert(SpreadView.spreadIndex(4, 5) === 2, 'spreadIndex of last spread');
+    return 'next/prev walk whole spreads and stop cleanly at both ends';
+  });
+
+  check('scratch+sidebar+spread: UI wiring present', () => {
+    const html = readRepo('renderer/index.html');
+    const appJs = readRepo('renderer/app.js');
+    const css = readRepo('renderer/styles.css');
+    // Scratch paper sits in the Sticker/Paper/Zoom box/History group.
+    const group = html.slice(html.indexOf('id="btn-sticker"'),
+      html.indexOf('id="tool-zoom-out"'));
+    for (const id of ['btn-sticker', 'btn-page-template', 'btn-zoombox',
+      'btn-versions', 'btn-scratch']) {
+      assert(group.includes(`id="${id}"`), `${id} missing from the toolbar group`);
+    }
+    assert(group.indexOf('btn-scratch') > group.indexOf('btn-versions'),
+      'Scratch paper should sit next to History');
+    assert(html.includes('Scratch paper') && html.includes('id="scratch-panel"') &&
+      html.includes('id="scratch-canvas"') && html.includes('id="btn-scratch-clear"') &&
+      html.includes('id="btn-scratch-close"') && html.includes('not saved'),
+      'scratch panel/canvas/clear/close missing');
+    assert(html.includes('id="btn-toggle-sidebar"') && html.includes('id="page-strip"') &&
+      html.includes('id="btn-spread"') && html.includes('id="page-wrap-r"') &&
+      html.includes('id="draw-canvas-r"') && html.includes('id="overlay-r"') &&
+      html.includes('id="spread-end"'), 'sidebar/spread DOM missing');
+    assert(html.includes('<script src="spread.js"></script>'), 'spread.js not loaded');
+    for (const fn of ['wireScratch', 'setScratch', 'drawScratch', 'setSidebar',
+      'setSpread', 'navPage', 'visiblePages', 'activeEngine']) {
+      assert(appJs.includes(`function ${fn}`), `${fn} missing from app.js`);
+    }
+    assert(appJs.includes("sessionSet('macnotes-pages-sidebar'") &&
+      appJs.includes("sessionGet('macnotes-pages-sidebar')"),
+      'sidebar state must persist per session');
+    assert(appJs.includes("e.key === '\\\\'"), 'Cmd+\\ sidebar shortcut missing');
+    assert(css.includes('.scratch-panel{') && css.includes('#stage.spread #page-wrap-r{'),
+      'scratch/spread CSS missing');
+    return 'toolbar item, panel, toggles, right sheet, session state, shortcut';
+  });
+
+  check('scratch: strokes are session-only, never saved to the notebook', () => {
+    const appJs = readRepo('renderer/app.js');
+    const start = appJs.indexOf('/* ---------------- scratch paper');
+    const end = appJs.indexOf('/* ---------------- page strip', start);
+    assert(start > 0 && end > start, 'scratch section not found');
+    const section = appJs.slice(start, end);
+    assert(!section.includes('Store.'), 'scratch code must not touch the Store');
+    assert(!section.includes('markDirty'), 'scratch drawing must not dirty the page');
+    assert(section.includes('state.scratch.strokes'), 'scratch strokes live in state only');
+    assert(section.includes('eraseFromStrokes'), 'scratch eraser reuses the area eraser');
+    return 'no Store/markDirty in the scratch section; eraser shared with pages';
+  });
+}
+
 // ------------------------------------------------------------------- main
 async function main() {
   console.log(`MacNotes QA harness — repo: ${repoRoot}`);
@@ -2101,6 +2188,7 @@ async function main() {
   roomPolishChecks();
   dialogAlignmentChecks();
   musicChecks();
+  pagesChecks();
   await updaterChecks();
   profileChecks();
 

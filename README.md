@@ -79,9 +79,15 @@ new releases.
     the quiet update check fails silently without network.
 - Notebooks: create with cover style/color + paper template/pattern; edit
   later; password lock UI (privacy lock, unlock prompt, re-lock button).
-- Pages (A4): thumbnail strip, insert page between pages, page-flip
+- Pages (A4): thumbnail strip (hide/show with the **☰ Pages** button or
+  ⌘\; remembered for the session), insert page between pages, page-flip
   animation (CSS 3D, prev/next + Alt+click page edge), page overview grid
   (drag reorder, bookmark tab colors, insert), delete, per-page template.
+  **📖 Spread** shows two facing pages like an open book — pairs (1,2),
+  (3,4), …, an odd last page sits alone — and both sheets stay fully
+  editable; prev/next flips a whole spread. **📝 Scratch paper** (toolbar,
+  next to History) opens a rough-work sheet right of the page: draw/erase
+  with the current pen, Clear/close buttons, never saved into the notebook.
 - Paper templates (`renderer/paper.js`): grid / line / dot / blank / Cornell /
   timetable / todo / weekly, plus subtle decorative patterns (stars, hearts,
   flowers, clouds, cherries, bows) under the handwriting; export composites
