@@ -1,6 +1,6 @@
 {
   "name": "mac-notes",
-  "version": "0.4.5",
+  "version": "0.5.0",
   "description": "CollaNote-style local-first note-taking app for macOS",
   "main": "main.js",
   "scripts": {

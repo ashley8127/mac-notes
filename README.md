@@ -1,13 +1,17 @@
 # MacNotes
 
-## ⬇️ [Download MacNotes 0.4.5](https://github.com/ashley8127/mac-notes/releases/tag/v0.4.5)
+## ⬇️ [Download MacNotes 0.5.0](https://github.com/ashley8127/mac-notes/releases/tag/v0.5.0)
 
-Download `MacNotes-0.4.5-arm64-mac.zip` from the release page, unzip it, then
+Download `MacNotes-0.5.0-arm64-mac.zip` from the release page, unzip it, then
 right-click `MacNotes.app` → **Open** on first launch (unsigned app). Apple
 Silicon (arm64) macOS.
 
 A CollaNote-style, local-first note-taking app for macOS. Notebooks, handwriting
-with pen-tablet pressure support, PDF annotation, autosave — no account, no cloud.
+with pen-tablet pressure support, PDF annotation, autosave — no account,
+no cloud sync. Two features reach the network, only as described below:
+the AI tools send note content to Google only when you press an AI
+button, and the in-app updater contacts GitHub to check for / download
+new releases.
 
 ## Features
 - **Home = pixel-art library room** (`renderer/pixel-home.js`): the room is
@@ -212,19 +216,33 @@ the chain. Screenshots regenerate with `node tools/render-ai-demo.js`
   Sunset, Hot Fuchsia Sky. Screenshot `docs/shots/palette-picker.png`
   (regenerate with `node tools/render-palette-picker.js`).
   Harness 66/66.
-- Packaged build: `MacNotes-0.4.5-arm64-mac.zip` (macOS arm64, unsigned).
-- **AI features (2026-12-12, `feat/ai` branch, not yet released):**
-  Gemini handwriting recognition / summary / Q&A chat / flashcards +
-  quiz behind the notebook **✨ AI** button; key provisioned by Mie in
-  `ai-config.json` (owner never types a key; Settings shows status +
-  optional change field); content sent to Google only on AI button
-  presses; backup zips exclude the key file. Harness 80/80 with mocked
-  Gemini responses (no real API calls in tests); screenshots
-  `docs/shots/ai-panel.png`, `docs/shots/ai-flashcards.png`. Awaiting
-  verifier review + a real-key smoke test on the owner's Mac.
+- **0.5.0 AI features (2026-12-12):** Gemini handwriting recognition /
+  summary / Q&A chat / flashcards + quiz behind the notebook **✨ AI**
+  button; key provisioned by Mie in `ai-config.json` (owner never types
+  a key; Settings shows status + optional change field); content sent
+  to Google only on AI button presses; backup zips exclude the key
+  file. Screenshots `docs/shots/ai-panel.png`,
+  `docs/shots/ai-flashcards.png`. Merged to `main` after verifier
+  review; a real-key smoke test on the owner's Mac is still pending.
+- **0.5.0 in-app updater (2026-12-12):** Settings → **Check for
+  updates** checks GitHub Releases for `ashley8127/mac-notes` (quiet
+  launch check only dots the Settings button), downloads the release
+  zip with progress + byte-count/SHA-256 verification, checks the new
+  bundle's identity/version, then swaps it in with a hidden backup
+  that is removed after a successful launch (rollback on failure).
+  The private repo needs a one-time fine-grained GitHub token
+  (Contents: Read-only, this repo only), stored encrypted in
+  `updater-token.json` and excluded from library backups — see
+  "Updating MacNotes" below. Screenshots
+  `docs/shots/updater-settings-light.png`,
+  `docs/shots/updater-settings-dark.png`. Merged to `main` after
+  verifier review.
+- Harness 101/101 for 0.5.0 (updater with mocked network/filesystem +
+  AI with mocked Gemini; no real API calls in tests).
+- Packaged build: `MacNotes-0.5.0-arm64-mac.zip` (macOS arm64, unsigned).
 
 ## Install
-1. Download and unzip `MacNotes-0.4.5-arm64-mac.zip` → `MacNotes.app`.
+1. Download and unzip `MacNotes-0.5.0-arm64-mac.zip` → `MacNotes.app`.
 2. The app is unsigned, so on first launch **right-click the app → Open**
    (don't double-click), then confirm **Open** in the dialog. If macOS
    still blocks it: System Settings → Privacy & Security → **Open Anyway**.
@@ -308,15 +326,19 @@ Screenshots: `docs/shots/updater-settings-light.png` /
   owner's smoke test (draw with the pen, open + annotate a PDF, export).
 
 ## Roadmap
-1. Owner smoke-tests 0.4.4 on a real Mac (pixel room, flip, pen pressure).
+1. Owner smoke-tests 0.5.0 on a real Mac (pixel room, flip, pen pressure,
+   AI tools with the provisioned key, in-app update check).
 2. Two-page spread view (deferred).
 3. Polish: known small issues from the verifier's list (id validation,
    undo/redo init guard, sort order, IPC error surfacing, date checks).
 
 ## Storage (local-first)
 Everything lives under the app's userData directory
-(`~/Library/Application Support/MacNotes/` on macOS). No cloud, no account,
-nothing leaves the machine.
+(`~/Library/Application Support/MacNotes/` on macOS). No cloud sync, no
+account. Nothing leaves the machine in the background except the
+updater's quiet GitHub release check (and only once a token is saved);
+note content goes to Google only when you press an AI button, and the
+updater contacts GitHub when you check for / install an update.
 
 ```
 bookcases/<bookcase-id>/meta.json
@@ -352,8 +374,8 @@ load with defaults (default palette/cover/paper, no bookmark, blank template,
 whiteboard camera at origin). The notebook password lock stores only a
 salted scrypt hash in `meta.json` and gates the storage API while locked —
 again, a privacy lock, not encryption. Library backup zips this whole
-directory (system `zip`) except the updater token/pending files;
-auto-backup writes
+directory (system `zip`) except `updater-token.json`,
+`updater-pending.json` and `ai-config.json`; auto-backup writes
 `macnotes-backup-<yyyy-mm-dd>.zip` to the configured backup folder once a
 day and on quit.
 
