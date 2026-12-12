@@ -25,7 +25,8 @@
   ];
   const BOOKMARK_COLORS = ['#E03131', '#F08C00', '#E9C46A', '#2F9E44', '#1971C2', '#9B5FA6', '#EFA8BE'];
   const STICKERS = ['🌸', '🌷', '🌻', '🍒', '🍓', '🧸', '🐰', '🐱', '⭐', '💖', '🎀', '☁️',
-   '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''];
+   '🍰', '🍩', '🍦', '🍎', '🍋', '🍇', '🦋', '🐝', '🌙', '☀️', '🌈', '❄️',
+   '🎵', '📚', '✏️', '💡', '🔖', '📌', '🧁', '🍪'];
   const WASHI = [
     { color: '#EFA8BE', pattern: 'dots' }, { color: '#A8DFCF', pattern: 'stripes' },
     { color: '#CEB5D4', pattern: 'stars' }, { color: '#F5E2AC', pattern: 'grid' },
@@ -1312,6 +1313,31 @@
     ctx.save();
     ctx.strokeStyle = s.color || '#2B2135';
     ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    if (s.tool === 'calligraphy' && window.DrawEngine) {
+      // Per-segment baked width + speed-gradient colour, so thumbnails
+      // and the zoom box show the same gradient as the page.
+      const baked = s.points.some((q) => q.w == null || q.c == null)
+        ? DrawEngine.computeCalligraphyPoints(s.points, s.size || 3, s.nib, s.color) : null;
+      ctx.lineCap = (DrawEngine.calligraphyNib(s.nib).cap) || 'round';
+      for (let i = 1; i < s.points.length; i++) {
+        const a = s.points[i - 1], b = s.points[i];
+        ctx.strokeStyle = b.c || (baked && baked[i].c) || s.color || '#2B2135';
+        ctx.lineWidth = Math.max(0.5, (b.w != null ? b.w : (baked ? baked[i].w : (s.size || 3) * 2)) * scale);
+        ctx.beginPath();
+        ctx.moveTo(a.x * scale, a.y * scale);
+        ctx.lineTo(b.x * scale, b.y * scale);
+        ctx.stroke();
+      }
+      if (s.points.length === 1) {
+        const q = s.points[0];
+        ctx.strokeStyle = q.c || s.color || '#2B2135';
+        ctx.lineWidth = Math.max(0.5, (q.w || (s.size || 3) * 2) * scale);
+        ctx.beginPath(); ctx.moveTo(q.x * scale, q.y * scale);
+        ctx.lineTo(q.x * scale + 0.1, q.y * scale); ctx.stroke();
+      }
+      ctx.restore();
+      return;
+    }
     // Pen strokes drawn with pen settings carry a min/max snapshot:
     // render their pressure-shaped width segment by segment. Older
     // strokes (no snapshot) keep the original constant width.
@@ -1320,16 +1346,6 @@
         const a = s.points[i - 1], b = s.points[i];
         ctx.lineWidth = Math.max(0.6,
           window.DrawEngine.penWidth(s.size || 3, b.p != null ? b.p : 0.5, s.pen) * scale);
-    if (s.tool === 'calligraphy') {
-      // Per-segment baked width + speed-gradient colour, so thumbnails
-      // and the zoom box show the same gradient as the page.
-      const baked = (window.DrawEngine && s.points.some((q) => q.w == null || q.c == null))
-        ? DrawEngine.computeCalligraphyPoints(s.points, s.size || 3, s.nib, s.color) : null;
-      ctx.lineCap = (window.DrawEngine && DrawEngine.calligraphyNib(s.nib).cap) || 'round';
-      for (let i = 1; i < s.points.length; i++) {
-        const a = s.points[i - 1], b = s.points[i];
-        ctx.strokeStyle = b.c || (baked && baked[i].c) || s.color || '#2B2135';
-        ctx.lineWidth = Math.max(0.5, (b.w != null ? b.w : (baked ? baked[i].w : (s.size || 3) * 2)) * scale);
         ctx.beginPath();
         ctx.moveTo(a.x * scale, a.y * scale);
         ctx.lineTo(b.x * scale, b.y * scale);
@@ -1343,10 +1359,6 @@
         ctx.moveTo(q.x * scale, q.y * scale);
         ctx.lineTo(q.x * scale + 0.1, q.y * scale);
         ctx.stroke();
-        ctx.strokeStyle = q.c || s.color || '#2B2135';
-        ctx.lineWidth = Math.max(0.5, (q.w || (s.size || 3) * 2) * scale);
-        ctx.beginPath(); ctx.moveTo(q.x * scale, q.y * scale);
-        ctx.lineTo(q.x * scale + 0.1, q.y * scale); ctx.stroke();
       }
       ctx.restore();
       return;
@@ -4272,6 +4284,7 @@
         closeReading();
       }
     });
+  }
   /* ---------------- study heartbeat + subject leaderboard ----------------
      While a notebook is open and the window is visible, credit study
      time in 30s heartbeats (main/activity.js clamps each credit).
@@ -5713,9 +5726,8 @@
       }
     } catch (e) { /* older backend: default timer settings */ }
     showView('home');
-    setStatus('Ready ');
+    setStatus('Ready');
     maybePromptProfile();
- setStatus('Ready');
     maybeShowMorningQuote();
   }
   /* Test/demo hooks (tools/test-pdf-footer.js, harness): the pure
@@ -5731,7 +5743,4 @@
   document.addEventListener('DOMContentLoaded', () => {
     init().catch((e) => { setStatus('Startup error: ' + e.message); toast(e.message); });
   });
-  }
-  }
-  }
 })();

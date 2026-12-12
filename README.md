@@ -595,7 +595,7 @@ network, no key).
   set colours, template input — word / pronunciation / meaning /
   example, blank line between cards, ESP-style), 3D flip cards +
   spaced repetition, share notebook (file/QR) + story image export,
-  shape-beautify, seasonal room (Tết sakura fall), interactive cat,
+  shape-beautify, seasonal room (Tet sakura fall), interactive cat,
   semester goals on the pinboard, timed mock exams, auto table of
   contents, weekly timetable, calligraphy pens, clipboard paste,
   custom sticker library, reading mode, achievement badges unlocking
