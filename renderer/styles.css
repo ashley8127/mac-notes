@@ -120,7 +120,7 @@ html[data-theme="dark"] .room-status{background:rgba(42,46,74,.8)}
 .search-item:hover{background:var(--accent-soft)}
 .search-item b{display:block;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .search-item span{font-size:12px;color:var(--muted);display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-@media(max-width:1120px){.brand-pill span{display:none}}
+@media(max-width:1120px){.brand-pill>span{display:none}}
 @media(max-width:900px){
   .header-actions>*{width:118px;height:36px;flex-basis:118px}
   .search-box{flex-basis:118px;min-width:118px}.search-box input{height:36px}
@@ -1529,3 +1529,30 @@ html[data-theme="dark"] .mood-prompt{background:rgba(42,46,74,.94)}
 .quote-off{margin-top:16px;background:none;border:none;color:var(--muted);font-size:12.5px;
   text-decoration:underline;cursor:pointer}
 .quote-off:hover{color:var(--accent-strong)}
+
+/* 0.7.1: new header controls stay compact so the approved 0.6.7
+   one-row room header never wraps over the room */
+.header-actions .season-select{width:auto;flex:0 0 auto;padding:0 10px}
+.header-actions #btn-cat,.header-actions #btn-journey,.header-actions #btn-leaderboard{width:auto;flex:0 0 auto;padding:0 14px}
+@media(max-width:1420px){.nb-header{flex-wrap:wrap}}
+
+/* 0.7.1 round 3: both headers fit one row at the 1280px default window */
+@media(max-width:1500px){
+  .brand-pill>span{display:none}
+  .header-actions{gap:6px}
+  .header-actions>*{width:104px;flex-basis:104px}
+  .header-actions .search-box{flex-basis:104px;min-width:104px}
+  .header-actions .season-select{width:96px;flex-basis:96px}
+  .header-actions #btn-cat,.header-actions #btn-journey,.header-actions #btn-leaderboard{padding:0 10px}
+  .header-actions .pill-btn{font-size:12.5px}
+}
+.nb-header{gap:7px}
+.nb-header .pill-btn{padding:7px 10px;font-size:12.5px;white-space:nowrap}
+.nb-header .titles{flex:1 1 120px;min-width:0}
+@media(max-width:1420px){.nb-header{flex-wrap:nowrap}}
+
+/* 0.7.1 round 4: notebook header buttons shrink, Export never cut */
+.nb-header .pill-btn{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+@media(max-width:1420px){.nb-header{gap:5px;padding-left:12px;padding-right:12px}.nb-header .pill-btn{padding:6px 7px;font-size:11.5px}.nb-header .titles{flex:1 1 60px}}
+
+@media(max-width:1420px){.nb-header .status{display:none}}

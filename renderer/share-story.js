@@ -34,7 +34,7 @@
   async function openShare() {
     var ctx = deps.getContext();
     if (!ctx) { deps.toast('Open a notebook first, then tap Share'); return; }
-    var modal = deps.openModal('🔗 Share “' + ctx.title + '”',
+ var modal = deps.openModal('Share “'+ ctx.title +'”',
       'MacNotes keeps everything on your Mac, so sharing is a file, not a link: ' +
       'save the .macnotes file and send it however you like (AirDrop, Messenger, email). ' +
       'The QR code carries the import info for the file.', true);
@@ -48,7 +48,7 @@
       renderShare(modal, ctx, info);
     } catch (err) {
       body.innerHTML = '';
-      body.appendChild(el('p', 'muted', '⚠️ ' + err.message));
+ body.appendChild(el('p','muted',''+ err.message));
     }
   }
 
@@ -87,17 +87,17 @@
 
     var savedPath = null;
     var row = el('div', 'row-gap ai-actions');
-    var saveBtn = el('button', 'pill-btn solid', '⬇ Save .macnotes file');
+ var saveBtn = el('button','pill-btn solid','Save .macnotes file');
     var revealBtn = el('button', 'pill-btn', 'Show in Finder');
     revealBtn.disabled = true;
-    var copyBtn = el('button', 'pill-btn', '📋 Copy import info');
+ var copyBtn = el('button','pill-btn','Copy import info');
     saveBtn.onclick = async function () {
       try {
         var res = await call('exportNotebook', ctx.bcId, ctx.nbId);
         if (res.canceled) { deps.toast('Share canceled'); return; }
         savedPath = res.filePath;
         revealBtn.disabled = false;
-        deps.toast('Saved ' + info.fileName + ' — send it to your friend 💌');
+ deps.toast('Saved'+ info.fileName +'— send it to your friend');
       } catch (err) { deps.toast(err.message); }
     };
     revealBtn.onclick = async function () {
@@ -107,14 +107,14 @@
     copyBtn.onclick = async function () {
       try {
         await call('copyText', info.importInfo);
-        deps.toast('Import info copied 📋');
+ deps.toast('Import info copied');
       } catch (err) { deps.toast(err.message); }
     };
     row.append(saveBtn, revealBtn, copyBtn);
     side.appendChild(row);
 
     var importRow = el('div', 'row-gap ai-actions share-import-row');
-    var importBtn = el('button', 'pill-btn', '📥 Import a shared notebook…');
+ var importBtn = el('button','pill-btn','Import a shared notebook…');
     importBtn.onclick = function () { importFlow(null); };
     importRow.appendChild(importBtn);
     side.appendChild(importRow);
@@ -128,7 +128,7 @@
     try {
       var bookcases = bookcase ? [bookcase] : await deps.listBookcases();
       if (!bookcases.length) { deps.toast('Create a bookcase first, then import into it'); return; }
-      var modal = deps.openModal('📥 Import shared notebook',
+ var modal = deps.openModal('Import shared notebook',
         'Pick the shelf it should land on. It always arrives as a new notebook.');
       var select = el('select', 'share-import-select');
       bookcases.forEach(function (bc) {
@@ -148,7 +148,7 @@
           await deps.refreshLibrary();
           if (window.MacNotesStudy) window.MacNotesStudy.refreshBadge();
           deps.toast('Imported “' + res.title + '” (' + res.pageCount + ' pages' +
-            (res.cardCount ? ', ' + res.cardCount + ' flashcards' : '') + ') 🌸');
+ (res.cardCount ?','+ res.cardCount +'flashcards':'') +')');
         } catch (err) { deps.toast(err.message); }
       };
       modal.actions.append(cancel, go);
@@ -161,7 +161,7 @@
     text.appendChild(el('b', null, 'Shared notebooks'));
     text.appendChild(el('div', 'muted small',
       'Import a .macnotes file someone sent you. To share one of yours, open it and tap Share.'));
-    var btn = el('button', 'pill-btn', '📥 Import…');
+ var btn = el('button','pill-btn','Import…');
     btn.onclick = function () { importFlow(null); };
     row.append(text, btn);
     container.appendChild(row);
@@ -226,7 +226,7 @@
     ctx.fillStyle = theme.accent;
     ctx.font = '44px sans-serif';
     ctx.textAlign = 'center';
-    ['✦', '✿', '♡', '✦', '✿', '♡'].forEach(function (glyph, gi) {
+ ['','','','','',''].forEach(function (glyph, gi) {
       var gx = [90, W - 100, 130, W - 140, 80, W - 90][gi];
       var gy = [150, 210, 900, 980, 1620, 1560][gi];
       ctx.fillText(glyph, gx, gy);
@@ -284,7 +284,7 @@
     // profile footer pill
     var footerY = cardY + cardH + 56;
     var profile = String(opts.profile || '').trim();
-    var footerText = '🌸 MacNotes' + (profile ? '  ·  ' + profile : '') +
+ var footerText ='MacNotes'+ (profile ?'·'+ profile :'') +
       (opts.dateLabel ? '  ·  ' + opts.dateLabel : '');
     ctx.font = '600 40px -apple-system, "Segoe UI", sans-serif';
     var pillW = Math.min(W - 160, ctx.measureText(footerText).width + 90);
@@ -307,7 +307,7 @@
   async function openStory() {
     var ctx = deps.getContext();
     if (!ctx) { deps.toast('Open a notebook page first, then tap Story'); return; }
-    var modal = deps.openModal('📱 Story image',
+ var modal = deps.openModal('Story image',
       'Your page as a pretty 9:16 story (1080 × 1920). Pick a theme, add a caption, save the PNG.', true);
     var body = modal.body;
     body.appendChild(el('p', 'muted', 'Preparing your page…'));
@@ -319,7 +319,7 @@
       pageCanvas = await deps.compositeStoryPage();
     } catch (err) {
       body.innerHTML = '';
-      body.appendChild(el('p', 'muted', '⚠️ ' + err.message));
+ body.appendChild(el('p','muted',''+ err.message));
       return;
     }
     body.innerHTML = '';
@@ -350,7 +350,7 @@
     side.appendChild(deps.field('Theme', themeRow));
 
     var caption = el('input'); caption.type = 'text'; caption.maxLength = 90;
-    caption.placeholder = 'Caption (optional) — e.g. today’s study notes ♡';
+ caption.placeholder ='Caption (optional) — e.g. today’s study notes';
     side.appendChild(deps.field('Caption', caption));
     var profile = el('input'); profile.type = 'text'; profile.maxLength = 40;
     profile.placeholder = 'Your name for the footer (optional)';
@@ -373,13 +373,13 @@
     paint();
 
     var row = el('div', 'row-gap ai-actions');
-    var saveBtn = el('button', 'pill-btn solid', '⬇ Save story PNG');
+ var saveBtn = el('button','pill-btn solid','Save story PNG');
     saveBtn.onclick = async function () {
       try {
         var name = (ctx.title + '-story.png').replace(/[\\/:*?"<>|]/g, '_');
         var res = await window.macNotes.export.savePng(preview.toDataURL('image/png'), name);
         if (res && res.error) throw new Error(res.error);
-        deps.toast(res && res.canceled ? 'Story export canceled' : 'Story saved 📱 1080 × 1920');
+ deps.toast(res && res.canceled ?'Story export canceled':'Story saved 1080 × 1920');
       } catch (err) { deps.toast(err.message); }
     };
     row.appendChild(saveBtn);

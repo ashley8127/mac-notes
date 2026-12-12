@@ -18,10 +18,10 @@
   'use strict';
 
   var SEASONS = [
-    { id: 'default', label: 'Cozy default', icon: '🏠' },
-    { id: 'tet', label: 'Tet', icon: '🌸' },
-    { id: 'christmas', label: 'Christmas', icon: '🎄' },
-    { id: 'halloween', label: 'Halloween', icon: '🎃' }
+ { id:'default', label:'Cozy default', icon:''},
+ { id:'tet', label:'Tet', icon:''},
+ { id:'christmas', label:'Christmas', icon:''},
+ { id:'halloween', label:'Halloween', icon:''}
   ];
   var CAT_NAME = 'Mochi';
   var STUDY_MINUTES_PER_TREAT = 10;

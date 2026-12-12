@@ -25,7 +25,8 @@
   ];
   const BOOKMARK_COLORS = ['#E03131', '#F08C00', '#E9C46A', '#2F9E44', '#1971C2', '#9B5FA6', '#EFA8BE'];
   const STICKERS = ['🌸', '🌷', '🌻', '🍒', '🍓', '🧸', '🐰', '🐱', '⭐', '💖', '🎀', '☁️',
-   '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''];
+   '🍰', '🍩', '🍦', '🍎', '🍋', '🍇', '🦋', '🐝', '🌙', '☀️', '🌈', '❄️',
+   '🎵', '📚', '✏️', '💡', '🔖', '📌', '🧁', '🍪'];
   const WASHI = [
     { color: '#EFA8BE', pattern: 'dots' }, { color: '#A8DFCF', pattern: 'stripes' },
     { color: '#CEB5D4', pattern: 'stars' }, { color: '#F5E2AC', pattern: 'grid' },
@@ -262,7 +263,7 @@
     const sel = $('season-select');
     if (sel && sel.value !== roomLife.season) sel.value = roomLife.season;
     const btn = $('btn-cat');
-    if (btn) btn.textContent = '🐱 Mochi' + (roomLife.treats ? ' · ' + roomLife.treats + '🐟' : '');
+ if (btn) btn.innerHTML = '<span class="mn-ic">' + window.MNIcon('cat') + '</span> Mochi' + (roomLife.treats ? ' · ' + roomLife.treats : '');
     renderCatPanel();
   }
   function renderCatPanel() {
@@ -278,12 +279,12 @@
     $('cat-happiness-bar').style.width = Math.round(roomLife.happiness) + '%';
     $('cat-fullness-label').textContent = Math.round(roomLife.fullness) + '%';
     $('cat-happiness-label').textContent = Math.round(roomLife.happiness) + '%';
-    $('cat-treats').textContent = '🐟 ' + roomLife.treats +
+ $('cat-treats').textContent =''+ roomLife.treats +
       (roomLife.treats === 1 ? ' treat' : ' treats') + ' saved up · ' +
       roomLife.studyMinutes + ' study minutes · ' + roomLife.pagesEdited + ' pages edited';
     $('btn-cat-feed').disabled = roomLife.treats <= 0;
     const mute = $('btn-cat-mute');
-    mute.textContent = roomLife.muted ? '🔇 Meow off' : '🔊 Meow on';
+ mute.innerHTML = '<span class="mn-ic">' + window.MNIcon(roomLife.muted ? 'mute' : 'volume') + '</span> ' + (roomLife.muted ? 'Meow off' : 'Meow on');
     mute.setAttribute('aria-pressed', roomLife.muted ? 'true' : 'false');
   }
   function meow() {
@@ -311,21 +312,21 @@
     const res = window.RoomLife.feed(roomLife, Date.now());
     if (!res.ok) {
       toast(res.reason === 'full'
-        ? 'Mochi is full — save the treat for later 🐱'
-        : 'No treats yet — study a little to earn one 📚');
+ ?'Mochi is full — save the treat for later'
+ :'No treats yet — study a little to earn one');
       syncRoomLife();
       return;
     }
     saveRoomLife();
     meow();
     if (window.PixelHome) window.PixelHome.feedCat();
-    toast('Mochi loved that treat 🐟');
+ toast('Mochi loved that treat');
     syncRoomLife();
   }
   function earnTreatsToast(earned) {
     if (earned > 0) {
       toast('Mochi earned ' + earned + (earned === 1 ? ' treat' : ' treats') +
-        ' from your studying 🐟');
+'from your studying');
     }
   }
   /* Study credit: one tick a minute while a notebook or the whiteboard
@@ -391,7 +392,7 @@
       try { localStorage.setItem(BEAUTIFY_KEY, beautifyOn ? 'on' : 'off'); } catch (e) { /* noop */ }
       syncBeautifyButtons();
       toast(beautifyOn
-        ? 'Shape beautify on ✨ rough shapes snap clean (undo restores the rough stroke)'
+ ?'Shape beautify on rough shapes snap clean (undo restores the rough stroke)'
         : 'Shape beautify off — freehand stays freehand');
     };
     $('btn-beautify').onclick = toggle;
@@ -648,7 +649,7 @@
         onPick(value, customSpec || null);
       };
       if (customSpec) {
-        const edit = el('span', 'paper-choice-edit', '');
+        const edit = el('span', 'paper-choice-edit'); edit.innerHTML = window.MNIcon('edit');
         edit.title = 'Edit or delete “' + name + '”';
         edit.onclick = (e) => {
           e.stopPropagation();
@@ -1102,7 +1103,7 @@
     $('timer-clock').textContent = fmtClock(target == null ? elapsed : target - elapsed);
     $('timer-phase').textContent = t.done ? 'Done — nice work '
       : p.pomodoro ? (t.phase === 'break' ? ' Break time' : ' Focus time')
-      : p.plainMode === 'stopwatch' ? '⏱ Stopwatch' : '⏳ Countdown';
+      : p.plainMode === 'stopwatch' ? 'Stopwatch' : 'Countdown';
     $('timer-cycle').textContent = p.pomodoro
       ? 'Cycle ' + (t.cycle + 1) + ' · ' + p.focusMin + ' min focus / ' + p.breakMin + ' min break'
       : '';
@@ -1256,7 +1257,7 @@
     }
     const modeLabels = {
      'pomodoro-focus': ' Focus', 'pomodoro-break': ' Break',
-      stopwatch: '⏱ Stopwatch', countdown: '⏳ Countdown',
+      stopwatch: 'Stopwatch', countdown: 'Countdown',
     };
     stats.recentSessions.forEach((sess) => {
       const li = el('li');
@@ -1283,7 +1284,7 @@
       const check = el('input'); check.type = 'checkbox'; check.checked = !!r.done;
       check.onchange = async () => { await Organizer.toggleReminder(r.id, check.checked); await refreshReminders(); };
       const body = el('span', 'r-text', r.text);
-      if (r.due) body.appendChild(el('span', 'r-due', '⏰ ' + new Date(r.due).toLocaleString('en-GB')));
+      if (r.due) body.appendChild(el('span', 'r-due', '' + new Date(r.due).toLocaleString('en-GB')));
       const del = el('button', null, '×'); del.title = 'Delete';
       del.onclick = async () => { await Organizer.deleteReminder(r.id); await refreshReminders(); };
       li.append(check, body, del); list.appendChild(li);
@@ -1312,6 +1313,31 @@
     ctx.save();
     ctx.strokeStyle = s.color || '#2B2135';
     ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    if (s.tool === 'calligraphy' && window.DrawEngine) {
+      // Per-segment baked width + speed-gradient colour, so thumbnails
+      // and the zoom box show the same gradient as the page.
+      const baked = s.points.some((q) => q.w == null || q.c == null)
+        ? DrawEngine.computeCalligraphyPoints(s.points, s.size || 3, s.nib, s.color) : null;
+      ctx.lineCap = (DrawEngine.calligraphyNib(s.nib).cap) || 'round';
+      for (let i = 1; i < s.points.length; i++) {
+        const a = s.points[i - 1], b = s.points[i];
+        ctx.strokeStyle = b.c || (baked && baked[i].c) || s.color || '#2B2135';
+        ctx.lineWidth = Math.max(0.5, (b.w != null ? b.w : (baked ? baked[i].w : (s.size || 3) * 2)) * scale);
+        ctx.beginPath();
+        ctx.moveTo(a.x * scale, a.y * scale);
+        ctx.lineTo(b.x * scale, b.y * scale);
+        ctx.stroke();
+      }
+      if (s.points.length === 1) {
+        const q = s.points[0];
+        ctx.strokeStyle = q.c || s.color || '#2B2135';
+        ctx.lineWidth = Math.max(0.5, (q.w || (s.size || 3) * 2) * scale);
+        ctx.beginPath(); ctx.moveTo(q.x * scale, q.y * scale);
+        ctx.lineTo(q.x * scale + 0.1, q.y * scale); ctx.stroke();
+      }
+      ctx.restore();
+      return;
+    }
     // Pen strokes drawn with pen settings carry a min/max snapshot:
     // render their pressure-shaped width segment by segment. Older
     // strokes (no snapshot) keep the original constant width.
@@ -1320,16 +1346,6 @@
         const a = s.points[i - 1], b = s.points[i];
         ctx.lineWidth = Math.max(0.6,
           window.DrawEngine.penWidth(s.size || 3, b.p != null ? b.p : 0.5, s.pen) * scale);
-    if (s.tool === 'calligraphy') {
-      // Per-segment baked width + speed-gradient colour, so thumbnails
-      // and the zoom box show the same gradient as the page.
-      const baked = (window.DrawEngine && s.points.some((q) => q.w == null || q.c == null))
-        ? DrawEngine.computeCalligraphyPoints(s.points, s.size || 3, s.nib, s.color) : null;
-      ctx.lineCap = (window.DrawEngine && DrawEngine.calligraphyNib(s.nib).cap) || 'round';
-      for (let i = 1; i < s.points.length; i++) {
-        const a = s.points[i - 1], b = s.points[i];
-        ctx.strokeStyle = b.c || (baked && baked[i].c) || s.color || '#2B2135';
-        ctx.lineWidth = Math.max(0.5, (b.w != null ? b.w : (baked ? baked[i].w : (s.size || 3) * 2)) * scale);
         ctx.beginPath();
         ctx.moveTo(a.x * scale, a.y * scale);
         ctx.lineTo(b.x * scale, b.y * scale);
@@ -1343,10 +1359,6 @@
         ctx.moveTo(q.x * scale, q.y * scale);
         ctx.lineTo(q.x * scale + 0.1, q.y * scale);
         ctx.stroke();
-        ctx.strokeStyle = q.c || s.color || '#2B2135';
-        ctx.lineWidth = Math.max(0.5, (q.w || (s.size || 3) * 2) * scale);
-        ctx.beginPath(); ctx.moveTo(q.x * scale, q.y * scale);
-        ctx.lineTo(q.x * scale + 0.1, q.y * scale); ctx.stroke();
       }
       ctx.restore();
       return;
@@ -1434,7 +1446,7 @@
         n.appendChild(cv);
       }
       const actions = el('div', 'pin-actions');
-      const drawBtn = el('button', null, ''); drawBtn.title = 'Draw on this note';
+      const drawBtn = el('button', null); drawBtn.innerHTML = window.MNIcon('pen'); drawBtn.title = 'Draw on this note';
       drawBtn.setAttribute('aria-label', 'Draw on this note');
       drawBtn.onclick = (e) => { e.stopPropagation(); pinDrawModal(note); };
       const del = el('button', null, '×'); del.title = 'Remove note';
@@ -1588,7 +1600,7 @@
     card.style.left = (goal.x || 0) + 'px'; card.style.top = (goal.y || 0) + 'px';
     card.style.backgroundColor = goal.color || PIN_COLORS[idx % PIN_COLORS.length];
     card.style.setProperty('--pin-rot', (((idx * 29) % 5) - 2) + 'deg');
-    card.appendChild(el('div', 'goal-kicker', Study.goalAchieved(goal) ? '🎉 Goal achieved' : '🎯 Semester goal'));
+ card.appendChild(el('div','goal-kicker', Study.goalAchieved(goal) ?'Goal achieved':'Semester goal'));
     card.appendChild(el('div', 'goal-title', goal.title));
     const pct = Study.goalPercent(goal);
     const bar = el('div', 'goal-bar');
@@ -1602,7 +1614,7 @@
     minus.onclick = (e) => { e.stopPropagation(); bumpGoal(goal, -step); };
     const plus = el('button', 'goal-step', '＋'); plus.title = 'Progress +' + step;
     plus.onclick = (e) => { e.stopPropagation(); bumpGoal(goal, step); };
-    const edit = el('button', 'goal-step goal-edit', '✎'); edit.title = 'Edit goal';
+ const edit = el('button','goal-step goal-edit'); edit.innerHTML = window.MNIcon('edit'); edit.title = 'Edit goal';
     edit.onclick = (e) => { e.stopPropagation(); goalModal(goal); };
     const del = el('button', 'goal-step', '×'); del.title = 'Remove goal';
     del.onclick = async (e) => {
@@ -1628,7 +1640,7 @@
     } catch (e) { toast(e.message); }
   }
   function goalModal(existing) {
-    const modal = openModal(existing ? '🎯 Edit semester goal' : '🎯 New semester goal',
+ const modal = openModal(existing ?'Edit semester goal':'New semester goal',
       'Pinned on the pinboard — update progress as you go and celebrate at 100%.');
     const title = el('input'); title.type = 'text'; title.placeholder = 'e.g. Finish DSA exercises';
     title.value = existing ? existing.title : '';
@@ -1660,12 +1672,12 @@
       closeModal();
       await refreshPinboard();
       if (!was && Study.goalAchieved(saved)) celebrateGoal(saved);
-      else toast('Goal pinned 🎯');
+ else toast('Goal pinned');
     });
     title.focus();
   }
   function celebrateGoal(goal) {
-    toast('🎉 Goal achieved: ' + goal.title);
+ toast('Goal achieved:'+ goal.title);
     fireworks();
   }
   /* Canvas fireworks over everything; particles from study.js. */
@@ -1706,7 +1718,7 @@
 
   /* ----- weekly study timetable (drag-and-drop, reminder sync) ----- */
   async function timetableModal() {
-    const modal = openModal('📅 Weekly study timetable',
+ const modal = openModal('Weekly study timetable',
       'Drag blocks to another day or hour. Every block creates a reminder for its next session — moving or deleting the block moves or deletes that reminder.', true);
     modal.box.classList.add('timetable-modal');
     let blocks = [];
@@ -1770,7 +1782,7 @@
             try {
               orgResult(await Organizer.updateTimetableBlock(id, moved));
               await refreshReminders(); await reload();
-              toast('Moved — reminder updated 🔔');
+ toast('Moved — reminder updated');
             } catch (err) { toast(err.message); }
           };
           blocks.filter((b) => b.day === d && Number(String(b.start).slice(0, 2)) === hour)
@@ -1779,7 +1791,7 @@
               node.draggable = true;
               node.style.backgroundColor = block.color || '#C5DBF5';
               node.appendChild(el('b', null, block.title));
-              node.appendChild(el('span', null, block.start + '–' + block.end + ' 🔔'));
+ node.appendChild(el('span', null, block.start +'–'+ block.end +''));
               node.title = 'Drag to move · click to edit';
               node.ondragstart = (e) => e.dataTransfer.setData('text/plain', block.id);
               node.onclick = (e) => { e.stopPropagation(); setEditing(block); title.focus(); };
@@ -1806,7 +1818,7 @@
         else orgResult(await Organizer.addTimetableBlock(data));
         setEditing(null); title.value = '';
         await refreshReminders(); await reload();
-        toast('Timetable saved — reminder set 🔔');
+ toast('Timetable saved — reminder set');
       } catch (e) { toast(e.message); }
     };
     del.onclick = async () => {
@@ -1826,18 +1838,18 @@
   async function examSetupModal() {
     let sets = [];
     try { sets = orgResult(await Organizer.listQuizSets()) || []; } catch (e) { /* older backend */ }
-    const modal = openModal('⏱️ Timed mock exam',
+ const modal = openModal('Timed mock exam',
       'Pick a saved quiz/flashcard set, or a notebook for blank-answer pages. The timer auto-submits when it runs out.', true);
     const source = el('select'); source.className = 'exam-source';
     sets.forEach((set) => {
-      const o = el('option', null, '🃏 ' + set.title + ' (' +
+ const o = el('option', null,''+ set.title +'('+
         ((set.quiz || []).length ? set.quiz.length + ' quiz questions' : (set.cards || []).length + ' flashcards') + ')');
       o.value = 'set:' + set.id;
       source.appendChild(o);
     });
     state.bookcases.forEach((bc) => {
       (state.notebooksByBc[bc.id] || []).forEach((nb) => {
-        const o = el('option', null, '📓 ' + nb.title + ' — blank answer pages (' + bc.title + ')');
+ const o = el('option', null,''+ nb.title +'— blank answer pages ('+ bc.title +')');
         o.value = 'nb:' + bc.id + ':' + nb.id;
         source.appendChild(o);
       });
@@ -1850,10 +1862,10 @@
     modal.body.append(field('Exam source', source), field('Time limit (minutes)', minutes), shuffleRow);
     if (!source.options.length) {
       modal.body.appendChild(el('p', 'muted',
-        'No notebooks or saved sets yet. Create a quiz set below, or make flashcards with ✨ AI in a notebook and save the set.'));
+'No notebooks or saved sets yet. Create a quiz set below, or make flashcards with AI in a notebook and save the set.'));
     }
     const row = el('div', 'row-gap');
-    const startBtn = el('button', 'pill-btn solid big', '▶ Start exam');
+    const startBtn = el('button', 'pill-btn solid big', 'Start exam');
     startBtn.disabled = !source.options.length;
     const newSet = el('button', 'pill-btn', '＋ New quiz set');
     newSet.onclick = () => quizSetModal();
@@ -1922,8 +1934,8 @@
     };
   }
   function quizSetModal() {
-    const modal = openModal('🃏 New quiz set',
-      'Quiz format — Q: question, then A) B) C) choices, Answer: B, optional Why: explanation. Flashcards — one per line: Front :: Back. AI flashcard sets can also be saved from the ✨ AI panel.', true);
+ const modal = openModal('New quiz set',
+'Quiz format — Q: question, then A) B) C) choices, Answer: B, optional Why: explanation. Flashcards — one per line: Front :: Back. AI flashcard sets can also be saved from the AI panel.', true);
     const title = el('input'); title.type = 'text'; title.placeholder = 'e.g. DSA sorting quiz';
     const text = el('textarea'); text.rows = 14; text.className = 'exam-set-text';
     text.placeholder = 'Q: Average time of quicksort?\nA) O(n)\nB) O(n log n)\nC) O(n^2)\nAnswer: B\nWhy: balanced partitions halve the problem.\n\nMerge sort stable? :: Yes';
@@ -1937,7 +1949,7 @@
       orgResult(await Organizer.saveQuizSet({
         title: title.value.trim(), source: 'manual', cards: parsed.cards, quiz: parsed.quiz,
       }));
-      toast('Quiz set saved 🃏');
+ toast('Quiz set saved');
       examSetupModal();
     });
     title.focus();
@@ -1949,7 +1961,7 @@
       idx: 0, totalSec, endsAt: Date.now() + totalSec * 1000, timer: null,
       submitted: false, autoSubmitted: false, saved: false,
     };
-    const modal = openModal('⏱️ Mock exam — ' + exam.title,
+ const modal = openModal('Mock exam —'+ exam.title,
       exam.questions.length + ' questions · ' + Study.formatClock(totalSec) +
       ' · answers auto-submit at time up', true);
     modal.box.classList.add('exam-modal');
@@ -2015,7 +2027,7 @@
       exam.autoSubmitted = !!auto;
       clearInterval(exam.timer);
       state.modalLocked = false;
-      if (auto) toast('⏰ Time up — exam auto-submitted');
+      if (auto) toast('Time up — exam auto-submitted');
       renderReview(modal, exam);
     }
     exam.timer = setInterval(() => {
@@ -2048,7 +2060,7 @@
       const result = Study.scoreExam(exam.questions, exam.answers, exam.selfMarks);
       scoreBox.innerHTML = '';
       scoreBox.appendChild(el('h3', null,
-        (exam.autoSubmitted ? '⏰ Auto-submitted · ' : '🎉 Submitted · ') +
+ (exam.autoSubmitted ?'Auto-submitted ·':'Submitted ·') +
         'Score ' + result.correct + ' / ' + result.total + ' (' + result.percent + '%)'));
       if (hasBlank) {
         scoreBox.appendChild(el('p', 'muted small',
@@ -2058,7 +2070,7 @@
       result.review.forEach((r) => {
         const item = el('div', 'exam-review-item ' + (r.correct ? 'ok' : 'bad'));
         item.appendChild(el('p', 'exam-question',
-          (r.index + 1) + '. ' + r.question + (r.correct ? ' ✅' : ' ❌')));
+ (r.index + 1) +'.'+ r.question + (r.correct ?'':'')));
         if (r.kind === 'choice') {
           item.appendChild(el('p', 'muted small', 'Your answer: ' +
             (r.answered ? String.fromCharCode(65 + r.answer) + '. ' + r.choices[r.answer] : '(blank)') +
@@ -2067,9 +2079,9 @@
           item.appendChild(el('p', 'muted small', 'Your answer: ' + (r.answer || '(blank)')));
           if (r.expected) item.appendChild(el('p', 'exam-expected', 'Expected: ' + r.expected));
           const row = el('div', 'row-gap');
-          const right = el('button', 'pill-btn' + (exam.selfMarks[r.index] === true ? ' solid' : ''), '✅ I got it right');
+ const right = el('button','pill-btn'+ (exam.selfMarks[r.index] === true ?'solid':''),'I got it right');
           right.onclick = () => { exam.selfMarks[r.index] = true; paint(); };
-          const wrong = el('button', 'pill-btn' + (exam.selfMarks[r.index] === false ? ' solid' : ''), '❌ I got it wrong');
+ const wrong = el('button','pill-btn'+ (exam.selfMarks[r.index] === false ?'solid':''),'I got it wrong');
           wrong.onclick = () => { exam.selfMarks[r.index] = false; paint(); };
           row.append(right, wrong);
           item.appendChild(row);
@@ -2095,8 +2107,8 @@
           })),
         }));
         exam.saved = true;
-        save.textContent = 'Saved ✓';
-        toast('Exam result saved ⏱️');
+ save.textContent ='Saved';
+ toast('Exam result saved ');
       } catch (e) { toast(e.message); }
     };
     const again = el('button', 'pill-btn', 'New exam');
@@ -2142,7 +2154,7 @@
     $('btn-toc-close').onclick = () => toggleToc(false);
     $('btn-toc-regen').onclick = () => {
       const entries = renderToc();
-      toast('Contents regenerated 📑 ' + (entries ? entries.length : 0) + ' entries');
+ toast('Contents regenerated'+ (entries ? entries.length : 0) +'entries');
     };
   }
   /* Small hook for demo screenshots / QA (no user data exposed). */
@@ -2455,9 +2467,8 @@
         await Store.savePage(state.currentBc, state.currentNb.meta.id, state.currentNb.pages[idx]);
       }
       setStatus('Saved ' + new Date().toLocaleTimeString('en-US'));
-      await Store.savePage(state.currentBc, state.currentNb.meta.id, page);
-      setStatus('Saved ✓ ' + new Date().toLocaleTimeString('en-US'));
-      if (window.MacNotesWellness && page.id) window.MacNotesWellness.record('page', page.id);
+      const cp = currentPage();
+      if (window.MacNotesWellness && cp && cp.id) window.MacNotesWellness.record('page', cp.id);
     } catch (e) { setStatus('Save failed: ' + e.message); }
   }
   function pageTitleText() {
@@ -2602,7 +2613,6 @@
       await renderPdfBackground(page, slot);
     }
     state.suppressPageCreditUntil = Date.now() + 700;
-    state.engine.loadStrokes(page.strokes || []);
     setTool(state.tool);
     applyZoom();
     drawZoombox();
@@ -3409,7 +3419,7 @@
       state.customStickers.unshift(sticker);
       await saveCustomStickers();
       cleanup(); closeModal();
-      toast('Saved to My stickers 🌸');
+ toast('Saved to My stickers');
       if (place) placeCustomSticker(sticker);
       else stickerModal();
     }
@@ -4102,7 +4112,7 @@
   }
   function updateReadingSoundBtn() {
     const btn = $('btn-reading-sound');
-    if (btn) btn.textContent = state.reading.muted ? '🔇 Sound off' : '🔊 Sound on';
+ if (btn) btn.innerHTML = '<span class="mn-ic">' + window.MNIcon(state.reading.muted ? 'mute' : 'volume') + '</span> ' + (state.reading.muted ? 'Sound off' : 'Sound on');
   }
   function playPaperSound() {
     if (state.reading.muted) return;
@@ -4272,6 +4282,7 @@
         closeReading();
       }
     });
+  }
   /* ---------------- study heartbeat + subject leaderboard ----------------
      While a notebook is open and the window is visible, credit study
      time in 30s heartbeats (main/activity.js clamps each credit).
@@ -4314,7 +4325,7 @@
   }
 
   async function leaderboardModal() {
-    const modal = openModal('🏆 Subject leaderboard',
+ const modal = openModal('Subject leaderboard',
       'Ranked by study time + pages edited (1 point per study minute, 5 per page). Just you against you.', true);
     const toggle = el('div', 'row-gap rank-toggle');
     const monthBtn = el('button', 'pill-btn solid', 'This month');
@@ -4343,15 +4354,15 @@
       if (!rows.length) {
         body.appendChild(el('div', 'rank-empty',
           period === 'month'
-            ? 'No study time logged this month yet — open a notebook and the clock starts. 🌸'
-            : 'No study time logged yet — open a notebook and the clock starts. 🌸'));
+ ?'No study time logged this month yet — open a notebook and the clock starts.'
+ :'No study time logged yet — open a notebook and the clock starts.'));
         return;
       }
       body.appendChild(el('p', 'muted small rank-totals',
         'Total: ' + formatStudy(data.totals.studyMinutes) + ' studied · ' +
         data.totals.pagesEdited + (data.totals.pagesEdited === 1 ? ' page' : ' pages') + ' edited'));
       // Podium: 2nd, 1st, 3rd (visual order), then the rest as a list.
-      const medals = ['🥇', '🥈', '🥉'];
+ const medals = ['','',''];
       const podium = el('div', 'rank-podium');
       [rows[1], rows[0], rows[2]].forEach((row) => {
         if (!row) { podium.appendChild(el('div', 'rank-pod rank-pod-empty')); return; }
@@ -4408,7 +4419,7 @@
     const back = el('div', 'modal-backdrop quote-backdrop');
     const card = el('div', 'quote-card');
     const hour = new Date().getHours();
-    const greeting = hour < 12 ? '☀️ Good morning' : (hour < 18 ? '🌤️ Good afternoon' : '🌙 Good evening');
+ const greeting = hour < 12 ?'Good morning': (hour < 18 ?'Good afternoon':'Good evening');
     const text = el('p', 'quote-text');
     const author = el('p', 'quote-author');
     function paint() {
@@ -4417,9 +4428,9 @@
       author.classList.toggle('hidden', !quote.author);
     }
     paint();
-    const shuffleBtn = el('button', 'pill-btn', '🔀 New quote');
+ const shuffleBtn = el('button','pill-btn','New quote');
     shuffleBtn.onclick = () => { quote = window.MacNotesQuotes.randomQuote(quote.index); paint(); };
-    const startBtn = el('button', 'pill-btn solid', 'Start studying 🌸');
+ const startBtn = el('button','pill-btn solid','Start studying');
     const dismiss = () => back.remove();
     startBtn.onclick = dismiss;
     const offBtn = el('button', 'quote-off', 'Don’t show these again');
@@ -5346,7 +5357,7 @@
       head.appendChild(el('span', 'muted small',
         data.count + (data.count === 1 ? ' version' : ' versions') + ' · ' +
         formatBytes(data.totalBytes) + ' total'));
-      const nowBtn = el('button', 'pill-btn', '💾 Back up now');
+ const nowBtn = el('button','pill-btn','Back up now');
       nowBtn.onclick = async () => {
         nowBtn.disabled = true;
         try {
@@ -5356,7 +5367,7 @@
         } catch (e) { toast('Backup failed: ' + e.message); }
         renderBackupVersions();
       };
-      const pruneBtn = el('button', 'pill-btn', '🧹 Prune old');
+ const pruneBtn = el('button','pill-btn','Prune old');
       pruneBtn.onclick = async () => {
         try {
           const res = await Store.pruneBackups();
@@ -5384,7 +5395,7 @@
           when.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
         const kind = v.kind === 'pre-restore' ? ' · safety copy before a restore'
           : (v.kind === 'legacy' ? ' · daily backup' : '');
-        row.appendChild(el('span', 'grow', (i === 0 ? '⭐ ' : '') + label + kind));
+ row.appendChild(el('span','grow', (i === 0 ?'':'') + label + kind));
         row.appendChild(el('span', 'muted small', formatBytes(v.bytes)));
         const restoreBtn = el('button', 'pill-btn', 'Restore');
         restoreBtn.onclick = async () => {
@@ -5713,9 +5724,8 @@
       }
     } catch (e) { /* older backend: default timer settings */ }
     showView('home');
-    setStatus('Ready ');
+    setStatus('Ready');
     maybePromptProfile();
-    setStatus('Ready 🌸');
     maybeShowMorningQuote();
   }
   /* Test/demo hooks (tools/test-pdf-footer.js, harness): the pure
@@ -5731,7 +5741,4 @@
   document.addEventListener('DOMContentLoaded', () => {
     init().catch((e) => { setStatus('Startup error: ' + e.message); toast(e.message); });
   });
-  }
-  }
-  }
 })();

@@ -642,6 +642,12 @@ function ipcChecks() {
     assert(bad.length === 0, 'mismatches: ' + bad.join('; '));
     return `${called.size} calls verified (${[...called].sort().join(', ')})`;
   });
+  check('ipc: no duplicate ipcMain.handle channel', () => {
+    const chans = [...mainSrc.matchAll(/ipcMain\.handle\('([^']+)'/g)].map((x) => x[1]);
+    const dup = chans.filter((c, i) => chans.indexOf(c) !== i);
+    assert(dup.length === 0, 'duplicate channels: ' + [...new Set(dup)].join(', '));
+    return chans.length + ' channels, no duplicates';
+  });
   check('ipc: every preload exposure has a main handler', () => {
     const bad = Object.entries(exposed).filter(([, ch]) => !handled.has(ch))
       .map(([k, ch]) => `${k} -> '${ch}'`);
