@@ -409,3 +409,23 @@ strip crops). Harness on the branch: **56/56 checks passed**.
 Codex was attempted for the implementation slice but produced no
 output in this environment, so the fix was implemented and verified
 by agents; real-Mac smoke test remains the owner's.
+
+## 0.4.2 polish QA (2026-12-12)
+
+Owner feedback on the 0.4.1 dark screenshot (hand-circled): stray
+dots scattered over bookcase tops, shelf edges, the empty shelf and
+near spines, plus the pink heart above "An empty shelf". Root cause
+of the dots: the ambient dust-mote particle layer (26 drifting
+cream pixels over the whole room). Fix on `fix/stray-dots`
+(b88c76a): `drawDust` and its palette entries deleted outright —
+lamp flicker, cat, steam, plant sway and window stars stay; every
+heart in room decoration removed (empty shelf, + Bookcase sign x2,
+desk mug, sofa pillow) with tiny diamonds in their place and the
+`heart()` helper deleted. Notebook paper/cover heart motifs are
+user-chosen templates, untouched.
+
+Independent verifier: APPROVE (diff limited to pixel-home.js + the
+two screenshots; node --check clean; harness 56/56; light+dark
+shots read as images — no stray dots, no hearts, scene intact).
+Merged to main, packaged `MacNotes-0.4.2-arm64-mac.zip`, GitHub
+Release v0.4.2. Real-Mac smoke test remains the owner's.

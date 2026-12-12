@@ -1,8 +1,8 @@
 # MacNotes
 
-## ⬇️ [Download MacNotes 0.4.1](https://github.com/ashley8127/mac-notes/releases/tag/v0.4.1)
+## ⬇️ [Download MacNotes 0.4.2](https://github.com/ashley8127/mac-notes/releases/tag/v0.4.2)
 
-Download `MacNotes-0.4.1-arm64-mac.zip` from the release page, unzip it, then
+Download `MacNotes-0.4.2-arm64-mac.zip` from the release page, unzip it, then
 right-click `MacNotes.app` → **Open** on first launch (unsigned app). Apple
 Silicon (arm64) macOS.
 
@@ -123,10 +123,17 @@ features, lecture audio recording.
   underneath stays readable, on screen and in PNG/PDF export.
   Harness 56/56; screenshots
   `docs/shots/pixel-home-{light,dark}.png`, `topbar-{light,dark}.png`.
-- Packaged build: `MacNotes-0.4.1-arm64-mac.zip` (macOS arm64, unsigned).
+- **0.4.2 polish (2026-12-12):** removed the ambient dust-mote
+  particles that read as stray dots scattered over the shelves and
+  furniture, and removed every heart from the room decoration (above
+  "An empty shelf", on the + Bookcase sign, desk mug and sofa pillow —
+  tiny diamonds instead). Lamp flicker, sleeping cat, mug steam and
+  plant sway stay. Harness 56/56; screenshots
+  `docs/shots/pixel-home-{light,dark}.png`.
+- Packaged build: `MacNotes-0.4.2-arm64-mac.zip` (macOS arm64, unsigned).
 
 ## Install
-1. Download and unzip `MacNotes-0.4.1-arm64-mac.zip` → `MacNotes.app`.
+1. Download and unzip `MacNotes-0.4.2-arm64-mac.zip` → `MacNotes.app`.
 2. The app is unsigned, so on first launch **right-click the app → Open**
    (don't double-click), then confirm **Open** in the dialog. If macOS
    still blocks it: System Settings → Privacy & Security → **Open Anyway**.
@@ -149,7 +156,7 @@ features, lecture audio recording.
   owner's smoke test (draw with the pen, open + annotate a PDF, export).
 
 ## Roadmap
-1. Owner smoke-tests 0.4.1 on a real Mac (pixel room, flip, pen pressure).
+1. Owner smoke-tests 0.4.2 on a real Mac (pixel room, flip, pen pressure).
 2. Two-page spread view (deferred).
 3. Polish: known small issues from the verifier's list (id validation,
    undo/redo init guard, sort order, IPC error surfacing, date checks).
