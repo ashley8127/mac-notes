@@ -83,7 +83,7 @@
     const box = el('div', 'modal' + (wide ? ' wide' : ''));
     box.appendChild(el('h2', null, title));
     if (sub) box.appendChild(el('p', 'modal-sub', sub));
-    const body = el('div'); box.appendChild(body);
+    const body = el('div', 'modal-body'); box.appendChild(body);
     const actions = el('div', 'modal-actions'); box.appendChild(actions);
     back.appendChild(box);
     back.addEventListener('pointerdown', (e) => { if (e.target === back) closeModal(); });
@@ -288,6 +288,8 @@
       };
       wrap.appendChild(btn);
     });
+    const selected = wrap.querySelector('.palette-option.selected');
+    if (selected) requestAnimationFrame(() => selected.scrollIntoView({ block: 'nearest' }));
     return wrap;
   }
 
@@ -318,13 +320,12 @@
   function paperChoiceRow(kind, selected, onPick) {
     // kind: 'template' | 'pattern'
     const items = kind === 'template' ? window.Paper.TEMPLATES : window.Paper.PATTERNS;
-    const wrap = el('div', 'paper-preview-row');
+    const wrap = el('div', 'paper-preview-row paper-preview-' + kind);
     items.forEach((item) => {
       const btn = el('button', 'paper-choice' + (item.id === selected ? ' selected' : ''));
       btn.type = 'button';
-      const cv = document.createElement('canvas'); cv.width = 148; cv.height = 208;
-      const ctx = cv.getContext('2d'); ctx.scale(148 / PAGE_W, 208 / PAGE_H);
-      window.Paper.draw(ctx, PAGE_W, PAGE_H, kind === 'template'
+      const cv = document.createElement('canvas'); cv.width = 296; cv.height = 416;
+      window.Paper.drawPreview(cv.getContext('2d'), cv.width, cv.height, kind === 'template'
         ? { template: item.id, pattern: null } : { template: 'blank', pattern: item.id });
       btn.append(cv, el('span', null, item.name));
       btn.onclick = () => {
@@ -352,10 +353,10 @@
       COVER_STYLES.forEach((s) => {
         const btn = el('button', 'cover-choice' + (s.id === coverStyle ? ' selected' : ''));
         btn.type = 'button'; btn.title = s.name;
-        const fake = { title: name.value.trim() || 'Notebook', cover: { style: s.id, color: coverColor }, kind: 'notebook' };
+        const fake = { title: name.value.trim() || 'Notebook', cover: { style: s.id, color: coverColor }, kind: 'notebook', pageCount: 1 };
         const preview = coverElement(bc, fake, 0);
         preview.onclick = null; preview.style.pointerEvents = 'none';
-        btn.appendChild(preview);
+        btn.append(preview, el('span', 'cover-choice-name', s.name));
         btn.onclick = () => { coverStyle = s.id; renderPreviews(); };
         previewRow.appendChild(btn);
       });
@@ -626,8 +627,8 @@
       let moved = false;
       const move = (ev) => {
         moved = true;
-        note.x = Math.max(0, Math.min(board.width - 120, ox + ev.clientX - startX));
-        note.y = Math.max(0, Math.min(board.height - 90, oy + ev.clientY - startY));
+        note.x = Math.max(0, Math.min(Math.max(0, board.width - node.offsetWidth), ox + ev.clientX - startX));
+        note.y = Math.max(0, Math.min(Math.max(0, board.height - node.offsetHeight), oy + ev.clientY - startY));
         node.style.left = note.x + 'px'; node.style.top = note.y + 'px';
       };
       const up = async () => {
@@ -639,31 +640,58 @@
   }
   function pinDrawModal(note) {
     const modal = openModal('Draw on the sticky note', 'Draw freely — your strokes are saved right on the pinned note.');
-    const wrap = el('div');
-    wrap.style.cssText = 'position:relative;width:480px;height:360px;max-width:100%;border-radius:12px;overflow:hidden;box-shadow:var(--shadow-sm)';
+    /* Narrower than the default modal so the 480px canvas, its toolbar
+       and the footer all share the same left/right edges. */
+    modal.box.classList.add('pin-draw-modal');
+    const root = el('div', 'pin-draw');
+    const wrap = el('div', 'pin-draw-canvas');
     wrap.style.background = note.color || '#FFE8A3';
     if (note.image && note.image.dataUrl) {
-      const img = document.createElement('img'); img.src = note.image.dataUrl;
-      img.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:.85';
+      const img = document.createElement('img'); img.src = note.image.dataUrl; img.alt = '';
       wrap.appendChild(img);
     }
     const cv = document.createElement('canvas');
-    cv.style.cssText = 'position:absolute;inset:0';
     wrap.appendChild(cv);
-    modal.body.appendChild(wrap);
-    const tools = el('div', 'row-gap'); tools.style.marginTop = '12px';
+    root.appendChild(wrap);
     const engine = new DrawEngine(cv, { onChange: () => {} });
     engine.resize(480, 360); engine.setTool('pen'); engine.setColor(state.color); engine.setSize(3);
     engine.loadStrokes(note.strokes || []);
-    [['pen', '✒️ Pen'], ['highlighter', '🖍️ Highlighter'], ['eraser', '🧽 Eraser']].forEach(([t, label]) => {
-      const b = el('button', 'pill-btn', label); b.onclick = () => engine.setTool(t); tools.appendChild(b);
+    /* Row 1: drawing tools + undo. Row 2: the 8 ink colours, labelled.
+       (One shared flex row used to spill 2 dots + undo onto a second
+       line, because tools + dots + undo are wider than the dialog.) */
+    const tools = el('div', 'pin-draw-tools');
+    tools.setAttribute('role', 'group'); tools.setAttribute('aria-label', 'Drawing tools');
+    [['pen', '✒️ Pen'], ['highlighter', '🖍️ Highlight'], ['eraser', '🧽 Eraser']].forEach(([t, label]) => {
+      const b = el('button', 'pill-btn' + (t === 'pen' ? ' active' : ''), label);
+      b.type = 'button';
+      b.onclick = () => {
+        engine.setTool(t);
+        tools.querySelectorAll('.pill-btn[data-tool]').forEach((x) => x.classList.toggle('active', x === b));
+      };
+      b.dataset.tool = t;
+      tools.appendChild(b);
     });
+    const undo = el('button', 'pill-btn pin-draw-undo', '↩ Undo');
+    undo.type = 'button'; undo.title = 'Undo the last stroke';
+    undo.onclick = () => engine.undo(); tools.appendChild(undo);
+    root.appendChild(tools);
+    const colors = el('div', 'pin-draw-colors');
+    colors.appendChild(el('span', 'pin-draw-colors-label', 'Ink'));
+    const dots = el('div', 'pin-draw-dots');
+    dots.setAttribute('role', 'group'); dots.setAttribute('aria-label', 'Ink colour');
     INK_COLORS.slice(0, 8).forEach((hex) => {
-      const b = el('button', 'swatch'); b.style.setProperty('--sw', hex);
-      b.onclick = () => engine.setColor(hex); tools.appendChild(b);
+      const b = el('button', 'swatch' + (hex === state.color ? ' active' : ''));
+      b.type = 'button'; b.style.setProperty('--sw', hex);
+      b.title = hex; b.setAttribute('aria-label', 'Ink colour ' + hex);
+      b.onclick = () => {
+        engine.setColor(hex);
+        dots.querySelectorAll('.swatch').forEach((x) => x.classList.toggle('active', x === b));
+      };
+      dots.appendChild(b);
     });
-    const undo = el('button', 'pill-btn', '↩'); undo.onclick = () => engine.undo(); tools.appendChild(undo);
-    modal.body.appendChild(tools);
+    colors.appendChild(dots);
+    root.appendChild(colors);
+    modal.body.appendChild(root);
     modalButtons(modal, 'Save drawing', async () => {
       await Organizer.updatePinNote(note.id, { strokes: engine.getStrokes() });
       closeModal(); await refreshPinboard(); toast('Drawing saved 📌');
