@@ -1,5 +1,9 @@
 /* MacNotes renderer-side storage client: thin wrappers over the preload bridge.
-   Library hierarchy: Library > Bookcase > Notebook > Page. */
+   Library hierarchy: Library > Bookcase > Notebook > Page.
+   Round-2 methods (palettes, covers, paper, PDF books, search, calendar
+   events, pin pictures) are forwarded when the bridge provides them; when a
+   method is absent (older preload), wrappers reject with a clear message so
+   the UI can fall back gracefully instead of crashing. */
 (function () {
   function bridge() {
     if (!window.macNotes || !window.macNotes.storage) throw new Error('preload bridge missing');
@@ -9,15 +13,39 @@
     if (!window.macNotes || !window.macNotes.organizer) throw new Error('preload bridge missing (organizer)');
     return window.macNotes.organizer;
   }
+  function opt(getBridge, name, args) {
+    var b = getBridge();
+    if (typeof b[name] !== 'function') {
+      return Promise.reject(new Error('Tính năng cần bản backend mới (' + name + ')'));
+    }
+    return b[name].apply(b, args);
+  }
   window.Store = {
     listBookcases: () => bridge().listBookcases(),
-    createBookcase: (title) => bridge().createBookcase(title),
+    createBookcase: (title, opts) => bridge().createBookcase(title, opts),
     renameBookcase: (id, title) => bridge().renameBookcase(id, title),
     deleteBookcase: (id) => bridge().deleteBookcase(id),
+    setBookcasePalette: (bcId, paletteId, palette) => opt(bridge, 'setBookcasePalette', [bcId, paletteId, palette]),
     listNotebooks: (bcId) => bridge().listNotebooks(bcId),
-    createNotebook: (bcId, title) => bridge().createNotebook(bcId, title),
+    createNotebook: (bcId, title, opts) => bridge().createNotebook(bcId, title, opts),
     renameNotebook: (bcId, id, title) => bridge().renameNotebook(bcId, id, title),
     deleteNotebook: (bcId, id) => bridge().deleteNotebook(bcId, id),
+    setNotebookCover: (bcId, nbId, cover) => opt(bridge, 'setNotebookCover', [bcId, nbId, cover]),
+    setNotebookPaper: (bcId, nbId, paper) => opt(bridge, 'setNotebookPaper', [bcId, nbId, paper]),
+    importPdfBook: (bcId, title, dataBase64) => opt(bridge, 'importPdfBook', [bcId, title, dataBase64]),
+    getBookPdf: (bcId, nbId) => opt(bridge, 'getBookPdf', [bcId, nbId]),
+    search: (query) => opt(bridge, 'search', [query]),
+    insertPage: (bcId, nbId, index, kind, pdfRef, opts) => opt(bridge, 'insertPage', [bcId, nbId, index, kind, pdfRef, opts]),
+    setPageBookmark: (bcId, nbId, pageId, color) => opt(bridge, 'setPageBookmark', [bcId, nbId, pageId, color]),
+    setPageTemplate: (bcId, nbId, pageId, template) => opt(bridge, 'setPageTemplate', [bcId, nbId, pageId, template]),
+    exportLibrary: () => opt(bridge, 'exportLibrary', []),
+    getSettings: () => opt(bridge, 'getSettings', []),
+    saveSettings: (settings) => opt(bridge, 'saveSettings', [settings]),
+    listPageVersions: (bcId, nbId, pageId) => opt(bridge, 'listPageVersions', [bcId, nbId, pageId]),
+    restorePageVersion: (bcId, nbId, pageId, versionId) => opt(bridge, 'restorePageVersion', [bcId, nbId, pageId, versionId]),
+    setNotebookPassword: (bcId, nbId, password) => opt(bridge, 'setNotebookPassword', [bcId, nbId, password]),
+    unlockNotebook: (bcId, nbId, password) => opt(bridge, 'unlockNotebook', [bcId, nbId, password]),
+    lockNotebook: (bcId, nbId) => opt(bridge, 'lockNotebook', [bcId, nbId]),
     getNotebook: (bcId, id) => bridge().getNotebook(bcId, id),
     savePage: (bcId, notebookId, page) => bridge().savePage(bcId, notebookId, page),
     addPage: (bcId, notebookId, kind, pdfRef) => bridge().addPage(bcId, notebookId, kind, pdfRef),
@@ -30,6 +58,10 @@
     getDayNote: (date) => orgBridge().getDayNote(date),
     saveDayNote: (date, text) => orgBridge().saveDayNote(date, text),
     listMonthNotes: (yyyyMm) => orgBridge().listMonthNotes(yyyyMm),
+    listEvents: (yyyyMm) => opt(orgBridge, 'listEvents', [yyyyMm]),
+    addEvent: (ev) => opt(orgBridge, 'addEvent', [ev]),
+    updateEvent: (id, patch) => opt(orgBridge, 'updateEvent', [id, patch]),
+    deleteEvent: (id) => opt(orgBridge, 'deleteEvent', [id]),
     getWhiteboard: () => orgBridge().getWhiteboard(),
     saveWhiteboard: (data) => orgBridge().saveWhiteboard(data),
     listReminders: () => orgBridge().listReminders(),
@@ -39,6 +71,7 @@
     getPinboard: () => orgBridge().getPinboard(),
     savePinboard: (data) => orgBridge().savePinboard(data),
     addPinNote: (text, color, x, y) => orgBridge().addPinNote(text, color, x, y),
+    addPinPicture: (dataUrl, x, y) => opt(orgBridge, 'addPinPicture', [dataUrl, x, y]),
     updatePinNote: (id, patch) => orgBridge().updatePinNote(id, patch),
     deletePinNote: (id) => orgBridge().deletePinNote(id),
   };

@@ -1,114 +1,250 @@
 <!DOCTYPE html>
-<html lang="vi">
+<html lang="vi" data-theme="light">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>MacNotes</title>
+<title>MacNotes — Thư viện</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,500;0,700;1,500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="styles.css">
+<script>
+  // Apply saved theme before first paint (persisted in localStorage).
+  try { document.documentElement.dataset.theme = localStorage.getItem('macnotes-theme') || 'light'; } catch (e) {}
+</script>
 </head>
 <body>
-<div id="app">
-  <!-- ============ Sidebar ============ -->
-  <aside id="sidebar">
-    <div class="sidebar-section">
-      <div class="sidebar-header">
-        <h2>Giá sách</h2>
-        <button id="btn-new-bookcase" class="icon-btn" title="Giá sách mới">＋</button>
-      </div>
-      <select id="bc-select" class="bc-select"></select>
-      <div class="nb-actions">
-        <button id="btn-rename-bookcase" class="mini-btn">Đổi tên</button>
-        <button id="btn-delete-bookcase" class="mini-btn danger">Xoá giá</button>
-      </div>
+
+<!-- ================= HOME = LIBRARY ================= -->
+<div id="view-home" class="view">
+  <header class="home-header">
+    <div class="brand">
+      <h1 class="brand-title">MacNotes</h1>
+      <p class="brand-sub">Thư viện của sếp · ghi chép, lịch, bảng trắng, nhắc việc, bảng ghim</p>
     </div>
-
-    <div class="sidebar-section">
-      <div class="sidebar-header">
-        <h2>Sổ tay</h2>
-        <button id="btn-new-notebook" class="icon-btn" title="Sổ tay mới">＋</button>
+    <div class="header-actions">
+      <div class="search-box">
+        <input id="search-input" type="search" placeholder="Tìm trong sổ tay…" autocomplete="off">
+        <div id="search-results" class="search-results hidden"></div>
       </div>
-      <ul id="nb-list" class="nb-list"></ul>
-      <div class="nb-actions">
-        <button id="btn-rename-notebook" class="mini-btn">Đổi tên</button>
-        <button id="btn-delete-notebook" class="mini-btn danger">Xoá sổ</button>
-      </div>
+      <span id="status" class="status">Sẵn sàng</span>
+      <button id="btn-settings" class="pill-btn" title="Sao lưu & cài đặt">⚙️ Cài đặt</button>
+      <button id="theme-toggle" class="pill-btn" title="Chuyển sáng / tối">🌙 Tối</button>
     </div>
+  </header>
 
-    <div class="sidebar-section pages-section">
-      <div class="sidebar-header">
-        <h2>Trang</h2>
-        <button id="btn-add-page" class="icon-btn" title="Thêm trang trắng">＋</button>
+  <main class="bento">
+    <!-- Bookcases -->
+    <section class="card zone-bookcases room-card">
+      <div class="card-head">
+        <h2>📚 Thư viện của sếp</h2>
+        <button id="btn-new-bookcase" class="pill-btn solid">＋ Giá sách mới</button>
       </div>
-      <ul id="page-list" class="page-list"></ul>
-      <div class="page-actions">
-        <button id="btn-add-page-pdf" class="mini-btn">＋ Từ PDF</button>
-        <button id="btn-delete-page" class="mini-btn danger">Xoá trang</button>
+      <div class="room" id="room">
+        <div class="room-wall"></div>
+        <div class="room-floor"></div>
+        <div class="room-lamp" aria-hidden="true"><div class="lamp-shade"></div><div class="lamp-stand"></div><div class="lamp-glow"></div></div>
+        <div id="bookcase-list" class="bookcase-list room-shelves"></div>
+        <div class="room-sofa" aria-hidden="true"><div class="sofa-back"></div><div class="sofa-seat"></div><div class="sofa-arm left"></div><div class="sofa-arm right"></div><div class="sofa-cushion"></div></div>
+        <div class="room-corners">
+          <button class="corner-btn" data-goto="calendar">🗓️<span>Lịch</span></button>
+          <button class="corner-btn" data-goto="whiteboard">🎨<span>Bảng trắng</span></button>
+          <button class="corner-btn" data-goto="reminds">🔔<span>Nhắc việc</span></button>
+          <button class="corner-btn" data-goto="pinboard">📌<span>Bảng ghim</span></button>
+        </div>
       </div>
-    </div>
+      <p class="muted small">Bấm vào gáy sách để mở sổ · kéo thả PDF từ Finder lên giá sách để thêm sách</p>
+    </section>
 
-    <div class="sidebar-footer">MacNotes · local-first</div>
-  </aside>
+    <!-- Calendar -->
+    <section class="card zone-calendar" id="zone-calendar">
+      <div class="card-head">
+        <h2>🗓️ Lịch</h2>
+        <div class="cal-nav">
+          <button id="cal-prev" class="icon-btn" title="Tháng trước">‹</button>
+          <span id="cal-title" class="cal-title"></span>
+          <button id="cal-next" class="icon-btn" title="Tháng sau">›</button>
+        </div>
+      </div>
+      <div class="cal-weekdays"><span>T2</span><span>T3</span><span>T4</span><span>T5</span><span>T6</span><span>T7</span><span>CN</span></div>
+      <div id="cal-grid" class="cal-grid"></div>
+      <div class="cal-detail">
+        <h3 id="cal-selected-label">Hôm nay</h3>
+        <textarea id="day-note-input" rows="2" placeholder="Ghi chú cho ngày này (thi, deadline…)"></textarea>
+        <div class="row-gap">
+          <button id="btn-save-day-note" class="pill-btn">Lưu ghi chú ngày</button>
+        </div>
+        <ul id="event-list" class="event-list"></ul>
+        <div class="event-form">
+          <input id="event-title" type="text" placeholder="Sự kiện mới…">
+          <input id="event-start" type="time" value="09:00">
+          <input id="event-end" type="time" value="10:00">
+        </div>
+        <div class="row-gap">
+          <button id="btn-add-event" class="pill-btn solid">＋ Thêm sự kiện</button>
+          <button id="btn-add-reminder-from-cal" class="pill-btn">🔔 Nhắc việc ngày này</button>
+        </div>
+      </div>
+    </section>
 
-  <!-- ============ Main ============ -->
-  <main id="main">
-    <header id="header">
-      <div class="titles">
-        <h1 id="nb-title">Chưa chọn sổ tay</h1>
-        <span id="page-title"></span>
+    <!-- Reminds -->
+    <section class="card card-pink-soft zone-reminds" id="zone-reminds">
+      <div class="card-head"><h2>🔔 Nhắc việc</h2></div>
+      <div class="remind-form">
+        <input id="remind-text" type="text" placeholder="Việc cần nhớ…">
+        <input id="remind-due" type="datetime-local">
+        <button id="btn-add-remind" class="pill-btn solid">＋ Thêm</button>
       </div>
-      <span id="status" class="status">Đã lưu</span>
-    </header>
+      <ul id="remind-list" class="remind-list"></ul>
+    </section>
 
-    <div id="toolbar" class="toolbar">
-      <div class="tool-group">
-        <button id="tool-pen" class="tool-btn active" title="Bút (P)">✒️</button>
-        <button id="tool-highlighter" class="tool-btn" title="Bút highlight (H)">🖍️</button>
-        <button id="tool-eraser" class="tool-btn" title="Tẩy (E)">🧽</button>
-        <button id="tool-text" class="tool-btn" title="Hộp văn bản (T)">T</button>
-        <button id="tool-image" class="tool-btn" title="Chèn ảnh (I)">🖼️</button>
-      </div>
-      <div class="tool-group">
-        <button id="btn-undo" class="tool-btn" title="Hoàn tác (⌘Z)">↩</button>
-        <button id="btn-redo" class="tool-btn" title="Làm lại (⌘⇧Z)">↪</button>
-      </div>
-      <div class="tool-group">
-        <label class="size-label" for="size-range">Cỡ</label>
-        <input id="size-range" type="range" min="1" max="20" value="3" step="1">
-      </div>
-      <div class="tool-group" id="color-swatches">
-        <button class="swatch active" data-color="#111111" style="--sw:#111111" title="Đen"></button>
-        <button class="swatch" data-color="#e03131" style="--sw:#e03131" title="Đỏ"></button>
-        <button class="swatch" data-color="#1971c2" style="--sw:#1971c2" title="Xanh dương"></button>
-        <button class="swatch" data-color="#2f9e44" style="--sw:#2f9e44" title="Xanh lá"></button>
-        <button class="swatch" data-color="#f08c00" style="--sw:#f08c00" title="Cam"></button>
-        <button class="swatch" data-color="#7048e8" style="--sw:#7048e8" title="Tím"></button>
-      </div>
-      <div class="tool-group">
-        <button id="tool-zoom-out" class="tool-btn" title="Thu nhỏ">−</button>
-        <span id="zoom-label" class="zoom-label">100%</span>
-        <button id="tool-zoom-in" class="tool-btn" title="Phóng to">＋</button>
-      </div>
-      <div class="tool-group export-group">
-        <button id="btn-export-png" class="mini-btn">Xuất PNG</button>
-        <button id="btn-export-pdf" class="mini-btn">Xuất PDF</button>
-      </div>
-    </div>
+    <!-- Whiteboard entry -->
+    <section class="card zone-whiteboard" id="zone-whiteboard">
+      <div class="card-head"><h2>🎨 Bảng trắng</h2></div>
+      <p class="muted" id="wb-entry-info">Canvas vô hạn — vẽ, kéo, phóng to thoải mái.</p>
+      <div class="wb-preview" aria-hidden="true"><span>✿</span><span>♡</span><span>☆</span></div>
+      <button id="btn-open-whiteboard" class="pill-btn solid big">Mở bảng trắng →</button>
+    </section>
 
-    <div id="stage">
-      <div id="page-wrap">
-        <canvas id="pdf-canvas"></canvas>
-        <canvas id="draw-canvas"></canvas>
-        <div id="overlay"></div>
+    <!-- Pinboard -->
+    <section class="card zone-pinboard" id="zone-pinboard">
+      <div class="card-head">
+        <h2>📌 Bảng ghim</h2>
+        <div class="row-gap">
+          <button id="btn-add-pin" class="pill-btn">＋ Giấy nhớ</button>
+          <button id="btn-pin-picture" class="pill-btn">🖼️ Ghim ảnh</button>
+        </div>
       </div>
-    </div>
+      <div id="pinboard" class="pinboard"></div>
+      <p class="muted small">Kéo để di chuyển · bấm ✎ để vẽ lên giấy · bấm đúp để sửa chữ</p>
+    </section>
   </main>
 </div>
+
+<!-- ================= NOTEBOOK / BOOK ================= -->
+<div id="view-notebook" class="view hidden">
+  <header class="nb-header">
+    <button id="btn-back-library" class="pill-btn">← Thư viện</button>
+    <div class="titles">
+      <h1 id="nb-title">Sổ tay</h1>
+      <span id="page-title" class="muted"></span>
+    </div>
+    <button id="btn-page-prev" class="pill-btn" title="Trang trước">‹ Trước</button>
+    <button id="btn-page-next" class="pill-btn" title="Trang sau">Sau ›</button>
+    <button id="btn-overview" class="pill-btn" title="Xem tất cả trang">▦ Tổng quan</button>
+    <span id="nb-status" class="status">Đã lưu</span>
+    <button id="btn-lock-notebook" class="pill-btn hidden" title="Khoá lại sổ này">🔒 Khoá lại</button>
+    <button id="btn-export-png" class="pill-btn">Xuất PNG</button>
+    <button id="btn-export-pdf" class="pill-btn solid">Xuất PDF</button>
+  </header>
+
+  <div id="toolbar" class="toolbar">
+    <div class="tool-group" id="tool-buttons">
+      <button class="tool-btn active" data-tool="pen" title="Bút bi (P)">✒️<span>Bút</span></button>
+      <button class="tool-btn" data-tool="pencil" title="Bút chì">✏️<span>Chì</span></button>
+      <button class="tool-btn" data-tool="inkpen" title="Bút mực">🖋️<span>Mực</span></button>
+      <button class="tool-btn" data-tool="highlighter" title="Bút highlight (H)">🖍️<span>Highlight</span></button>
+      <button class="tool-btn" data-tool="eraser" title="Tẩy (E)">🧽<span>Tẩy</span></button>
+      <button class="tool-btn" data-tool="text" title="Hộp văn bản (T) — bấm đúp lên trang">T<span>Chữ</span></button>
+      <button class="tool-btn" data-tool="image" title="Chèn ảnh (I)">🖼️<span>Ảnh</span></button>
+      <button class="tool-btn" data-tool="shape-line" title="Đường thẳng">╱<span>Thẳng</span></button>
+      <button class="tool-btn" data-tool="shape-rect" title="Hình chữ nhật">▭<span>Chữ nhật</span></button>
+      <button class="tool-btn" data-tool="shape-circle" title="Hình tròn">○<span>Tròn</span></button>
+      <button class="tool-btn" data-tool="shape-triangle" title="Hình tam giác">△<span>Tam giác</span></button>
+      <button class="tool-btn" data-tool="lasso" title="Lasso — khoanh chọn nét">◌<span>Lasso</span></button>
+      <button class="tool-btn" data-tool="ruler" title="Thước kẻ">📏<span>Thước</span></button>
+    </div>
+    <div class="tool-group">
+      <button id="btn-undo" class="tool-btn" title="Hoàn tác (⌘Z)">↩</button>
+      <button id="btn-redo" class="tool-btn" title="Làm lại (⌘⇧Z)">↪</button>
+    </div>
+    <div class="tool-group">
+      <label class="size-label" for="size-range">Cỡ <span id="size-label">3</span></label>
+      <input id="size-range" type="range" min="1" max="20" value="3" step="1">
+    </div>
+    <div class="tool-group" id="color-swatches"></div>
+    <div class="tool-group">
+      <button id="btn-sticker" class="tool-btn" title="Sticker & washi tape">🌸<span>Sticker</span></button>
+      <button id="btn-page-template" class="tool-btn" title="Mẫu giấy của trang này">▤<span>Mẫu trang</span></button>
+      <button id="btn-zoombox" class="tool-btn" title="Hộp phóng to để viết nhỏ">🔍<span>Zoom box</span></button>
+      <button id="btn-versions" class="tool-btn" title="Lịch sử phiên bản trang">🕘<span>Phiên bản</span></button>
+    </div>
+    <div class="tool-group">
+      <button id="tool-zoom-out" class="tool-btn" title="Thu nhỏ">−</button>
+      <span id="zoom-label" class="zoom-label">100%</span>
+      <button id="tool-zoom-in" class="tool-btn" title="Phóng to">＋</button>
+    </div>
+  </div>
+
+  <div class="nb-body">
+    <aside class="page-strip">
+      <div class="card-head"><h3>Trang</h3><button id="btn-add-page" class="icon-btn" title="Thêm trang">＋</button></div>
+      <div id="page-list" class="page-list"></div>
+      <button id="btn-add-page-pdf" class="pill-btn">＋ Trang từ PDF</button>
+      <button id="btn-delete-page" class="pill-btn danger">Xoá trang này</button>
+    </aside>
+    <div id="stage">
+      <div id="zoombox-panel" class="zoombox-panel hidden">
+        <div class="zoombox-head"><span>🔍 Viết trong hộp này — nét hiện phóng to trên trang</span><button id="btn-zoombox-close" class="icon-btn">×</button></div>
+        <canvas id="zoombox-canvas" width="640" height="190"></canvas>
+      </div>
+      <div id="page-scaler">
+        <div id="page-wrap">
+          <canvas id="paper-canvas" width="794" height="1123"></canvas>
+          <canvas id="pdf-canvas"></canvas>
+          <canvas id="draw-canvas"></canvas>
+          <div id="overlay"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ================= WHITEBOARD (infinite canvas) ================= -->
+<div id="view-whiteboard" class="view hidden">
+  <header class="nb-header">
+    <button id="btn-wb-back" class="pill-btn">← Thư viện</button>
+    <div class="titles"><h1>🎨 Bảng trắng</h1><span class="muted">canvas vô hạn · lăn chuột để zoom · kéo bằng công cụ bàn tay / giữ Space</span></div>
+    <span id="wb-status" class="status">Đã lưu</span>
+  </header>
+  <div class="toolbar">
+    <div class="tool-group" id="wb-tool-buttons">
+      <button class="tool-btn active" data-wb-tool="pen" title="Bút">✒️<span>Bút</span></button>
+      <button class="tool-btn" data-wb-tool="highlighter" title="Highlight">🖍️<span>Highlight</span></button>
+      <button class="tool-btn" data-wb-tool="eraser" title="Tẩy nét">🧽<span>Tẩy</span></button>
+      <button class="tool-btn" data-wb-tool="pan" title="Di chuyển canvas">✋<span>Kéo</span></button>
+      <button class="tool-btn" data-wb-tool="text" title="Chữ — bấm lên bảng">T<span>Chữ</span></button>
+    </div>
+    <div class="tool-group">
+      <button id="btn-wb-image" class="tool-btn" title="Chèn ảnh">🖼️<span>Ảnh</span></button>
+      <button id="wb-undo" class="tool-btn" title="Hoàn tác">↩</button>
+      <button id="wb-redo" class="tool-btn" title="Làm lại">↪</button>
+      <button id="wb-clear" class="tool-btn" title="Xoá toàn bộ bảng">🗑️</button>
+    </div>
+    <div class="tool-group">
+      <label class="size-label" for="wb-size">Cỡ</label>
+      <input id="wb-size" type="range" min="1" max="24" value="4" step="1">
+    </div>
+    <div class="tool-group" id="wb-colors"></div>
+    <div class="tool-group">
+      <button id="wb-zoom-out" class="tool-btn" title="Thu nhỏ">−</button>
+      <span id="wb-zoom-label" class="zoom-label">100%</span>
+      <button id="wb-zoom-in" class="tool-btn" title="Phóng to">＋</button>
+      <button id="wb-reset" class="tool-btn" title="Về gốc">⌂</button>
+    </div>
+  </div>
+  <div id="wb-stage"><canvas id="wb-canvas"></canvas></div>
+</div>
+
+<div id="modal-root"></div>
+<div id="toast" class="toast hidden"></div>
 
 <script type="module">
   import * as pdfjsLib from '../node_modules/pdfjs-dist/build/pdf.min.mjs';
   pdfjsLib.GlobalWorkerOptions.workerSrc = '../node_modules/pdfjs-dist/build/pdf.worker.min.mjs';
   window.pdfjsLib = pdfjsLib;
 </script>
+<script src="palettes.js"></script>
+<script src="paper.js"></script>
 <script src="draw.js"></script>
 <script src="pdf.js"></script>
 <script src="storage.js"></script>
