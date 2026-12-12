@@ -459,3 +459,22 @@ Independent verifier: APPROVE (temp-clone merge zero conflicts,
 combined harness 66/66, node --check clean, screenshots inspected).
 Merged to main, packaged MacNotes-0.4.4-arm64-mac.zip, GitHub
 Release v0.4.4. Real-Mac smoke test remains the owner's.
+
+## 0.4.5 palettes QA (2026-12-12)
+
+Owner sent nine palette reference images. Duplicate check against the
+existing 24 palettes (mean nearest-colour RGB distance per palette):
+nearest matches ranged 35.2 (Berry Coast vs Vintage Paper) to 70.9
+(Hot Fuchsia Sky vs Lavender) — none same/near-identical, so all nine
+added, 33 total: Sakura Night, Sakura Cafe, Buttercup Sky, Peony
+Garden, Pantone Collage, Burgundy Blossom, Berry Coast, Coral Sunset,
+Hot Fuchsia Sky. Notes: Sakura Cafe's printed last hex F2CF2A is a
+saturated yellow that contradicts its "Misty Rose" swatch, so pale
+rose #F2CFCF is used; Peony Garden keeps all six reference colours
+(picker and shelf dots handle six; modal copy no longer says
+"5-colour"). "Cafe" is unaccented to keep the english-ui harness
+check green. Harness 66/66, node --check clean, palette-picker
+screenshot inspected (`docs/shots/palette-picker.png`, all nine new
+palettes visible). Independent verifier review before merge;
+packaged `MacNotes-0.4.5-arm64-mac.zip`, GitHub Release v0.4.5.
+Real-Mac smoke test remains the owner's.

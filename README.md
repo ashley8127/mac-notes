@@ -1,8 +1,8 @@
 # MacNotes
 
-## ⬇️ [Download MacNotes 0.4.4](https://github.com/ashley8127/mac-notes/releases/tag/v0.4.4)
+## ⬇️ [Download MacNotes 0.4.5](https://github.com/ashley8127/mac-notes/releases/tag/v0.4.5)
 
-Download `MacNotes-0.4.4-arm64-mac.zip` from the release page, unzip it, then
+Download `MacNotes-0.4.5-arm64-mac.zip` from the release page, unzip it, then
 right-click `MacNotes.app` → **Open** on first launch (unsigned app). Apple
 Silicon (arm64) macOS.
 
@@ -24,7 +24,7 @@ with pen-tablet pressure support, PDF annotation, autosave — no account, no cl
   Demo screenshots: `docs/shots/pixel-home-light.png` /
   `pixel-home-dark.png` (regenerate with `node tools/render-pixel-demo.js`). The room
   itself is the navigation (all UI text in English): each bookcase is a shelf
-  unit themed by a 5-color palette (24 curated palettes in
+  unit themed by a 5-color palette (33 curated palettes in
   `renderer/palettes.js`, incl. the owner's Space Cadet) and each notebook is
   a book spine on the shelf (colour/decoration only, no title text on the
   spine; the title shows in the hover tooltip) — click a spine to open it, a nameplate for
@@ -148,10 +148,17 @@ features, lecture audio recording.
   left; hanging "+ Bookcase" sign lowered so it is not clipped.
   Harness 66/66; screenshots `docs/shots/pixel-home-{light,dark}.png`,
   `pinboard-light.png`, `eraser-area.png`.
-- Packaged build: `MacNotes-0.4.4-arm64-mac.zip` (macOS arm64, unsigned).
+- **0.4.5 palettes (2026-12-12):** nine owner-supplied palettes added
+  (33 total; none duplicated an existing palette): Sakura Night,
+  Sakura Cafe, Buttercup Sky, Peony Garden (keeps all six reference
+  colours), Pantone Collage, Burgundy Blossom, Berry Coast, Coral
+  Sunset, Hot Fuchsia Sky. Screenshot `docs/shots/palette-picker.png`
+  (regenerate with `node tools/render-palette-picker.js`).
+  Harness 66/66.
+- Packaged build: `MacNotes-0.4.5-arm64-mac.zip` (macOS arm64, unsigned).
 
 ## Install
-1. Download and unzip `MacNotes-0.4.4-arm64-mac.zip` → `MacNotes.app`.
+1. Download and unzip `MacNotes-0.4.5-arm64-mac.zip` → `MacNotes.app`.
 2. The app is unsigned, so on first launch **right-click the app → Open**
    (don't double-click), then confirm **Open** in the dialog. If macOS
    still blocks it: System Settings → Privacy & Security → **Open Anyway**.
@@ -237,7 +244,7 @@ Three layers, no build step (vanilla JS + HTML/CSS):
   (save page PNG, export notebook PDF). The renderer has no Node access.
 - **Renderer (`renderer/`)** — `index.html` (layout + element IDs the app
   code binds to), `styles.css` (pink pastel + evening-dark themes, isometric room), and plain
-  scripts loaded in order: `palettes.js` (12 bookcase palettes), `paper.js`
+  scripts loaded in order: `palettes.js` (33 bookcase palettes), `paper.js`
   (templates + decorative patterns), `draw.js` (all tools, undo/redo, zoom),
   `pdf.js` (PDF.js rendering + annotation), `storage.js` (renderer-side
   wrapper around `window.macNotes`), `app.js` (wires sidebar, pages,

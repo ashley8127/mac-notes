@@ -736,8 +736,8 @@
       { size: 8, weight: LABEL_WEIGHT, maxW: w - 16, minSize: 6, padX: 9, h: 11, radius: 3,
         bg: '#FFF3E2', border: P.woodDark, shadow: false });
     // palette dots along the bottom frame
-    palette.slice(0, 5).forEach(function (hex, i) {
-      circle(x + Math.floor(w / 2) + (i - 2) * 6, y + h - 4, 1, hex);
+    palette.forEach(function (hex, i) {
+      circle(x + Math.floor(w / 2) + (i - (palette.length - 1) / 2) * 6, y + h - 4, 1, hex);
     });
 
     var lay = spineLayout(cell);
