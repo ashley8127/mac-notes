@@ -113,6 +113,7 @@
     <button id="btn-page-prev" class="pill-btn" title="Previous page">‹ Prev</button>
     <button id="btn-page-next" class="pill-btn" title="Next page">Next ›</button>
     <button id="btn-overview" class="pill-btn" title="View all pages">▦ Overview</button>
+    <button id="btn-reading" class="pill-btn" title="Reading mode — flip through this notebook like a book">📖 Read</button>
     <span id="nb-status" class="status">Saved</span>
     <button id="btn-lock-notebook" class="pill-btn hidden" title="Lock this notebook again">🔒 Lock</button>
     <button id="btn-ai" class="pill-btn" title="AI tools: recognize handwriting, summarize, ask, flashcards">✨ AI</button>
@@ -125,6 +126,7 @@
       <button class="tool-btn active" data-tool="pen" title="Ballpoint pen (P)">✒️<span>Pen</span></button>
       <button class="tool-btn" data-tool="pencil" title="Pencil">✏️<span>Pencil</span></button>
       <button class="tool-btn" data-tool="inkpen" title="Ink pen">🖋️<span>Ink</span></button>
+      <button class="tool-btn" data-tool="calligraphy" title="Calligraphy pen (C) — ink shifts colour with writing speed">🖌️<span>Calligraphy</span></button>
       <button class="tool-btn" data-tool="highlighter" title="Highlighter (H)">🖍️<span>Highlight</span></button>
       <button class="tool-btn" data-tool="eraser" title="Eraser (E)">🧽<span>Eraser</span></button>
       <button class="tool-btn" data-tool="text" title="Text box (T) — double-click the page">T<span>Text</span></button>
@@ -135,6 +137,11 @@
       <button class="tool-btn" data-tool="shape-triangle" title="Triangle">△<span>Triangle</span></button>
       <button class="tool-btn" data-tool="lasso" title="Lasso — circle strokes to select">◌<span>Lasso</span></button>
       <button class="tool-btn" data-tool="ruler" title="Ruler">📏<span>Ruler</span></button>
+    </div>
+    <div class="tool-group nib-group hidden" id="nib-group">
+      <label class="size-label" for="nib-select">Nib</label>
+      <select id="nib-select" title="Calligraphy nib style"></select>
+      <span class="nib-hint" title="Slow writing lays deep ink; fast flicks go lighter and shift hue">slow = deep · fast = light</span>
     </div>
     <div class="tool-group">
       <button id="btn-undo" class="tool-btn" title="Undo (⌘Z)">↩</button>
@@ -218,6 +225,30 @@
   <div id="wb-stage"><canvas id="wb-canvas"></canvas></div>
 </div>
 
+<!-- ================= READING MODE ================= -->
+<div id="reading-mode" class="reading-mode hidden" role="dialog" aria-label="Reading mode">
+  <div class="reading-top">
+    <span id="reading-title" class="reading-title">Reading</span>
+    <span id="reading-page-label" class="reading-page-label"></span>
+    <span class="reading-spacer"></span>
+    <button id="btn-reading-sound" class="pill-btn" title="Page-turn sound on/off">🔊 Sound on</button>
+    <button id="btn-reading-exit" class="pill-btn solid" title="Back to writing (Esc)">✕ Exit reading</button>
+  </div>
+  <div class="reading-stage" id="reading-stage">
+    <button id="btn-reading-prev" class="reading-nav" title="Previous page (←)" aria-label="Previous page">‹</button>
+    <div class="reading-book" id="reading-book">
+      <img id="reading-page-img" class="reading-page-img" alt="Notebook page">
+      <div id="reading-leaf" class="reading-leaf hidden">
+        <div class="reading-leaf-face reading-leaf-front"><img id="reading-leaf-img" alt=""></div>
+        <div class="reading-leaf-face reading-leaf-back"></div>
+      </div>
+      <div class="reading-spine" aria-hidden="true"></div>
+    </div>
+    <button id="btn-reading-next" class="reading-nav" title="Next page (→)" aria-label="Next page">›</button>
+  </div>
+  <p class="reading-hint">← → or Space to turn · swipe or click a page edge · Esc to exit</p>
+</div>
+
 <div id="modal-root"></div>
 <div id="toast" class="toast hidden"></div>
 
@@ -228,6 +259,7 @@
 </script>
 <script src="palettes.js"></script>
 <script src="paper.js"></script>
+<script src="ink-reading.js"></script>
 <script src="draw.js"></script>
 <script src="pdf.js"></script>
 <script src="storage.js"></script>

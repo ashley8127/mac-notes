@@ -40,6 +40,10 @@
  *       top-bar sizing stay), no decorative fake spines/stacks and
  *       exactly one lily-vase draw site, hanging sign lowered, sofa
  *       group shifted left.
+ *   (l) ink + reading: calligraphy nibs/directional width/speed
+ *       gradient (draw.js), clipboard-paste trim + sticker background
+ *       removal + library validation (ink-reading.js, storage
+ *       settings), reading-mode swipe/step/sound plan, UI wiring.
  *   (k) in-app updater (main/updater.js) with mocked fetch/fs only —
  *       no real network: version compare, asset selection, GitHub
  *       error states (private-repo 404, token, rate limit, network),
@@ -1697,6 +1701,195 @@ async function updaterChecks() {
   });
 }
 
+
+// ------------------------------------------------------- (l) ink + reading
+function inkReadingChecks() {
+  const draw = require(path.join(repoRoot, 'renderer', 'draw.js'));
+  const ink = require(path.join(repoRoot, 'renderer', 'ink-reading.js'));
+
+  check('calligraphy: multiple nib styles with distinct characters', () => {
+    const nibs = draw.CALLIGRAPHY_NIBS;
+    assert(nibs.length >= 4, 'only ' + nibs.length + ' nibs');
+    const ids = nibs.map((n) => n.id);
+    assert(new Set(ids).size === ids.length, 'duplicate nib ids');
+    for (const id of ['flat', 'brush', 'pointed']) assert(ids.includes(id), 'missing nib ' + id);
+    assert(draw.calligraphyNib('nope').id === nibs[0].id, 'unknown nib should fall back');
+    assert(draw.TOOLS.includes('calligraphy'), 'calligraphy not in TOOLS');
+    return nibs.map((n) => n.label).join(' / ');
+  });
+
+  check('calligraphy: flat nib is directional, brush is pressure-led', () => {
+    const across = draw.calligraphyWidth(3, 0.6, 0.2, (35 + 90) * Math.PI / 180, 'flat');
+    const along = draw.calligraphyWidth(3, 0.6, 0.2, 35 * Math.PI / 180, 'flat');
+    assert(across > along * 3, `flat across ${across.toFixed(1)} vs along ${along.toFixed(1)}`);
+    const light = draw.calligraphyWidth(3, 0.1, 0.2, 0, 'brush');
+    const heavy = draw.calligraphyWidth(3, 1, 0.2, 0, 'brush');
+    assert(heavy > light * 3, `brush pressure ${light.toFixed(1)} -> ${heavy.toFixed(1)}`);
+    const slowW = draw.calligraphyWidth(3, 0.6, 0, 1, 'flat');
+    const fastW = draw.calligraphyWidth(3, 0.6, 2.5, 1, 'flat');
+    assert(fastW < slowW, 'fast writing should thin the line');
+    return `flat ${along.toFixed(1)}..${across.toFixed(1)}px by direction; brush ${light.toFixed(1)}..${heavy.toFixed(1)}px by pressure`;
+  });
+
+  check('calligraphy: ink colour shifts with writing speed', () => {
+    const slow = draw.calligraphyInkColor('#7048E8', 0, 0.8, 'flat');
+    const mid = draw.calligraphyInkColor('#7048E8', 0.7, 0.5, 'flat');
+    const fast = draw.calligraphyInkColor('#7048E8', 2.2, 0.3, 'flat');
+    assert(slow !== mid && mid !== fast && slow !== fast, 'no gradient: ' + [slow, mid, fast]);
+    const lSlow = draw.hexToHsl(slow).l, lFast = draw.hexToHsl(fast).l;
+    assert(lFast > lSlow + 0.08, `fast ink should be lighter (${lSlow.toFixed(2)} -> ${lFast.toFixed(2)})`);
+    assert(Math.abs(draw.hexToHsl(fast).h - draw.hexToHsl(slow).h) > 8, 'hue should travel');
+    // A stroke that starts slow and ends fast bakes a multi-colour gradient.
+    const pts = Array.from({ length: 24 }, (_, i) => ({
+      x: 60 + i * 12, y: 200, p: 0.65, t: i < 12 ? i * 90 : 1080 + (i - 12) * 7,
+    }));
+    const baked = draw.computeCalligraphyPoints(pts, 3, 'brush', '#C65D7B');
+    const colours = new Set(baked.map((q) => q.c));
+    assert(colours.size >= 3, 'baked gradient has only ' + colours.size + ' colours');
+    assert(baked[0].w < baked[10].w, 'entry should taper');
+    assert(baked[baked.length - 1].w < baked[14].w, 'exit should taper');
+    return `slow ${slow} -> fast ${fast}; ${colours.size} colours baked along one stroke`;
+  });
+
+  check('calligraphy: engine stroke bakes nib/width/colour, eraser splits it', () => {
+    const handlers = {};
+    const ctx = {
+      beginPath() {}, moveTo() {}, lineTo() {}, quadraticCurveTo() {},
+      stroke() {}, clearRect() {}, setTransform() {}, save() {}, restore() {},
+      closePath() {}, ellipse() {}, arc() {}, fill() {}, fillRect() {},
+    };
+    const canvas = {
+      style: {}, width: 0, height: 0, offsetLeft: 0, offsetTop: 0,
+      getContext: () => ctx,
+      addEventListener: (name, fn) => { handlers[name] = fn; },
+      setPointerCapture() {},
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: 794, height: 1123 }),
+    };
+    const engine = new draw.DrawEngine(canvas, {});
+    engine.setTool('calligraphy');
+    assert(engine.setCalligraphyNib('brush') === 'brush', 'nib setter failed');
+    const ev = (x, y, t, p) => ({
+      clientX: x, clientY: y, pressure: p, timeStamp: t, pointerId: 1,
+      pointerType: 'pen', button: 0, preventDefault() {},
+    });
+    handlers.pointerdown(ev(80, 200, 0, 0.4));
+    for (let i = 1; i <= 10; i++) handlers.pointermove(ev(80 + i * 22, 200, i * 90, 0.7));
+    for (let i = 1; i <= 10; i++) handlers.pointermove(ev(300 + i * 22, 200, 900 + i * 7, 0.4));
+    handlers.pointerup(ev(520, 200, 980, 0.4));
+    const strokes = engine.getStrokes();
+    assert(strokes.length === 1 && strokes[0].tool === 'calligraphy' && strokes[0].nib === 'brush',
+      'stroke not stored as calligraphy/brush: ' + JSON.stringify(strokes[0] || {}).slice(0, 120));
+    assert(strokes[0].points.every((q) => q.w > 0 && /^#[0-9A-F]{6}$/i.test(q.c)),
+      'points missing baked w/c');
+    assert(new Set(strokes[0].points.map((q) => q.c)).size >= 2, 'no colour gradient on stroke');
+    assert(!('_smoothVel' in strokes[0]), 'transient velocity leaked into saved stroke');
+    const saved = JSON.parse(JSON.stringify(strokes));
+    engine.loadStrokes(saved);
+    assert(JSON.stringify(engine.getStrokes()) === JSON.stringify(saved), 'JSON round-trip changed stroke');
+    engine.setSize(10);
+    assert(engine.eraseAt(300, 200) === true, 'eraser did not touch calligraphy stroke');
+    const pieces = engine.getStrokes();
+    assert(pieces.length === 2 && pieces.every((q) => q.tool === 'calligraphy' && q.nib === 'brush'),
+      'erased pieces lost calligraphy identity: ' + pieces.length);
+    return 'pointer stroke stored with gradient; eraser split keeps nib + colours';
+  });
+
+  check('paste: auto-trim removes whitespace/borders, keeps content', () => {
+    const W = 60, H = 44;
+    const data = new Uint8ClampedArray(W * H * 4);
+    for (let i = 0; i < W * H; i++) data.set([252, 250, 248, 255], i * 4);
+    for (let y = 12; y < 30; y++) for (let x = 15; x < 45; x++) data.set([190, 40, 60, 255], (y * W + x) * 4);
+    const bounds = ink.findTrimBounds(data, W, H, { pad: 2 });
+    assert(bounds.x === 13 && bounds.y === 10 && bounds.w === 34 && bounds.h === 22,
+      'trim bounds wrong: ' + JSON.stringify(bounds));
+    // Transparent margin trims too; an all-background image is null.
+    const clear = new Uint8ClampedArray(W * H * 4);
+    assert(ink.findTrimBounds(clear, W, H) === null, 'empty image should trim to null');
+    const fit = ink.fitWithin(2400, 1200, 654, 843, { upscale: true });
+    assert(fit.w === 654 && fit.h === 327, 'fitWithin wrong: ' + JSON.stringify(fit));
+    const place = ink.centeredPlacement(fit.w, fit.h, 794, 1123);
+    assert(place.x >= 0 && place.x + fit.w <= 794 && place.y >= 0, 'placement off page');
+    return 'border trimmed to content+pad; fitted + centred on A4 page';
+  });
+
+  check('stickers: background removal clears edges, keeps interior', () => {
+    const W = 40, H = 40;
+    const data = new Uint8ClampedArray(W * H * 4);
+    for (let i = 0; i < W * H; i++) data.set([255, 255, 255, 255], i * 4);
+    // Red ring with a white centre: centre shares the bg colour but
+    // is not edge-connected, so it must survive.
+    for (let y = 10; y < 30; y++) for (let x = 10; x < 30; x++) {
+      if (x < 14 || x >= 26 || y < 14 || y >= 26) data.set([200, 30, 30, 255], (y * W + x) * 4);
+    }
+    const out = ink.removeBackgroundEdges(data, W, H, { tolerance: 42 });
+    assert(out.removed > 800, 'removed only ' + out.removed);
+    assert(data[3] === 0, 'corner not cleared');
+    assert(data[(20 * W + 20) * 4 + 3] === 255, 'interior white was eaten');
+    assert(data[(12 * W + 20) * 4 + 3] === 255, 'subject was eaten');
+    const crop = ink.cropRectFromFractions(200, 100, { left: 0.1, right: 0.2, top: 0.25, bottom: 0.25 });
+    assert(crop.x === 20 && crop.w === 140 && crop.y === 25 && crop.h === 50,
+      'crop rect wrong: ' + JSON.stringify(crop));
+    return 'edge flood-fill only; crop fractions map to pixels';
+  });
+
+  check('stickers: library validation + settings persistence', () => {
+    const good = 'data:image/png;base64,iVBORw0KGgo=';
+    const clean = ink.normalizeCustomStickers([
+      { id: 'a', name: ' Cat ', dataUrl: good, createdAt: 5 },
+      { id: 'b', dataUrl: 'https://example.com/x.png' },
+      { id: 'c', dataUrl: 'data:text/html;base64,PHNjcmlwdD4=' },
+      null, 'junk',
+    ]);
+    assert(clean.length === 1 && clean[0].name === 'Cat', 'junk not filtered: ' + JSON.stringify(clean));
+    const storage = require(path.join(repoRoot, 'main', 'storage.js'));
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-ink-'));
+    try {
+      storage.saveSettings(tmp, { customStickers: clean });
+      assert(storage.getSettings(tmp).customStickers.length === 1, 'library not persisted');
+      const after = storage.saveSettings(tmp, { autoBackup: true });
+      assert(after.customStickers.length === 1, 'unrelated settings patch dropped the library');
+      const bad = storage.saveSettings(tmp, { customStickers: [{ dataUrl: 'javascript:alert(1)' }] });
+      assert(bad.customStickers.length === 0, 'non-image sticker accepted by storage');
+    } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+    return 'only image data URLs saved; library survives other settings patches';
+  });
+
+  check('reading: swipe/step/sound plan', () => {
+    assert(ink.swipeDirection(-90, 12) === 1, 'swipe left should be next');
+    assert(ink.swipeDirection(90, 12) === -1, 'swipe right should be prev');
+    assert(ink.swipeDirection(-20, 4) === 0, 'nudge should not flip');
+    assert(ink.swipeDirection(-90, 120) === 0, 'vertical drag should not flip');
+    assert(ink.readingStep(0, -1, 5) === 0 && ink.readingStep(4, 1, 5) === 4 &&
+      ink.readingStep(2, 1, 5) === 3, 'readingStep clamp wrong');
+    const plan = ink.paperSoundPlan();
+    assert(plan.duration > 0.2 && plan.duration < 1, 'sound duration odd');
+    assert(plan.gain[0].v === 0 && plan.gain[plan.gain.length - 1].v === 0,
+      'sound envelope must start/end silent (no click)');
+    assert(Math.max(...plan.filterHz.map((k) => k.v)) > plan.filterHz[0].v,
+      'filter should sweep up as the leaf lifts');
+    return 'swipe left/right flip, scrolls do not; paper sound is click-free';
+  });
+
+  check('ink + reading: UI wiring present', () => {
+    const html = fs.readFileSync(path.join(repoRoot, 'renderer', 'index.html'), 'utf8');
+    const appJs = fs.readFileSync(path.join(repoRoot, 'renderer', 'app.js'), 'utf8');
+    const css = fs.readFileSync(path.join(repoRoot, 'renderer', 'styles.css'), 'utf8');
+    for (const needle of ['data-tool="calligraphy"', 'id="nib-select"', 'id="btn-reading"',
+      'id="reading-mode"', 'id="btn-reading-sound"', 'ink-reading.js']) {
+      assert(html.includes(needle), 'index.html missing ' + needle);
+    }
+    for (const needle of ['insertPastedImage', "addEventListener('paste'",
+      'stickerCreatorModal', 'placeCustomSticker', 'saveCustomStickers',
+      'openReading', 'turnReading', 'playPaperSound', 'requestFullscreen']) {
+      assert(appJs.includes(needle), 'app.js missing ' + needle);
+    }
+    assert(css.includes('.reading-leaf.next') && css.includes('@keyframes reading-flip-next'),
+      'reading flip CSS missing');
+    assert(css.includes('.custom-sticker-grid'), 'sticker library CSS missing');
+    return 'calligraphy + nib picker, paste, sticker library, reading overlay wired';
+  });
+}
+
 // ------------------------------------------------------------------- main
 async function main() {
   console.log(`MacNotes QA harness — repo: ${repoRoot}`);
@@ -1712,6 +1905,7 @@ async function main() {
   englishUiChecks();
   await aiChecks();
   roomPolishChecks();
+  inkReadingChecks();
   await updaterChecks();
 
   const passed = results.filter((r) => r.status === 'PASS').length;

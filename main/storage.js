@@ -630,6 +630,29 @@ function readAsset(baseDir, bcId, notebookId, relPath) {
 
 function settingsFile(baseDir) { return path.join(baseDir, 'settings.json'); }
 
+/* Custom sticker library: user-made stickers (PNG data URLs) saved in
+   settings.json so they ride along in library backups. Validated and
+   capped here — the renderer is not trusted with unbounded blobs. */
+const MAX_CUSTOM_STICKERS = 80;
+const MAX_STICKER_DATA_URL = 1600000; // chars, ~1.2MB of PNG
+function sanitizeCustomStickers(list) {
+  if (!Array.isArray(list)) return null;
+  const out = [];
+  for (const item of list) {
+    if (out.length >= MAX_CUSTOM_STICKERS) break;
+    if (!item || typeof item !== 'object') continue;
+    if (typeof item.dataUrl !== 'string' || item.dataUrl.length > MAX_STICKER_DATA_URL ||
+        !/^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(item.dataUrl)) continue;
+    out.push({
+      id: typeof item.id === 'string' && item.id ? item.id.slice(0, 80) : 'sticker-' + out.length,
+      name: (typeof item.name === 'string' && item.name.trim() ? item.name.trim() : 'My sticker').slice(0, 60),
+      dataUrl: item.dataUrl,
+      createdAt: typeof item.createdAt === 'number' && Number.isFinite(item.createdAt) ? item.createdAt : 0,
+    });
+  }
+  return out;
+}
+
 function getSettings(baseDir) {
   const data = readJson(settingsFile(baseDir), null) || {};
   return {
@@ -637,6 +660,7 @@ function getSettings(baseDir) {
     autoBackup: !!data.autoBackup,
     shortcuts: data.shortcuts && typeof data.shortcuts === 'object' && !Array.isArray(data.shortcuts)
       ? data.shortcuts : {},
+    customStickers: sanitizeCustomStickers(data.customStickers) || [],
   };
 }
 
@@ -655,6 +679,11 @@ function saveSettings(baseDir, patch) {
       throw new Error('Invalid shortcuts (needs an object)');
     }
     settings.shortcuts = patch.shortcuts;
+  }
+  if ('customStickers' in patch) {
+    const clean = sanitizeCustomStickers(patch.customStickers);
+    if (!clean) throw new Error('Invalid customStickers (needs an array)');
+    settings.customStickers = clean;
   }
   writeJsonAtomic(settingsFile(baseDir), settings);
   return settings;
@@ -693,6 +722,6 @@ module.exports = {
   savePage, addPage, insertPage, deletePage, movePage, saveAsset, readAsset,
   setPageBookmark, setPageTemplate, listPageVersions, restorePageVersion,
   setNotebookPassword, unlockNotebook, lockNotebook,
-  getSettings, saveSettings, exportLibraryZip,
+  getSettings, saveSettings, exportLibraryZip, sanitizeCustomStickers,
   searchLibrary,
 };
