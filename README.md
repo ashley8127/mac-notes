@@ -1,10 +1,12 @@
 # MacNotes
 
-## ⬇️ [Download MacNotes 0.5.0](https://github.com/ashley8127/mac-notes/releases/tag/v0.5.0)
+## ⬇️ [Download MacNotes 0.6.0](https://github.com/ashley8127/mac-notes/releases/tag/v0.6.0)
 
-Download `MacNotes-0.5.0-arm64-mac.zip` from the release page, unzip it, then
+Download `MacNotes-0.6.0-arm64-mac.zip` from the release page, unzip it, then
 right-click `MacNotes.app` → **Open** on first launch (unsigned app). Apple
-Silicon (arm64) macOS.
+Silicon (arm64) macOS. The zip is large (~260 MB) because 0.6.0 bundles a
+145.7 MB offline focus-music soundtrack (6 tracks, listed under Focus music
+below) — it plays with no network at all.
 
 A CollaNote-style, local-first note-taking app for macOS. Notebooks, handwriting
 with pen-tablet pressure support, PDF annotation, autosave — no account,
@@ -36,8 +38,10 @@ new releases.
   for a new bookcase. Desk objects are separate zones (each lifts on
   hover with its own tooltip; the desk body and mug open nothing): the
   desk calendar opens the Calendar panel, the book/card stack (badge =
-  saved set count) the **Flashcard sets** library, and the pen cup the
-  **Pen settings** dialog. The standing office whiteboard (metal frame,
+  saved set count) the **Flashcard sets** library, the pen cup the
+  **Pen settings** dialog, and the coffee mug the **Study corner**
+  (stats + timer); an exam-countdown pill on the desk front opens the
+  Calendar too. The standing office whiteboard (metal frame,
   caster wheels, marker tray) opens the Whiteboard, the cork pinboard
   (mirroring your real sticky notes) the Pinboard panel, the wall
   clock board — vertically centred on the window beside it — the
@@ -80,7 +84,8 @@ new releases.
     (% of pen size), with a live preview stroke. Persisted in
     `localStorage['macnotes-pen-settings']`; defaults reproduce the
     original widths. Stabilization + pressure apply at capture time
-    for pen/pencil/ink pen (notebook, sticky-note and whiteboard pen),
+    for pen/pencil/ink pen (notebook incl. both spread sheets, sticky-note,
+    whiteboard, scratch paper and zoom-box pen),
     and each stroke snapshots its min/max width (`stroke.pen`) so old
     strokes never re-render differently.
   - **Reminders**: add / toggle / delete with due date-time,
@@ -96,11 +101,18 @@ new releases.
     disc, under the whiteboard beside the tulips; hover tooltip “Focus
     music”). A bundled soundtrack ships inside the app
     (`renderer/music/*.opus`, audio-only, ~80 kbps) and plays **fully
-    offline**: Genshin Impact OST discs (Fontaine “Fountain of Belleau”
-    Disc 1, “Where Roads Are Pledged to Cross” Disc 1, Snezhnaya “Where
-    Mercy Endures” Disc 4, Fontaine “Cantus Aeternus” Disc 3, Inazuma
-    “Realm of Tranquil Eternity” Disc 3) plus cozy Undertale piano with
-    rain. Track list, play/pause, next/prev, stop, seek/progress, volume,
+    offline** — 6 tracks, 145.7 MB total:
+    1. Fountain of Belleau · Disc 1: Chanson of Justice and Impartiality
+       (Genshin Impact · Fontaine OST, 61:49)
+    2. Where Roads Are Pledged to Cross · Disc 1: Nordic Spring
+       (Genshin Impact OST, 36:42)
+    3. Where Mercy Endures · Disc 4: Shifting Shadows, Wavering Minds
+       (Genshin Impact · Snezhnaya OST, 29:45)
+    4. Cantus Aeternus · Disc 3: Balemoon Rising
+       (Genshin Impact · Fontaine OST, 8:58)
+    5. Realm of Tranquil Eternity · Disc 3: Battles of Inazuma
+       (Genshin Impact · Inazuma OST, 17:14)
+    6. Cozy Undertale Piano Music with Relaxing Rain (79:22) Track list, play/pause, next/prev, stop, seek/progress, volume,
     shuffle and loop (off / playlist / one track); the vinyl disc spins
     in the panel, the mini player and the room while playing. Playback
     continues while navigating (mini player bar on every view). Extra
@@ -170,8 +182,7 @@ new releases.
   encryption** — page files on disk remain plain JSON. Drawing tool names +
   stroke formats are documented at the top of `renderer/draw.js`.
 
-Deferred (not in this round): two-page spread view. Out of scope:
-lecture audio recording.
+Out of scope: lecture audio recording.
 
 ## AI features (Gemini / Claude / OpenAI-compatible)
 
@@ -201,9 +212,14 @@ an AI button is pressed — nothing is sent in the background. The API
 key stays on the Mac, is never shown in the UI, and is excluded from
 library backup zips.
 
-**Setup — nothing for the owner to do.** Mie provisions the Gemini key
-directly on the Mac after install (defaults: Gemini,
-`gemini-3.5-flash`), and Settings shows "AI is set up ✓". If no key
+**Setup — nothing for the owner to do, and free only.** Mie provisions
+the free-tier Gemini key directly on the Mac after install (defaults:
+Gemini, `gemini-3.5-flash` — if that model is unavailable on the key,
+the app falls back automatically to `gemini-2.5-flash`, then
+`gemini-2.0-flash`), and Settings shows "AI is set up ✓". No paid
+model or service is ever the default or required: the Claude and
+OpenAI-compatible options below are bring-your-own-key only, used
+only if the owner explicitly switches to them. If no key
 exists, the AI panel shows a friendly "ask Mie to set it up" message
 instead of demanding a key.
 
@@ -327,16 +343,14 @@ no key).
   file. Screenshots `docs/shots/ai-panel.png`,
   `docs/shots/ai-flashcards.png`. Merged to `main` after verifier
   review; a real-key smoke test on the owner's Mac is still pending.
-- **AI settings + provisioned-key fix (2026-12-13, `feat/ai-settings`,
-  unreleased):** 0.5.0 said "AI isn't set up yet" because Electron
+- **AI settings + provisioned-key fix (2026-12-13, in 0.6.0):** 0.5.0 said "AI isn't set up yet" because Electron
   userData is `~/Library/Application Support/mac-notes` (package.json
   name) while the key was provisioned under `MacNotes/`; the app now
   checks both folders (and migrates on save), plus Settings → AI
   gained provider (Gemini / OpenAI-compatible), endpoint, model
   dropdown + custom model, and key fields. Harness 112/112 (mocked
   fetch, both providers). Screenshots `docs/shots/ai-settings-*.png`.
-- **Claude provider + current-model display (2026-12-13,
-  `feat/ai-claude`, unreleased):** Claude (Anthropic) added as a
+- **Claude provider + current-model display (2026-12-13, in 0.6.0):** Claude (Anthropic) added as a
   third AI provider (Messages API, vision, model dropdown + custom);
   Settings → AI shows a prominent Current model card naming the
   exact model in use, live-updated while editing, and the AI tools
@@ -355,7 +369,7 @@ no key).
   `docs/shots/updater-settings-light.png`,
   `docs/shots/updater-settings-dark.png`. Merged to `main` after
   verifier review.
-- **App icon + primary-button polish (unreleased):** the packaged app
+- **App icon + primary-button polish (in 0.6.0):** the packaged app
   now has its own icon — a cherry blossom (sakura) in thin white line
   work on a deep-red rounded square (`build/icon.icns` / `icon.png` /
   `icon.svg`, wired via `build.mac.icon` in `package.json`; regenerate
@@ -366,12 +380,24 @@ no key).
   notebook header stays on one row down to 900px; before/after audit
   screenshots `docs/shots/buttons-{before,after}-*.png` (regenerate
   with `node tools/render-buttons-demo.js [prefix]`).
-- Harness 101/101 for 0.5.0 (updater with mocked network/filesystem +
-  AI with mocked Gemini; no real API calls in tests).
-- Packaged build: `MacNotes-0.5.0-arm64-mac.zip` (macOS arm64, unsigned).
+- **0.6.0 (2026-12-13):** room zones (centred reminders board, desk
+  calendar / flashcard stack / pen cup / coffee mug as separate zones,
+  exam-countdown pill, bottom hint bar removed), flashcard sets library,
+  pen settings, vinyl focus-music player with the bundled offline
+  soundtrack, Create Profile + export footer, scratch paper, pages
+  sidebar toggle, two-page spread, sakura app icon + pill-button polish,
+  Settings/dialog alignment audit, pinboard sticky-note modal fix, AI
+  provider choice (Gemini / Claude / OpenAI-compatible) with
+  endpoint/model/key + Current model card, AI tools dialog tabs, exam
+  countdown + coffee-cup study stats/Pomodoro timer, and the Settings
+  shortcuts save fix (array vs object). Harness **168/168** on the merged
+  tree (mocked network/filesystem; no real API calls in tests), dialog
+  geometry audit clean, AI tab click test passed.
+- Packaged build: `MacNotes-0.6.0-arm64-mac.zip` (macOS arm64, unsigned,
+  ~260 MB with the bundled soundtrack).
 
 ## Install
-1. Download and unzip `MacNotes-0.5.0-arm64-mac.zip` → `MacNotes.app`.
+1. Download and unzip `MacNotes-0.6.0-arm64-mac.zip` → `MacNotes.app`.
 2. The app is unsigned, so on first launch **right-click the app → Open**
    (don't double-click), then confirm **Open** in the dialog. If macOS
    still blocks it: System Settings → Privacy & Security → **Open Anyway**.

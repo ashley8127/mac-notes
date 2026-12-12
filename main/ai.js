@@ -36,10 +36,13 @@
 const fs = require('fs');
 const path = require('path');
 
-/* Gemini primary model + fallback chain, tried in order when the
-   DEFAULT model 404s (retired / not available for the key's
-   project). A model the owner explicitly picks is respected: its
-   404 is reported, not silently swapped for a different model. */
+/* Gemini is the primary provider; default model gemini-3.5-flash.
+   Fallback chain, tried in order when the DEFAULT model is
+   unavailable on the owner's key — 404 (retired / not in the key's
+   plan), 403 (model not allowed for the key) or 429 (per-model
+   quota) — so an out-of-plan default never just errors. A model
+   the owner explicitly picks is respected: its failure is
+   reported (naming the model), not silently swapped. */
 const MODELS = ['gemini-3.5-flash', 'gemini-2.5-flash', 'gemini-2.0-flash'];
 const PROVIDERS = {
   gemini: {
@@ -439,13 +442,13 @@ function friendlyHttpError(settings, status, detail) {
   const label = settings.label;
   const clean = redact(detail, settings.apiKey).slice(0, 300);
   let message;
-  if (status === 400) message = label + ' rejected the request (400). The page or text may be too large, or the model/endpoint settings may not match this provider.';
-  else if (status === 401 || status === 403) message = label + ' refused the API key (' + status + '). The key saved in Settings may be wrong, disabled, or for a different provider — check Settings → AI.';
+  if (status === 400) message = label + ' rejected the request for model “' + settings.model + '” (400). The page or text may be too large, or the model/endpoint settings may not match this provider.';
+  else if (status === 401 || status === 403) message = label + ' refused the API key for model “' + settings.model + '” (' + status + '). The key saved in Settings may be wrong, disabled, not allowed this model, or for a different provider — check Settings → AI.';
   else if (status === 404) message = label + ' could not find the model “' + settings.model + '” at this endpoint (404). Pick another model or check the endpoint in Settings → AI.';
-  else if (status === 429) message = label + ' rate limit reached (429) — the provider is busy or the quota is used up. Wait a minute and try again.';
-  else if (status === 529) message = label + ' is overloaded right now (529). Wait a minute and try again.';
-  else if (status >= 500) message = label + ' is having trouble right now (' + status + '). Try again in a bit.';
-  else message = label + ' request failed (' + status + ').';
+  else if (status === 429) message = label + ' rate limit reached for model “' + settings.model + '” (429) — the provider is busy or the quota for this model is used up. Wait a minute and try again.';
+  else if (status === 529) message = label + ' model “' + settings.model + '” is overloaded right now (529). Wait a minute and try again.';
+  else if (status >= 500) message = label + ' is having trouble with model “' + settings.model + '” right now (' + status + '). Try again in a bit.';
+  else message = label + ' request for model “' + settings.model + '” failed (' + status + ').';
   if (clean) message += ' Details: ' + clean;
   const err = new Error(message);
   err.status = status;
@@ -505,7 +508,11 @@ async function generateGemini(settings, opts, fetchImpl) {
       }, opts.timeoutMs);
     if (!res.ok) {
       lastError = friendlyHttpError({ ...settings, model }, res.status, errorDetail(data));
-      if (res.status === 404 && chain.length > 1) continue;
+      const unavailable = res.status === 404 || res.status === 403 || res.status === 429;
+      if (unavailable && chain.length > 1 && model !== chain[chain.length - 1]) continue;
+      if (chain.length > 1) {
+        lastError.message += ' (tried ' + chain.join(' → ') + ')';
+      }
       throw lastError;
     }
     const candidate = data && Array.isArray(data.candidates) ? data.candidates[0] : null;

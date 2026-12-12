@@ -1065,6 +1065,25 @@ async function aiChecks() {
       assert(urls.length === 2, 'expected 2 attempts, got ' + urls.length);
       return 'gemini-3.5-flash 404 -> gemini-2.5-flash answered';
     });
+    await check('ai: 429/403 on primary model fall back; total failure names the chain (mocked)', async () => {
+      for (const status of [429, 403]) {
+        const fetchImpl = async (url) => url.includes('gemini-3.5-flash')
+          ? { ok: false, status, json: async () => ({ error: { message: 'unavailable on this key' } }) }
+          : okResponse('fallback answer');
+        const out = await ai.summarize(tmp, { scope: 'page', title: 'DSA', text: 'Big-O notes' }, { fetchImpl });
+        assert(out.model === 'gemini-2.5-flash', status + ' should fall back: ' + JSON.stringify(out));
+      }
+      let threw = null;
+      try {
+        await ai.summarize(tmp, { scope: 'page', title: 'DSA', text: 'Big-O notes' }, {
+          fetchImpl: async () => ({ ok: false, status: 404,
+            json: async () => ({ error: { message: 'model not found' } }) }),
+        });
+      } catch (e) { threw = e; }
+      assert(threw && /gemini-3\.5-flash → gemini-2\.5-flash → gemini-2\.0-flash/.test(threw.message),
+        'total failure must name the tried chain: ' + (threw && threw.message));
+      return '429/403 fall back to gemini-2.5-flash; all-fail error names every model tried';
+    });
     await check('ai: summarize + chat prompts carry notebook text and history (mocked)', async () => {
       const bodies = [];
       const fetchImpl = async (url, opts) => { bodies.push(JSON.parse(opts.body)); return okResponse('ok'); };
@@ -1362,7 +1381,7 @@ async function aiChecks() {
               json: async () => ({ error: { message: 'bad key ' + OAI_KEY } }) }),
           });
         } catch (err) { threw = err; }
-        assert(threw && /refused the API key \(401\)/.test(threw.message), '401 message: ' + (threw && threw.message));
+        assert(threw && /refused the API key for model “[^”]+” \(401\)/.test(threw.message), '401 message: ' + (threw && threw.message));
         assert(!threw.message.includes(OAI_KEY), 'error leaked the key');
         threw = null;
         try {
@@ -1561,7 +1580,7 @@ async function aiChecks() {
       });
       await check('ai: Claude errors are clear + key redacted, refusal handled (mocked)', async () => {
         const cases = [
-          [401, /refused the API key \(401\)/],
+          [401, /refused the API key for model “[^”]+” \(401\)/],
           [404, /could not find the model/],
           [429, /rate limit/],
           [529, /overloaded/],

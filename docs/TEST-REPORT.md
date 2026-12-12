@@ -631,3 +631,61 @@ and asserts the card names claude-sonnet-4-5 as the model in use
 with the key field blank), inspected as images. Not yet verified: a
 real Anthropic API call with a real key (mocked here; needs
 owner/Mie smoke test).
+
+## 0.6.0 integration (2026-12-13, independent verifier + integrator)
+
+Merged into `main` (0.5.0 @ 22ac30e) in this order, each branch
+harness-green on its own first: fix/pinboard-sticky, fix/settings-align,
+fix/buttons-icon, feat/profile, feat/vinyl-player, feat/scratch-spread,
+feat/room-zones, feat/ai-claude (incl. feat/ai-settings), fix/ai-dialog,
+feat/coffee-stats (109/109 on its own; pushed during integration and
+included). feat/extras was not pushed before packaging, so it is not in
+0.6.0.
+
+Conflicts resolved keeping all features: pill-button CSS union with the
+dialog-alignment column; harness check sections unioned (no check
+dropped); profile + music settings sanitizers coexisting in
+main/storage.js; spread engines (left + right) created with pen
+settings and updated on pen-settings change; room zones for vinyl,
+flashcards, pen cup, coffee mug and exam badge coexisting (coffee zone
+stops before the pen cup; small desk-calendar zone kept so the stack /
+cup / mug are not swallowed; exam pill on the desk front); flashcard
+library + AI provider settings + AI dialog tabs in one renderer/ai.js
+(model banner + configured flag both kept); music + coffee panels both
+in index.html; owner-requested removal of the home-room bottom hint
+bar (coffee branch's re-added hint dropped).
+
+Integration fixes: Settings shortcuts save — the modal saves
+`shortcuts` as an array of {key, action} but main/storage.js required
+an object, so every UI save threw into the session-only toast and
+getSettings dropped arrays on read. Canonical form is now the
+sanitized array; legacy object form migrates. Scratch paper and
+zoom-box pen now use the pen-settings pressure curve + stabilization
+like the whiteboard. Demo seeds dismiss the first-launch profile
+prompt so spread/coffee/settings screenshots are not obscured; the
+dialog audit follows the new AI tab flow (tab -> Make flashcards ->
+Quiz).
+
+Verification on the merged tree:
+- QA harness **168/168 checks passed** (baseline main 101/101; +4 new
+  integration checks: shortcuts round-trip, legacy/junk sanitization,
+  spread/scratch/zoombox pen glue, room zones + AI tabs/providers
+  coexistence + hint bar stays removed).
+- Dialog geometry audit (`tools/render-dialog-audit.js`): **AUDIT
+  CLEAN** across light/dark/narrow, incl. Settings with profile +
+  updater + AI Current model sections.
+- AI dialog tab click test (`tools/test-ai-dialog-tabs.js`): **ALL AI
+  DIALOG TAB CHECKS PASSED** (configured + not-configured).
+- Pages demo assertions passed (scratch saves nothing, right-sheet
+  drawing autosaves, spread flips, sidebar toggle); vinyl, room-zones,
+  coffee, AI settings and AI panel demos rendered and inspected as
+  images (room light/dark with vinyl crate, centred reminders,
+  flashcard badge, exam pill; spread view; AI tabs with model banner;
+  Settings alignment; study corner timer/stats).
+- Offline: no CDN/web fonts in renderer; bundled soundtrack
+  (6 opus tracks, 145.7 MB) plays offline; only AI buttons and the
+  updater touch the network.
+
+Not verified: real AI calls with real keys (mocked), real tablet
+pressure on the right spread sheet / scratch canvas, packaged-app
+launch on the owner's Mac (unsigned; right-click -> Open first launch).
