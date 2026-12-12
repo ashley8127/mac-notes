@@ -3,32 +3,71 @@
 A CollaNote-style, local-first note-taking app for macOS. Notebooks, handwriting
 with pen-tablet pressure support, PDF annotation, autosave — no account, no cloud.
 
-## Features (v1)
-- **Home = Library**, 5 zones:
-  - **Bookcase (giá sách)**: create / rename / delete bookcases; each holds many notebooks. Hierarchy: Library > Bookcase > Notebook > Page.
-  - **Calendar (lịch)**: month view with a short note per day (exams, deadlines) — data layer + API in v1, UI to come.
-  - **Whiteboard**: one free-draw board (strokes, text, images), saved separately — data layer + API in v1, UI to come.
-  - **Reminds (nhắc việc)**: create / delete / mark done, with due date-time — data layer + API in v1, UI to come.
-  - **Pinboard (bảng ghim)**: sticky notes with text, paper color, free x/y position — data layer + API in v1, UI to come.
-- Notebooks: create / rename / delete; pages: add / delete / reorder (A4 pages)
-- Drawing: pen (Pointer Events pressure), highlighter, stroke eraser, colors, sizes, undo/redo, zoom & pan
-- Text boxes, insert images
-- Open a PDF (PDF.js), render pages, annotate on top
-- Autosave; export a page to PNG, a notebook to PDF
+## Features
+- **Home = isometric library room** (SVG/CSS art, no 3D): wooden shelf units
+  on a pastel wall, warm wooden floor, purple sofa, lamp glow. Each bookcase
+  is a shelf unit themed by a 5-color palette (12 curated palettes in
+  `renderer/palettes.js`, incl. the owner's Space Cadet); notebooks stand on
+  the shelf as covers (style + color from the palette). Calendar / whiteboard /
+  reminds / pinboard are clickable room corners opening their zones below.
+  Soft pink pastel bento cards, Playfair Display headings (Georgia fallback
+  offline), Vietnamese labels, light/dark toggle persisted in
+  `localStorage['macnotes-theme']` (dark = cozy evening library, navy/plum +
+  warm lamp glow).
+  - **Bookcase (giá sách)**: create / rename / delete, palette picker, import
+    a PDF as a book on the shelf (button or drag & drop from Finder).
+  - **Calendar (lịch)**: month grid, day notes, events (add/delete), quick
+    reminder for the selected day.
+  - **Whiteboard (bảng trắng)**: infinite canvas with pan/zoom camera
+    (strokes in world coordinates), pen/highlighter/eraser/text/images,
+    undo/redo, autosave.
+  - **Reminds (nhắc việc)**: add / toggle / delete with due date-time,
+    overdue highlighting.
+  - **Pinboard (bảng ghim)**: corkboard, draggable sticky papernotes, pin a
+    picture, draw on a papernote (editor overlay reusing the draw engine).
+- Notebooks: create with cover style/color + paper template/pattern; edit
+  later; password lock UI (privacy lock, unlock prompt, re-lock button).
+- Pages (A4): thumbnail strip, insert page between pages, page-flip
+  animation (CSS 3D, prev/next + Alt+click page edge), page overview grid
+  (drag reorder, bookmark tab colors, insert), delete, per-page template.
+- Paper templates (`renderer/paper.js`): grid / line / dot / blank / Cornell /
+  timetable / todo / weekly, plus subtle decorative patterns (stars, hearts,
+  flowers, clouds, cherries, bows) under the handwriting; export composites
+  template + pattern + strokes.
+- Drawing toolbar: pen, pencil, ink pen, highlighter, eraser, text, image,
+  line/rect/circle/triangle shapes, lasso, ruler — all via draw.js `setTool`;
+  colors + custom color, sizes, undo/redo, zoom. Zoom box: draggable page
+  region with a magnified writing panel. Stickers + washi tape: place, drag,
+  rotate, resize, delete (stored in `page.stickers`).
+- PDF books: open a book, pages materialise from the PDF and can be annotated;
+  add PDF pages to a notebook (button or drag & drop); drop an image on a
+  page to insert it.
+- Search across notebooks from the header; autosave; export page PNG /
+  notebook PDF (template + stickers composited).
+- Settings: export library zip, auto-backup toggle + folder display,
+  shortcut mapping for the Deco 640's 8 hardware keys (click slot, press
+  combo, map to undo/redo/tools/new page/…). Page version history list +
+  restore per page.
 
-Out of scope for v1 (explicitly): AI features, lecture audio recording.
-UI for calendar / whiteboard / reminds / pinboard is intentionally minimal in
-v1 (backend + API first); the user will choose the UI design afterwards.
+Deferred (not in this round): two-page spread view. Out of scope: AI
+features, lecture audio recording.
 
 ## Status (2026-12-12)
 - **Backend v1: done.** Data layer + IPC for all 5 library zones
   (bookcase / calendar / whiteboard / reminds / pinboard), drawing engine
   with pen pressure, PDF open + annotate, autosave, export PNG/PDF.
-- **UI: not designed yet.** The current interface is a minimal temporary
-  shell that exists only to exercise the backend. The real UI design is
-  the owner's to choose — the frontend will be built once she provides /
-  approves the design. Until then, calendar / whiteboard / reminds /
-  pinboard have APIs but no screens.
+- **UI round 2: built on `feat/frontend`** (owner's chosen direction):
+  isometric library-room home, pink pastel bento, light/dark, palette/cover/
+  paper pickers, all 5 zones usable, notebook view with full toolbar, page
+  flip + overview + insert-between, stickers/washi, zoom box, backup/
+  shortcut settings, password-lock and version-history UI. Coded against the
+  round-2 backend contract (palettes, covers, paper, PDF books, search,
+  calendar events, pin pictures/strokes, infinite-whiteboard camera,
+  insert/bookmark/template, export/settings, versions, lock) with graceful
+  fallbacks where an older preload lacks a method. Awaiting verifier review
+  and merge with `feat/backend` + draw-tools branches; not yet visually
+  verified in Electron (headless checks only: `node --check`, id/API
+  cross-checks, paper/palette smoke test).
 - Packaged build: `MacNotes-0.1.0-arm64-mac.zip` (macOS arm64, unsigned).
 
 ## Install
@@ -42,8 +81,7 @@ v1 (backend + API first); the user will choose the UI design afterwards.
 
 ## Development workflow & QA
 - Work is split by task, one branch each: `feat/frontend`,
-  `feat/backend`, `test/qa`. `feat/frontend` is parked until the UI
-  design is chosen.
+  `feat/backend`, `test/qa`.
 - A separate verifier agent reviews each branch (re-runs tests, reads the
   code) and only then merges into `main`. No branch merges without the
   verifier's approval.
@@ -56,9 +94,9 @@ v1 (backend + API first); the user will choose the UI design afterwards.
   owner's smoke test (draw with the pen, open + annotate a PDF, export).
 
 ## Roadmap
-1. Owner chooses / provides the UI design.
-2. Frontend for the 5 library zones (calendar, whiteboard, reminds,
-   pinboard screens on top of the existing APIs).
+1. Verifier merges round-2 branches (frontend + backend + draw tools) and
+   the owner smoke-tests on a real Mac (room scene, flip, pen pressure).
+2. Two-page spread view (deferred from round 2).
 3. Polish: known small issues from the verifier's list (id validation,
    undo/redo init guard, sort order, IPC error surfacing, date checks).
 
@@ -99,8 +137,9 @@ Three layers, no build step (vanilla JS + HTML/CSS):
   `macNotes.dialog.*` (open PDF / open image), `macNotes.export.*`
   (save page PNG, export notebook PDF). The renderer has no Node access.
 - **Renderer (`renderer/`)** — `index.html` (layout + element IDs the app
-  code binds to), `styles.css` (light pastel theme), and plain scripts loaded
-  in order: `draw.js` (pen/highlighter/eraser/text/image, undo/redo, zoom),
+  code binds to), `styles.css` (pink pastel + evening-dark themes, isometric room), and plain
+  scripts loaded in order: `palettes.js` (12 bookcase palettes), `paper.js`
+  (templates + decorative patterns), `draw.js` (all tools, undo/redo, zoom),
   `pdf.js` (PDF.js rendering + annotation), `storage.js` (renderer-side
   wrapper around `window.macNotes`), `app.js` (wires sidebar, pages,
   toolbar and autosave together). PDF.js is loaded as an ES module from
