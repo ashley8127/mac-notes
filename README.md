@@ -11,7 +11,15 @@ with pen-tablet pressure support, PDF annotation, autosave — no account, no cl
   - **Reminds (nhắc việc)**: create / delete / mark done, with due date-time — data layer + API in v1, UI to come.
   - **Pinboard (bảng ghim)**: sticky notes with text, paper color, free x/y position — data layer + API in v1, UI to come.
 - Notebooks: create / rename / delete; pages: add / delete / reorder (A4 pages)
-- Drawing: pen (Pointer Events pressure), highlighter, stroke eraser, colors, sizes, undo/redo, zoom & pan
+- Drawing: pen (Pointer Events pressure), pencil (graphite), ink pen
+  (fountain pen, pressure + velocity), highlighter, stroke eraser,
+  hold-to-snap shapes (line / rect / circle / triangle), lasso select
+  (move / delete / duplicate), ruler (straight lines at the ruler angle),
+  colors, sizes, undo/redo, zoom & pan, zoom-box hook for a magnified
+  writing area. Stickers/washi tape render in the draw engine (washi
+  below ink, stickers above ink) so PNG/PDF export includes them.
+  Tool names + stroke formats are documented at the top of
+  `renderer/draw.js`.
 - Text boxes, insert images
 - Open a PDF (PDF.js), render pages, annotate on top
 - Autosave; export a page to PNG, a notebook to PDF
@@ -116,6 +124,9 @@ JSON files, so each zone can be backed up or reset independently.
 ## Keyboard shortcuts
 - `Cmd/Ctrl + Z` — Undo
 - `Cmd/Ctrl + Shift + Z` — Redo
+- `Delete` / `Backspace` — Delete lasso selection
+- `Cmd/Ctrl + D` — Duplicate lasso selection
+- `Esc` — Clear lasso selection / hide ruler
 
 (Tool shortcuts P / H / E / T / I are bound in the renderer; see the toolbar
 tooltips.)

@@ -1,11 +1,119 @@
 /* MacNotes drawing engine — vanilla JS, no dependencies.
  *
- * Exposes window.DrawEngine.
+ * Exposes window.DrawEngine. (In Node, module.exports = { DrawEngine, ...helpers }
+ * so pure logic can be unit-tested; the browser path is unchanged.)
  *
  * Coordinate space: strokes are stored in page CSS pixels (A4: 794 x 1123),
  * never device pixels. The canvas backing store is scaled by zoom *
  * devicePixelRatio; pointer events are mapped back to page coords via
  * getBoundingClientRect().
+ *
+ * ------------------------------------------------------------------ tools
+ * Tool names accepted by setTool() (also DrawEngine.TOOLS):
+ *   'pen'            pressure pen (v1)
+ *   'pencil'         graphite: thinner, translucent, grainy edge; pressure
+ *                    modulates width and darkness
+ *   'inkpen'         fountain pen: width varies strongly with pressure AND
+ *                    velocity (slow = thick, fast = hairline), tapered ends
+ *   'highlighter'    wide translucent multiply marker (v1)
+ *   'eraser'         stroke eraser: deletes whole strokes it touches,
+ *                    including shapes (touch the shape outline)
+ *   'shape-line'     drag = straight line; hold still ~350ms = snap angle
+ *                    to the nearest 15 degrees
+ *   'shape-rect'     drag = rectangle; hold = snap to a square
+ *   'shape-circle'   drag = ellipse; hold = snap to a true circle
+ *   'shape-triangle' drag = triangle (apex top-centre of the drag box);
+ *                    hold = snap to equilateral proportions
+ *   'lasso'          freehand loop selects strokes (>= half their points
+ *                    inside the loop); drag inside the selection box to
+ *                    move, Delete/Backspace deletes, Ctrl/Cmd+D duplicates
+ *                    (offset +16,+16), Esc clears. Also callable directly:
+ *                    deleteSelection() / duplicateSelection() /
+ *                    clearSelection() / getSelection() / hasSelection().
+ *                    Selection is transient, never saved. Undo/redo covers
+ *                    move/delete/duplicate as single actions.
+ *   'ruler'          drag to place/rotate a straight ruler overlay; on
+ *                    release the engine returns to the previous pen-like
+ *                    tool (opts.onToolChange(tool) fires so the toolbar can
+ *                    follow) and the ruler stays on the page. While the
+ *                    ruler is shown, a pen/pencil/inkpen/highlighter stroke
+ *                    that STARTS within 80 page px of the ruler edge is
+ *                    projected onto the edge line for its whole length
+ *                    (perfect straight line at the ruler angle; the stored
+ *                    points are already projected, so reload needs no
+ *                    ruler). Strokes starting farther away draw freehand.
+ *                    Esc hides the ruler; switching to eraser/lasso/shape
+ *                    also hides it (it persists across pen-like tools,
+ *                    which is the point of it). API: getRuler(),
+ *                    setRuler({x,y,angle,length}|null), hideRuler(),
+ *                    toggleRuler(). Ruler state is transient, never saved.
+ * ('text' / 'image' are overlay tools owned by app.js, not this engine;
+ *  app.js maps them to 'pen' + pointer-events:none, as in v1.)
+ *
+ * Shape gesture details (CollaNote-style): while dragging, the preview is
+ * your raw freehand trace; if the pointer stays still (~350ms within
+ * 2.5px) before release, the preview snaps to the perfect shape and
+ * further dragging resizes that perfect shape. Releasing without a hold
+ * still stores a clean geometric shape from the drag (simple
+ * drag-to-shape; a rough closed trace uses its bounding box).
+ *
+ * ------------------------------------------------------- stroke formats
+ * Page shape is unchanged: { strokes, texts, images } (+ stickers, below).
+ * All strokes live in page.strokes and are plain JSON:
+ *   pen/highlighter/pencil: { tool, color, size, points: [{x, y, p}] }
+ *     p = pointer pressure 0..1 (mouse fallback 0.5). Pencil grain is a
+ *     deterministic function of point index + coordinates, so a reloaded
+ *     pencil stroke re-renders pixel-identically with no extra data.
+ *   inkpen: { tool:'inkpen', color, size, points: [{x, y, p, t, w}] }
+ *     t = event timeStamp (ms), w = final rendered width of that point in
+ *     page px (pressure + velocity + smoothing + end taper already baked
+ *     in), so reload renders identically even without timestamps. If w is
+ *     missing (hand-made stroke), width is recomputed deterministically
+ *     from points + p + t (t defaults to 16ms steps).
+ *   shape: { tool:'shape', shape:'line'|'rect'|'circle'|'triangle',
+ *            x1, y1, x2, y2, color, size }
+ *     (x1,y1)-(x2,y2) is the drag box / line endpoints; circle = ellipse
+ *     inscribed in the box (a true circle when |x2-x1| == |y2-y1|).
+ *     Outline only, stroke width = size.
+ * v1 pages (pen/highlighter points {x,y,p}) render exactly as before.
+ *
+ * ------------------------------------------------------------ stickers
+ * page.stickers: [{ id, kind:'sticker'|'washi', content, x, y, w, h,
+ *                   rotation, color }]
+ *   x,y = top-left in page px, w,h = size, rotation = DEGREES clockwise
+ *   about the centre, color = washi tape colour (sticker: optional disc
+ *   behind a text glyph). content = emoji/text glyph, or an image data:
+ *   URL (http/blob/relative image paths also attempted; data: is the
+ *   reliable form in Electron — frontend should pass data URLs, not asset
+ *   paths). Layer order, decided here: washi tape renders BELOW ink
+ *   (tape on paper, you can write over it), stickers render ABOVE ink.
+ *   Rendering happens on the draw canvas itself, so the existing export
+ *   compositing in app.js (which draws the draw-canvas) includes them in
+ *   PNG/PDF export with no app.js change. Frontend must call
+ *   engine.setStickers(page.stickers) when a page opens (or pass stickers
+ *   as loadStrokes(strokes, stickers)) and after sticker edits; drag /
+ *   rotate / resize interaction stays in the frontend. Stickers are not
+ *   erasable/lassoable (ink only) and are not part of undo history.
+ *
+ * ------------------------------------------------------------- zoom box
+ * Magnified writing box (GoodNotes-style) hook for the frontend:
+ *   engine.attachZoomBox(boxCanvasEl, rect, scale) -> detach()
+ *   engine.setZoomBox(rect, scale)   // update region/scale (el kept)
+ *   engine.clearZoomBox()            // detach + forget
+ *   engine.getZoomBox()              // {rect, scale} | null
+ *   engine.renderZoomBox(ctx, destW, destH) // draw magnified region
+ * rect = {x,y,w,h} page-px region being magnified; scale = magnification
+ * (box CSS px per page px; box element should be rect.w*scale x
+ * rect.h*scale CSS px — pointer mapping uses the element's actual rect
+ * ratio, so CSS transforms on the box are tolerated). Pointer events on
+ * the box element are translated to page coords and fed through the exact
+ * same tool pipeline (pressure included), drawing onto the main canvas.
+ * opts.onPaint(engine) fires (coalesced to animation frames) after every
+ * paint, so the frontend can refresh the magnified view with
+ * renderZoomBox(). Existing setZoom()/resize() behaviour is untouched.
+ *
+ * Optional callbacks: opts.onChange (debounced, v1), opts.onPaint,
+ * opts.onToolChange(tool), opts.onSelectionChange(count).
  */
 (function () {
   'use strict';
@@ -14,6 +122,19 @@
   var DEFAULT_PAGE_H = 1123;
   var HISTORY_CAP = 50;
   var CHANGE_DEBOUNCE_MS = 300;
+  var SHAPE_HOLD_MS = 350;      // stillness that snaps a shape perfect
+  var SHAPE_HOLD_SLOP = 2.5;    // page px of movement that resets the hold
+  var RULER_GUIDE_DIST = 80;    // stroke must start this close to the edge
+  var TOOLS = ['pen', 'pencil', 'inkpen', 'highlighter', 'eraser',
+    'shape-line', 'shape-rect', 'shape-circle', 'shape-triangle',
+    'lasso', 'ruler'];
+  var PEN_LIKE = { pen: 1, pencil: 1, inkpen: 1, highlighter: 1 };
+  var SHAPE_TOOLS = {
+    'shape-line': 'line', 'shape-rect': 'rect',
+    'shape-circle': 'circle', 'shape-triangle': 'triangle'
+  };
+
+  function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
 
   function cloneStrokes(strokes) {
     return JSON.parse(JSON.stringify(strokes || []));
@@ -36,6 +157,216 @@
     return Math.sqrt(ex * ex + ey * ey);
   }
 
+  // ---------------------------------------------------------- pure helpers
+  // (exported for tests; no DOM/canvas access in this section)
+
+  // Ray-casting point-in-polygon. polygon = [{x,y}, ...] (implicitly closed).
+  function pointInPolygon(px, py, polygon) {
+    if (!polygon || polygon.length < 3) return false;
+    var inside = false;
+    for (var i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+      var xi = polygon[i].x, yi = polygon[i].y;
+      var xj = polygon[j].x, yj = polygon[j].y;
+      if (((yi > py) !== (yj > py)) &&
+          (px < (xj - xi) * (py - yi) / (yj - yi) + xi)) {
+        inside = !inside;
+      }
+    }
+    return inside;
+  }
+
+  // Outline sample points of a shape stroke (for hit-testing / lasso).
+  function shapeOutlinePoints(s) {
+    var x1 = s.x1, y1 = s.y1, x2 = s.x2, y2 = s.y2;
+    if (s.shape === 'line') return [{ x: x1, y: y1 }, { x: x2, y: y2 }];
+    if (s.shape === 'rect') {
+      return [{ x: x1, y: y1 }, { x: x2, y: y1 }, { x: x2, y: y2 }, { x: x1, y: y2 }];
+    }
+    if (s.shape === 'triangle') {
+      return [{ x: (x1 + x2) / 2, y: y1 }, { x: x1, y: y2 }, { x: x2, y: y2 }];
+    }
+    // circle = ellipse inscribed in the box, sampled
+    var cx = (x1 + x2) / 2, cy = (y1 + y2) / 2;
+    var rx = Math.abs(x2 - x1) / 2, ry = Math.abs(y2 - y1) / 2;
+    var pts = [];
+    for (var i = 0; i < 40; i++) {
+      var a = (i / 40) * Math.PI * 2;
+      pts.push({ x: cx + rx * Math.cos(a), y: cy + ry * Math.sin(a) });
+    }
+    return pts;
+  }
+
+  function strokeSamplePoints(stroke) {
+    if (!stroke) return [];
+    if (stroke.tool === 'shape') return shapeOutlinePoints(stroke);
+    return stroke.points || [];
+  }
+
+  // Lasso rule: at least half the stroke's (sample) points inside the loop.
+  function strokeInsidePolygon(stroke, polygon) {
+    var pts = strokeSamplePoints(stroke);
+    if (pts.length === 0 || !polygon || polygon.length < 3) return false;
+    var inside = 0;
+    for (var i = 0; i < pts.length; i++) {
+      if (pointInPolygon(pts[i].x, pts[i].y, polygon)) inside++;
+    }
+    return inside * 2 >= pts.length;
+  }
+
+  function strokeBounds(stroke) {
+    var pts = strokeSamplePoints(stroke);
+    if (pts.length === 0) return null;
+    var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (var i = 0; i < pts.length; i++) {
+      if (pts[i].x < minX) minX = pts[i].x;
+      if (pts[i].y < minY) minY = pts[i].y;
+      if (pts[i].x > maxX) maxX = pts[i].x;
+      if (pts[i].y > maxY) maxY = pts[i].y;
+    }
+    var pad = (stroke.size || 3) / 2;
+    return { x: minX - pad, y: minY - pad, w: (maxX - minX) + pad * 2, h: (maxY - minY) + pad * 2 };
+  }
+
+  function translateStroke(stroke, dx, dy) {
+    if (stroke.tool === 'shape') {
+      stroke.x1 += dx; stroke.x2 += dx; stroke.y1 += dy; stroke.y2 += dy;
+    } else if (stroke.points) {
+      for (var i = 0; i < stroke.points.length; i++) {
+        stroke.points[i].x += dx;
+        stroke.points[i].y += dy;
+      }
+    }
+    return stroke;
+  }
+
+  // Snap a shape box to its "perfect" form (hold-to-snap):
+  // line -> angle to nearest 15deg (length kept), rect -> square,
+  // circle -> equal axes, triangle -> equilateral height. Drag direction
+  // (signs) is preserved; (x1,y1) stays the anchor corner.
+  function snapShape(shape, x1, y1, x2, y2) {
+    var dx = x2 - x1, dy = y2 - y1;
+    if (shape === 'line') {
+      var len = Math.sqrt(dx * dx + dy * dy);
+      var step = Math.PI / 12; // 15 degrees
+      var ang = Math.round(Math.atan2(dy, dx) / step) * step;
+      return { x1: x1, y1: y1, x2: x1 + len * Math.cos(ang), y2: y1 + len * Math.sin(ang) };
+    }
+    var sx = dx < 0 ? -1 : 1, sy = dy < 0 ? -1 : 1;
+    var w = Math.abs(dx), h = Math.abs(dy);
+    if (shape === 'rect' || shape === 'circle') {
+      var side = Math.max(w, h);
+      return { x1: x1, y1: y1, x2: x1 + sx * side, y2: y1 + sy * side };
+    }
+    // triangle: height = width * sqrt(3)/2 (equilateral)
+    return { x1: x1, y1: y1, x2: x2, y2: y1 + sy * w * (Math.sqrt(3) / 2) };
+  }
+
+  // Candidate shape stroke from a drag trace. Simple diagonal drag uses
+  // start->end; a rough closed trace (ends near where it started) uses
+  // its bounding box. snapped=true applies snapShape().
+  function shapeCandidate(shape, points, snapped, color, size) {
+    if (!points || points.length === 0) return null;
+    var first = points[0], last = points[points.length - 1];
+    var x1, y1, x2, y2;
+    if (shape === 'line') {
+      x1 = first.x; y1 = first.y; x2 = last.x; y2 = last.y;
+    } else {
+      var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      for (var i = 0; i < points.length; i++) {
+        minX = Math.min(minX, points[i].x); maxX = Math.max(maxX, points[i].x);
+        minY = Math.min(minY, points[i].y); maxY = Math.max(maxY, points[i].y);
+      }
+      var diag = Math.sqrt((maxX - minX) * (maxX - minX) + (maxY - minY) * (maxY - minY));
+      var closedGap = Math.sqrt((last.x - first.x) * (last.x - first.x) +
+        (last.y - first.y) * (last.y - first.y));
+      if (diag > 12 && closedGap < diag * 0.35) {
+        x1 = minX; y1 = minY; x2 = maxX; y2 = maxY;
+      } else {
+        x1 = first.x; y1 = first.y; x2 = last.x; y2 = last.y;
+      }
+    }
+    if (snapped) {
+      var s = snapShape(shape, x1, y1, x2, y2);
+      x1 = s.x1; y1 = s.y1; x2 = s.x2; y2 = s.y2;
+    }
+    return { tool: 'shape', shape: shape, x1: x1, y1: y1, x2: x2, y2: y2, color: color, size: size };
+  }
+
+  // Pencil: thinner than pen, pressure -> width + darkness.
+  function pencilWidth(size, p) { return Math.max(0.4, size * (0.22 + 0.5 * p)); }
+  function pencilAlpha(p) { return 0.18 + 0.38 * p; } // per main pass
+
+  // Deterministic 0..1 hash for pencil grain (same on every render).
+  function grainRand(seed) {
+    var x = Math.sin(seed * 127.1 + 311.7) * 43758.5453;
+    return x - Math.floor(x);
+  }
+
+  // Ink pen target width: strong pressure curve, velocity thins the line.
+  // velocity in page px per ms (slow handwriting ~0.1-0.5, fast flick ~2+).
+  function inkTargetWidth(size, p, velocity) {
+    var pressureFactor = 0.18 + 1.35 * Math.pow(clamp(p, 0, 1), 1.4);
+    var velocityFactor = clamp(1.3 - 0.38 * Math.max(0, velocity || 0), 0.45, 1.3);
+    return Math.max(0.35, size * pressureFactor * velocityFactor);
+  }
+
+  // Full deterministic ink widths for a point list (used when w is absent,
+  // and to finalise taper). Includes smoothing + start/end taper.
+  function computeInkWidths(points, size) {
+    var widths = [];
+    var cumLen = 0;
+    var totalLen = 0;
+    var i, dx, dy, dist, dt, vel, target;
+    for (i = 1; i < points.length; i++) {
+      totalLen += Math.hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y);
+    }
+    for (i = 0; i < points.length; i++) {
+      var p = points[i].p != null ? points[i].p : 0.5;
+      if (i === 0) {
+        widths.push(inkTargetWidth(size, p, 0) * 0.3); // tapered entry
+        continue;
+      }
+      dx = points[i].x - points[i - 1].x;
+      dy = points[i].y - points[i - 1].y;
+      dist = Math.hypot(dx, dy);
+      cumLen += dist;
+      dt = (points[i].t != null && points[i - 1].t != null)
+        ? Math.max(1, points[i].t - points[i - 1].t) : 16;
+      vel = dist / dt;
+      target = inkTargetWidth(size, p, vel);
+      var smoothed = widths[i - 1] * 0.55 + target * 0.45;
+      // start taper over the first ~18px, end taper over the last ~18px
+      var taper = Math.min(clamp(cumLen / 18, 0.25, 1),
+        clamp((totalLen - cumLen) / 18, 0.2, 1));
+      widths.push(Math.max(0.3, smoothed * (i === points.length - 1 ? Math.min(taper, 0.45) : taper)));
+    }
+    if (points.length === 1) {
+      widths[0] = inkTargetWidth(size, points[0].p != null ? points[0].p : 0.5, 0) * 0.6;
+    }
+    return widths;
+  }
+
+  // Ruler: infinite edge line through (ruler.x, ruler.y) at ruler.angle.
+  function projectOntoRuler(px, py, ruler) {
+    var ux = Math.cos(ruler.angle), uy = Math.sin(ruler.angle);
+    var t = (px - ruler.x) * ux + (py - ruler.y) * uy;
+    return { x: ruler.x + t * ux, y: ruler.y + t * uy };
+  }
+  function distanceToRuler(px, py, ruler) {
+    var q = projectOntoRuler(px, py, ruler);
+    return Math.hypot(px - q.x, py - q.y);
+  }
+
+  // Zoom-box coordinate mapping (pure).
+  function zoomBoxToPagePoint(rect, scale, pt) {
+    return { x: rect.x + pt.x / scale, y: rect.y + pt.y / scale };
+  }
+  function pageToZoomBoxPoint(rect, scale, pt) {
+    return { x: (pt.x - rect.x) * scale, y: (pt.y - rect.y) * scale };
+  }
+
+  // ---------------------------------------------------------------- engine
+
   function DrawEngine(canvas, opts) {
     if (!canvas) throw new Error('DrawEngine: canvas is required');
     this.canvas = canvas;
@@ -50,17 +381,31 @@
     this.pageH = DEFAULT_PAGE_H;
 
     this.strokes = [];
+    this.stickers = [];
+    this._stickerImages = {}; // content -> HTMLImageElement (loading/loaded)
     this._history = [[]]; // snapshots of stroke arrays
     this._historyIndex = 0;
 
-    this._drawing = false; // a pen/highlighter stroke is in progress
+    this._drawing = false; // a pen-like stroke is in progress
     this._current = null; // stroke being drawn
+    this._guidedByRuler = false;
     this._erasing = false; // an eraser gesture is in progress
     this._eraseChanged = false;
     this._eraseSnapshot = null;
 
+    this._shapeDrag = null; // {shape, points, snapped, holdTimer, anchorX, anchorY, lastMoveAt}
+    this._lassoLoop = null; // points while looping
+    this._selection = []; // selected stroke indices (transient)
+    this._selectionMove = null; // {startX,startY,dx,dy,base,applied}
+    this._ruler = null; // {x,y,angle,length,visible} (transient)
+    this._rulerDrag = null;
+    this._prevPenTool = 'pen';
+    this._zoomBox = null; // {rect, scale, el, detach}
+
     this._changeTimer = null;
+    this._paintPending = false;
     this._eraserCursor = null;
+    this._overlay = null; // preview canvas (shape/lasso/selection/ruler)
 
     canvas.style.touchAction = 'none';
     canvas.style.userSelect = 'none';
@@ -74,16 +419,28 @@
     canvas.addEventListener('pointerup', function (e) { self._onPointerUp(e); });
     canvas.addEventListener('pointercancel', function (e) { self._onPointerUp(e); });
     canvas.addEventListener('pointerleave', function (e) { self._onPointerLeave(e); });
+    if (typeof document !== 'undefined' && document.addEventListener) {
+      document.addEventListener('keydown', function (e) { self._onKeyDown(e); });
+    }
   }
 
   // ---------------------------------------------------------------- config
 
   DrawEngine.prototype.setTool = function (tool) {
-    if (tool === 'pen' || tool === 'highlighter' || tool === 'eraser') {
-      this.tool = tool;
-      this._updateEraserCursor();
+    if (TOOLS.indexOf(tool) === -1) return;
+    if (PEN_LIKE[tool]) this._prevPenTool = tool;
+    if (tool !== this.tool) {
+      this._cancelGestures();
+      if (tool !== 'lasso') this._setSelection([]);
+      // Ruler persists across pen-like tools; other tools put it away.
+      if (!PEN_LIKE[tool] && tool !== 'ruler') this.hideRuler();
     }
+    this.tool = tool;
+    this._updateEraserCursor();
+    this._refreshOverlay();
   };
+
+  DrawEngine.prototype.getTool = function () { return this.tool; };
 
   DrawEngine.prototype.setColor = function (cssColor) {
     if (typeof cssColor === 'string' && cssColor) this.color = cssColor;
@@ -114,10 +471,13 @@
 
   // ------------------------------------------------------------- strokes I/O
 
-  DrawEngine.prototype.loadStrokes = function (strokes) {
+  // loadStrokes(strokes[, stickers]) — second arg optional (v1 compatible).
+  DrawEngine.prototype.loadStrokes = function (strokes, stickers) {
     this.strokes = cloneStrokes(strokes);
+    if (stickers !== undefined) this.stickers = cloneStrokes(stickers);
     this._history = [cloneStrokes(this.strokes)];
     this._historyIndex = 0;
+    this._setSelection([]);
     this.redraw();
     this._scheduleChange();
   };
@@ -126,9 +486,19 @@
     return cloneStrokes(this.strokes);
   };
 
+  DrawEngine.prototype.setStickers = function (stickers) {
+    this.stickers = cloneStrokes(stickers);
+    this.redraw();
+  };
+
+  DrawEngine.prototype.getStickers = function () {
+    return cloneStrokes(this.stickers);
+  };
+
   DrawEngine.prototype.clear = function () {
     if (this.strokes.length === 0) return;
     this.strokes = [];
+    this._setSelection([]);
     this._pushHistory();
     this.redraw();
     this._scheduleChange();
@@ -150,6 +520,7 @@
     if (!this.canUndo()) return;
     this._historyIndex--;
     this.strokes = cloneStrokes(this._history[this._historyIndex]);
+    this._setSelection([]);
     this.redraw();
     this._scheduleChange();
   };
@@ -158,6 +529,7 @@
     if (!this.canRedo()) return;
     this._historyIndex++;
     this.strokes = cloneStrokes(this._history[this._historyIndex]);
+    this._setSelection([]);
     this.redraw();
     this._scheduleChange();
   };
@@ -186,11 +558,75 @@
     this.canvas.height = Math.max(1, Math.round(this.pageH * scale));
     this.canvas.style.width = this.pageW * this.zoom + 'px';
     this.canvas.style.height = this.pageH * this.zoom + 'px';
+    this._syncOverlaySize();
   };
 
-  DrawEngine.prototype._setTransform = function () {
+  DrawEngine.prototype._setTransform = function (ctx) {
     var scale = this.zoom * this._dpr();
-    this.ctx.setTransform(scale, 0, 0, scale, 0, 0);
+    (ctx || this.ctx).setTransform(scale, 0, 0, scale, 0, 0);
+  };
+
+  // ------------------------------------------------------- preview overlay
+  // A transparent canvas stacked exactly over the draw canvas, created by
+  // the engine (like the eraser cursor div), so previews / selection /
+  // ruler never touch the ink canvas and never appear in exports.
+
+  DrawEngine.prototype._ensureOverlay = function () {
+    if (this._overlay) return this._overlay;
+    if (typeof document === 'undefined' || !document.createElement) return null;
+    var parent = this.canvas.parentNode;
+    if (!parent) return null;
+    if (typeof window !== 'undefined' && window.getComputedStyle &&
+        window.getComputedStyle(parent).position === 'static') {
+      parent.style.position = 'relative';
+    }
+    var el = document.createElement('canvas');
+    el.style.position = 'absolute';
+    el.style.pointerEvents = 'none';
+    el.style.zIndex = '6';
+    el.style.touchAction = 'none';
+    parent.appendChild(el);
+    this._overlay = el;
+    this._syncOverlaySize();
+    return el;
+  };
+
+  DrawEngine.prototype._syncOverlaySize = function () {
+    if (!this._overlay) return;
+    this._overlay.width = this.canvas.width;
+    this._overlay.height = this.canvas.height;
+    this._overlay.style.width = this.canvas.style.width;
+    this._overlay.style.height = this.canvas.style.height;
+    this._overlay.style.left = (this.canvas.offsetLeft || 0) + 'px';
+    this._overlay.style.top = (this.canvas.offsetTop || 0) + 'px';
+  };
+
+  // Repaint overlay: ruler (bottom) + selection box + optional transient
+  // preview drawn by the callback. No-op without DOM (tests) or when
+  // there is nothing to show and no overlay exists yet.
+  DrawEngine.prototype._refreshOverlay = function (transient) {
+    var hasContent = !!transient || this._selection.length > 0 ||
+      (this._ruler && this._ruler.visible);
+    if (!hasContent && !this._overlay) return;
+    var el = this._ensureOverlay();
+    if (!el) return;
+    if (el.width !== this.canvas.width || el.height !== this.canvas.height ||
+        el.style.left !== (this.canvas.offsetLeft || 0) + 'px' ||
+        el.style.top !== (this.canvas.offsetTop || 0) + 'px') {
+      this._syncOverlaySize();
+    }
+    var ctx = el.getContext('2d');
+    this._setTransform(ctx);
+    ctx.clearRect(0, 0, this.pageW, this.pageH);
+    if (this._ruler && this._ruler.visible) this._drawRuler(ctx, this._ruler);
+    if (this._selection.length > 0) {
+      var mv = this._selectionMove;
+      this._drawSelectionBox(ctx, mv ? mv.dx : 0, mv ? mv.dy : 0);
+    }
+    if (transient) transient(ctx);
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+    if (ctx.setLineDash) ctx.setLineDash([]);
   };
 
   // ------------------------------------------------------------------ drawing
@@ -199,15 +635,22 @@
     if (stroke.tool === 'highlighter') {
       return stroke.size * 3;
     }
+    if (stroke.tool === 'pencil') {
+      return pencilWidth(stroke.size, pressure);
+    }
     return stroke.size * (0.4 + 0.6 * pressure);
   };
 
-  DrawEngine.prototype._applyStrokeStyle = function (stroke) {
-    var ctx = this.ctx;
+  DrawEngine.prototype._applyStrokeStyle = function (stroke, ctx) {
+    ctx = ctx || this.ctx;
     if (stroke.tool === 'highlighter') {
       ctx.globalCompositeOperation = 'multiply';
       ctx.globalAlpha = 0.35;
+    } else if (stroke.tool === 'inkpen') {
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = 0.96;
     } else {
+      // pen, pencil (alpha set per segment), shape
       ctx.globalCompositeOperation = 'source-over';
       ctx.globalAlpha = 1;
     }
@@ -216,15 +659,86 @@
     ctx.lineJoin = 'round';
   };
 
+  // One quadratic segment (i-1 -> i through midpoints). Shared by full
+  // redraw and incremental painting so both produce identical pixels.
+  // inkWidths: precomputed widths for inkpen strokes without stored w.
+  DrawEngine.prototype._drawSegment = function (stroke, i, ctx, inkWidths) {
+    ctx = ctx || this.ctx;
+    var pts = stroke.points;
+    var prev = pts[i - 1];
+    var cur = pts[i];
+    var mx = (prev.x + cur.x) / 2;
+    var my = (prev.y + cur.y) / 2;
+    var pmx = i === 1 ? prev.x : (pts[i - 2].x + prev.x) / 2;
+    var pmy = i === 1 ? prev.y : (pts[i - 2].y + prev.y) / 2;
+    var p = cur.p != null ? cur.p : 0.5;
+
+    if (stroke.tool === 'pencil') {
+      // Graphite grain: main pass + two deterministically jittered side
+      // passes at lower alpha + a couple of speckles. Seed depends only on
+      // segment index and coordinates => reload renders identically.
+      var seed = i * 1000 + Math.round(prev.x * 10) + Math.round(prev.y * 10) * 7 +
+        Math.round(cur.x * 10) * 13 + Math.round(cur.y * 10) * 17;
+      var baseAlpha = pencilAlpha(p);
+      ctx.lineWidth = pencilWidth(stroke.size, p);
+      for (var pass = 0; pass < 3; pass++) {
+        var ox = pass === 0 ? 0 : (grainRand(seed + pass * 31) - 0.5) * 1.6;
+        var oy = pass === 0 ? 0 : (grainRand(seed + pass * 57) - 0.5) * 1.6;
+        ctx.globalAlpha = pass === 0 ? baseAlpha : baseAlpha * 0.55;
+        ctx.beginPath();
+        ctx.moveTo(pmx + ox, pmy + oy);
+        ctx.quadraticCurveTo(prev.x + ox, prev.y + oy, mx + ox, my + oy);
+        ctx.stroke();
+      }
+      var segLen = Math.hypot(cur.x - prev.x, cur.y - prev.y);
+      if (segLen > 3) {
+        ctx.fillStyle = stroke.color;
+        for (var k = 0; k < 2; k++) {
+          var tt = grainRand(seed + 101 + k * 43);
+          var sx = pmx + (mx - pmx) * tt + (grainRand(seed + 211 + k) - 0.5) * 2.2;
+          var sy = pmy + (my - pmy) * tt + (grainRand(seed + 307 + k) - 0.5) * 2.2;
+          ctx.globalAlpha = baseAlpha * 0.7;
+          ctx.beginPath();
+          ctx.moveTo(sx, sy);
+          ctx.lineTo(sx + 0.6, sy);
+          ctx.stroke();
+        }
+      }
+      return;
+    }
+
+    if (stroke.tool === 'inkpen') {
+      ctx.lineWidth = cur.w != null ? cur.w
+        : (inkWidths ? inkWidths[i] : inkTargetWidth(stroke.size, p, 0.3));
+    } else {
+      ctx.lineWidth = this._strokeWidth(stroke, p);
+    }
+    ctx.beginPath();
+    ctx.moveTo(pmx, pmy);
+    ctx.quadraticCurveTo(prev.x, prev.y, mx, my);
+    ctx.stroke();
+  };
+
   // Draw one stroke fully (used by redraw()).
-  DrawEngine.prototype._drawStroke = function (stroke) {
+  DrawEngine.prototype._drawStroke = function (stroke, ctx) {
+    ctx = ctx || this.ctx;
+    if (stroke.tool === 'shape') {
+      this._drawShape(stroke, ctx);
+      return;
+    }
     var pts = stroke.points;
     if (!pts || pts.length === 0) return;
-    var ctx = this.ctx;
-    this._applyStrokeStyle(stroke);
+    this._applyStrokeStyle(stroke, ctx);
+    var inkWidths = null;
+    if (stroke.tool === 'inkpen' && pts.some(function (q) { return q.w == null; })) {
+      inkWidths = computeInkWidths(pts, stroke.size);
+    }
     if (pts.length === 1) {
       var p0 = pts[0].p != null ? pts[0].p : 0.5;
-      ctx.lineWidth = this._strokeWidth(stroke, p0);
+      if (stroke.tool === 'pencil') ctx.globalAlpha = pencilAlpha(p0);
+      ctx.lineWidth = stroke.tool === 'inkpen'
+        ? (pts[0].w != null ? pts[0].w : inkWidths[0])
+        : this._strokeWidth(stroke, p0);
       ctx.beginPath();
       ctx.moveTo(pts[0].x, pts[0].y);
       ctx.lineTo(pts[0].x + 0.01, pts[0].y);
@@ -234,49 +748,165 @@
     // Quadratic smoothing through midpoints; width follows pressure per
     // segment so the stroke tapers like a real pen.
     for (var i = 1; i < pts.length; i++) {
-      var prev = pts[i - 1];
-      var cur = pts[i];
-      var mx = (prev.x + cur.x) / 2;
-      var my = (prev.y + cur.y) / 2;
-      var pmx = i === 1 ? prev.x : (pts[i - 2].x + prev.x) / 2;
-      var pmy = i === 1 ? prev.y : (pts[i - 2].y + prev.y) / 2;
-      var p = cur.p != null ? cur.p : 0.5;
-      ctx.lineWidth = this._strokeWidth(stroke, p);
-      ctx.beginPath();
-      ctx.moveTo(pmx, pmy);
-      ctx.quadraticCurveTo(prev.x, prev.y, mx, my);
-      ctx.stroke();
+      this._drawSegment(stroke, i, ctx, inkWidths);
     }
     // Tail: last point to its exact end so fast strokes don't fall short.
     var last = pts[pts.length - 1];
     var secondLast = pts[pts.length - 2];
     var lp = last.p != null ? last.p : 0.5;
-    ctx.lineWidth = this._strokeWidth(stroke, lp);
+    if (stroke.tool === 'pencil') ctx.globalAlpha = pencilAlpha(lp);
+    ctx.lineWidth = stroke.tool === 'inkpen'
+      ? (last.w != null ? last.w : inkWidths[pts.length - 1])
+      : this._strokeWidth(stroke, lp);
     ctx.beginPath();
     ctx.moveTo((secondLast.x + last.x) / 2, (secondLast.y + last.y) / 2);
     ctx.lineTo(last.x, last.y);
     ctx.stroke();
   };
 
+  DrawEngine.prototype._drawShape = function (s, ctx) {
+    ctx = ctx || this.ctx;
+    this._applyStrokeStyle(s, ctx);
+    ctx.lineWidth = s.size;
+    ctx.beginPath();
+    if (s.shape === 'line') {
+      ctx.moveTo(s.x1, s.y1);
+      ctx.lineTo(s.x2, s.y2);
+    } else if (s.shape === 'rect') {
+      ctx.moveTo(s.x1, s.y1);
+      ctx.lineTo(s.x2, s.y1);
+      ctx.lineTo(s.x2, s.y2);
+      ctx.lineTo(s.x1, s.y2);
+      ctx.closePath();
+    } else if (s.shape === 'triangle') {
+      ctx.moveTo((s.x1 + s.x2) / 2, s.y1);
+      ctx.lineTo(s.x1, s.y2);
+      ctx.lineTo(s.x2, s.y2);
+      ctx.closePath();
+    } else { // circle = ellipse inscribed in the box
+      var cx = (s.x1 + s.x2) / 2, cy = (s.y1 + s.y2) / 2;
+      var rx = Math.max(0.01, Math.abs(s.x2 - s.x1) / 2);
+      var ry = Math.max(0.01, Math.abs(s.y2 - s.y1) / 2);
+      if (ctx.ellipse) {
+        ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+      } else if (ctx.arc) {
+        ctx.arc(cx, cy, Math.max(rx, ry), 0, Math.PI * 2);
+      }
+    }
+    ctx.stroke();
+  };
+
+  // ------------------------------------------------------------- stickers
+
+  DrawEngine.prototype._stickerImage = function (content) {
+    if (this._stickerImages[content]) return this._stickerImages[content];
+    if (typeof Image === 'undefined') return null;
+    var img = new Image();
+    var self = this;
+    img.onload = function () { self.redraw(); };
+    img.onerror = function () { /* keep placeholder */ };
+    img.src = content;
+    this._stickerImages[content] = img;
+    return img;
+  };
+
+  DrawEngine.prototype._drawStickerItem = function (item, ctx) {
+    if (!item || !(item.w > 0) || !(item.h > 0)) return;
+    if (!ctx.save || !ctx.translate) return; // minimal stub contexts
+    var cx = item.x + item.w / 2;
+    var cy = item.y + item.h / 2;
+    ctx.save();
+    ctx.translate(cx, cy);
+    if (item.rotation) ctx.rotate(item.rotation * Math.PI / 180);
+    ctx.translate(-item.w / 2, -item.h / 2);
+    var content = item.content != null ? String(item.content) : '';
+    var isImage = /^(data:image\/|https?:\/\/|blob:)/.test(content) ||
+      /\.(png|jpe?g|webp|gif|svg)(\?.*)?$/i.test(content);
+    if (item.kind === 'washi') {
+      // Translucent tape: colour wash + diagonal stripes.
+      ctx.globalAlpha = 0.55;
+      ctx.fillStyle = item.color || '#ffd166';
+      ctx.fillRect(0, 0, item.w, item.h);
+      ctx.globalAlpha = 0.18;
+      ctx.fillStyle = '#ffffff';
+      var stripe = Math.max(6, item.h * 0.45);
+      for (var sx = -item.h; sx < item.w; sx += stripe * 2) {
+        ctx.beginPath();
+        ctx.moveTo(sx, item.h);
+        ctx.lineTo(sx + item.h * 0.6, 0);
+        ctx.lineTo(sx + item.h * 0.6 + stripe, 0);
+        ctx.lineTo(sx + stripe, item.h);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+      if (content && !isImage && ctx.fillText) {
+        ctx.fillStyle = 'rgba(0,0,0,0.55)';
+        ctx.font = Math.max(9, item.h * 0.45) + 'px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(content, item.w / 2, item.h / 2);
+      }
+    } else if (isImage) {
+      var img = this._stickerImage(content);
+      if (img && img.complete && img.naturalWidth > 0 && ctx.drawImage) {
+        ctx.drawImage(img, 0, 0, item.w, item.h);
+      } else {
+        ctx.globalAlpha = 0.25;
+        ctx.fillStyle = item.color || '#cccccc';
+        ctx.fillRect(0, 0, item.w, item.h);
+        ctx.globalAlpha = 1;
+      }
+    } else {
+      // Text / emoji sticker, optional colour disc behind the glyph.
+      if (item.color && ctx.arc) {
+        ctx.fillStyle = item.color;
+        ctx.beginPath();
+        ctx.arc(item.w / 2, item.h / 2, Math.min(item.w, item.h) / 2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      if (content && ctx.fillText) {
+        ctx.fillStyle = '#111111';
+        ctx.font = Math.min(item.w, item.h) * 0.8 + 'px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(content, item.w / 2, item.h / 2);
+      }
+    }
+    ctx.restore();
+  };
+
   DrawEngine.prototype.redraw = function () {
     if (!this.ctx) return;
-    this._setTransform();
-    this.ctx.clearRect(0, 0, this.pageW, this.pageH);
-    for (var i = 0; i < this.strokes.length; i++) {
-      this._drawStroke(this.strokes[i]);
+    var ctx = this.ctx;
+    this._setTransform(ctx);
+    ctx.clearRect(0, 0, this.pageW, this.pageH);
+    var i;
+    // Layer order: washi tape below ink, stickers above ink.
+    for (i = 0; i < this.stickers.length; i++) {
+      if (this.stickers[i].kind === 'washi') this._drawStickerItem(this.stickers[i], ctx);
+    }
+    for (i = 0; i < this.strokes.length; i++) {
+      this._drawStroke(this.strokes[i], ctx);
+    }
+    for (i = 0; i < this.stickers.length; i++) {
+      if (this.stickers[i].kind !== 'washi') this._drawStickerItem(this.stickers[i], ctx);
     }
     // Keep the in-progress stroke visible after a redraw (e.g. zoom change
     // mid-stroke is rare, but cheap to preserve).
     if (this._current && this._current.points.length > 0) {
-      this._drawStroke(this._current);
+      this._drawStroke(this._current, ctx);
     }
-    this.ctx.globalAlpha = 1;
-    this.ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+    this._refreshOverlay();
+    this._notifyPaint();
   };
 
   // ------------------------------------------------------------ pointer input
 
   DrawEngine.prototype._toPageCoords = function (e) {
+    if (e._pagePos) return e._pagePos; // zoom-box synthetic event
     var rect = this.canvas.getBoundingClientRect();
     var x = rect.width > 0 ? (e.clientX - rect.left) / rect.width * this.pageW : 0;
     var y = rect.height > 0 ? (e.clientY - rect.top) / rect.height * this.pageH : 0;
@@ -289,10 +919,19 @@
     return Math.max(0, Math.min(1, p));
   };
 
+  DrawEngine.prototype._maybeProject = function (pos) {
+    if (this._guidedByRuler && this._ruler && this._ruler.visible) {
+      return projectOntoRuler(pos.x, pos.y, this._ruler);
+    }
+    return pos;
+  };
+
   DrawEngine.prototype._onPointerDown = function (e) {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     if (typeof e.preventDefault === 'function') e.preventDefault();
-    try { this.canvas.setPointerCapture(e.pointerId); } catch (err) { /* noop */ }
+    if (!e._fromZoomBox) {
+      try { this.canvas.setPointerCapture(e.pointerId); } catch (err) { /* noop */ }
+    }
     var pos = this._toPageCoords(e);
 
     if (this.tool === 'eraser') {
@@ -304,15 +943,93 @@
       return;
     }
 
+    if (SHAPE_TOOLS[this.tool]) {
+      var self = this;
+      this._shapeDrag = {
+        shape: SHAPE_TOOLS[this.tool],
+        points: [{ x: pos.x, y: pos.y }],
+        snapped: false,
+        anchorX: pos.x, anchorY: pos.y,
+        lastMoveAt: Date.now(),
+        holdTimer: null
+      };
+      this._armShapeHold();
+      this._drawShapePreview();
+      return;
+    }
+
+    if (this.tool === 'lasso') {
+      var box = this._selectionBounds();
+      if (box && this._selection.length > 0 &&
+          pos.x >= box.x - 6 && pos.x <= box.x + box.w + 6 &&
+          pos.y >= box.y - 6 && pos.y <= box.y + box.h + 6) {
+        this._beginSelectionMove(pos);
+      } else {
+        this._setSelection([]);
+        this._lassoLoop = [{ x: pos.x, y: pos.y }];
+        this._drawLassoPreview();
+      }
+      return;
+    }
+
+    if (this.tool === 'ruler') {
+      this._rulerDrag = { x1: pos.x, y1: pos.y, x2: pos.x, y2: pos.y };
+      this._drawRulerPreview();
+      return;
+    }
+
+    // pen-like tools
+    this._guidedByRuler = !!(this._ruler && this._ruler.visible &&
+      distanceToRuler(pos.x, pos.y, this._ruler) <= RULER_GUIDE_DIST);
+    pos = this._maybeProject(pos);
     this._drawing = true;
+    var first = { x: pos.x, y: pos.y, p: this._pressure(e) };
+    if (this.tool === 'inkpen') {
+      first.t = e.timeStamp || Date.now();
+      first.w = inkTargetWidth(this.size, first.p, 0) * 0.3;
+    }
     this._current = {
       tool: this.tool,
       color: this.color,
       size: this.size,
-      points: [{ x: pos.x, y: pos.y, p: this._pressure(e) }]
+      points: [first]
     };
+    if (this.tool !== 'pencil' && this.tool !== 'inkpen') {
+      // v1 behaviour: paint the starting dot immediately. Pencil/inkpen
+      // wait for the first segment so incremental paint matches redraw
+      // exactly (a lone click still gets its dot on pointer-up redraw).
+      this._setTransform();
+      this._drawStroke(this._current);
+      this._notifyPaint();
+    }
+  };
+
+  DrawEngine.prototype._appendDrawPoint = function (e) {
+    var pos = this._maybeProject(this._toPageCoords(e));
+    var pts = this._current.points;
+    var point = { x: pos.x, y: pos.y, p: this._pressure(e) };
+    if (this._current.tool === 'inkpen') {
+      var prev = pts[pts.length - 1];
+      point.t = e.timeStamp || Date.now();
+      var dist = Math.hypot(point.x - prev.x, point.y - prev.y);
+      var dt = Math.max(1, point.t - (prev.t || point.t));
+      var target = inkTargetWidth(this._current.size, point.p, dist / dt);
+      point.w = Math.max(0.3, (prev.w || target) * 0.55 + target * 0.45);
+    }
+    pts.push(point);
+
+    // Incremental paint: only the newest segment, no full redraw.
+    var n = pts.length;
     this._setTransform();
-    this._drawStroke(this._current);
+    if (n === 2 && this._current.tool !== 'pencil' && this._current.tool !== 'inkpen') {
+      this._drawStroke(this._current); // v1 pen/highlighter path
+    } else {
+      this._applyStrokeStyle(this._current);
+      this._drawSegment(this._current, n - 1, this.ctx, null);
+    }
+    this.ctx.globalAlpha = 1;
+    this.ctx.globalCompositeOperation = 'source-over';
+    this._notifyPaint();
   };
 
   DrawEngine.prototype._onPointerMove = function (e) {
@@ -328,66 +1045,616 @@
       return;
     }
 
-    if (!this._drawing || !this._current) return;
-    this._current.points.push({ x: pos.x, y: pos.y, p: this._pressure(e) });
-
-    // Incremental paint: only the newest segment, no full redraw.
-    var pts = this._current.points;
-    var n = pts.length;
-    if (n === 2) {
-      this._setTransform();
-      this._drawStroke(this._current);
+    if (this._shapeDrag) {
+      var drag = this._shapeDrag;
+      var lastPt = drag.points[drag.points.length - 1];
+      if (Math.hypot(pos.x - lastPt.x, pos.y - lastPt.y) > 1.5) {
+        drag.points.push({ x: pos.x, y: pos.y });
+      }
+      if (Math.hypot(pos.x - drag.anchorX, pos.y - drag.anchorY) > SHAPE_HOLD_SLOP) {
+        drag.anchorX = pos.x;
+        drag.anchorY = pos.y;
+        drag.lastMoveAt = Date.now();
+        this._armShapeHold();
+      }
+      this._drawShapePreview();
       return;
     }
-    var ctx = this.ctx;
-    this._setTransform();
-    this._applyStrokeStyle(this._current);
-    var prev = pts[n - 2];
-    var cur = pts[n - 1];
-    var prevMidX = (pts[n - 3].x + prev.x) / 2;
-    var prevMidY = (pts[n - 3].y + prev.y) / 2;
-    var midX = (prev.x + cur.x) / 2;
-    var midY = (prev.y + cur.y) / 2;
-    var p = cur.p != null ? cur.p : 0.5;
-    ctx.lineWidth = this._strokeWidth(this._current, p);
-    ctx.beginPath();
-    ctx.moveTo(prevMidX, prevMidY);
-    ctx.quadraticCurveTo(prev.x, prev.y, midX, midY);
-    ctx.stroke();
-    ctx.globalAlpha = 1;
-    ctx.globalCompositeOperation = 'source-over';
+
+    if (this._lassoLoop) {
+      var lastLoop = this._lassoLoop[this._lassoLoop.length - 1];
+      if (Math.hypot(pos.x - lastLoop.x, pos.y - lastLoop.y) > 2) {
+        this._lassoLoop.push({ x: pos.x, y: pos.y });
+        this._drawLassoPreview();
+      }
+      return;
+    }
+
+    if (this._selectionMove) {
+      this._updateSelectionMove(pos);
+      return;
+    }
+
+    if (this._rulerDrag) {
+      this._rulerDrag.x2 = pos.x;
+      this._rulerDrag.y2 = pos.y;
+      this._drawRulerPreview();
+      return;
+    }
+
+    if (!this._drawing || !this._current) return;
+    // Coalesced events give the tablet's full sample rate for smooth ink.
+    var events = null;
+    if (typeof e.getCoalescedEvents === 'function') {
+      try { events = e.getCoalescedEvents(); } catch (err) { events = null; }
+    }
+    if (events && events.length > 1) {
+      for (var i = 0; i < events.length; i++) this._appendDrawPoint(events[i]);
+    } else {
+      this._appendDrawPoint(e);
+    }
   };
 
   DrawEngine.prototype._onPointerUp = function (e) {
     if (this._erasing) {
       this._erasing = false;
       if (this._eraseChanged) {
-        // One undoable action for the whole eraser gesture.
-        this._history.length = this._historyIndex + 1;
-        this._history.push(cloneStrokes(this.strokes));
-        if (this._history.length > HISTORY_CAP) this._history.shift();
-        this._historyIndex = this._history.length - 1;
+        this._pushHistory();
         this._scheduleChange();
       }
       this._eraseSnapshot = null;
       this._hideEraserCursor();
       return;
     }
+
+    if (this._shapeDrag) {
+      var drag = this._shapeDrag;
+      this._shapeDrag = null;
+      if (drag.holdTimer) clearTimeout(drag.holdTimer);
+      // Hold that elapsed without the timer firing (throttled timers).
+      if (!drag.snapped && Date.now() - drag.lastMoveAt >= SHAPE_HOLD_MS) {
+        drag.snapped = true;
+      }
+      var cand = shapeCandidate(drag.shape, drag.points, drag.snapped, this.color, this.size);
+      var extent = cand ? Math.hypot(cand.x2 - cand.x1, cand.y2 - cand.y1) : 0;
+      if (cand && extent >= 4) {
+        this.strokes.push(cand);
+        this._pushHistory();
+        this._scheduleChange();
+      }
+      this.redraw(); // clears preview, paints final shape
+      return;
+    }
+
+    if (this._lassoLoop) {
+      var loop = this._lassoLoop;
+      this._lassoLoop = null;
+      var selected = [];
+      if (loop.length >= 3) {
+        for (var i = 0; i < this.strokes.length; i++) {
+          if (strokeInsidePolygon(this.strokes[i], loop)) selected.push(i);
+        }
+      }
+      this._setSelection(selected);
+      this._refreshOverlay();
+      return;
+    }
+
+    if (this._selectionMove) {
+      this._finishSelectionMove();
+      return;
+    }
+
+    if (this._rulerDrag) {
+      var rd = this._rulerDrag;
+      this._rulerDrag = null;
+      var len = Math.hypot(rd.x2 - rd.x1, rd.y2 - rd.y1);
+      if (len < 10) {
+        // Click: horizontal ruler through the click point.
+        this._ruler = { x: rd.x1, y: rd.y1, angle: 0, length: 420, visible: true };
+      } else {
+        this._ruler = {
+          x: (rd.x1 + rd.x2) / 2, y: (rd.y1 + rd.y2) / 2,
+          angle: Math.atan2(rd.y2 - rd.y1, rd.x2 - rd.x1),
+          length: Math.max(160, len), visible: true
+        };
+      }
+      // Back to the pen tool the user was drawing with.
+      this.tool = this._prevPenTool || 'pen';
+      if (typeof this.opts.onToolChange === 'function') {
+        try { this.opts.onToolChange(this.tool); } catch (err) { /* host error */ }
+      }
+      this._refreshOverlay();
+      return;
+    }
+
     if (!this._drawing || !this._current) return;
     this._drawing = false;
-    if (this._current.points.length > 0) {
-      this.strokes.push(this._current);
+    this._guidedByRuler = false;
+    var stroke = this._current;
+    this._current = null;
+    if (stroke.points.length > 0) {
+      if (stroke.tool === 'inkpen') {
+        // Bake final widths incl. end taper (live widths had no end taper).
+        var widths = computeInkWidths(stroke.points, stroke.size);
+        for (var j = 0; j < stroke.points.length; j++) stroke.points[j].w = widths[j];
+      }
+      this.strokes.push(stroke);
       this._pushHistory();
       this._scheduleChange();
+      if (stroke.tool === 'pencil' || stroke.tool === 'inkpen') {
+        this.redraw(); // final tail/taper; segments identical to incremental
+      }
     }
-    this._current = null;
   };
 
   DrawEngine.prototype._onPointerLeave = function (e) {
     // Pointer capture usually keeps events flowing; if capture is lost
-    // mid-stroke, finish the stroke rather than leaving it dangling.
-    if (this._drawing) this._onPointerUp(e);
+    // mid-gesture, finish it rather than leaving it dangling.
+    if (this._drawing || this._shapeDrag || this._lassoLoop ||
+        this._selectionMove || this._rulerDrag) {
+      this._onPointerUp(e);
+    }
     if (this.tool === 'eraser') this._hideEraserCursor();
+  };
+
+  DrawEngine.prototype._cancelGestures = function () {
+    if (this._shapeDrag && this._shapeDrag.holdTimer) {
+      clearTimeout(this._shapeDrag.holdTimer);
+    }
+    this._shapeDrag = null;
+    this._lassoLoop = null;
+    this._rulerDrag = null;
+    if (this._selectionMove) this._finishSelectionMove(true);
+    this._drawing = false;
+    this._current = null;
+    this._guidedByRuler = false;
+  };
+
+  // ------------------------------------------------------------------- shapes
+
+  DrawEngine.prototype._armShapeHold = function () {
+    var drag = this._shapeDrag;
+    if (!drag) return;
+    if (drag.holdTimer) clearTimeout(drag.holdTimer);
+    var self = this;
+    drag.holdTimer = setTimeout(function () {
+      if (self._shapeDrag === drag && !drag.snapped) {
+        drag.snapped = true;
+        self._drawShapePreview(); // snap visibly while still holding
+      }
+    }, SHAPE_HOLD_MS);
+  };
+
+  DrawEngine.prototype._drawShapePreview = function () {
+    var drag = this._shapeDrag;
+    if (!drag) return;
+    var self = this;
+    this._refreshOverlay(function (ctx) {
+      if (drag.snapped) {
+        var cand = shapeCandidate(drag.shape, drag.points, true, self.color, self.size);
+        if (cand) self._drawShape(cand, ctx);
+      } else {
+        // Freehand-ish raw trace preview.
+        ctx.globalAlpha = 0.85;
+        ctx.strokeStyle = self.color;
+        ctx.lineWidth = self.size;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        ctx.moveTo(drag.points[0].x, drag.points[0].y);
+        for (var i = 1; i < drag.points.length; i++) {
+          ctx.lineTo(drag.points[i].x, drag.points[i].y);
+        }
+        ctx.stroke();
+      }
+    });
+    this._notifyPaint();
+  };
+
+  // -------------------------------------------------------------------- lasso
+
+  DrawEngine.prototype._setSelection = function (indices) {
+    var changed = indices.length !== this._selection.length ||
+      indices.some(function (v, i) { return v !== this._selection[i]; }, this);
+    this._selection = indices.slice();
+    if (changed && typeof this.opts.onSelectionChange === 'function') {
+      try { this.opts.onSelectionChange(this._selection.length); } catch (err) { /* host */ }
+    }
+  };
+
+  DrawEngine.prototype.getSelection = function () { return this._selection.slice(); };
+  DrawEngine.prototype.hasSelection = function () { return this._selection.length > 0; };
+  DrawEngine.prototype.clearSelection = function () {
+    this._setSelection([]);
+    this._refreshOverlay();
+  };
+
+  DrawEngine.prototype._selectionBounds = function () {
+    if (this._selection.length === 0) return null;
+    var box = null;
+    for (var i = 0; i < this._selection.length; i++) {
+      var b = strokeBounds(this.strokes[this._selection[i]]);
+      if (!b) continue;
+      if (!box) { box = { x: b.x, y: b.y, w: b.w, h: b.h }; continue; }
+      var x2 = Math.max(box.x + box.w, b.x + b.w);
+      var y2 = Math.max(box.y + box.h, b.y + b.h);
+      box.x = Math.min(box.x, b.x);
+      box.y = Math.min(box.y, b.y);
+      box.w = x2 - box.x;
+      box.h = y2 - box.y;
+    }
+    if (box) { box.x -= 8; box.y -= 8; box.w += 16; box.h += 16; }
+    return box;
+  };
+
+  DrawEngine.prototype._drawSelectionBox = function (ctx, dx, dy) {
+    var box = this._selectionBounds();
+    if (!box) return;
+    ctx.save && ctx.save();
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = '#3b82f6';
+    ctx.lineWidth = 1.5 / this.zoom;
+    if (ctx.setLineDash) ctx.setLineDash([6 / this.zoom, 4 / this.zoom]);
+    ctx.beginPath();
+    ctx.moveTo(box.x + dx, box.y + dy);
+    ctx.lineTo(box.x + box.w + dx, box.y + dy);
+    ctx.lineTo(box.x + box.w + dx, box.y + box.h + dy);
+    ctx.lineTo(box.x + dx, box.y + box.h + dy);
+    ctx.closePath();
+    ctx.stroke();
+    if (ctx.setLineDash) ctx.setLineDash([]);
+    // Corner handles (visual only).
+    ctx.fillStyle = '#3b82f6';
+    var r = 3.5 / this.zoom;
+    var corners = [[box.x, box.y], [box.x + box.w, box.y],
+      [box.x, box.y + box.h], [box.x + box.w, box.y + box.h]];
+    for (var i = 0; i < corners.length; i++) {
+      ctx.beginPath();
+      if (ctx.arc) ctx.arc(corners[i][0] + dx, corners[i][1] + dy, r, 0, Math.PI * 2);
+      ctx.fill && ctx.fill();
+    }
+    ctx.restore && ctx.restore();
+  };
+
+  DrawEngine.prototype._drawLassoPreview = function () {
+    var loop = this._lassoLoop;
+    if (!loop || loop.length === 0) return;
+    var self = this;
+    this._refreshOverlay(function (ctx) {
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = '#3b82f6';
+      ctx.lineWidth = 1.5 / self.zoom;
+      if (ctx.setLineDash) ctx.setLineDash([6 / self.zoom, 4 / self.zoom]);
+      ctx.beginPath();
+      ctx.moveTo(loop[0].x, loop[0].y);
+      for (var i = 1; i < loop.length; i++) ctx.lineTo(loop[i].x, loop[i].y);
+      ctx.closePath();
+      ctx.stroke();
+      if (ctx.setLineDash) ctx.setLineDash([]);
+    });
+    this._notifyPaint();
+  };
+
+  DrawEngine.prototype._beginSelectionMove = function (pos) {
+    var move = { startX: pos.x, startY: pos.y, dx: 0, dy: 0, base: null, applied: false };
+    // Snapshot everything except the selected strokes once; each move then
+    // composites base + offset selection instead of re-stroking the page.
+    if (typeof document !== 'undefined' && document.createElement) {
+      var base = document.createElement('canvas');
+      base.width = this.canvas.width;
+      base.height = this.canvas.height;
+      var bctx = base.getContext('2d');
+      this._setTransform(bctx);
+      var i;
+      for (i = 0; i < this.stickers.length; i++) {
+        if (this.stickers[i].kind === 'washi') this._drawStickerItem(this.stickers[i], bctx);
+      }
+      var selected = {};
+      this._selection.forEach(function (idx) { selected[idx] = true; });
+      for (i = 0; i < this.strokes.length; i++) {
+        if (!selected[i]) this._drawStroke(this.strokes[i], bctx);
+      }
+      for (i = 0; i < this.stickers.length; i++) {
+        if (this.stickers[i].kind !== 'washi') this._drawStickerItem(this.stickers[i], bctx);
+      }
+      move.base = base;
+    }
+    this._selectionMove = move;
+  };
+
+  DrawEngine.prototype._updateSelectionMove = function (pos) {
+    var move = this._selectionMove;
+    move.dx = pos.x - move.startX;
+    move.dy = pos.y - move.startY;
+    var ctx = this.ctx;
+    if (move.base && ctx.drawImage) {
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+      ctx.drawImage(move.base, 0, 0);
+      this._setTransform(ctx);
+      if (ctx.translate) ctx.translate(move.dx, move.dy);
+      for (var i = 0; i < this._selection.length; i++) {
+        this._drawStroke(this.strokes[this._selection[i]], ctx);
+      }
+      ctx.globalAlpha = 1;
+      ctx.globalCompositeOperation = 'source-over';
+    } else {
+      // No offscreen canvas (tests): apply incrementally + full redraw.
+      var stepX = move.dx - (move.appliedDx || 0);
+      var stepY = move.dy - (move.appliedDy || 0);
+      for (var j = 0; j < this._selection.length; j++) {
+        translateStroke(this.strokes[this._selection[j]], stepX, stepY);
+      }
+      move.appliedDx = move.dx;
+      move.appliedDy = move.dy;
+      move.applied = true;
+      this.redraw();
+    }
+    this._refreshOverlay();
+    this._notifyPaint();
+  };
+
+  DrawEngine.prototype._finishSelectionMove = function (cancelled) {
+    var move = this._selectionMove;
+    if (!move) return;
+    this._selectionMove = null;
+    var moved = Math.hypot(move.dx, move.dy) > 0.5;
+    if (moved && !move.applied) {
+      for (var i = 0; i < this._selection.length; i++) {
+        translateStroke(this.strokes[this._selection[i]], move.dx, move.dy);
+      }
+    }
+    if (moved) {
+      this._pushHistory();
+      this._scheduleChange();
+    }
+    this.redraw();
+  };
+
+  DrawEngine.prototype.deleteSelection = function () {
+    if (this._selection.length === 0) return false;
+    var sorted = this._selection.slice().sort(function (a, b) { return b - a; });
+    for (var i = 0; i < sorted.length; i++) this.strokes.splice(sorted[i], 1);
+    this._setSelection([]);
+    this._pushHistory();
+    this.redraw();
+    this._scheduleChange();
+    return true;
+  };
+
+  DrawEngine.prototype.duplicateSelection = function () {
+    if (this._selection.length === 0) return false;
+    var copies = [];
+    var newIndices = [];
+    for (var i = 0; i < this._selection.length; i++) {
+      var copy = JSON.parse(JSON.stringify(this.strokes[this._selection[i]]));
+      translateStroke(copy, 16, 16);
+      newIndices.push(this.strokes.length + copies.length);
+      copies.push(copy);
+    }
+    this.strokes = this.strokes.concat(copies);
+    this._setSelection(newIndices);
+    this._pushHistory();
+    this.redraw();
+    this._scheduleChange();
+    return true;
+  };
+
+  // -------------------------------------------------------------------- ruler
+
+  DrawEngine.prototype.getRuler = function () {
+    if (!this._ruler) return null;
+    return {
+      x: this._ruler.x, y: this._ruler.y, angle: this._ruler.angle,
+      length: this._ruler.length, visible: !!this._ruler.visible
+    };
+  };
+
+  DrawEngine.prototype.setRuler = function (ruler) {
+    if (!ruler) { this.hideRuler(); return; }
+    this._ruler = {
+      x: Number(ruler.x) || this.pageW / 2,
+      y: Number(ruler.y) || this.pageH / 2,
+      angle: Number(ruler.angle) || 0,
+      length: Math.max(80, Number(ruler.length) || 420),
+      visible: ruler.visible !== false
+    };
+    this._refreshOverlay();
+  };
+
+  DrawEngine.prototype.hideRuler = function () {
+    if (this._ruler && this._ruler.visible) {
+      this._ruler.visible = false;
+      this._refreshOverlay();
+    }
+  };
+
+  DrawEngine.prototype.toggleRuler = function () {
+    if (this._ruler && this._ruler.visible) {
+      this.hideRuler();
+    } else if (this._ruler) {
+      this._ruler.visible = true;
+      this._refreshOverlay();
+    } else {
+      this.setRuler({ x: this.pageW / 2, y: this.pageH / 2, angle: 0, length: 420 });
+    }
+    return !!(this._ruler && this._ruler.visible);
+  };
+
+  DrawEngine.prototype._drawRuler = function (ctx, ruler) {
+    if (!ctx.save || !ctx.translate || !ctx.rotate) return;
+    var half = ruler.length / 2;
+    var band = 38; // ruler body sits above the edge line
+    ctx.save();
+    ctx.translate(ruler.x, ruler.y);
+    ctx.rotate(ruler.angle);
+    ctx.globalAlpha = 0.28;
+    ctx.fillStyle = '#f59e0b';
+    ctx.fillRect(-half, -band, ruler.length, band);
+    ctx.globalAlpha = 0.9;
+    ctx.strokeStyle = '#b45309';
+    ctx.lineWidth = 1.5 / this.zoom;
+    ctx.beginPath();
+    ctx.moveTo(-half, 0);
+    ctx.lineTo(half, 0);
+    ctx.stroke();
+    // Tick marks along the edge (10px small, 50px long).
+    ctx.globalAlpha = 0.75;
+    ctx.beginPath();
+    for (var tx = -half; tx <= half; tx += 10) {
+      var tick = (Math.round(tx) % 50 === 0) ? 12 : 6;
+      ctx.moveTo(tx, 0);
+      ctx.lineTo(tx, -tick);
+    }
+    ctx.stroke();
+    if (ctx.fillText) {
+      var deg = Math.round(ruler.angle * 180 / Math.PI);
+      ctx.globalAlpha = 0.9;
+      ctx.fillStyle = '#92400e';
+      ctx.font = (11 / this.zoom) + 'px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(deg + '°', 0, -band / 2);
+    }
+    ctx.restore();
+    ctx.globalAlpha = 1;
+  };
+
+  DrawEngine.prototype._drawRulerPreview = function () {
+    var rd = this._rulerDrag;
+    if (!rd) return;
+    var len = Math.hypot(rd.x2 - rd.x1, rd.y2 - rd.y1);
+    var preview = len < 10
+      ? { x: rd.x1, y: rd.y1, angle: 0, length: 420, visible: true }
+      : {
+          x: (rd.x1 + rd.x2) / 2, y: (rd.y1 + rd.y2) / 2,
+          angle: Math.atan2(rd.y2 - rd.y1, rd.x2 - rd.x1),
+          length: Math.max(160, len), visible: true
+        };
+    var self = this;
+    // Hide the placed ruler while repositioning (preview replaces it).
+    var placed = this._ruler;
+    this._ruler = null;
+    this._refreshOverlay(function (ctx) { self._drawRuler(ctx, preview); });
+    this._ruler = placed;
+    this._notifyPaint();
+  };
+
+  // ----------------------------------------------------------------- zoom box
+
+  DrawEngine.prototype.setZoomBox = function (rect, scale) {
+    if (!rect || !(rect.w > 0) || !(rect.h > 0)) return;
+    var el = this._zoomBox ? this._zoomBox.el : null;
+    var detach = this._zoomBox ? this._zoomBox.detach : null;
+    this._zoomBox = {
+      rect: { x: rect.x, y: rect.y, w: rect.w, h: rect.h },
+      scale: Number(scale) > 0 ? Number(scale) : 2,
+      el: el, detach: detach
+    };
+  };
+
+  DrawEngine.prototype.getZoomBox = function () {
+    if (!this._zoomBox) return null;
+    return {
+      rect: { x: this._zoomBox.rect.x, y: this._zoomBox.rect.y, w: this._zoomBox.rect.w, h: this._zoomBox.rect.h },
+      scale: this._zoomBox.scale
+    };
+  };
+
+  DrawEngine.prototype.clearZoomBox = function () {
+    if (this._zoomBox && this._zoomBox.detach) this._zoomBox.detach();
+    this._zoomBox = null;
+  };
+
+  // Attach pointer input from a magnified box element. Returns detach().
+  DrawEngine.prototype.attachZoomBox = function (el, rect, scale) {
+    this.clearZoomBox();
+    this.setZoomBox(rect, scale);
+    var self = this;
+    function toSynthetic(e) {
+      var box = self._zoomBox;
+      if (!box) return null;
+      var r = el.getBoundingClientRect();
+      var fx = r.width > 0 ? (e.clientX - r.left) / r.width : 0;
+      var fy = r.height > 0 ? (e.clientY - r.top) / r.height : 0;
+      var synth = {
+        pointerId: e.pointerId, pointerType: e.pointerType, button: e.button,
+        pressure: e.pressure, timeStamp: e.timeStamp,
+        clientX: e.clientX, clientY: e.clientY,
+        _fromZoomBox: true,
+        _pagePos: { x: box.rect.x + fx * box.rect.w, y: box.rect.y + fy * box.rect.h },
+        preventDefault: function () { if (e.preventDefault) e.preventDefault(); }
+      };
+      if (typeof e.getCoalescedEvents === 'function') {
+        synth.getCoalescedEvents = function () {
+          return e.getCoalescedEvents().map(function (ce) { return toSynthetic(ce); });
+        };
+      }
+      return synth;
+    }
+    function down(e) {
+      try { el.setPointerCapture(e.pointerId); } catch (err) { /* noop */ }
+      var s = toSynthetic(e); if (s) self._onPointerDown(s);
+    }
+    function move(e) { var s = toSynthetic(e); if (s) self._onPointerMove(s); }
+    function up(e) { var s = toSynthetic(e); if (s) self._onPointerUp(s); }
+    el.addEventListener('pointerdown', down);
+    el.addEventListener('pointermove', move);
+    el.addEventListener('pointerup', up);
+    el.addEventListener('pointercancel', up);
+    if (el.style) el.style.touchAction = 'none';
+    var detach = function () {
+      if (el.removeEventListener) {
+        el.removeEventListener('pointerdown', down);
+        el.removeEventListener('pointermove', move);
+        el.removeEventListener('pointerup', up);
+        el.removeEventListener('pointercancel', up);
+      }
+      if (self._zoomBox && self._zoomBox.el === el) self._zoomBox = null;
+    };
+    this._zoomBox.el = el;
+    this._zoomBox.detach = detach;
+    return detach;
+  };
+
+  // Draw the magnified region (ink + overlay) into a frontend canvas ctx.
+  DrawEngine.prototype.renderZoomBox = function (destCtx, destW, destH) {
+    if (!this._zoomBox || !destCtx || !destCtx.drawImage) return false;
+    var rect = this._zoomBox.rect;
+    var bs = this.canvas.width / this.pageW; // backing px per page px
+    destCtx.drawImage(this.canvas,
+      rect.x * bs, rect.y * bs, rect.w * bs, rect.h * bs, 0, 0, destW, destH);
+    if (this._overlay) {
+      destCtx.drawImage(this._overlay,
+        rect.x * bs, rect.y * bs, rect.w * bs, rect.h * bs, 0, 0, destW, destH);
+    }
+    return true;
+  };
+
+  // ----------------------------------------------------------------- keyboard
+
+  DrawEngine.prototype._onKeyDown = function (e) {
+    var target = e.target;
+    if (target && (target.isContentEditable ||
+        target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' ||
+        target.tagName === 'SELECT')) {
+      return; // user is typing in a text box
+    }
+    if (e.key === 'Escape') {
+      if (this._selection.length > 0) { this.clearSelection(); return; }
+      if (this._ruler && this._ruler.visible) { this.hideRuler(); return; }
+      if (this.tool === 'ruler') this.setTool(this._prevPenTool || 'pen');
+      return;
+    }
+    if (this._selection.length === 0) return;
+    if (e.key === 'Delete' || e.key === 'Backspace') {
+      e.preventDefault();
+      this.deleteSelection();
+    } else if ((e.ctrlKey || e.metaKey) && (e.key === 'd' || e.key === 'D')) {
+      e.preventDefault();
+      this.duplicateSelection();
+    }
   };
 
   // ------------------------------------------------------------------- eraser
@@ -403,22 +1670,24 @@
     }
     if (removed) {
       this._eraseChanged = true;
+      this._setSelection([]);
       this.redraw();
     }
   };
 
   DrawEngine.prototype._strokeHit = function (stroke, x, y, radius) {
-    var pts = stroke.points;
-    if (!pts || pts.length === 0) return false;
+    var pts = strokeSamplePoints(stroke);
+    if (pts.length === 0) return false;
+    var reach = radius + (stroke.tool === 'shape' ? (stroke.size || 3) / 2 : 0);
     if (pts.length === 1) {
-      var dx = pts[0].x - x;
-      var dy = pts[0].y - y;
-      return Math.sqrt(dx * dx + dy * dy) <= radius;
+      return Math.hypot(pts[0].x - x, pts[0].y - y) <= reach;
     }
-    for (var i = 1; i < pts.length; i++) {
-      if (distToSegment(x, y, pts[i - 1].x, pts[i - 1].y, pts[i].x, pts[i].y) <= radius) {
-        return true;
-      }
+    var closed = stroke.tool === 'shape' && stroke.shape !== 'line';
+    var n = closed ? pts.length : pts.length - 1;
+    for (var i = 0; i < n; i++) {
+      var a = pts[i];
+      var b = pts[(i + 1) % pts.length];
+      if (distToSegment(x, y, a.x, a.y, b.x, b.y) <= reach) return true;
     }
     return false;
   };
@@ -481,5 +1750,46 @@
     }, CHANGE_DEBOUNCE_MS);
   };
 
-  window.DrawEngine = DrawEngine;
+  // onPaint, coalesced to animation frames (zoom-box refresh hook).
+  DrawEngine.prototype._notifyPaint = function () {
+    if (typeof this.opts.onPaint !== 'function' || this._paintPending) return;
+    this._paintPending = true;
+    var self = this;
+    var fire = function () {
+      self._paintPending = false;
+      try { self.opts.onPaint(self); } catch (err) { /* host error: ignore */ }
+    };
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(fire);
+    else setTimeout(fire, 16);
+  };
+
+  DrawEngine.TOOLS = TOOLS.slice();
+  DrawEngine.SHAPE_HOLD_MS = SHAPE_HOLD_MS;
+
+  if (typeof window !== 'undefined') {
+    window.DrawEngine = DrawEngine;
+  }
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = {
+      DrawEngine: DrawEngine,
+      TOOLS: TOOLS,
+      SHAPE_HOLD_MS: SHAPE_HOLD_MS,
+      pointInPolygon: pointInPolygon,
+      strokeInsidePolygon: strokeInsidePolygon,
+      strokeBounds: strokeBounds,
+      translateStroke: translateStroke,
+      shapeOutlinePoints: shapeOutlinePoints,
+      snapShape: snapShape,
+      shapeCandidate: shapeCandidate,
+      pencilWidth: pencilWidth,
+      pencilAlpha: pencilAlpha,
+      inkTargetWidth: inkTargetWidth,
+      computeInkWidths: computeInkWidths,
+      projectOntoRuler: projectOntoRuler,
+      distanceToRuler: distanceToRuler,
+      zoomBoxToPagePoint: zoomBoxToPagePoint,
+      pageToZoomBoxPoint: pageToZoomBoxPoint,
+      distToSegment: distToSegment
+    };
+  }
 })();
