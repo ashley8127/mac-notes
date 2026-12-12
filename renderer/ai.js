@@ -3,6 +3,9 @@
    the open notebook. All network + key handling lives in the main
    process (main/ai.js); this file only renders UI and passes note
    text / a page image over IPC when the owner presses an AI button.
+   Generated flashcard/quiz sets are saved to
+   localStorage['macnotes-flashcard-sets'] so the desk stack in the
+   room (Flashcard sets) can list and re-open them later.
    The owner never has to enter an API key: Mie provisions
    ai-config.json on the Mac, and Settings only shows the status with
    an optional field to change it. */
@@ -56,6 +59,107 @@
   function collectScopeText(nb, pageIdx) {
     if (scope === 'page') return collectPageText(nb.pages[pageIdx]);
     return collectNotebookText(nb);
+  }
+
+  /* ---------------- saved flashcard sets ----------------
+     Every generated set is persisted (newest first, capped) so it
+     shows up in the Flashcard sets library on the desk. Storage is
+     renderer localStorage, like the theme and pen settings. */
+  var FLASHCARD_STORAGE_KEY = 'macnotes-flashcard-sets';
+  var FLASHCARD_SET_CAP = 50;
+
+  function cleanText(v, cap) {
+    return String(v == null ? '' : v).trim().slice(0, cap || 2000);
+  }
+  function normalizeCards(cards) {
+    if (!Array.isArray(cards)) return [];
+    return cards.map(function (c) {
+      return { front: cleanText(c && c.front), back: cleanText(c && c.back) };
+    }).filter(function (c) { return c.front || c.back; }).slice(0, 100);
+  }
+  function normalizeQuiz(quiz) {
+    if (!Array.isArray(quiz)) return [];
+    return quiz.map(function (q) {
+      var choices = (Array.isArray(q && q.choices) ? q.choices : [])
+        .map(function (c) { return cleanText(c, 500); })
+        .filter(function (c) { return c; }).slice(0, 6);
+      var answerIndex = Math.floor(Number(q && q.answerIndex));
+      if (!isFinite(answerIndex) || answerIndex < 0 || answerIndex >= choices.length) {
+        answerIndex = 0;
+      }
+      return {
+        question: cleanText(q && q.question),
+        choices: choices,
+        answerIndex: answerIndex,
+        explanation: cleanText(q && q.explanation),
+      };
+    }).filter(function (q) { return q.question && q.choices.length >= 2; }).slice(0, 50);
+  }
+  function normalizeFlashcardSet(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    var cards = normalizeCards(raw.cards);
+    var quiz = normalizeQuiz(raw.quiz);
+    if (!cards.length && !quiz.length) return null;
+    var createdAt = Number(raw.createdAt);
+    return {
+      id: cleanText(raw.id, 80) ||
+        ('set-' + Date.now() + '-' + Math.random().toString(36).slice(2, 9)),
+      title: cleanText(raw.title, 200) || 'Flashcard set',
+      scope: raw.scope === 'page' ? 'page' : 'notebook',
+      createdAt: isFinite(createdAt) && createdAt > 0 ? createdAt : Date.now(),
+      cards: cards,
+      quiz: quiz,
+    };
+  }
+  function parseFlashcardSets(raw) {
+    var parsed;
+    try { parsed = JSON.parse(raw || '[]'); } catch (e) { return []; }
+    if (!Array.isArray(parsed)) return [];
+    return parsed.map(normalizeFlashcardSet)
+      .filter(function (set) { return !!set; })
+      .sort(function (a, b) { return b.createdAt - a.createdAt; })
+      .slice(0, FLASHCARD_SET_CAP);
+  }
+  function flashcardStorage() {
+    try {
+      if (typeof localStorage !== 'undefined') return localStorage;
+    } catch (e) { /* private mode */ }
+    return null;
+  }
+  function listFlashcardSets() {
+    var store = flashcardStorage();
+    if (!store) return [];
+    try { return parseFlashcardSets(store.getItem(FLASHCARD_STORAGE_KEY)); }
+    catch (e) { return []; }
+  }
+  function writeFlashcardSets(sets) {
+    var store = flashcardStorage();
+    if (!store) return false;
+    try {
+      store.setItem(FLASHCARD_STORAGE_KEY, JSON.stringify(sets.slice(0, FLASHCARD_SET_CAP)));
+      return true;
+    } catch (e) { return false; }
+  }
+  function saveFlashcardSet(input) {
+    var set = normalizeFlashcardSet(input);
+    if (!set) return null;
+    var sets = listFlashcardSets().filter(function (s) { return s.id !== set.id; });
+    sets.unshift(set);
+    if (!writeFlashcardSets(sets)) return null;
+    if (deps && typeof deps.onFlashcardSetsChanged === 'function') {
+      try { deps.onFlashcardSetsChanged(listFlashcardSets().length); } catch (e) { /* host */ }
+    }
+    return set;
+  }
+  function deleteFlashcardSet(id) {
+    var sets = listFlashcardSets();
+    var next = sets.filter(function (s) { return s.id !== id; });
+    if (next.length === sets.length) return false;
+    var ok = writeFlashcardSets(next);
+    if (ok && deps && typeof deps.onFlashcardSetsChanged === 'function') {
+      try { deps.onFlashcardSetsChanged(next.length); } catch (e) { /* host */ }
+    }
+    return ok;
   }
 
   /* ---------------- small helpers ---------------- */
@@ -325,7 +429,11 @@
     showLoading(result, 'Making flashcards from your ' + scope + '…');
     try {
       var out = await callAi('flashcards', { scope: scope, title: notebookTitle(nb), text: text });
-      renderStudy(result, out.cards || [], out.quiz || []);
+      var saved = saveFlashcardSet({
+        title: notebookTitle(nb), scope: scope,
+        cards: out.cards || [], quiz: out.quiz || [],
+      });
+      renderStudy(result, out.cards || [], out.quiz || [], { saved: !!saved });
     } catch (err) {
       showError(result, err, function () { runFlashcards(result, actionBtns); });
     } finally {
@@ -333,12 +441,17 @@
     }
   }
 
-  function renderStudy(result, cards, quiz) {
+  function renderStudy(result, cards, quiz, opts) {
+    opts = opts || {};
     var mode = cards.length ? 'cards' : 'quiz';
     var cardIdx = 0, flipped = false;
     var quizIdx = 0, score = 0, answered = false;
 
     result.innerHTML = '';
+    if (opts.saved) {
+      result.appendChild(el('p', 'muted small ai-saved-note',
+        'Saved to Flashcard sets — find it on the book stack on your desk. 🃏'));
+    }
     var tabs = el('div', 'row-gap ai-actions');
     var cardsTab = el('button', 'choice', '🃏 Flashcards (' + cards.length + ')');
     var quizTab = el('button', 'choice', '🎯 Quiz (' + quiz.length + ')');
@@ -448,6 +561,73 @@
       }
     }
     render();
+  }
+
+  /* ---------------- Flashcard sets library ----------------
+     Opened from the book/card stack on the desk. Lists every saved
+     AI-generated set; Study re-opens the flip cards + quiz. */
+  function flashcardSetMeta(set) {
+    var parts = [];
+    if (set.cards.length) parts.push(set.cards.length + (set.cards.length === 1 ? ' card' : ' cards'));
+    if (set.quiz.length) parts.push(set.quiz.length + (set.quiz.length === 1 ? ' quiz question' : ' quiz questions'));
+    parts.push(set.scope === 'page' ? 'from one page' : 'whole notebook');
+    parts.push(new Date(set.createdAt).toLocaleDateString('en-GB',
+      { day: 'numeric', month: 'short', year: 'numeric' }));
+    return parts.join(' · ');
+  }
+  function openFlashcardLibrary() {
+    var modal = deps.openModal('🃏 Flashcard sets',
+      'Sets the AI made for you, saved on this Mac. Pick one to study again.', true);
+    var close = el('button', 'pill-btn', '← Back to room');
+    close.onclick = deps.closeModal;
+    modal.actions.appendChild(close);
+
+    function renderList() {
+      modal.body.innerHTML = '';
+      var sets = listFlashcardSets();
+      if (!sets.length) {
+        var empty = el('div', 'ai-empty study-empty');
+        empty.appendChild(el('p', null, 'No flashcard sets yet. 🌸'));
+        empty.appendChild(el('p', 'muted',
+          'Open a notebook, tap ✨ AI, then “Flashcards & quiz” — the set you make will be saved here on the desk stack.'));
+        modal.body.appendChild(empty);
+        return;
+      }
+      var list = el('div', 'study-set-list');
+      sets.forEach(function (set) {
+        var row = el('div', 'study-set-row');
+        var grow = el('div', 'grow');
+        grow.appendChild(el('b', null, set.title));
+        grow.appendChild(el('small', 'muted', flashcardSetMeta(set)));
+        var study = el('button', 'pill-btn solid', 'Study');
+        study.onclick = function () { renderSet(set); };
+        var del = el('button', 'pill-btn danger', 'Delete');
+        del.onclick = function () {
+          if (typeof window !== 'undefined' && window.confirm &&
+              !window.confirm('Delete the flashcard set “' + set.title + '”?')) return;
+          deleteFlashcardSet(set.id);
+          deps.toast('Flashcard set deleted');
+          renderList();
+        };
+        row.append(grow, study, del);
+        list.appendChild(row);
+      });
+      modal.body.appendChild(list);
+    }
+    function renderSet(set) {
+      modal.body.innerHTML = '';
+      var head = el('div', 'row-gap ai-actions');
+      var back = el('button', 'pill-btn', '‹ All sets');
+      back.onclick = renderList;
+      head.append(back, el('b', null, set.title),
+        el('span', 'muted small', flashcardSetMeta(set)));
+      modal.body.appendChild(head);
+      var stage = el('div');
+      modal.body.appendChild(stage);
+      renderStudy(stage, set.cards.slice(), set.quiz.slice());
+    }
+    renderList();
+    return modal;
   }
 
   /* ---------------- AI panel ---------------- */
@@ -599,10 +779,17 @@
   window.MacNotesAI = {
     init: init,
     openPanel: openPanel,
+    openFlashcardLibrary: openFlashcardLibrary,
+    listFlashcardSets: listFlashcardSets,
+    saveFlashcardSet: saveFlashcardSet,
+    deleteFlashcardSet: deleteFlashcardSet,
     renderSettingsSection: renderSettingsSection,
     _internals: {
       collectPageText: collectPageText,
       collectNotebookText: collectNotebookText,
+      normalizeFlashcardSet: normalizeFlashcardSet,
+      parseFlashcardSets: parseFlashcardSets,
+      FLASHCARD_STORAGE_KEY: FLASHCARD_STORAGE_KEY,
     },
   };
 })();

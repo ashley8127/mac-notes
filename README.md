@@ -33,10 +33,18 @@ new releases.
   a book spine on the shelf (colour/decoration only, no title text on the
   spine; the title shows in the hover tooltip) — click a spine to open it, a nameplate for
   bookcase options, the dashed “+” spine for a new notebook, the hanging sign
-  for a new bookcase. The desk calendar opens the Calendar panel, the standing
-  office whiteboard (metal frame, caster wheels, marker tray) the Whiteboard, the cork pinboard (mirroring your real sticky notes) the
-  Pinboard panel, and the wall clock (live time + open-reminder badge) the
+  for a new bookcase. Desk objects are separate zones (each lifts on
+  hover with its own tooltip; the desk body and mug open nothing): the
+  desk calendar opens the Calendar panel, the book/card stack (badge =
+  saved set count) the **Flashcard sets** library, and the pen cup the
+  **Pen settings** dialog. The standing office whiteboard (metal frame,
+  caster wheels, marker tray) opens the Whiteboard, the cork pinboard
+  (mirroring your real sticky notes) the Pinboard panel, and the wall
+  clock board — vertically centred on the window beside it — the
   Reminders panel; panels float over the room with a “Back to room” button.
+  Screenshots: `docs/shots/pen-settings.png` /
+  `docs/shots/flashcard-library.png` (regenerate with
+  `node tools/render-room-zones-demo.js`).
   Search / settings / day-evening toggle float over the scene; the theme is
   persisted in `localStorage['macnotes-theme']` (evening = navy/plum room,
   moonlight window, lamps glowing).
@@ -47,6 +55,20 @@ new releases.
   - **Whiteboard**: infinite canvas with pan/zoom camera
     (strokes in world coordinates), pen/highlighter/eraser/text/images,
     undo/redo, autosave.
+  - **Flashcard sets**: every AI-generated flashcard/quiz set is saved
+    (`localStorage['macnotes-flashcard-sets']`, newest first, max 50)
+    and listed here with card/quiz counts and date — Study re-opens the
+    flip cards + quiz, Delete removes a set. Empty state explains how
+    to make the first set. Sets are renderer-local (like the theme),
+    so they are not part of the library backup zip.
+  - **Pen settings** (pen cup): smoothness/stabilization, pressure
+    sensitivity (0–200% around the mouse midpoint), and min/max width
+    (% of pen size), with a live preview stroke. Persisted in
+    `localStorage['macnotes-pen-settings']`; defaults reproduce the
+    original widths. Stabilization + pressure apply at capture time
+    for pen/pencil/ink pen (notebook, sticky-note and whiteboard pen),
+    and each stroke snapshots its min/max width (`stroke.pen`) so old
+    strokes never re-render differently.
   - **Reminders**: add / toggle / delete with due date-time,
     overdue highlighting.
   - **Pinboard**: stepped wood-frame pegboard-cork board inside
@@ -113,7 +135,8 @@ Open any notebook and tap **✨ AI** (top right, next to Export PNG):
   notebook's content.
 - **🃏 Flashcards & quiz** — flip-card viewer (click to flip, prev/next,
   shuffle) plus a short multiple-choice quiz with answer reveal,
-  explanations and a final score.
+  explanations and a final score. Each generated set is saved to the
+  Flashcard sets library on the desk stack (see above).
 
 If a page/notebook has no text yet, Summarize / Ask / Flashcards offer
 to **recognize the current page first** instead of failing. Every tool
@@ -316,7 +339,7 @@ Screenshots: `docs/shots/updater-settings-light.png` /
 - A separate verifier agent reviews each branch (re-runs tests, reads the
   code) and only then merges into `main`. No branch merges without the
   verifier's approval.
-- Automated harness: 101/101 checks passing (syntax, storage API, organizer
+- Automated harness: 111/111 checks passing (syntax, storage API, organizer
   API, draw engine, PDF.js, IPC coverage, packaging, A4, English UI,
   white picture paper, updater logic with mocked network/filesystem,
   AI with mocked Gemini). Living report: `docs/TEST-REPORT.md`.

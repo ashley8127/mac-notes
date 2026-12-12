@@ -43,6 +43,7 @@ const demoData = {
     { text: 'Read ch.4', color: '#E3D4F5' },
   ],
   remindCount: 3,
+  flashcardCount: 2,
 };
 
 function findElectron() {
