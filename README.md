@@ -81,6 +81,15 @@ new releases.
   notebook, and flashcards + a short quiz. Zero setup for the owner (Mie
   provisions the key file; see "AI features" below). Screenshots:
   `docs/shots/ai-panel.png` / `ai-flashcards.png`.
+- **Profile**: first launch offers to create one (name, optional photo
+  or initial avatar, accent colour; "Later" is remembered, never nags).
+  Edit/delete any time in Settings; the accent tints the app and a chip
+  by the MacNotes wordmark shows who's signed in. Stored locally in
+  `settings.json`. Exported notebook PDFs (and page PNGs) carry a small
+  footer on every page — "This notebook was created by \<name\>!" — and
+  no footer at all when there is no profile. Screenshots:
+  `docs/shots/profile-create-dialog.png`, `profile-settings.png`,
+  `profile-pdf-footer.png`.
 - Settings: check for updates (see Updating MacNotes below; a quiet
   launch check only dots the Settings button when an update is waiting),
   export library zip, auto-backup toggle + folder display,

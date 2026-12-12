@@ -630,6 +630,30 @@ function readAsset(baseDir, bcId, notebookId, relPath) {
 
 function settingsFile(baseDir) { return path.join(baseDir, 'settings.json'); }
 
+/* Local profile (Create Profile): { name, avatarDataUrl|null, accent }
+   kept in settings.json, so it travels with library backups and needs
+   no new IPC. The renderer downscales avatars to 256px before saving;
+   the size cap here keeps settings.json small even if a caller skips
+   that step. sanitizeProfile returns null for anything unusable
+   (no/blank name); saveSettings is stricter and throws on bad input
+   so the UI can show why a save was refused. */
+const PROFILE_DEFAULT_ACCENT = '#C65D7B';
+const PROFILE_AVATAR_MAX_CHARS = 700000; // ~512KB of base64
+const PROFILE_AVATAR_RE = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
+
+function sanitizeProfile(profile) {
+  if (!profile || typeof profile !== 'object' || Array.isArray(profile)) return null;
+  const name = typeof profile.name === 'string' ? profile.name.trim().slice(0, 60) : '';
+  if (!name) return null;
+  const accent = typeof profile.accent === 'string' && /^#[0-9a-f]{6}$/i.test(profile.accent)
+    ? profile.accent : PROFILE_DEFAULT_ACCENT;
+  const avatarDataUrl = typeof profile.avatarDataUrl === 'string' &&
+    profile.avatarDataUrl.length <= PROFILE_AVATAR_MAX_CHARS &&
+    PROFILE_AVATAR_RE.test(profile.avatarDataUrl)
+    ? profile.avatarDataUrl : null;
+  return { name, avatarDataUrl, accent };
+}
+
 function getSettings(baseDir) {
   const data = readJson(settingsFile(baseDir), null) || {};
   return {
@@ -637,6 +661,8 @@ function getSettings(baseDir) {
     autoBackup: !!data.autoBackup,
     shortcuts: data.shortcuts && typeof data.shortcuts === 'object' && !Array.isArray(data.shortcuts)
       ? data.shortcuts : {},
+    profile: sanitizeProfile(data.profile),
+    profilePromptDismissed: !!data.profilePromptDismissed,
   };
 }
 
@@ -655,6 +681,27 @@ function saveSettings(baseDir, patch) {
       throw new Error('Invalid shortcuts (needs an object)');
     }
     settings.shortcuts = patch.shortcuts;
+  }
+  if ('profile' in patch) {
+    if (patch.profile === null) {
+      settings.profile = null; // delete profile
+    } else {
+      const raw = patch.profile;
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw) ||
+          typeof raw.name !== 'string' || !raw.name.trim()) {
+        throw new Error('Invalid profile (needs a name)');
+      }
+      if (raw.avatarDataUrl != null &&
+          (typeof raw.avatarDataUrl !== 'string' ||
+           raw.avatarDataUrl.length > PROFILE_AVATAR_MAX_CHARS ||
+           !PROFILE_AVATAR_RE.test(raw.avatarDataUrl))) {
+        throw new Error('Invalid profile avatar (needs a small PNG/JPEG/WebP image)');
+      }
+      settings.profile = sanitizeProfile(raw);
+    }
+  }
+  if ('profilePromptDismissed' in patch) {
+    settings.profilePromptDismissed = !!patch.profilePromptDismissed;
   }
   writeJsonAtomic(settingsFile(baseDir), settings);
   return settings;
@@ -693,6 +740,6 @@ module.exports = {
   savePage, addPage, insertPage, deletePage, movePage, saveAsset, readAsset,
   setPageBookmark, setPageTemplate, listPageVersions, restorePageVersion,
   setNotebookPassword, unlockNotebook, lockNotebook,
-  getSettings, saveSettings, exportLibraryZip,
+  getSettings, saveSettings, sanitizeProfile, exportLibraryZip,
   searchLibrary,
 };

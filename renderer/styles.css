@@ -675,6 +675,26 @@ html[data-theme="dark"] .pin-draw-tools .pill-btn.active{color:#2A1830}
 #color-swatches,#wb-colors{flex-wrap:nowrap}
 @media(max-width:560px){#color-swatches,#wb-colors{flex-wrap:wrap}}
 
+/* ---------- profile (Create Profile) ---------- */
+.profile-avatar{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;
+  width:40px;height:40px;border-radius:50%;overflow:hidden;font-weight:800;font-size:17px;
+  font-family:var(--serif);box-shadow:var(--shadow-sm);user-select:none}
+.profile-avatar img{width:100%;height:100%;object-fit:cover;display:block}
+.profile-avatar.small{width:26px;height:26px;font-size:13px}
+.profile-avatar.medium{width:48px;height:48px;font-size:20px}
+.profile-avatar.large{width:72px;height:72px;font-size:32px}
+.profile-chip{display:inline-flex;align-items:center;gap:7px;align-self:center;
+  border:1.5px solid var(--border);background:var(--card);color:var(--text);
+  border-radius:999px;padding:3px 12px 3px 4px;font-size:12.5px;font-weight:700;
+  box-shadow:var(--shadow-sm);max-width:190px;transition:.15s}
+.profile-chip:hover{transform:translateY(-1px);border-color:var(--accent)}
+.profile-chip-name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.profile-preview{display:flex;align-items:center;gap:14px;background:var(--accent-soft);
+  border:1.5px solid var(--border);border-radius:16px;padding:12px 14px;margin-bottom:15px}
+.profile-preview .grow{flex:1;min-width:0;overflow-wrap:anywhere}
+.profile-preview b{font-size:16px;color:var(--accent-strong)}
+.profile-settings-row{padding-top:2px}
+
 /* ---------- in-app updater (Settings) ---------- */
 /* Quiet launch check: an available update is only this dot on the
    Settings button — no popup. Absolute so the uniform top-bar
