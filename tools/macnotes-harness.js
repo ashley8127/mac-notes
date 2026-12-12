@@ -25,6 +25,11 @@
  *       (file:line + text) so the translation pass can work from it.
  *       Scope is exactly those two files per the round-3 spec; other
  *       files (paper.js, palettes.js, pdf.js, main/*) are not scanned.
+ *   (i) 0.4.4 room polish (static): no zone caption pills (tooltips
+ *       stay), no top-bar "+ Bookcase" button (Ready pill + uniform
+ *       top-bar sizing stay), no decorative fake spines/stacks and
+ *       exactly one lily-vase draw site, hanging sign lowered, sofa
+ *       group shifted left.
  */
 'use strict';
 
@@ -821,6 +826,56 @@ function englishUiChecks() {
   });
 }
 
+// ------------------------------------------- (i) 0.4.4 room polish (static)
+function roomPolishChecks() {
+  const pixelSrc = readRepo('renderer/pixel-home.js');
+  const htmlSrc = readRepo('renderer/index.html');
+  const appSrc = readRepo('renderer/app.js');
+  const cssSrc = readRepo('renderer/styles.css');
+
+  check('room: no zone caption pills, hover tooltips remain', () => {
+    assert(!/function tag\(/.test(pixelSrc) && !/\btag\(P,/.test(pixelSrc),
+      'zone caption pill (tag) still drawn in pixel-home.js');
+    for (const tip of ["tip: 'Whiteboard'", "tip: 'Reminders", "tip: 'Pinboard", "tip: 'Calendar"]) {
+      assert(pixelSrc.includes(tip), 'hover tooltip missing: ' + tip);
+    }
+    return 'Calendar/Whiteboard/Pinboard/Reminders pills gone; zone tooltips kept';
+  });
+
+  check('room: top bar has no "+ Bookcase" button, Ready pill + uniform size stay', () => {
+    assert(!htmlSrc.includes('btn-new-bookcase'), 'btn-new-bookcase still in index.html');
+    assert(!appSrc.includes('btn-new-bookcase'), 'btn-new-bookcase still wired in app.js');
+    assert(/id="status" class="status room-status">Ready</.test(htmlSrc),
+      'Ready status pill missing from top bar');
+    assert(cssSrc.includes('.header-actions>*{width:132px;height:38px'),
+      'uniform top-bar sizing rule missing from styles.css');
+    return 'duplicate button removed; Ready kept; remaining items 132x38 uniform';
+  });
+
+  check('room: no decorative fake spines/stacks, exactly one lily vase site', () => {
+    assert(!pixelSrc.includes('drawDecor'),
+      'drawDecor (fake spines/stacks/vases filler) still present');
+    const vaseSites = (pixelSrc.match(/drawLilyVase\(/g) || []).length;
+    assert(vaseSites === 2,
+      `drawLilyVase definition+call sites = ${vaseSites}, expected 2 (one vase)`);
+    assert(pixelSrc.includes('function pickVaseSpot(') &&
+           pixelSrc.includes('vaseSpot = pickVaseSpot(cells)'),
+      'single-vase spot picker not wired into drawScene');
+    return 'spines only for real notebooks; one vase claimed per frame';
+  });
+
+  check('room: hanging sign lowered, sofa group shifted left', () => {
+    assert(/id: 'new-bookcase', x: 32, y: 24, w: 80, h: 21/.test(pixelSrc),
+      'new-bookcase hit zone is not at the lowered sign rect (32,24,80x21)');
+    assert(pixelSrc.includes('var x = 32, y = 24 + dy, w = 80, h = 21'),
+      'hanging sign not drawn at y=24');
+    assert(pixelSrc.includes('var SOFA_DX = -16') &&
+           pixelSrc.includes('ctx.translate(SOFA_DX * SS, 0)'),
+      'sofa/coffee-table left shift (SOFA_DX=-16) missing');
+    return 'sign top y=24 clear of top bar; sofa+table+rug centre 224';
+  });
+}
+
 // ------------------------------------------------------------------- main
 async function main() {
   console.log(`MacNotes QA harness — repo: ${repoRoot}`);
@@ -833,6 +888,7 @@ async function main() {
   packageChecks();
   a4Checks();
   englishUiChecks();
+  roomPolishChecks();
 
   const passed = results.filter((r) => r.status === 'PASS').length;
   const skipped = results.filter((r) => r.status === 'SKIP').length;

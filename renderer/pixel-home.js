@@ -8,7 +8,8 @@
    standing office whiteboard (metal frame, legs, caster wheels, marker
    tray, clean blank surface) on the left, clock/reminders board on clear
    wall, window + pinboard + calendar desk on the right, purple sofa with
-   a sleeping cat in front. Labels are drawn last, always on top.
+   a sleeping cat in front. Zone caption pills were removed (owner
+   0.4.4): zones identify themselves by hover tooltip only.
    Ambient animation is stepped (quantised time) for a pixel-faithful feel:
    lamp flicker, plant sway, mug steam, clock, cat breathing,
    drifting clouds / twinkling stars, floating "Z"s. The loop throttles
@@ -19,7 +20,7 @@
 
   var SS = 4; // backing-store supersample: 480x300 scene -> 1920x1200 canvas
   var FONT_STACK = 'system-ui, -apple-system, "Segoe UI", "Helvetica Neue", Arial, "Noto Sans", sans-serif';
-  var LABEL_WEIGHT = 600; // semibold room labels/tags/nameplates (owner round 4)
+  var LABEL_WEIGHT = 600; // semibold room sign/nameplates (owner round 4)
 
   /* ---------- colour helpers ---------- */
   function hexRgb(hex) {
@@ -51,8 +52,7 @@
     wood:'#B07A45', woodDark:'#7E5732', woodLight:'#D9AC77', cavity:'#7A5230', cavityTop:'#654326',
     sofa:'#8B7BC0', sofaDark:'#6C5B9E', sofaLight:'#A99BD1', cushion:'#9B8AC9',
     skyA:'#9ED8F2', skyB:'#DFF4FD', hillA:'#9CC49A', hillB:'#7FAE86', curtain:'#EFA8BE', curtainDark:'#D97F9B',
-    rugA:'#F6CBD8', rugB:'#EFA8BE', rugC:'#E39DB4', glow:0.35,
-    tagBg:'#FFF9FB', tagBorder:'#E7B7C8', tagText:'#A63D57', outline:'#5A3A34'
+    rugA:'#F6CBD8', rugB:'#EFA8BE', rugC:'#E39DB4', glow:0.35, outline:'#5A3A34'
   };
   var EVE = {
     wallA:'#35315C', wallB:'#2B2749', stripe:'#322E57', wainscot:'#2E2A52', rail:'#4A4276',
@@ -60,10 +60,8 @@
     wood:'#8A5F38', woodDark:'#5E4023', woodLight:'#A97C50', cavity:'#54381E', cavityTop:'#45301B',
     sofa:'#6E5CA6', sofaDark:'#554682', sofaLight:'#8B7BC0', cushion:'#7E6BB0',
     skyA:'#1B2347', skyB:'#33406E', hillA:'#2E3A5E', hillB:'#232C4C', curtain:'#8B6FA8', curtainDark:'#6C5589',
-    rugA:'#4A3560', rugB:'#3D2C52', rugC:'#5A4276', glow:0.95,
-    tagBg:'#322A4C', tagBorder:'#5A4C86', tagText:'#F3C6D3', outline:'#241A2E'
+    rugA:'#4A3560', rugB:'#3D2C52', rugC:'#5A4276', glow:0.95, outline:'#241A2E'
   };
-  var DECOR = ['#F3C6D3','#CEB5D4','#B7D4EE','#A8DFCF','#F5E2AC','#F8CBA8','#E9D8C8','#C9BEE8','#F2A7BC','#9CC9CE'];
   var PIN_COLORS = ['#FFE8A3','#FFC9D6','#C9E8D8','#C5DBF5','#E3D4F5','#FFD9BE'];
 
   /* ---------- state ---------- */
@@ -76,6 +74,8 @@
   var focusIdx = -1;         // keyboard-focused zone index
   var visible = true, rafId = 0, lastDraw = 0;
   var zones = [];            // hit zones, rebuilt each layout (priority order)
+  var vaseSpot = null;       // the ONE lily vase spot, picked per frame
+  var SOFA_DX = -16;         // sofa + coffee table + rug shifted left (owner 0.4.4); centre 224 = bookcase wall centre
 
   function theme() {
     try { return document.documentElement.dataset.theme === 'dark' ? EVE : DAY; }
@@ -167,7 +167,7 @@
     ctx.fillStyle = color;
     /* letterSpacing adds space after the last glyph too, which would
        shift centred text half a step left — compensate so spaced
-       labels (tags, calendar month) sit dead centre. */
+       labels (sign, calendar month) sit dead centre. */
     var tx = opts.align === 'left' ? cx : cx + (opts.spacing || 0) / 2;
     ctx.fillText(fit.str, tx * SS, cy * SS);
     try { ctx.letterSpacing = '0px'; } catch (e) {}
@@ -270,7 +270,7 @@
     var totalSlots = rows * cap;
     var full = notebooks.length >= totalSlots;
     var shown = full ? totalSlots - 1 : notebooks.length;
-    var spines = [], plus = null, decor = [];
+    var spines = [], plus = null, freeAreas = [];
     var rowEndX = [];
     for (var r = 0; r < rows; r++) {
       var baseline = inner.y + rowH * (r + 1) - 3;
@@ -291,13 +291,19 @@
                x: inner.x + 2 + slotCol * 13, y: pBaseline - ph, w: 11, h: ph, baseline: pBaseline };
       rowEndX[slotRow] = plus.x + 13;
     }
+    /* Free shelf space after the real spines + "+" slot. It stays
+       EMPTY (owner 0.4.4: no decorative fake spines/stacks — a spine
+       exists only for a real notebook); the only thing that may sit
+       in it is the room's single lily vase (see pickVaseSpot).
+       Empty bookcases get no free areas: empty shelves + "+" only. */
     for (var d = 0; d < rows; d++) {
       var dBaseline = inner.y + rowH * (d + 1) - 3;
       if (notebooks.length && inner.x + inner.w - rowEndX[d] > 12)
-        decor.push({ x: rowEndX[d] + 1, baseline: dBaseline, w: inner.x + inner.w - rowEndX[d] - 2, rowH: rowH });
+        freeAreas.push({ row: d, x: rowEndX[d] + 1, baseline: dBaseline,
+                         w: inner.x + inner.w - rowEndX[d] - 2, rowH: rowH });
     }
     return { notebooks: notebooks, inner: inner, rows: rows, rowH: rowH,
-             spines: spines, plus: plus, decor: decor };
+             spines: spines, plus: plus, freeAreas: freeAreas };
   }
 
   function buildZones() {
@@ -351,7 +357,7 @@
       action: function () { cb.onZone && cb.onZone('pinboard'); } });
     zones.push({ id: 'calendar', x: 356, y: 162, w: 120, h: 96, tip: 'Calendar — on the desk',
       action: function () { cb.onZone && cb.onZone('calendar'); } });
-    zones.push({ id: 'new-bookcase', x: 34, y: 16, w: 76, h: 24, tip: 'Add a new bookcase',
+    zones.push({ id: 'new-bookcase', x: 32, y: 24, w: 80, h: 21, tip: 'Add a new bookcase',
       action: function () { cb.onNewBookcase && cb.onNewBookcase(); } });
     return zones;
   }
@@ -397,11 +403,12 @@
     ctx.globalAlpha = isDark() ? 0.10 : 0.20;
     for (var ly = 0; ly < 44; ly++) R(392 - ly, 212 + ly, 74, 1, isDark() ? '#B9C8FF' : '#FFE3A8');
     ctx.globalAlpha = 1;
-    // rug (concentric pixel ellipses)
-    ellipse(240, 284, 122, 16, P.rugC);
-    ellipse(240, 284, 108, 13, P.rugB);
-    ellipse(240, 284, 90, 10, P.rugA);
-    for (var dx = -72; dx <= 72; dx += 24) { px(240 + dx, 284, P.rugC); px(240 + dx + 1, 284, P.rugC); }
+    // rug (concentric pixel ellipses), centred under the shifted sofa
+    var rugCx = 240 + SOFA_DX;
+    ellipse(rugCx, 284, 122, 16, P.rugC);
+    ellipse(rugCx, 284, 108, 13, P.rugB);
+    ellipse(rugCx, 284, 90, 10, P.rugA);
+    for (var dx = -72; dx <= 72; dx += 24) { px(rugCx + dx, 284, P.rugC); px(rugCx + dx + 1, 284, P.rugC); }
   }
 
   function drawBunting(P, step) {
@@ -476,7 +483,7 @@
 
   function drawSign(P, now) {
     var dy = liftFor('new-bookcase', now);
-    var x = 32, y = 16 + dy, w = 80, h = 21;
+    var x = 32, y = 24 + dy, w = 80, h = 21; // lowered so the top bar never clips its top (owner 0.4.4)
     line(x + 8, 0, x + 14, y, P.woodDark); line(x + w - 8, 0, x + w - 14, y, P.woodDark);
     roundedRect(x, y, w, h, 5, '#FFF3E2', P.woodDark);
     R(x + 4, y + 2, w - 8, 2, P.woodLight);
@@ -629,53 +636,43 @@
   }
 
   /* ---------- bookcases + notebook spines ---------- */
-  function drawDecor(P, area, rand, palette) {
-    var cx = area.x, end = area.x + area.w;
-    while (end - cx > 9) {
-      var r = rand();
-      if (r < 0.10 && end - cx > 20) {
-        // glass vase with lilies (owner 0.4.1)
-        var vx = cx + 7, vb = area.baseline;
-        line(vx, vb - 11, vx - 6, vb - 21, '#5B8A5E');
-        line(vx, vb - 11, vx + 6, vb - 22, '#5B8A5E');
-        line(vx, vb - 11, vx, vb - 24, '#63996B');
-        line(vx - 1, vb - 12, vx - 8, vb - 16, '#7FB27E', 2);
-        line(vx + 1, vb - 12, vx + 8, vb - 17, '#63996B', 2);
-        // lily heads: open white/pink petals + yellow stamens
-        [[vx - 7, vb - 22, '#FFF9F2'], [vx + 7, vb - 23, '#F9DCE6'], [vx, vb - 26, '#FFF9F2']]
-          .forEach(function (f) {
-            ellipse(f[0], f[1], 4, 2, f[2]);
-            px(f[0] - 4, f[1] - 2, f[2]); px(f[0] + 4, f[1] - 2, f[2]); px(f[0], f[1] - 3, f[2]);
-            px(f[0] - 1, f[1], '#E9C46A'); px(f[0] + 1, f[1], '#E9C46A'); px(f[0], f[1] + 1, '#D9A441');
-          });
-        // translucent glass vase + water line + highlight
-        R(vx - 4, vb - 10, 8, 10, 'rgba(190,225,240,0.45)');
-        R(vx - 3, vb - 6, 6, 5, 'rgba(140,200,230,0.45)');
-        outline(vx - 4, vb - 10, 8, 10, 'rgba(140,190,215,0.95)');
-        R(vx - 2, vb - 12, 5, 2, 'rgba(190,225,240,0.6)');
-        R(vx - 3, vb - 9, 1, 7, 'rgba(255,255,255,0.85)');
-        cx += 17;
-      } else if (r < 0.26 && end - cx > 24) {
-        // horizontal stack
-        var sw = 18 + Math.floor(rand() * 6), sy = area.baseline;
-        for (var i = 0; i < 3; i++) {
-          sy -= 5;
-          var c = palette[Math.floor(rand() * palette.length)];
-          R(cx, sy, sw - i * 2, 4, c); outline(cx, sy, sw - i * 2, 4, 'rgba(70,35,45,0.35)');
-        }
-        cx += sw + 4;
-      } else {
-        var bw = 7 + Math.floor(rand() * 3);
-        var bh = Math.round(area.rowH * (0.58 + rand() * 0.2));
-        var col = rand() < 0.55 ? DECOR[Math.floor(rand() * DECOR.length)]
-                                : palette[Math.floor(rand() * palette.length)];
-        R(cx, area.baseline - bh, bw, bh, col);
-        outline(cx, area.baseline - bh, bw, bh, 'rgba(70,35,45,0.35)');
-        R(cx + 1, area.baseline - bh + 4, bw - 2, 1, 'rgba(255,255,255,0.65)');
-        R(cx + 1, area.baseline - 5, bw - 2, 1, 'rgba(255,255,255,0.65)');
-        cx += bw + 2;
-      }
-    }
+  /* The room's ONE glass lily vase (owner 0.4.4: exactly one, never
+     two). Each frame it claims the widest free shelf area among
+     non-empty bookcases, sitting at that shelf's right end so real
+     spines keep growing left-to-right into the space before it.
+     No free area wide enough (all shelves full / every bookcase
+     empty) -> no vase that frame; it never invents a second one. */
+  function pickVaseSpot(cells) {
+    var best = null;
+    cells.forEach(function (cell) {
+      if (cell.empty || cell.overflow || !cell.bc) return;
+      spineLayout(cell).freeAreas.forEach(function (area) {
+        if (area.w >= 18 && (!best || area.w > best.w))
+          best = { bcId: cell.bc.id, row: area.row, x: area.x,
+                   baseline: area.baseline, w: area.w };
+      });
+    });
+    return best;
+  }
+  function drawLilyVase(vx, vb) {
+    line(vx, vb - 11, vx - 6, vb - 21, '#5B8A5E');
+    line(vx, vb - 11, vx + 6, vb - 22, '#5B8A5E');
+    line(vx, vb - 11, vx, vb - 24, '#63996B');
+    line(vx - 1, vb - 12, vx - 8, vb - 16, '#7FB27E', 2);
+    line(vx + 1, vb - 12, vx + 8, vb - 17, '#63996B', 2);
+    // lily heads: open white/pink petals + yellow stamens
+    [[vx - 7, vb - 22, '#FFF9F2'], [vx + 7, vb - 23, '#F9DCE6'], [vx, vb - 26, '#FFF9F2']]
+      .forEach(function (f) {
+        ellipse(f[0], f[1], 4, 2, f[2]);
+        px(f[0] - 4, f[1] - 2, f[2]); px(f[0] + 4, f[1] - 2, f[2]); px(f[0], f[1] - 3, f[2]);
+        px(f[0] - 1, f[1], '#E9C46A'); px(f[0] + 1, f[1], '#E9C46A'); px(f[0], f[1] + 1, '#D9A441');
+      });
+    // translucent glass vase + water line + highlight
+    R(vx - 4, vb - 10, 8, 10, 'rgba(190,225,240,0.45)');
+    R(vx - 3, vb - 6, 6, 5, 'rgba(140,200,230,0.45)');
+    outline(vx - 4, vb - 10, 8, 10, 'rgba(140,190,215,0.95)');
+    R(vx - 2, vb - 12, 5, 2, 'rgba(190,225,240,0.6)');
+    R(vx - 3, vb - 9, 1, 7, 'rgba(255,255,255,0.85)');
   }
 
   function drawSpine(P, bc, s, now) {
@@ -744,7 +741,6 @@
     });
 
     var lay = spineLayout(cell);
-    var rand = seedRand(bc.id + ':' + bc.title);
     if (!lay.notebooks.length) {
       // Empty shelf: hint + "+" share one centre line, no overlap.
       var cxm = x + Math.floor(w / 2), cym = y + Math.floor(h / 2);
@@ -763,9 +759,12 @@
       drawText('a notebook', cxm, cym + 34, '#FFE9D2',
         { size: 8.5, weight: LABEL_WEIGHT, maxW: w - 16, shadow: 'rgba(46,26,18,0.8)' });
     } else {
-      lay.decor.forEach(function (area) {
-        drawDecor(P, { x: area.x, baseline: area.baseline + dy, w: area.w, rowH: area.rowH }, rand, palette);
-      });
+      if (vaseSpot && vaseSpot.bcId === bc.id) {
+        // right end of the free area (flowers span vx-11..vx+11)
+        var vx = vaseSpot.w >= 22 ? vaseSpot.x + vaseSpot.w - 11
+                                  : vaseSpot.x + Math.floor(vaseSpot.w / 2);
+        drawLilyVase(vx, vaseSpot.baseline + dy);
+      }
       lay.spines.forEach(function (s) {
         drawSpine(P, bc, { nb: s.nb, idx: s.idx, x: s.x, y: s.y + dy, w: s.w, h: s.h }, now);
       });
@@ -790,12 +789,11 @@
     R(x - 2, y - 3, w + 4, 5, P.woodDark);
     R(x, y, w, h, P.wood); outline(x, y, w, h, P.woodDark);
     R(x + 4, y + 6, w - 8, h - 13, P.cavity);
-    var rand = seedRand('overflow');
     var rows = h > 110 ? 2 : 1, rowH = Math.floor((h - 13) / rows);
     for (var r = 0; r < rows; r++) {
       var baseline = y + 6 + rowH * (r + 1) - 3;
-      drawDecor(P, { x: x + 7, baseline: baseline, w: w - 14, rowH: rowH }, rand, DECOR);
       R(x + 3, baseline, w - 6, 4, P.woodDark);
+      R(x + 3, baseline, w - 6, 1, P.woodLight);
     }
     pill(x + w / 2, y + h / 2, '+' + cell.overflow.length + ' more', '#FFFFFF',
       { size: 10, weight: LABEL_WEIGHT, maxW: w - 12, minSize: 7, padX: 12, h: 18,
@@ -808,11 +806,6 @@
     R(x - 2, y - 3, w + 4, 5, P.woodDark); R(x - 2, y - 3, w + 4, 2, P.woodLight);
     R(x, y, w, h, P.wood); outline(x, y, w, h, P.woodDark);
     R(x + 4, y + 6, w - 8, h - 13, P.cavity);
-    var rand = seedRand('empty-library');
-    [0, 2].forEach(function (r) {
-      var baseline = y + 6 + Math.floor((h - 13) / 3) * (r + 1) - 3;
-      drawDecor(P, { x: x + 10, baseline: baseline, w: w - 20, rowH: Math.floor((h - 13) / 3) }, rand, DECOR);
-    });
     for (var r = 0; r < 3; r++) {
       var bl = y + 6 + Math.floor((h - 13) / 3) * (r + 1) - 3;
       R(x + 3, bl, w - 6, 4, P.woodDark); R(x + 3, bl, w - 6, 1, P.woodLight);
@@ -998,28 +991,21 @@
   }
 
 
-  /* Labels drawn LAST — always on top of furniture (pinboard tag can
-     never hide behind the desk again). */
-  function tag(P, cx, cy, label, id, now) {
-    var dy = (hover && hover.id === id) ? -2 : 0;
-    pill(cx, cy + dy, label, P.tagText,
-      { size: 8.5, weight: LABEL_WEIGHT, spacing: 0.5, padX: 15, h: 15,
-        bg: P.tagBg, border: P.tagBorder });
-  }
-
   function drawScene(now, date) {
     if (!ctx) return;
     now = now || 0; date = date || new Date();
     var P = theme();
     var step = Math.floor(now / 140); // stepped ambient animation
     buildZones();
+    var cells = bookcaseCells();
+    vaseSpot = pickVaseSpot(cells);
     drawRoom(P, step);
     drawWindow(P, step, now);
     drawBunting(P, step);
     drawSign(P, now);
     drawReminders(P, now, date);
     drawPinboard(P, now);
-    bookcaseCells().forEach(function (cell) {
+    cells.forEach(function (cell) {
       if (cell.empty) drawEmptyLibrary(P, cell, now);
       else if (cell.overflow) drawOverflowUnit(P, cell, now);
       else drawBookcaseUnit(P, cell, now);
@@ -1028,8 +1014,13 @@
     drawPlant(P, step);
     drawLamp(P, step);
     drawDesk(P, now, date, step);
+    // sofa + coffee table (incl. cat) shifted left as one group;
+    // neither has a hit zone, so zone geometry is unaffected
+    ctx.save();
+    ctx.translate(SOFA_DX * SS, 0);
     drawSofa(P, step);
     drawTable(P, step);
+    ctx.restore();
     // click sparkles
     sparkles = sparkles.filter(function (s) { return now - s.start < 520; });
     sparkles.forEach(function (s) {
@@ -1040,14 +1031,7 @@
       });
       ctx.globalAlpha = 1;
     });
-    // labels on top of everything
-    tag(P, 72, 234, 'Whiteboard', 'whiteboard', now);
-    tag(P, 363, 124, 'Reminders', 'reminds', now);
-    tag(P, 433, 183, 'Pinboard', 'pinboard', now);
-    // Calendar tag sits just under the desk calendar (366,166, 30x34;
-    // desktop top at y=200): centred on the desk's left drawer, clear
-    // of the calendar/book stack/mug above and the Pinboard tag.
-    tag(P, 386, 218, 'Calendar', 'calendar', now);
+    // No zone caption pills (owner 0.4.4) — hover tooltips name the zones.
     // hover glow outline (spines draw their own)
     if (hover && hover.kind !== 'spine' && hover.kind !== 'plus') {
       ctx.globalAlpha = 0.9;
