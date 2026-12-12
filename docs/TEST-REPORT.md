@@ -188,3 +188,34 @@ This harness runs on Linux (this VM) with stubbed DOM/canvas and Node only. It c
 - **Packaged build** — `electron-builder --mac --arm64` was not run by QA; only `package.json` build config and `build.files` existence were checked.
 - **Persistence across app restarts / real `userData` path** — storage was tested in a temp dir, not under the macOS `~/Library/Application Support` location.
 - **Calendar / whiteboard / reminders / pinboard UI** — the organizer data layer and IPC are tested, but there is no UI for these zones yet (frontend paused by user decision; only the bookcase UI exists in the temporary renderer).
+
+## Round 2 (2026-12-12) — library-room UI + full feature set
+
+Branches, each verified by an independent verifier agent before merge:
+- `feat/backend` @ 02de547 → merged 256b438. Verifier spot tests 18/18
+  (palette/cover/paper, PDF book byte round-trip, events, pin picture,
+  whiteboard camera, search, insert/bookmark/template/stickers, backup zip,
+  version snapshot/restore/prune, password lock + hash never leaked to
+  renderer, settings, old-format backward compat, IPC parity 55 channels).
+  Author suite 37/37. Harness 42/42 pre- and post-merge.
+- `feat/tools` @ 6f80dcb → merged 6e74ca4. draw.js only; API backward
+  compatible (0 methods removed, 39 added); pencil/inkpen/shapes/lasso/
+  ruler/zoom-box/sticker rendering; author stub tests 75/75; harness 42/42.
+- `feat/frontend` @ e312d51 → merged 2a9d08e. Isometric library-room home,
+  12 palettes (Space Cadet exact), paper templates + patterns, 5 zones,
+  page flip/overview/insert, stickers/washi, zoom box, backup/shortcut
+  settings, lock/version UI, drag & drop. Verifier static checks: all
+  window.macNotes/Store/Organizer calls exist in preload, all 82 element
+  ids exist, node --check clean x6. Harness 44/44 on final main.
+
+Deferred / known gaps (honest):
+- Two-page spread view: not built.
+- Washi pattern in PNG/PDF export renders as solid translucent color
+  (pattern on screen only); emoji stickers export correctly.
+- Calendar event edit (updateEvent) not wired in UI — add/delete only.
+- QA harness extension for round-2 APIs (Codex, test/qa branch) did not
+  land — run produced no commits and was stopped at the 10:00 deadline;
+  round-2 backend coverage comes from verifier spot tests instead.
+  Extending tools/macnotes-harness.js remains open.
+- Not verified on a real Mac: Electron launch, XP-Pen pressure feel,
+  native notifications/dialogs, room-scene visuals. Owner smoke test next.

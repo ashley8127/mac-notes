@@ -74,10 +74,10 @@ features, lecture audio recording.
   fallbacks where an older preload lacks a method. Merged to `main` 2026-12-12 after verifier review
   (headless checks: `node --check`, id/API cross-checks, harness); not yet
   visually verified in Electron.
-- Packaged build: `MacNotes-0.1.0-arm64-mac.zip` (macOS arm64, unsigned).
+- Packaged build: `MacNotes-0.2.0-arm64-mac.zip` (macOS arm64, unsigned).
 
 ## Install
-1. Download and unzip `MacNotes-0.1.0-arm64-mac.zip` → `MacNotes.app`.
+1. Download and unzip `MacNotes-0.2.0-arm64-mac.zip` → `MacNotes.app`.
 2. The app is unsigned, so on first launch **right-click the app → Open**
    (don't double-click), then confirm **Open** in the dialog. If macOS
    still blocks it: System Settings → Privacy & Security → **Open Anyway**.
@@ -91,7 +91,7 @@ features, lecture audio recording.
 - A separate verifier agent reviews each branch (re-runs tests, reads the
   code) and only then merges into `main`. No branch merges without the
   verifier's approval.
-- Automated harness: 42/42 checks passing (syntax, storage API, organizer
+- Automated harness: 44/44 checks passing (syntax, storage API, organizer
   API, draw engine, PDF.js, IPC coverage, packaging). Living report:
   `docs/TEST-REPORT.md`.
 - Not yet verified on a real Mac: actual pen pressure on macOS, native

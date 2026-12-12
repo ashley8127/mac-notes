@@ -1,6 +1,6 @@
 {
   "name": "mac-notes",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "CollaNote-style local-first note-taking app for macOS",
   "main": "main.js",
   "scripts": {
@@ -18,7 +18,14 @@
     "appId": "com.ashley8127.macnotes",
     "productName": "MacNotes",
     "mac": {
-      "target": [{ "target": "zip", "arch": ["arm64"] }],
+      "target": [
+        {
+          "target": "zip",
+          "arch": [
+            "arm64"
+          ]
+        }
+      ],
       "category": "public.app-category.productivity"
     },
     "files": [
@@ -30,6 +37,8 @@
       "node_modules/pdfjs-dist/build/pdf.worker.min.mjs",
       "package.json"
     ],
-    "directories": { "output": "dist" }
+    "directories": {
+      "output": "dist"
+    }
   }
 }
