@@ -2,6 +2,7 @@
    Light: pale pink room. Dark: cozy evening library (deep navy/plum + lamp glow).
    All layout shared via CSS variables; [data-theme] only swaps the palette. */
 :root{
+  color-scheme:light;
   --bg:#F9E8EE; --bg2:#F6DCE6; --card:#FFF9FB; --card-pink:#F3C6D3; --card-pink2:#EFA8BE;
   --card-soft:#FBEAF0; --text:#4A2B3A; --muted:#9A7386; --accent:#C65D7B; --accent-strong:#A63D57;
   --accent-soft:#FBE3EC; --border:#F0CDD9; --danger:#D6455B; --shadow:0 10px 30px rgba(198,93,123,.16);
@@ -16,6 +17,7 @@
   --sans:-apple-system,BlinkMacSystemFont,'Segoe UI','Be Vietnam Pro',Helvetica,Arial,sans-serif;
 }
 html[data-theme="dark"]{
+  color-scheme:dark;
   --bg:#1B1E33; --bg2:#241E33; --card:#2A2E4A; --card-pink:#3A2E4E; --card-pink2:#4A3560;
   --card-soft:#322A4C; --text:#F3E6EE; --muted:#B8A3C4; --accent:#EFA8BE; --accent-strong:#F3C6D3;
   --accent-soft:#3D3058; --border:#453A63; --danger:#FF8FA3; --shadow:0 10px 30px rgba(0,0,0,.45);
@@ -28,11 +30,11 @@ html[data-theme="dark"]{
   --pin-empty-bg:rgba(42,46,74,.92); --pin-empty-text:#F3E6EE; --pin-empty-sub:#B8A3C4;
 }
 *{box-sizing:border-box}
-*{scrollbar-width:thin;scrollbar-color:var(--card-pink2) transparent}
 ::-webkit-scrollbar{width:8px;height:8px}
 ::-webkit-scrollbar-track{background:transparent}
 ::-webkit-scrollbar-thumb{background:var(--card-pink2);border-radius:99px;border:2px solid transparent;background-clip:padding-box}
 ::-webkit-scrollbar-thumb:hover{background:var(--accent);border:2px solid transparent;background-clip:padding-box}
+::-webkit-scrollbar-button{display:none;width:0;height:0}
 html,body{margin:0;padding:0;height:100%;font-family:var(--sans);font-size:14px;color:var(--text);
   background:linear-gradient(160deg,var(--bg),var(--bg2));overflow:hidden}
 .hidden{display:none!important}
@@ -40,12 +42,13 @@ html,body{margin:0;padding:0;height:100%;font-family:var(--sans);font-size:14px;
 h1,h2,h3{font-family:var(--serif);margin:0}
 button{font-family:var(--sans);cursor:pointer}
 input,textarea,select{font-family:var(--sans);color:var(--text);background:var(--input);
-  border:1.5px solid var(--border);border-radius:12px;padding:8px 11px;font-size:13.5px;outline:none}
+  border:1.5px solid var(--border);border-radius:12px;padding:7px 11px;font-size:13.5px;outline:none;
+  min-height:36px;line-height:1.35}
 input:focus,textarea:focus,select:focus{border-color:var(--accent)}
 .view{height:100vh;display:flex;flex-direction:column}
 .pill-btn{border:1.5px solid var(--border);background:var(--card);color:var(--text);border-radius:999px;
-  padding:7px 14px;font-size:13px;font-weight:600;box-shadow:var(--shadow-sm);transition:.15s;white-space:nowrap;
-  flex:0 0 auto;line-height:1.25}
+  padding:6px 14px;font-size:13px;font-weight:600;box-shadow:var(--shadow-sm);transition:.15s;white-space:nowrap;
+  flex:0 0 auto;line-height:1.2;min-height:36px;display:inline-flex;align-items:center;justify-content:center}
 .pill-btn:hover{transform:translateY(-1px);border-color:var(--accent)}
 /* Solid pills keep a visible border: with a transparent one the pale
    top-left of the gradient washed into the card and the left edge
@@ -55,8 +58,9 @@ input:focus,textarea:focus,select:focus{border-color:var(--accent)}
 html[data-theme="dark"] .pill-btn.solid{color:#2A1830}
 .pill-btn.big{padding:11px 20px;font-size:14.5px}
 .pill-btn.danger:hover{background:#FFE3E8;color:var(--danger);border-color:var(--danger)}
-.icon-btn{width:28px;height:28px;border:none;border-radius:50%;background:var(--card);color:var(--accent-strong);
-  font-size:16px;line-height:1;box-shadow:var(--shadow-sm);flex-shrink:0}
+.icon-btn{width:32px;height:32px;border:none;border-radius:50%;background:var(--card);color:var(--accent-strong);
+  font-size:16px;line-height:1;box-shadow:var(--shadow-sm);flex-shrink:0;
+  display:inline-flex;align-items:center;justify-content:center;padding:0}
 .icon-btn:hover{background:var(--accent-soft)}
 .status{font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 .row-gap{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
@@ -123,26 +127,31 @@ html[data-theme="dark"] .room-hint{background:rgba(42,46,74,.86)}
 /* zone panels over the room */
 .panel-backdrop{position:absolute;inset:0;z-index:45;background:rgba(74,43,58,.34);backdrop-filter:blur(2.5px)}
 .zone-panel{position:absolute;z-index:50;top:76px;right:22px;width:452px;max-width:calc(100vw - 44px);
-  max-height:calc(100% - 104px);overflow-y:auto;overflow-x:hidden;border-radius:24px;padding:18px 20px;
+  max-height:calc(100% - 104px);overflow-y:auto;overflow-x:hidden;scrollbar-gutter:stable;
+  border-radius:24px;padding:18px 12px 18px 20px;
   box-shadow:var(--shadow);border:1.5px solid var(--border);background:var(--card);
   animation:panel-in .22s ease}
 .zone-panel.zone-pinboard{width:760px;right:50%;transform:translateX(50%)}
 @keyframes panel-in{from{opacity:0;translate:0 14px}to{opacity:1;translate:0 0}}
 .zone-panel .card-head h2{font-size:22px;color:var(--accent-strong)}
-.zone-panel.zone-calendar{width:500px}
+.zone-panel.zone-calendar{width:540px}
 .zone-panel .card-head{flex-wrap:wrap}
 .zone-panel .cal-title{min-width:0;font-size:15.5px}
+.cal-nav .icon-btn{width:36px;height:36px}
+.zone-pinboard>p{margin:10px 0 0;line-height:1.45}
 .panel-close{flex-shrink:0}
 
 /* bookcase options modal list */
-.bc-nb-list{display:flex;flex-direction:column;gap:7px;margin-top:6px;max-height:46vh;overflow-y:auto;overflow-x:hidden;padding:2px}
-.bc-nb-row{display:flex;align-items:center;gap:10px;background:var(--accent-soft);border-radius:14px;padding:8px 12px;flex-wrap:wrap}
+.bc-nb-list{display:flex;flex-direction:column;gap:7px;margin-top:10px;padding:2px 0 4px}
+.bc-nb-row{display:flex;align-items:center;gap:10px;background:var(--accent-soft);border-radius:14px;padding:9px 12px;flex-wrap:wrap}
 .bc-nb-row .dot{width:18px;height:26px;border-radius:3px 5px 5px 3px;flex-shrink:0;box-shadow:inset 3px 0 5px rgba(0,0,0,.25)}
 .bc-nb-row .grow{flex:1;min-width:0}
-.bc-nb-row b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bc-nb-row b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.3}
+.bc-nb-row small{display:block;line-height:1.35;margin-top:1px}
 .bc-nb-row small{color:var(--muted)}
 .bc-nb-row button{border:none;background:rgba(255,249,251,.92);color:var(--accent-strong);border-radius:999px;
-  padding:4px 10px;font-size:11.5px;font-weight:700;box-shadow:var(--shadow-sm);flex-shrink:0}
+  padding:0 10px;height:28px;display:inline-flex;align-items:center;justify-content:center;line-height:1;
+  font-size:11.5px;font-weight:700;box-shadow:var(--shadow-sm);flex-shrink:0}
 html[data-theme="dark"] .bc-nb-row button{background:rgba(42,46,74,.92)}
 
 .card{background:var(--card);border-radius:24px;padding:18px 20px;box-shadow:var(--shadow);border:1px solid var(--border)}
@@ -190,29 +199,29 @@ html[data-theme="dark"] .bc-nb-row button{background:rgba(42,46,74,.92)}
 .cal-day.selected{background:linear-gradient(135deg,var(--card-pink2),var(--accent));color:#fff}
 .cal-day .dot{position:absolute;left:50%;bottom:4px;transform:translateX(-50%);width:5px;height:5px;border-radius:50%;background:var(--accent)}
 .cal-day.selected .dot{background:#fff}
-.cal-detail{margin-top:14px;border-top:1.5px dashed var(--border);padding-top:12px;display:flex;flex-direction:column;gap:9px}
+.cal-detail{margin-top:14px;border-top:1.5px dashed var(--border);padding-top:12px;display:flex;flex-direction:column;gap:10px}
 .cal-detail h3{font-size:16px;color:var(--accent-strong)}
 .cal-detail textarea{resize:vertical}
 .event-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
-.event-list li{display:flex;gap:8px;align-items:center;background:var(--accent-soft);border-radius:12px;padding:7px 11px;font-size:13px}
+.event-list li{display:flex;gap:8px;align-items:center;background:var(--accent-soft);border-radius:12px;padding:6px 6px 6px 11px;font-size:13px;min-height:40px;line-height:1.4}
 .event-list li b{color:var(--accent-strong)}
-.event-list li button{margin-left:auto;border:none;background:transparent;color:var(--danger);font-size:15px}
-.event-form{display:flex;gap:7px}.event-form input[type=text]{flex:1;min-width:0}
+.event-list li button{margin-left:auto;border:none;background:transparent;color:var(--danger);font-size:15px;width:28px;height:28px;padding:0;line-height:1;display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto}
+.event-form{display:flex;gap:7px}.event-form input[type=text]{flex:1 1 140px;min-width:0}
 .event-form input[type=time]{width:104px}
 
 /* ---------- reminds / whiteboard entry ---------- */
 .remind-form{display:flex;gap:7px;flex-wrap:wrap;margin-bottom:11px}
-.remind-form input[type=text]{flex:1;min-width:130px}
+.remind-form input[type=text]{flex:1 1 110px;min-width:0}
 .remind-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:7px}
-.remind-list li{display:flex;gap:9px;align-items:flex-start;background:var(--card);border:1px solid var(--border);
-  border-radius:14px;padding:9px 12px}
-.remind-list input[type=checkbox]{width:17px;height:17px;accent-color:var(--accent);margin-top:1px}
-.remind-list .r-text{flex:1;font-size:13.5px}
-.remind-list .r-due{display:block;font-size:11.5px;color:var(--muted)}
+.remind-list li{display:flex;gap:10px;align-items:flex-start;background:var(--card);border:1px solid var(--border);
+  border-radius:14px;padding:10px 8px 10px 12px}
+.remind-list input[type=checkbox]{width:18px;height:18px;min-height:0;accent-color:var(--accent);margin:2px 0 0;padding:0;border:none;background:transparent}
+.remind-list .r-text{flex:1;font-size:13.5px;line-height:1.4}
+.remind-list .r-due{display:block;font-size:11.5px;color:var(--muted);margin-top:2px;line-height:1.35}
 .remind-list li.done .r-text{text-decoration:line-through;opacity:.55}
 .remind-list li.overdue{border-color:var(--danger)}
 .remind-list li.overdue .r-due{color:var(--danger);font-weight:700}
-.remind-list li button{border:none;background:transparent;color:var(--danger);font-size:15px}
+.remind-list li button{border:none;background:transparent;color:var(--danger);font-size:15px;width:28px;height:28px;padding:0;line-height:1;display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;margin-top:-3px}
 .wb-preview{flex:1;min-height:104px;border-radius:16px;border:2px dashed var(--border);
   background:radial-gradient(circle at 24% 34%,var(--accent-soft),transparent 42%),var(--input);
   display:flex;align-items:center;justify-content:center;gap:20px;font-size:30px;color:var(--accent)}
@@ -351,7 +360,7 @@ html[data-theme="dark"] .bc-nb-row button{background:rgba(42,46,74,.92)}
 .tool-btn.active{background:linear-gradient(135deg,var(--card-pink2),var(--accent));color:#fff}
 .tool-btn.active span{color:#fff}
 .size-label{font-size:12px;color:var(--muted);padding-left:5px;font-weight:700}
-input[type=range]{accent-color:var(--accent);width:96px;padding:0;border:none;background:transparent}
+input[type=range]{accent-color:var(--accent);width:96px;padding:0;border:none;background:transparent;min-height:0}
 .swatch{width:23px;height:23px;border-radius:50%;border:2px solid transparent;background:var(--sw);cursor:pointer;padding:0;flex:0 0 auto}
 .swatch:hover{transform:scale(1.16)}
 .swatch.active{border-color:var(--card);outline:2.5px solid var(--accent)}
@@ -421,56 +430,67 @@ input[type=color].swatch-input{width:27px;height:27px;padding:1px;border-radius:
   display:flex;flex-direction:column}
 .modal.wide{width:min(860px,calc(100vw - 44px))}
 .modal h2{font-size:24px;color:var(--accent-strong);margin-bottom:5px;flex:0 0 auto;line-height:1.15;overflow-wrap:anywhere}
-.modal .modal-sub{color:var(--muted);font-size:13px;margin:0 0 15px;flex:0 0 auto}
-/* The scroll box clips shadows/outlines, so it bleeds into the modal
-   padding (negative margins) while content stays flush with the title:
-   6px of room on the left/top, 10px on the right for the scrollbar. */
-.modal-body{overflow-y:auto;overflow-x:hidden;min-height:0;padding:6px 10px 8px 6px;margin:-6px -10px 0 -6px}
-.modal-body>.field:last-child{margin-bottom:4px}
-.field{margin-bottom:15px}
-.field label{display:block;font-size:12.5px;font-weight:800;color:var(--muted);margin-bottom:7px;text-transform:uppercase;letter-spacing:.05em;overflow-wrap:anywhere}
+.modal .modal-sub{color:var(--muted);font-size:13px;margin:0 0 14px;flex:0 0 auto;line-height:1.45}
+/* One content column for every dialog: title, body content and footer
+   buttons share the same left/right edges (26px insets). The scroll
+   box bleeds into the modal padding (negative margins) so shadows and
+   outlines are not clipped, and bleeds 17px on the right so the 8px
+   scrollbar gutter plus a 9px gap sit in the padding, outside the
+   content column — Export/Save-key (body) and Save-settings (footer)
+   right edges line up exactly. scrollbar-gutter:stable reserves the
+   gutter even when the dialog does not scroll, so short dialogs keep
+   the same column instead of shifting 8px. */
+.modal-body{overflow-y:auto;overflow-x:hidden;scrollbar-gutter:stable;min-height:0;
+  padding:6px 9px 6px 6px;margin:-6px -17px 0 -6px}
+.modal-body>.field:last-child{margin-bottom:2px}
+.field{margin-bottom:16px}
+.field label{display:block;font-size:12.5px;font-weight:800;color:var(--muted);margin-bottom:7px;text-transform:uppercase;letter-spacing:.05em;overflow-wrap:anywhere;line-height:1.35}
 .field input[type=text],.field input[type=password]{width:100%}
 .modal-actions{display:flex;justify-content:flex-end;gap:9px;flex-wrap:wrap;flex:0 0 auto;
-  margin-top:8px;padding:16px 2px 4px;border-top:1.5px dashed var(--border)}
+  margin-top:6px;padding:14px 0 2px;border-top:1.5px dashed var(--border)}
 .modal-actions:empty{display:none}
 /* Footer pills may shrink/wrap their label instead of overflowing the
    dialog; on narrow windows they share the row evenly. */
 .modal-actions .pill-btn{max-width:100%;white-space:normal;text-align:center;overflow-wrap:anywhere}
 @media(max-width:460px){.modal-actions .pill-btn{flex:1 1 0}}
 .palette-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;
-  max-height:min(44vh,349px);overflow-y:auto;overflow-x:hidden;padding:6px 4px;
+  max-height:min(44vh,351px);overflow-y:auto;overflow-x:hidden;padding:6px 2px;margin:0 -2px;
   scrollbar-width:none}
 /* No chunky scrollbar inside the dialog palette picker (owner round 4);
    the list still scrolls by wheel/trackpad and selected scrolls into view. */
 .palette-list::-webkit-scrollbar{display:none;width:0;height:0}
 .palette-option{display:flex;align-items:center;gap:10px;border:2px solid var(--border);background:var(--input);
-  border-radius:15px;padding:9px 11px;text-align:left;color:var(--text);min-width:0}
+  border-radius:15px;padding:9px 11px;text-align:left;color:var(--text);min-width:0;min-height:49px}
 .palette-option:hover{border-color:var(--accent)}
 .palette-option.selected{border-color:var(--accent);background:var(--accent-soft);box-shadow:var(--shadow-sm)}
 .palette-option .swatches{display:flex;flex:1 1 auto;min-width:0;border-radius:8px;overflow:hidden}
 .palette-option .swatches i{flex:1 1 0;min-width:0;height:27px;display:block}
-.palette-option b{font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:0 1 auto;min-width:0}
+.palette-option b{font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:0 0 96px;min-width:0;line-height:1.25}
 @media(max-width:520px){.palette-list{grid-template-columns:minmax(0,1fr)}}
 .choice-row{display:flex;gap:9px;flex-wrap:wrap}
 .choice{border:2px solid var(--border);background:var(--input);color:var(--text);border-radius:14px;
-  padding:8px 12px;font-size:13px;font-weight:700}
+  padding:6px 12px;font-size:13px;font-weight:700;min-height:36px;line-height:1.2;
+  display:inline-flex;align-items:center;justify-content:center}
 .choice:hover{border-color:var(--accent)}
 .choice.selected{border-color:var(--accent);background:var(--accent-soft)}
 .cover-preview-row{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px}
-.cover-choice{border:3px solid transparent;border-radius:12px;padding:8px 4px;background:transparent;
+.cover-choice{border:3px solid transparent;border-radius:12px;padding:8px 2px;background:transparent;
   display:flex;flex-direction:column;align-items:center;gap:7px;min-width:0}
 .cover-choice.selected{border-color:var(--accent);background:var(--accent-soft)}
 .cover-choice-name{font-size:11.5px;font-weight:700;color:var(--muted)}
 .cover-choice.selected .cover-choice-name{color:var(--accent-strong)}
-.cover-choice .cover{width:72px;height:130px;cursor:pointer;max-width:100%}
+.cover-choice .cover{width:84px;height:140px;cursor:pointer;max-width:100%}
 .cover-choice .cover:hover{transform:none}
 /* Padding gives the active swatch's outline / hover scale room inside
    the modal body's clipping scroll box. */
-.color-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:4px 2px}
-.modal-body .row-gap{padding:4px 2px}
+.color-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:3px 0}
+.color-row .swatch{width:26px;height:26px;border-color:var(--border)}
+.color-row .swatch.active{border-color:var(--card)}
+.color-row input[type=color].swatch-input{width:26px;height:26px;min-height:0;padding:1px;border:1.5px solid var(--border)}
+.modal-body .row-gap{padding:2px 0}
 .paper-preview-row{display:grid;gap:10px}
 /* 8 templates = 4x2, 7 patterns = one row of 7: even rows, no empty tail */
-.paper-preview-template{grid-template-columns:repeat(4,minmax(0,1fr));max-width:680px;margin:0 auto}
+.paper-preview-template{grid-template-columns:repeat(4,minmax(0,1fr))}
 .paper-preview-pattern{grid-template-columns:repeat(7,minmax(0,1fr))}
 .paper-choice{border:3px solid transparent;border-radius:13px;padding:6px;background:transparent;text-align:center;color:var(--text);min-width:0}
 .paper-choice:hover{border-color:var(--card-pink2)}
@@ -481,31 +501,40 @@ input[type=color].swatch-input{width:27px;height:27px;padding:1px;border-radius:
   .paper-preview-pattern{grid-template-columns:repeat(4,minmax(0,1fr))}
   .cover-preview-row{grid-template-columns:repeat(3,minmax(0,1fr))}
 }
-.overview-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(128px,1fr));gap:16px 10px;align-items:start}
+.overview-grid{display:grid;grid-template-columns:repeat(auto-fill,128px);justify-content:space-between;gap:16px 10px;align-items:start}
 .overview-cell{display:flex;flex-direction:column;align-items:center;gap:5px;position:relative}
 .overview-cell .page-thumb{width:118px}
 .overview-cell .page-thumb canvas{width:118px;height:167px}
-.bookmark-row{display:flex;gap:5px}
+.bookmark-row{display:flex;gap:5px;justify-content:center}
 .bookmark-row button{width:19px;height:19px;border-radius:50%;border:2px solid var(--border);padding:0}
 .bookmark-row button.selected{outline:2.5px solid var(--accent)}
-.overview-insert{position:absolute;right:-13px;top:66px;width:24px;height:24px;border-radius:50%;border:none;z-index:3;
+.overview-insert{position:absolute;right:-9px;top:66px;width:24px;height:24px;border-radius:50%;border:none;z-index:3;
   background:var(--accent);color:#fff;font-weight:800;opacity:0}
 .overview-cell:hover .overview-insert{opacity:1}
 .sticker-grid{display:grid;grid-template-columns:repeat(8,1fr);gap:7px}
-.sticker-grid button{font-size:29px;border:2px solid var(--border);background:var(--input);border-radius:14px;padding:7px 0}
+.sticker-grid button{font-size:29px;border:2px solid var(--border);background:var(--input);border-radius:14px;padding:0;aspect-ratio:1;display:flex;align-items:center;justify-content:center;line-height:1}
 .sticker-grid button:hover{border-color:var(--accent);transform:scale(1.07)}
 .washi-row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px}
 .washi-choice{width:100%;height:38px;border:2px solid var(--border);border-radius:5px;opacity:.85;min-width:0}
 .washi-choice:hover{border-color:var(--accent)}
-.settings-row{display:flex;align-items:center;gap:11px;padding:11px 0;border-bottom:1.5px dashed var(--border)}
+.settings-row{display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:1.5px dashed var(--border)}
+.settings-row .grow{line-height:1.4}
+.settings-row .grow>b{display:block;line-height:1.3;margin-bottom:2px}
+.settings-row .muted{line-height:1.45}
+.settings-check{width:22px;height:22px;min-height:0;margin:0;padding:0;border:none;
+  background:transparent;accent-color:var(--accent);flex:0 0 auto;cursor:pointer}
 .settings-row .grow{flex:1}
-.shortcut-slot{display:flex;gap:8px;align-items:center;padding:7px 0}
-.shortcut-slot select{width:190px}
+.shortcut-slot{display:flex;gap:8px;align-items:center;padding:5px 0}
+.shortcut-slot b{flex:0 0 44px;line-height:1.3}
+.shortcut-slot select{width:200px;flex:0 1 200px}
 .shortcut-key{flex:1;text-align:center;border:2px dashed var(--border);background:var(--input);color:var(--text);
-  border-radius:12px;padding:8px;font-weight:800;font-size:13px}
+  border-radius:12px;padding:6px 10px;font-weight:800;font-size:13px;min-height:36px;line-height:1.2;
+  display:inline-flex;align-items:center;justify-content:center}
 .shortcut-key.capturing{border-color:var(--accent);background:var(--accent-soft)}
 .version-list{display:flex;flex-direction:column;gap:8px}
-.version-list .v-row{display:flex;align-items:center;gap:10px;background:var(--accent-soft);border-radius:13px;padding:9px 13px}
+.version-list .v-row{display:flex;align-items:center;gap:10px;background:var(--accent-soft);border-radius:13px;padding:8px 8px 8px 13px;line-height:1.4}
+.version-list .v-row .pill-btn{min-height:32px;padding:4px 12px}
+.bc-nb-list p,.version-list p{margin:4px 0;line-height:1.5}
 @media print{
   body>*{display:none!important}
   body.printing #print-root{display:block!important}
@@ -519,13 +548,13 @@ input[type=color].swatch-input{width:27px;height:27px;padding:1px;border-radius:
 /* calendar / reminds panels */
 .cal-nav{flex-wrap:wrap;justify-content:flex-end;min-width:0}
 .event-form{flex-wrap:wrap}
-.event-form input[type=time]{flex:1 1 96px;width:auto;min-width:0}
+.event-form input[type=time]{flex:0 1 122px;width:auto;min-width:0}
 .event-list li{min-width:0}
 .event-list li b{white-space:nowrap;flex:0 0 auto}
 .event-list li span{flex:1 1 auto;min-width:0;overflow-wrap:anywhere}
 .event-list li button{flex:0 0 auto}
 .cal-detail textarea{width:100%;min-width:0}
-.remind-form input[type=datetime-local]{flex:1 1 190px;min-width:0}
+.remind-form input[type=datetime-local]{flex:1 1 168px;min-width:0}
 .remind-list li{min-width:0}
 .remind-list .r-text{min-width:0;overflow-wrap:anywhere}
 .remind-list li button,.remind-list input[type=checkbox]{flex:0 0 auto}
@@ -557,7 +586,7 @@ input[type=range]{min-width:0}
 .text-box .text-content{overflow-wrap:anywhere}
 
 /* modal contents: overview / stickers / settings / versions */
-.overview-grid{padding:4px 14px 4px 2px}
+.overview-grid{padding:4px 0}
 .bookmark-row{gap:3px;max-width:100%}
 .bookmark-row button{width:14px;height:14px;flex:0 0 auto}
 .sticker-grid{grid-template-columns:repeat(8,minmax(0,1fr))}
@@ -574,9 +603,9 @@ input[type=range]{min-width:0}
 .version-list .v-row span{min-width:0;overflow-wrap:anywhere}
 .version-list .v-row .pill-btn{flex:0 0 auto}
 @media(max-width:560px){
-  .modal{padding:20px 18px 16px}
-  .modal-backdrop{padding:14px}
-  .zone-panel{right:12px;max-width:calc(100vw - 24px);padding:16px}
+  .modal{padding:20px 22px 16px}
+  .modal-backdrop{padding:12px}
+  .zone-panel{right:12px;max-width:calc(100vw - 24px);padding:16px 8px 16px 16px}
   .zone-panel.zone-pinboard{right:50%}
 }
 
@@ -634,33 +663,36 @@ html[data-theme="dark"] .pin-draw-tools .pill-btn.active{color:#2A1830}
 .pill-btn:disabled:hover{transform:none;border-color:var(--border)}
 .pill-btn.solid:disabled:hover{border-color:rgba(198,93,123,.5);
   border-color:color-mix(in srgb,var(--accent) 55%,transparent)}
-.updater-section{padding:2px 0 4px}
-.updater-status{margin-top:9px;background:var(--accent-soft);border:1.5px solid var(--border);
+.updater-section{padding:0}
+.updater-section .settings-row{padding-top:2px}
+.updater-status{margin-top:10px;background:var(--accent-soft);border:1.5px solid var(--border);
   border-radius:14px;padding:10px 13px;font-size:13px;line-height:1.5;overflow-wrap:anywhere}
 .updater-status b{color:var(--accent-strong)}
 .updater-status.is-error{background:transparent;border-color:var(--danger);color:var(--text)}
 .updater-status.is-error b{color:var(--danger)}
-.updater-notes{margin-top:8px;white-space:pre-wrap;max-height:132px;overflow-y:auto;
+.updater-notes{margin-top:8px;white-space:pre-wrap;max-height:132px;overflow-y:auto;scrollbar-gutter:stable;
   background:var(--input);border:1.5px dashed var(--border);border-radius:12px;
-  padding:9px 12px;font-size:12.5px;line-height:1.55;color:var(--text)}
+  padding:9px 6px 9px 12px;font-size:12.5px;line-height:1.55;color:var(--text)}
 .updater-progress{margin-top:10px}
 .updater-progress-track{height:10px;border-radius:999px;background:var(--accent-soft);
   border:1.5px solid var(--border);overflow:hidden}
 .updater-progress-bar{height:100%;width:0;border-radius:999px;
   background:linear-gradient(90deg,var(--card-pink2),var(--accent));transition:width .25s ease}
 .updater-progress-label{margin-top:6px;font-size:12px;color:var(--muted);font-weight:700}
-.updater-token-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:9px}
-.updater-token-row input{flex:1 1 260px;min-width:0}
+.updater-token-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px}
+.updater-token-row input{flex:1 1 300px;min-width:0}
 .updater-token-row .pill-btn{flex:0 0 auto}
-.updater-help{margin-top:8px}
+.updater-help{margin:10px 0 8px;line-height:1.5}
 /* ---------- AI tools (Gemini): panel, chat, flashcards, quiz ---------- */
-.ai-banner{padding:9px 13px;border-radius:13px;background:var(--accent-soft);margin-bottom:12px;overflow-wrap:anywhere}
+.ai-banner{padding:10px 13px;border-radius:13px;background:var(--accent-soft);margin-bottom:12px;overflow-wrap:anywhere;line-height:1.45}
 .ai-banner-ok{color:var(--accent-strong);font-weight:700}
 .ai-banner-warn{color:var(--danger);font-weight:700}
-.ai-actions{margin:4px 0 12px}
+.ai-actions{margin:8px 0 12px}
+.ai-actions .muted{align-self:center;line-height:1.3}
 .ai-actions .pill-btn:disabled,.ai-actions .choice:disabled{opacity:.45;cursor:default;transform:none}
-.ai-result{border-top:1.5px dashed var(--border);padding-top:14px;min-height:120px}
-.ai-heading{font-size:17px;color:var(--accent-strong);margin:0 0 8px;overflow-wrap:anywhere}
+.ai-result{border-top:1.5px dashed var(--border);padding-top:14px;min-height:96px}
+.ai-result>p{margin:0;line-height:1.55}
+.ai-heading{font-size:17px;color:var(--accent-strong);margin:0 0 10px;overflow-wrap:anywhere;line-height:1.3}
 .ai-para{margin:0 0 8px;line-height:1.55;overflow-wrap:anywhere}
 .ai-list{margin:0 0 10px;padding-left:20px;line-height:1.55}
 .ai-list li{margin-bottom:4px;overflow-wrap:anywhere}
@@ -675,11 +707,12 @@ html[data-theme="dark"] .pin-draw-tools .pill-btn.active{color:#2A1830}
 .ai-empty p{margin:0 0 10px}
 .ai-textarea{width:100%;line-height:1.55;resize:vertical;min-height:150px}
 .ai-key-row{align-items:flex-end;flex-wrap:wrap}
+.ai-key-row .grow{flex:1 1 300px}
 .ai-key-input{width:100%;margin-top:7px}
 .ai-key-row .pill-btn{flex:0 0 auto}
 /* chat */
 .ai-chat-log{display:flex;flex-direction:column;gap:9px;max-height:46vh;overflow-y:auto;
-  padding:4px 2px 10px}
+  scrollbar-gutter:stable;padding:4px 6px 10px 0;margin-right:-14px}
 .ai-bubble{max-width:86%;padding:10px 14px;border-radius:17px;line-height:1.5;
   overflow-wrap:anywhere;white-space:pre-wrap}
 .ai-bubble.user{align-self:flex-end;background:linear-gradient(135deg,var(--card-pink2),var(--accent));
@@ -712,7 +745,7 @@ html[data-theme="dark"] .ai-bubble.user{color:#2A1830}
 /* quiz */
 .ai-quiz-question{font-size:16.5px;font-weight:700;line-height:1.5;margin:4px 0 12px;overflow-wrap:anywhere}
 .ai-quiz-choices{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-bottom:12px}
-.ai-quiz-choice{text-align:left;line-height:1.4;overflow-wrap:anywhere}
+.ai-quiz-choice{text-align:left;line-height:1.4;overflow-wrap:anywhere;justify-content:flex-start;min-height:40px;padding:8px 12px}
 .ai-quiz-choice.correct{border-color:#2F9E44;background:rgba(47,158,68,.14)}
 .ai-quiz-choice.wrong{border-color:var(--danger);background:rgba(214,69,91,.12)}
 .ai-quiz-choice:disabled{cursor:default;opacity:.92}
@@ -725,4 +758,23 @@ html[data-theme="dark"] .ai-bubble.user{color:#2A1830}
   .ai-quiz-choices{grid-template-columns:1fr}
   .ai-flip{height:240px}
   .ai-bubble{max-width:94%}
+}
+
+/* ---------- dialog alignment: settings sections + narrow wraps ---------- */
+.settings-shortcuts-head{margin:14px 0 8px}
+.settings-shortcuts-head label{margin-bottom:4px}
+.settings-shortcuts-head .muted{line-height:1.45}
+.modal-body>.shortcut-slot:last-of-type{padding-bottom:2px}
+@media(max-width:640px){
+  /* Token / AI-key rows: input takes its own full-width line, the
+     buttons wrap under it right-aligned instead of squeezing it. */
+  .updater-token-row{justify-content:flex-end}
+  .updater-token-row input{flex:1 1 100%}
+  .ai-key-row{justify-content:flex-end}
+  .ai-key-row .grow{flex:1 1 100%}
+  .settings-row{flex-wrap:wrap}
+  .settings-row .grow{flex:1 1 220px}
+  .settings-row .pill-btn{margin-left:auto}
+  .settings-row .pill-btn + .pill-btn{margin-left:0}
+  .shortcut-slot select{flex-basis:150px;width:150px}
 }

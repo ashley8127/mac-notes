@@ -47,6 +47,11 @@
  *       bundle verification, swap + rollback, end-to-end install
  *       from a real zip, token store (0600, encrypted, excluded
  *       from library backups), pending-backup cleanup, UI wiring.
+ *   (l) dialog alignment (static): one content column in every modal
+ *       (scrollbar gutter outside it), 36px control heights, checkbox
+ *       margin reset, single scroller per dialog, palette/paper grids
+ *       flush with the content column. Geometry + screenshots for
+ *       every dialog type: tools/render-dialog-audit.js.
  */
 'use strict';
 
@@ -1697,6 +1702,81 @@ async function updaterChecks() {
   });
 }
 
+
+// ------------------------------------------- (l) dialog alignment
+// Owner report: Settings Export zip / Save key / Save settings, inputs
+// and checkboxes misaligned, scrollbar issues. Root cause was the
+// modal-body content column ending 10px short of the title/footer
+// column (padding + scrollbar gutter inside the column), footer
+// buttons inset a further 2px, and the checkbox carrying its UA
+// margin. These static checks pin the geometry; the measured audit
+// lives in tools/render-dialog-audit.js.
+function dialogAlignmentChecks() {
+  const css = readRepo('renderer/styles.css');
+  const appJs = readRepo('renderer/app.js');
+  const rule = (sel) => {
+    const m = new RegExp(sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') +
+      '\\{([^}]*)\\}').exec(css);
+    assert(m, 'no CSS rule for ' + sel);
+    return m[1];
+  };
+  check('dialog: modal content column shared by title/body/footer', () => {
+    const body = rule('.modal-body');
+    assert(/scrollbar-gutter:\s*stable/.test(body),
+      'modal-body must reserve the scrollbar gutter (stable)');
+    assert(/margin:\s*-6px -17px 0 -6px/.test(body) &&
+      /padding:\s*6px 9px 6px 6px/.test(body),
+      'modal-body bleed changed: gutter+gap must sit in the right padding ' +
+      'so body content right edge = footer right edge: ' + body.trim());
+    const actions = rule('.modal-actions');
+    assert(/padding:\s*14px 0 2px/.test(actions),
+      'modal-actions must have no horizontal padding (footer buttons ' +
+      'flush with the content column): ' + actions.trim());
+    return 'body bleed -17px + padding 9px + 8px gutter; footer padding 0';
+  });
+  check('dialog: 36px control heights (pill/input/select/choice/key)', () => {
+    for (const sel of ['.pill-btn', '.choice', '.shortcut-key']) {
+      assert(/min-height:\s*36px/.test(rule(sel)), sel + ' min-height is not 36px');
+    }
+    assert(/input,textarea,select\{[^}]*min-height:36px/.test(css),
+      'input/textarea/select min-height is not 36px');
+    assert(/height:\s*28px/.test(rule('.bc-nb-row button')),
+      'bookcase row buttons must be a fixed 28px (emoji heights vary)');
+    return 'pill/input/select/choice/shortcut-key 36px; row buttons 28px';
+  });
+  check('dialog: checkbox margin reset + themed native controls', () => {
+    const box = rule('.settings-check');
+    assert(/margin:\s*0/.test(box) && /width:\s*22px/.test(box),
+      'settings checkbox must reset its UA margin: ' + box.trim());
+    assert(appJs.includes("'settings-check'"),
+      'app.js must use the settings-check class (no inline checkbox style)');
+    assert(/color-scheme:\s*dark/.test(css) && /color-scheme:\s*light/.test(css),
+      'color-scheme must follow the theme (dark checkbox/select/time)');
+    assert(!/\*\{scrollbar-width/.test(css),
+      'standard scrollbar-width overrides the webkit thumb (thick bar)');
+    return 'checkbox flush right; color-scheme light/dark; webkit scrollbar';
+  });
+  check('dialog: single scroller per dialog (no nested list scrollbar)', () => {
+    const list = rule('.bc-nb-list');
+    assert(!/overflow/.test(list) && !/max-height/.test(list),
+      'bc-nb-list must not scroll itself (double scrollbar): ' + list.trim());
+    assert(/scrollbar-gutter:\s*stable/.test(rule('.zone-panel')),
+      'zone panels must reserve the gutter so content does not shift');
+    return 'modal body / zone panel is the only scroller';
+  });
+  check('dialog: palette/paper/colour grids flush with content column', () => {
+    assert(/flex:\s*0 0 96px/.test(rule('.palette-option b')),
+      'palette name column must be fixed so swatch strips line up');
+    assert(!/max-width:\s*680px/.test(css),
+      'paper template grid must fill the content column, not centre inset');
+    assert(/padding:\s*3px 0/.test(rule('.color-row')),
+      'colour row must be flush left with the field label');
+    assert(/padding:\s*2px 0/.test(rule('.modal-body .row-gap')),
+      'row-gap buttons must be flush left with the content column');
+    return 'palette strips equal; paper/colour/row-gap flush';
+  });
+}
+
 // ------------------------------------------------------------------- main
 async function main() {
   console.log(`MacNotes QA harness — repo: ${repoRoot}`);
@@ -1712,6 +1792,7 @@ async function main() {
   englishUiChecks();
   await aiChecks();
   roomPolishChecks();
+  dialogAlignmentChecks();
   await updaterChecks();
 
   const passed = results.filter((r) => r.status === 'PASS').length;
