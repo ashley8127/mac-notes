@@ -44,8 +44,12 @@ with pen-tablet pressure support, PDF annotation, autosave — no account, no cl
     undo/redo, autosave.
   - **Reminders**: add / toggle / delete with due date-time,
     overdue highlighting.
-  - **Pinboard**: corkboard, draggable sticky papernotes, pin a
-    picture, draw on a papernote (editor overlay reusing the draw engine).
+  - **Pinboard**: stepped wood-frame pegboard-cork board inside
+    the rounded panel (washi corners, glossy pins, pretty empty state),
+    draggable sticky papernotes, pin a picture on white polaroid paper
+    (older yellow picture notes display white too; text stickies keep their
+    colours), draw on a papernote (editor overlay reusing the draw engine).
+    Screenshots: `docs/shots/pinboard-light.png` / `pinboard-dark.png`.
 - Notebooks: create with cover style/color + paper template/pattern; edit
   later; password lock UI (privacy lock, unlock prompt, re-lock button).
 - Pages (A4): thumbnail strip, insert page between pages, page-flip

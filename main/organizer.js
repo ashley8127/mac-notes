@@ -258,11 +258,25 @@ function markReminderNotified(baseDir, id) {
 
 function pinboardFile(baseDir) { return path.join(baseDir, 'pinboard.json'); }
 
+/* Pinned pictures sit on white (polaroid-style) paper. Older boards stored
+   them on yellow (#ffd43b); normalize on read/save so they display white
+   everywhere without a destructive migration of the stored file. Text
+   sticky notes keep whatever colour they were given. */
+const PIN_PICTURE_COLOR = '#FFFFFF';
+function isPinPicture(note) {
+  return !!(note && note.image && typeof note.image.dataUrl === 'string' && note.image.dataUrl);
+}
+function pinNoteColor(note) {
+  if (isPinPicture(note)) return PIN_PICTURE_COLOR;
+  return String((note && note.color) || '#ffd43b');
+}
+
 function getPinboard(baseDir) {
   const data = readJson(pinboardFile(baseDir), null);
   if (!data) return { notes: [], updatedAt: null };
   return {
-    notes: Array.isArray(data.notes) ? data.notes : [],
+    notes: (Array.isArray(data.notes) ? data.notes : []).map((n) =>
+      (n && typeof n === 'object' ? { ...n, color: pinNoteColor(n) } : n)),
     updatedAt: data.updatedAt || null,
   };
 }
@@ -287,7 +301,7 @@ function savePinboard(baseDir, data) {
       ...n,
       id: n.id || crypto.randomUUID(),
       text: String(n.text == null ? '' : n.text),
-      color: String(n.color || '#ffd43b'),
+      color: pinNoteColor(n),
       x: Number(n.x) || 0,
       y: Number(n.y) || 0,
     };
@@ -318,7 +332,7 @@ function addPinPicture(baseDir, dataUrl, x, y) {
   const image = checkPinImage({ dataUrl });
   const board = getPinboard(baseDir);
   const note = {
-    id: crypto.randomUUID(), text: '', color: '#ffd43b',
+    id: crypto.randomUUID(), text: '', color: PIN_PICTURE_COLOR,
     x: Number(x) || 0, y: Number(y) || 0, strokes: [], image, createdAt: nowIso(),
   };
   board.notes.push(note);
@@ -343,6 +357,7 @@ function updatePinNote(baseDir, id, patch) {
   /* Migrate old-shape notes to the round-2 shape on first update. */
   if (!Array.isArray(note.strokes)) note.strokes = [];
   if (!('image' in note)) note.image = null;
+  note.color = pinNoteColor(note);
   savePinboard(baseDir, board);
   return note;
 }

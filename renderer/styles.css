@@ -8,6 +8,10 @@
   --shadow-sm:0 3px 12px rgba(198,93,123,.14); --radius:20px; --input:#fff;
   --wood:#C89B6D; --wood-dark:#A97C50; --wood-light:#E0BC8F; --wall:#FBEFF3; --floor:#E3B98A;
   --sofa:#9B7BC0; --sofa-dark:#7E5FA8; --cork:#D9A86C;
+  --pin-frame:#B07A45; --pin-frame-dark:#7E5732; --pin-frame-light:#D9AC77;
+  --pin-cork:#DCAE72; --pin-cork-deep:#C08A4E; --pin-hole:rgba(107,74,53,.30);
+  --pin-speck:rgba(255,235,200,.38); --pin-ledge:#A97C50;
+  --pin-empty-bg:rgba(255,249,251,.90); --pin-empty-text:#5A3A34; --pin-empty-sub:#8A6A5E;
   --serif:'Playfair Display',Georgia,'Times New Roman',serif;
   --sans:-apple-system,BlinkMacSystemFont,'Segoe UI','Be Vietnam Pro',Helvetica,Arial,sans-serif;
 }
@@ -18,6 +22,10 @@ html[data-theme="dark"]{
   --shadow-sm:0 3px 12px rgba(0,0,0,.4); --input:#232742;
   --wood:#8A6544; --wood-dark:#6E4E33; --wood-light:#A37C54; --wall:#2E2A4A; --floor:#5C4632;
   --sofa:#6C5B9E; --sofa-dark:#554682; --cork:#8A6544;
+  --pin-frame:#8A5F38; --pin-frame-dark:#5E4023; --pin-frame-light:#A97C50;
+  --pin-cork:#8A6544; --pin-cork-deep:#6B4A2E; --pin-hole:rgba(36,26,46,.38);
+  --pin-speck:rgba(255,220,160,.17); --pin-ledge:#5E4023;
+  --pin-empty-bg:rgba(42,46,74,.92); --pin-empty-text:#F3E6EE; --pin-empty-sub:#B8A3C4;
 }
 *{box-sizing:border-box}
 *{scrollbar-width:thin;scrollbar-color:var(--card-pink2) transparent}
@@ -200,21 +208,121 @@ html[data-theme="dark"] .bc-nb-row button{background:rgba(42,46,74,.92)}
   background:radial-gradient(circle at 24% 34%,var(--accent-soft),transparent 42%),var(--input);
   display:flex;align-items:center;justify-content:center;gap:20px;font-size:30px;color:var(--accent)}
 
-/* ---------- pinboard ---------- */
-.pinboard{position:relative;height:min(520px,58vh);border-radius:18px;overflow:hidden;border:6px solid var(--wood);
-  background:radial-gradient(rgba(90,55,25,.16) 1.4px,transparent 1.8px) 0 0/15px 15px,var(--cork);
-  box-shadow:inset 0 0 44px rgba(90,55,25,.4)}
-.pin-note{position:absolute;width:176px;min-height:150px;padding:22px 13px 12px;border-radius:4px;cursor:grab;
-  box-shadow:0 9px 18px rgba(60,35,10,.35);color:#4A3428;font-size:13.5px;user-select:none}
+/* ---------- pinboard ----------
+   Panel chrome stays the rounded pink/navy style; only the board surface
+   inside echoes the pixel room: stepped-corner wood frame, pegboard-cork
+   texture, washi corners and glossy pins. Picture notes are white
+   polaroids; text stickies keep their pastel colours. */
+.pinboard{position:relative;height:min(520px,58vh);overflow:hidden;
+  border:10px solid var(--pin-frame);
+  clip-path:polygon(16px 0,calc(100% - 16px) 0,calc(100% - 16px) 4px,calc(100% - 12px) 4px,
+    calc(100% - 12px) 8px,calc(100% - 8px) 8px,calc(100% - 8px) 12px,calc(100% - 4px) 12px,
+    calc(100% - 4px) 16px,100% 16px,100% calc(100% - 16px),calc(100% - 4px) calc(100% - 16px),
+    calc(100% - 4px) calc(100% - 12px),calc(100% - 8px) calc(100% - 12px),
+    calc(100% - 8px) calc(100% - 8px),calc(100% - 12px) calc(100% - 8px),
+    calc(100% - 12px) calc(100% - 4px),calc(100% - 16px) calc(100% - 4px),
+    calc(100% - 16px) 100%,16px 100%,16px calc(100% - 4px),12px calc(100% - 4px),
+    12px calc(100% - 8px),8px calc(100% - 8px),8px calc(100% - 12px),4px calc(100% - 12px),
+    4px calc(100% - 16px),0 calc(100% - 16px),0 16px,4px 16px,4px 12px,8px 12px,8px 8px,
+    12px 8px,12px 4px,16px 4px);
+  background:
+    radial-gradient(circle,var(--pin-hole) 1.6px,transparent 2.3px) 0 0/22px 22px,
+    radial-gradient(circle,var(--pin-speck) 1px,transparent 1.7px) 11px 7px/26px 26px,
+    radial-gradient(circle,rgba(120,80,40,.20) 1px,transparent 1.8px) 5px 15px/18px 18px,
+    linear-gradient(160deg,var(--pin-cork),var(--pin-cork-deep));
+  box-shadow:inset 0 0 0 2px var(--pin-frame-dark),inset 0 0 0 5px rgba(255,240,214,.16),
+    inset 0 16px 30px rgba(90,55,25,.30),inset 0 -20px 34px rgba(90,55,25,.34)}
+.pinboard::before{content:'';position:absolute;inset:9px;z-index:0;pointer-events:none;
+  border:2px dashed rgba(255,249,251,.34);border-radius:6px}
+.pinboard::after{content:'';position:absolute;left:0;right:0;bottom:0;height:14px;z-index:0;
+  pointer-events:none;
+  background:repeating-linear-gradient(90deg,rgba(255,255,255,.12) 0 18px,transparent 18px 36px),
+    linear-gradient(180deg,var(--pin-frame-light),var(--pin-ledge));
+  box-shadow:0 -2px 0 rgba(90,55,25,.38),inset 0 1px 0 rgba(255,240,214,.55)}
+.pin-note{--pin-rot:0deg;--pin-head:#D6455B;--pin-washi:rgba(239,168,190,.74);
+  position:absolute;z-index:1;width:176px;min-height:150px;padding:25px 14px 14px;
+  border-radius:3px 3px 11px 3px;cursor:grab;color:#4A3428;font-size:13.5px;line-height:1.45;
+  user-select:none;-webkit-user-select:none;touch-action:none;
+  background-image:linear-gradient(180deg,rgba(255,255,255,.52),rgba(255,255,255,0) 36%),
+    repeating-linear-gradient(180deg,transparent 0 21px,rgba(107,74,53,.10) 21px 22px),
+    linear-gradient(0deg,rgba(120,80,20,.11),transparent 20%);
+  box-shadow:0 1px 2px rgba(60,35,10,.26),0 10px 20px rgba(60,35,10,.30),
+    inset 0 0 0 1px rgba(120,80,20,.15);
+  transform:rotate(var(--pin-rot));
+  transition:transform .16s ease,box-shadow .16s ease,filter .16s ease}
+.pin-note:nth-child(3n+2){--pin-head:#7048E8;--pin-washi:rgba(168,223,207,.76)}
+.pin-note:nth-child(3n){--pin-head:#1971C2;--pin-washi:rgba(206,181,212,.78)}
+.pin-note:hover{transform:rotate(var(--pin-rot)) translateY(-3px);z-index:4;
+  filter:saturate(1.06) brightness(1.02);
+  box-shadow:0 2px 3px rgba(60,35,10,.24),0 16px 28px rgba(60,35,10,.34),
+    inset 0 0 0 1px rgba(120,80,20,.15)}
+.pin-note.is-dragging{cursor:grabbing;filter:brightness(1.04);
+  transform:rotate(calc(var(--pin-rot) * .35)) scale(1.035);
+  box-shadow:0 4px 6px rgba(60,35,10,.24),0 24px 40px rgba(60,35,10,.42),
+    inset 0 0 0 1px rgba(120,80,20,.16)}
 .pin-note:active{cursor:grabbing}
-.pin-note::before{content:'';position:absolute;top:7px;left:50%;transform:translateX(-50%);width:15px;height:15px;
-  border-radius:50%;background:radial-gradient(circle at 35% 32%,#FFD3DE,#D6455B 68%);box-shadow:0 2px 4px rgba(0,0,0,.35)}
-.pin-note .pin-text{white-space:pre-wrap;word-break:break-word;max-height:118px;overflow:hidden}
-.pin-note img{width:100%;border-radius:3px;display:block;pointer-events:none}
-.pin-note canvas{position:absolute;inset:18px 6px 6px;width:calc(100% - 12px);height:calc(100% - 24px);pointer-events:none}
-.pin-note .pin-actions{position:absolute;top:3px;right:4px;display:none;gap:3px;z-index:2}
-.pin-note:hover .pin-actions{display:flex}
-.pin-note .pin-actions button{width:22px;height:22px;border:none;border-radius:50%;background:rgba(255,255,255,.94);font-size:11px;padding:0}
+/* glossy push-pin */
+.pin-note::before{content:'';position:absolute;top:6px;left:50%;z-index:3;width:16px;height:16px;
+  transform:translateX(-50%);border-radius:50%;pointer-events:none;
+  background:radial-gradient(circle at 34% 28%,rgba(255,255,255,.96) 0 16%,rgba(255,255,255,0) 44%),
+    radial-gradient(circle at 50% 55%,rgba(255,255,255,.28),rgba(0,0,0,.20) 82%),var(--pin-head);
+  box-shadow:0 3px 5px rgba(60,20,35,.42),inset 0 -2px 3px rgba(0,0,0,.26),
+    0 0 0 2px rgba(255,255,255,.34)}
+/* washi-tape corner */
+.pin-note::after{content:'';position:absolute;top:-7px;left:-15px;z-index:2;width:66px;height:18px;
+  transform:rotate(-38deg);pointer-events:none;opacity:.88;
+  background:repeating-linear-gradient(45deg,rgba(255,255,255,.36) 0 6px,transparent 6px 12px),
+    var(--pin-washi);
+  border-left:2px dashed rgba(255,255,255,.72);border-right:2px dashed rgba(255,255,255,.72);
+  box-shadow:0 1px 3px rgba(60,35,10,.24)}
+.pin-note .pin-text{position:relative;z-index:1;white-space:pre-wrap;word-break:break-word;
+  max-height:118px;overflow:hidden}
+/* pinned picture = white polaroid paper, whatever colour was stored */
+.pin-note-picture{background-color:#FFFFFF;padding:25px 12px 30px;border-radius:4px;
+  background-image:linear-gradient(180deg,#FFFFFF,#FFF9FB 72%,#F5EAEE);
+  box-shadow:0 1px 2px rgba(60,35,10,.24),0 12px 24px rgba(60,35,10,.34),
+    inset 0 0 0 1px rgba(74,43,58,.13)}
+.pin-note-picture img{width:100%;display:block;border-radius:2px;background:#F3E6EE;
+  pointer-events:none;box-shadow:0 0 0 1px rgba(74,43,58,.17),0 2px 7px rgba(74,43,58,.20)}
+.pin-note-picture .pin-text{margin-top:9px;text-align:center;font-family:var(--serif);
+  font-style:italic;color:#6B4A5A}
+.pin-note canvas{position:absolute;inset:18px 6px 6px;z-index:1;width:calc(100% - 12px);
+  height:calc(100% - 24px);pointer-events:none}
+.pin-note .pin-actions{position:absolute;top:4px;right:5px;z-index:4;display:flex;gap:4px;
+  opacity:0;transform:translateY(-2px);transition:opacity .14s ease,transform .14s ease}
+.pin-note:hover .pin-actions,.pin-note:focus-within .pin-actions{opacity:1;transform:none}
+.pin-note .pin-actions button{width:23px;height:23px;border:1px solid rgba(198,93,123,.24);
+  border-radius:50%;background:rgba(255,255,255,.95);color:#A63D57;font-size:11px;line-height:1;
+  padding:0;box-shadow:0 2px 6px rgba(60,35,10,.28)}
+.pin-note .pin-actions button:hover{background:#FBE3EC;transform:translateY(-1px)}
+.pin-note .pin-actions button:focus-visible{outline:2.5px solid var(--accent);outline-offset:1px}
+/* empty board */
+.pin-empty{position:absolute;left:50%;top:50%;z-index:1;width:min(370px,calc(100% - 52px));
+  transform:translate(-50%,-50%);text-align:center;pointer-events:none;
+  background:var(--pin-empty-bg);border:2px dashed var(--border);border-radius:18px;
+  padding:27px 30px 24px;box-shadow:var(--shadow-sm)}
+.pin-empty::before{content:'';position:absolute;top:-9px;left:50%;width:92px;height:19px;
+  transform:translateX(-50%) rotate(-2deg);opacity:.88;
+  background:repeating-linear-gradient(45deg,rgba(255,255,255,.36) 0 6px,transparent 6px 12px),
+    rgba(239,168,190,.76);
+  border-left:2px dashed rgba(255,255,255,.72);border-right:2px dashed rgba(255,255,255,.72);
+  box-shadow:0 1px 3px rgba(60,35,10,.22)}
+.pin-empty-pin{font-size:34px;line-height:1.1;filter:drop-shadow(0 3px 4px rgba(60,35,10,.30));
+  animation:pin-bob 1.7s steps(2,end) infinite}
+@keyframes pin-bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-5px)}}
+.pin-empty-title{font-family:var(--serif);font-size:22px;font-weight:700;color:var(--pin-empty-text);
+  margin:7px 0 5px}
+.pin-empty-sub{font-size:13px;line-height:1.5;color:var(--pin-empty-sub)}
+@media(max-width:640px){
+  .pinboard{height:min(480px,62vh);border-width:8px}
+  .pin-note{width:148px;min-height:132px;padding:23px 11px 11px;font-size:12.5px}
+  .pin-note-picture{padding:23px 10px 24px}
+  .pin-empty{padding:22px 20px 19px}
+}
+@media(prefers-reduced-motion:reduce){
+  .pin-note,.pin-note .pin-actions{transition:none}
+  .pin-empty-pin{animation:none}
+}
 
 /* ---------- notebook view ---------- */
 .nb-header{display:flex;align-items:center;gap:11px;padding:14px 22px 8px;flex-wrap:wrap}

@@ -244,6 +244,39 @@ function organizerChecks() {
       assert(JSON.stringify(got.notes) === JSON.stringify(board.notes), 'pinboard notes did not round-trip');
       assert(typeof got.updatedAt === 'string', 'pinboard updatedAt missing');
     });
+    check('organizer: pinned picture defaults to white paper', () => {
+      const pic = org.addPinPicture(baseDir, 'data:image/png;base64,iVBORw0KGgo=', 30, 40);
+      assert(pic.color === '#FFFFFF', 'addPinPicture colour = ' + pic.color + ', expected #FFFFFF');
+      const stored = org.getPinboard(baseDir).notes.find((n) => n.id === pic.id);
+      assert(stored && stored.color === '#FFFFFF', 'stored picture colour = ' + (stored && stored.color));
+      return 'addPinPicture + stored note are #FFFFFF';
+    });
+    check('organizer: legacy yellow picture reads white, text keeps colour', () => {
+      // Simulate a pre-restyle board file: picture stored yellow (#ffd43b).
+      const legacy = { notes: [
+        { id: 'old-pic', text: '', color: '#ffd43b', x: 0, y: 0,
+          image: { dataUrl: 'data:image/png;base64,iVBORw0KGgo=' }, createdAt: '2026-12-12T00:00:00.000Z' },
+        { id: 'old-text', text: 'keep me yellow', color: '#ffd43b', x: 10, y: 10,
+          image: null, createdAt: '2026-12-12T00:00:00.000Z' },
+      ], updatedAt: '2026-12-12T00:00:00.000Z' };
+      const file = path.join(baseDir, 'pinboard.json');
+      fs.writeFileSync(file, JSON.stringify(legacy), 'utf8');
+      const got = org.getPinboard(baseDir);
+      const pic = got.notes.find((n) => n.id === 'old-pic');
+      const txt = got.notes.find((n) => n.id === 'old-text');
+      assert(pic.color === '#FFFFFF', 'legacy picture colour = ' + pic.color + ', expected #FFFFFF');
+      assert(txt.color === '#ffd43b', 'text sticky colour changed to ' + txt.color);
+      // Read normalization is non-destructive: file on disk is untouched.
+      assert(JSON.parse(fs.readFileSync(file, 'utf8')).notes[0].color === '#ffd43b',
+        'getPinboard rewrote the stored file');
+      // A whole-board save (renderer fallback path) also lands white.
+      const saved = org.savePinboard(baseDir, legacy);
+      assert(saved.notes.find((n) => n.id === 'old-pic').color === '#FFFFFF',
+        'savePinboard kept legacy picture yellow');
+      assert(saved.notes.find((n) => n.id === 'old-text').color === '#ffd43b',
+        'savePinboard changed text sticky colour');
+      return 'picture #ffd43b -> #FFFFFF on read/save; text sticky untouched';
+    });
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
