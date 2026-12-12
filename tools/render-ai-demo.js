@@ -142,15 +142,30 @@ const page = `<!doctype html>
     btn.click();
   }
   var sleep = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+  // Tabs switch panels; the action button inside the panel runs it.
+  function clickTab(id) {
+    var tab = document.querySelector('[data-ai-tab="' + id + '"]');
+    if (!tab) throw new Error('tab not found: ' + id);
+    tab.click();
+  }
+  function clickAction() {
+    var btn = document.querySelector('.ai-panel:not(.hidden) .ai-actions .pill-btn.solid');
+    if (!btn) throw new Error('action button not found in visible panel');
+    btn.click();
+  }
   window.demoPanel = async function () {
     window.MacNotesAI.init(window.__demoDeps);
     await window.MacNotesAI.openPanel();
     await sleep(150);
-    clickByText('Summarize');
+    clickTab('summarize');
+    await sleep(100);
+    clickAction();
     await sleep(350);
   };
   window.demoCards = async function () {
-    clickByText('Flashcards & quiz');
+    clickTab('flashcards');
+    await sleep(100);
+    clickAction();
     await sleep(400);
   };
 </script>

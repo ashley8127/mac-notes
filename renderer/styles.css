@@ -811,7 +811,27 @@ html[data-theme="dark"] .pin-draw-tools .pill-btn.active{color:#2A1830}
 .ai-banner-ok{color:var(--accent-strong);font-weight:700}
 .ai-banner-warn{color:var(--danger);font-weight:700}
 .ai-banner-model{font-size:15px;border:1.5px solid var(--border)}
-.ai-actions{margin:8px 0 12px}
+/* Equal-width tab bar: the four tools always line up in one row and
+   fill the dialog width; the selected tab is the solid one and the
+   highlight moves with the click (before, Recognize was permanently
+   solid and the other tools looked unselectable). */
+.ai-tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:0 0 14px}
+.ai-tab{border:1.5px solid var(--border);background:var(--card);color:var(--text);border-radius:999px;
+  min-height:38px;padding:7px 10px;font-size:13px;font-weight:700;line-height:1.25;
+  display:flex;align-items:center;justify-content:center;text-align:center;
+  box-shadow:var(--shadow-sm);transition:.15s;min-width:0;overflow-wrap:anywhere}
+.ai-tab:hover{border-color:var(--accent)}
+.ai-tab.selected{background:linear-gradient(135deg,var(--card-pink2),var(--accent));color:#fff;
+  border-color:rgba(198,93,123,.5);border-color:color-mix(in srgb,var(--accent) 55%,transparent)}
+html[data-theme="dark"] .ai-tab.selected{color:#2A1830}
+.ai-panel-desc{color:var(--muted);line-height:1.55;margin:0 0 12px;overflow-wrap:anywhere}
+/* Rows inside a panel share the banner/tab-bar left edge (the modal
+   body's generic .row-gap padding would inset them by 2px). */
+.ai-panel .row-gap{padding-left:0;padding-right:0}
+.ai-scope-label{flex:0 0 auto}
+.ai-scope .choice{min-height:34px;display:inline-flex;align-items:center}
+.ai-actions{margin:4px 0 12px}
+@media(max-width:640px){.ai-tabs{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .ai-actions .muted{align-self:center;line-height:1.3}
 .ai-actions .pill-btn:disabled,.ai-actions .choice:disabled{opacity:.45;cursor:default;transform:none}
 .ai-result{border-top:1.5px dashed var(--border);padding-top:14px;min-height:96px}
