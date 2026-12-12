@@ -478,3 +478,31 @@ screenshot inspected (`docs/shots/palette-picker.png`, all nine new
 palettes visible). Independent verifier review before merge;
 packaged `MacNotes-0.4.5-arm64-mac.zip`, GitHub Release v0.4.5.
 Real-Mac smoke test remains the owner's.
+
+## AI features QA (2026-12-12, feat/ai)
+
+Gemini AI panel behind the notebook "AI" button: handwriting
+recognition (vision, copy / insert as text box, saved as page.aiText),
+page/notebook summary, Q&A chat about the notebook, flashcards +
+quiz (flip viewer, answer reveal, score). Key design per owner:
+she never enters a key — Mie provisions
+`~/Library/Application Support/MacNotes/ai-config.json`
+({"geminiApiKey": "..."}, chmod 600) over SSH after install; Settings
+shows status (set up / not set up) with an optional change field;
+no key file = friendly "ask Mie to set it up" message. Model
+gemini-3.5-flash with 404 fallback chain (gemini-2.5-flash,
+gemini-2.0-flash); key sent as x-goog-api-key header (never in URL,
+never logged/returned, redacted from errors); library backup zips
+exclude ai-config.json; content sent to Google only on AI button
+presses. Harness extended with 12 mocked-Gemini checks (injected
+fetchImpl — no real API calls, no real key): status/no-key message,
+0600 config write + clear, recognize request shape, 404 fallback,
+summary/chat prompts, flashcards JSON validation, 429/network
+friendly errors + key redaction, backup-zip exclusion, renderer
+text collection (text boxes + aiText deduped), panel/settings
+wiring + no key material in repo. Harness 80/80. Screenshots
+docs/shots/ai-panel.png + ai-flashcards.png via
+tools/render-ai-demo.js (headless Electron, mocked bridge),
+inspected as images. Not yet verified: a real Gemini call with a
+provisioned key on the owner's Mac (needs Mie to provision + smoke
+test after merge/release).

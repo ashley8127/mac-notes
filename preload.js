@@ -60,6 +60,14 @@ contextBridge.exposeInMainWorld('macNotes', {
     updatePinNote: (id, patch) => ipcRenderer.invoke('organizer:update-pin-note', id, patch),
     deletePinNote: (id) => ipcRenderer.invoke('organizer:delete-pin-note', id),
   },
+  ai: {
+    status: () => ipcRenderer.invoke('ai:status'),
+    setKey: (key) => ipcRenderer.invoke('ai:set-key', key),
+    recognize: (imageBase64) => ipcRenderer.invoke('ai:recognize', imageBase64),
+    summarize: (input) => ipcRenderer.invoke('ai:summarize', input),
+    chat: (input) => ipcRenderer.invoke('ai:chat', input),
+    flashcards: (input) => ipcRenderer.invoke('ai:flashcards', input),
+  },
   dialog: {
     openPdf: () => ipcRenderer.invoke('dialog:open-pdf'),
     openImage: () => ipcRenderer.invoke('dialog:open-image'),

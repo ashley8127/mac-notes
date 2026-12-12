@@ -669,9 +669,10 @@ function exportLibraryZip(baseDir, destPath) {
   fs.mkdirSync(baseDir, { recursive: true });
   fs.mkdirSync(path.dirname(path.resolve(destPath)), { recursive: true });
   fs.rmSync(destPath, { force: true });
-  // The updater's GitHub token and pending-update marker are local
-  // machine state, never library data: keep them out of every backup.
-  const excludes = ['*.tmp-*', 'updater-token.json', 'updater-pending.json'];
+  // The updater's GitHub token, pending-update marker, and the Gemini
+  // API key config are local machine state / secrets, never library
+  // data: keep them out of every backup.
+  const excludes = ['*.tmp-*', 'updater-token.json', 'updater-pending.json', 'ai-config.json'];
   const rel = path.relative(path.resolve(baseDir), path.resolve(destPath));
   if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) excludes.push(rel);
   const args = ['-r', '-q', path.resolve(destPath), '.', '-x', ...excludes];

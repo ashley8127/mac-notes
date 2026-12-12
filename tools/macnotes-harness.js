@@ -29,6 +29,12 @@
  *       (file:line + text) so the translation pass can work from it.
  *       Scope is exactly those two files per the round-3 spec; other
  *       files (paper.js, palettes.js, pdf.js, main/*) are not scanned.
+ *   (k) AI (Gemini): ai-config.json status/key handling (0600, key
+ *       never returned), mocked-fetch recognize/summarize/chat/
+ *       flashcards, 404 model fallback, friendly errors with the key
+ *       redacted, backup zip excludes ai-config.json, renderer text
+ *       collection, AI panel/settings wiring. No real API calls and
+ *       no real key anywhere in these checks.
  *   (i) 0.4.4 room polish (static): no zone caption pills (tooltips
  *       stay), no top-bar "+ Bookcase" button (Ready pill + uniform
  *       top-bar sizing stay), no decorative fake spines/stacks and
@@ -508,7 +514,8 @@ async function pdfChecks() {
 
 // ------------------------------------------------------- (e) IPC surface
 function ipcChecks() {
-  const appSrc = fs.readFileSync(path.join(repoRoot, 'renderer', 'app.js'), 'utf8');
+  const appSrc = fs.readFileSync(path.join(repoRoot, 'renderer', 'app.js'), 'utf8') +
+    '\n' + fs.readFileSync(path.join(repoRoot, 'renderer', 'ai.js'), 'utf8');
   const storeSrc = fs.readFileSync(path.join(repoRoot, 'renderer', 'storage.js'), 'utf8');
   const preloadSrc = fs.readFileSync(path.join(repoRoot, 'preload.js'), 'utf8');
   const mainSrc = fs.readFileSync(path.join(repoRoot, 'main.js'), 'utf8');
@@ -531,6 +538,7 @@ function ipcChecks() {
   for (const x of appSrc.matchAll(/(?<![\w$.])Organizer\.(\w+)/g)) called.add(`organizer.${x[1]}`);
   for (const x of storeSrc.matchAll(/bridge\(\)\.(\w+)/g)) called.add(`storage.${x[1]}`);
   for (const x of storeSrc.matchAll(/orgBridge\(\)\.(\w+)/g)) called.add(`organizer.${x[1]}`);
+  for (const x of appSrc.matchAll(/callAi\('(\w+)'/g)) called.add(`ai.${x[1]}`);
 
   check('ipc: every renderer call has preload exposure + main handler', () => {
     const bad = [];
@@ -888,8 +896,9 @@ function englishUiChecks() {
     const jsFiles = [
       'renderer/app.js', 'renderer/pixel-home.js', 'renderer/paper.js',
       'renderer/palettes.js', 'renderer/draw.js', 'renderer/pdf.js',
-      'renderer/storage.js', 'main.js', 'main/storage.js',
-      'main/organizer.js', 'main/updater.js', 'tools/render-pixel-demo.js',
+      'renderer/storage.js', 'renderer/ai.js', 'main.js', 'main/storage.js',
+      'main/organizer.js', 'main/updater.js', 'main/ai.js',
+      'tools/render-pixel-demo.js',
     ];
     for (const file of jsFiles) {
       for (const s of jsStringLiterals(readRepo(file))) {
@@ -912,6 +921,213 @@ function englishUiChecks() {
     return `all UI/default/demo strings (${jsFiles.length} JS files + index.html) ` +
       'and README are diacritic-free';
   });
+}
+
+
+// ------------------------------------------------------- (k) AI (Gemini)
+// Mocked Gemini only: fetchImpl is injected, so no real API call is
+// made and the only "key" is a fake test string in a temp dir.
+async function aiChecks() {
+  const ai = require(path.join(repoRoot, 'main', 'ai.js'));
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-ai-'));
+  const FAKE_KEY = 'TESTKEY-fake-1234567890';
+  const okResponse = (text) => ({
+    ok: true, status: 200,
+    json: async () => ({ candidates: [{ content: { parts: [{ text }] } }] }),
+  });
+  try {
+    await check('ai: status without config = not set up, primary model, no key leaked', () => {
+      const status = ai.getAiStatus(tmp);
+      assert(status.configured === false, 'configured should be false: ' + JSON.stringify(status));
+      assert(status.model === 'gemini-3.5-flash', 'primary model = ' + status.model);
+      assert(!('geminiApiKey' in status) && !('key' in status), 'status must not carry a key field');
+      return 'configured:false, model gemini-3.5-flash';
+    });
+    await check('ai: no key -> friendly "ask Mie" error, no fetch attempted', async () => {
+      let fetched = false;
+      let threw = null;
+      try {
+        await ai.summarize(tmp, { text: 'notes' }, { fetchImpl: async () => { fetched = true; } });
+      } catch (err) { threw = err; }
+      assert(threw && threw.code === 'AI_NOT_CONFIGURED', 'expected AI_NOT_CONFIGURED, got ' + threw);
+      assert(/ask Mie to set it up/.test(threw.message), 'message should ask Mie: ' + threw.message);
+      assert(!fetched, 'fetch must not run without a key');
+      return threw.message;
+    });
+    await check('ai: setAiKey writes ai-config.json 0600, status hides key, clear works', () => {
+      let threw = null;
+      try { ai.setAiKey(tmp, 'has spaces in it ok'); } catch (err) { threw = err; }
+      assert(threw, 'key with spaces should be rejected');
+      const status = ai.setAiKey(tmp, FAKE_KEY);
+      assert(status.configured === true, 'configured should be true after setAiKey');
+      assert(!JSON.stringify(status).includes(FAKE_KEY), 'status leaked the key');
+      const file = path.join(tmp, 'ai-config.json');
+      assert(JSON.parse(fs.readFileSync(file, 'utf8')).geminiApiKey === FAKE_KEY, 'config file mismatch');
+      if (process.platform !== 'win32') {
+        assert((fs.statSync(file).mode & 0o777) === 0o600,
+          'ai-config.json mode = ' + (fs.statSync(file).mode & 0o777).toString(8) + ', want 600');
+      }
+      return 'ai-config.json written owner-only; status shows configured only';
+    });
+    await check('ai: recognize sends page image + key header to gemini-3.5-flash (mocked)', async () => {
+      const calls = [];
+      const fetchImpl = async (url, opts) => { calls.push({ url, opts }); return okResponse('transcribed notes'); };
+      const out = await ai.recognizeHandwriting(tmp, 'aGVsbG8=', { fetchImpl });
+      assert(out.text === 'transcribed notes' && out.model === 'gemini-3.5-flash', JSON.stringify(out));
+      assert(calls.length === 1 && calls[0].url.includes('/models/gemini-3.5-flash:generateContent'),
+        'url = ' + (calls[0] && calls[0].url));
+      assert(!calls[0].url.includes(FAKE_KEY), 'key must not ride in the URL');
+      assert(calls[0].opts.headers['x-goog-api-key'] === FAKE_KEY, 'key header missing');
+      const body = JSON.parse(calls[0].opts.body);
+      const parts = body.contents[0].parts;
+      assert(parts.some((part) => part.inline_data && part.inline_data.mime_type === 'image/png' &&
+        part.inline_data.data === 'aGVsbG8='), 'image part missing: ' + JSON.stringify(parts));
+      assert(/Transcribe ALL handwriting/.test(parts[0].text), 'transcription prompt missing');
+      return 'vision request shape verified against mock';
+    });
+    await check('ai: 404 on primary model falls back down the chain (mocked)', async () => {
+      const urls = [];
+      const fetchImpl = async (url) => {
+        urls.push(url);
+        if (url.includes('gemini-3.5-flash')) {
+          return { ok: false, status: 404, json: async () => ({ error: { message: 'model not found' } }) };
+        }
+        return okResponse('fallback answer');
+      };
+      const out = await ai.summarize(tmp, { scope: 'page', title: 'DSA', text: 'Big-O notes' }, { fetchImpl });
+      assert(out.text === 'fallback answer' && out.model === 'gemini-2.5-flash', JSON.stringify(out));
+      assert(urls.length === 2, 'expected 2 attempts, got ' + urls.length);
+      return 'gemini-3.5-flash 404 -> gemini-2.5-flash answered';
+    });
+    await check('ai: summarize + chat prompts carry notebook text and history (mocked)', async () => {
+      const bodies = [];
+      const fetchImpl = async (url, opts) => { bodies.push(JSON.parse(opts.body)); return okResponse('ok'); };
+      await ai.summarize(tmp, { scope: 'notebook', title: 'OS', text: 'Paging and TLB notes' }, { fetchImpl });
+      await ai.chatAboutNotebook(tmp, {
+        title: 'OS', text: 'Paging and TLB notes',
+        history: [{ role: 'user', text: 'What is paging?' }, { role: 'model', text: 'Earlier answer' }],
+        question: 'And the TLB?',
+      }, { fetchImpl });
+      const sumPrompt = bodies[0].contents[0].parts[0].text;
+      const chatPrompt = bodies[1].contents[0].parts[0].text;
+      assert(sumPrompt.includes('Paging and TLB notes') && /same language/.test(sumPrompt),
+        'summary prompt missing notes/language rule');
+      assert(chatPrompt.includes('Paging and TLB notes') && chatPrompt.includes('What is paging?') &&
+        chatPrompt.includes('And the TLB?'), 'chat prompt missing text/history/question');
+      let threw = null;
+      try { await ai.chatAboutNotebook(tmp, { text: '  ', question: 'hi' }, { fetchImpl }); }
+      catch (err) { threw = err; }
+      assert(threw && /Recognize the handwriting first/.test(threw.message),
+        'empty notebook should steer to recognition: ' + (threw && threw.message));
+      return 'prompts verified; empty-text guard steers to recognition';
+    });
+    await check('ai: flashcards JSON parsed + validated, quiz shape kept (mocked)', async () => {
+      const payload = '```json\n' + JSON.stringify({
+        cards: [{ front: 'What is Big-O?', back: 'Growth rate bound' }, { front: '', back: 'dropped' }],
+        quiz: [
+          { question: 'Worst case of quicksort?', choices: ['O(n)', 'O(n log n)', 'O(n^2)', 'O(1)'], answerIndex: 2, explanation: 'Bad pivots' },
+          { question: 'Broken', choices: ['only'], answerIndex: 5 },
+        ],
+      }) + '\n```';
+      let seenBody = null;
+      const fetchImpl = async (url, opts) => { seenBody = JSON.parse(opts.body); return okResponse(payload); };
+      const out = await ai.makeFlashcards(tmp, { scope: 'notebook', title: 'DSA', text: 'Sorting notes' }, { fetchImpl });
+      assert(out.cards.length === 1 && out.cards[0].front === 'What is Big-O?', JSON.stringify(out.cards));
+      assert(out.quiz.length === 1 && out.quiz[0].answerIndex === 2 && out.quiz[0].choices.length === 4,
+        JSON.stringify(out.quiz));
+      assert(seenBody.generationConfig && seenBody.generationConfig.responseMimeType === 'application/json',
+        'JSON response mode not requested');
+      let threw = null;
+      try { ai.parseFlashcards('not json at all'); } catch (err) { threw = err; }
+      assert(threw && /unexpected format/.test(threw.message), 'garbage should be rejected: ' + threw);
+      return '1 card + 1 quiz kept, malformed entries dropped, garbage rejected';
+    });
+    await check('ai: 429 + network errors are friendly and never leak the key (mocked)', async () => {
+      let threw = null;
+      try {
+        await ai.summarize(tmp, { text: 'notes' }, {
+          fetchImpl: async () => ({
+            ok: false, status: 429,
+            json: async () => ({ error: { message: 'quota for key ' + FAKE_KEY } }),
+          }),
+        });
+      } catch (err) { threw = err; }
+      assert(threw && /rate limit/.test(threw.message), '429 message: ' + (threw && threw.message));
+      assert(!threw.message.includes(FAKE_KEY), 'error leaked the key');
+      threw = null;
+      try {
+        await ai.summarize(tmp, { text: 'notes' }, {
+          fetchImpl: async () => { throw new Error('getaddrinfo ENOTFOUND'); },
+        });
+      } catch (err) { threw = err; }
+      assert(threw && /check your internet connection/.test(threw.message),
+        'network message: ' + (threw && threw.message));
+      return 'rate-limit + offline messages verified, key redacted';
+    });
+    await check('ai: library backup zip excludes ai-config.json', () => {
+      const storage = require(path.join(repoRoot, 'main', 'storage.js'));
+      storage.createBookcase(tmp, 'QA AI Bookcase');
+      const dest = path.join(os.tmpdir(), 'macnotes-qa-ai-backup-' + process.pid + '.zip');
+      try {
+        storage.exportLibraryZip(tmp, dest);
+        const listing = execFileSync('unzip', ['-l', dest], { encoding: 'utf8' });
+        assert(!listing.includes('ai-config.json'), 'backup zip contains the API key config!');
+        assert(listing.includes('bookcases/'), 'backup zip missing library content');
+      } finally {
+        fs.rmSync(dest, { force: true });
+      }
+      return 'ai-config.json kept out of backup zips';
+    });
+    await check('ai: renderer collects text boxes + recognized text (deduped)', () => {
+      const sandbox = { window: {}, console };
+      vm.createContext(sandbox);
+      vm.runInContext(readRepo('renderer/ai.js'), sandbox, { filename: 'renderer/ai.js' });
+      const internals = sandbox.window.MacNotesAI && sandbox.window.MacNotesAI._internals;
+      assert(internals, 'MacNotesAI._internals missing');
+      const page = {
+        texts: [{ text: 'typed box' }, { text: '  ' }],
+        aiText: 'recognized handwriting',
+      };
+      assert(internals.collectPageText(page) === 'typed box\n\nrecognized handwriting',
+        'page text = ' + JSON.stringify(internals.collectPageText(page)));
+      const inserted = { texts: [{ text: 'recognized handwriting' }], aiText: 'recognized handwriting' };
+      assert(internals.collectPageText(inserted) === 'recognized handwriting',
+        'inserted recognized text counted twice');
+      const nbText = internals.collectNotebookText({ pages: [page, { texts: [], aiText: '' }, inserted] });
+      assert(nbText.includes('## Page 1') && nbText.includes('## Page 3') && !nbText.includes('## Page 2'),
+        'notebook text page headers wrong: ' + JSON.stringify(nbText));
+      return 'text boxes + aiText merged once, empty pages skipped';
+    });
+    await check('ai: panel/settings wiring, privacy note, no key in repo files', () => {
+      const html = readRepo('renderer/index.html');
+      const app = readRepo('renderer/app.js');
+      const panel = readRepo('renderer/ai.js');
+      assert(html.includes('id="btn-ai"'), 'AI button missing from notebook header');
+      assert(html.indexOf('src="ai.js"') >= 0 &&
+        html.indexOf('src="ai.js"') < html.indexOf('src="app.js"'), 'ai.js must load before app.js');
+      assert(app.includes('MacNotesAI.init') && app.includes('renderSettingsSection'),
+        'app.js does not wire the AI panel/settings section');
+      for (const label of ['Recognize handwriting', 'Summarize', 'Ask a question', 'Flashcards & quiz',
+        'Insert as text box', 'ask Mie to set it up']) {
+        assert(panel.includes(label), 'AI panel missing: ' + label);
+      }
+      assert(/sent to Google only when you press an AI button/.test(panel),
+        'privacy note missing from AI panel/settings');
+      assert(readRepo('.gitignore').includes('ai-config.json'), 'ai-config.json not gitignored');
+      for (const file of ['main/ai.js', 'renderer/ai.js', 'renderer/app.js', 'renderer/index.html', 'README.md']) {
+        assert(!/AIza[0-9A-Za-z_\-]{20,}/.test(readRepo(file)), 'possible real API key in ' + file);
+      }
+      return 'button, panel, settings status + privacy wired; no key material in repo';
+    });
+    await check('ai: clearing the key returns to not-set-up', () => {
+      const status = ai.setAiKey(tmp, '');
+      assert(status.configured === false, 'configured should be false after clear');
+      assert(!fs.existsSync(path.join(tmp, 'ai-config.json')), 'config file should be removed');
+      return 'optional Settings remove path works';
+    });
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 }
 
 // ------------------------------------------- (i) 0.4.4 room polish (static)
@@ -1494,6 +1710,7 @@ async function main() {
   packageChecks();
   a4Checks();
   englishUiChecks();
+  await aiChecks();
   roomPolishChecks();
   await updaterChecks();
 

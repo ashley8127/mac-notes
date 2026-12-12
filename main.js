@@ -7,6 +7,7 @@ const fs = require('fs/promises');
 const fsSync = require('fs');
 const Store = require('./main/storage.js');
 const Updater = require('./main/updater.js');
+const Ai = require('./main/ai.js');
 
 let mainWindow = null;
 
@@ -549,6 +550,15 @@ function registerIpc() {
     await shell.openExternal('https://github.com/settings/personal-access-tokens/new');
     return { ok: true };
   }));
+  /* AI (Gemini): the key lives in <userData>/ai-config.json, provisioned
+     by Mie — it is never sent to the renderer. Content goes to Google
+     only when the owner presses an AI button. */
+  ipcMain.handle('ai:status', safe(() => Ai.getAiStatus(baseDir)));
+  ipcMain.handle('ai:set-key', safe((e, key) => Ai.setAiKey(baseDir, key)));
+  ipcMain.handle('ai:recognize', safe((e, imageBase64) => Ai.recognizeHandwriting(baseDir, imageBase64)));
+  ipcMain.handle('ai:summarize', safe((e, input) => Ai.summarize(baseDir, input)));
+  ipcMain.handle('ai:chat', safe((e, input) => Ai.chatAboutNotebook(baseDir, input)));
+  ipcMain.handle('ai:flashcards', safe((e, input) => Ai.makeFlashcards(baseDir, input)));
 
   ipcMain.handle('dialog:open-pdf', safe(async () => {
     const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
