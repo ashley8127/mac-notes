@@ -62,6 +62,17 @@
  * ('text' / 'image' are overlay tools owned by app.js, not this engine;
  *  app.js maps them to 'pen' + pointer-events:none, as in v1.)
  *
+ * Pen settings (pen cup on the desk; renderer/pen-settings.js persists
+ * them, engine.setPenSettings applies them): smoothness 0..100
+ * (stabilization of incoming points), pressure 0..200 (% sensitivity
+ * around the 0.5 midpoint, so a mouse is unaffected), minWidth /
+ * maxWidth as % of the tool size. Defaults reproduce the original
+ * widths exactly (pen 0.4..1.0 x size). Pressure is adjusted at
+ * capture time and the min/max snapshot is stored on the stroke as
+ * stroke.pen = {minWidth, maxWidth}, so changing settings never
+ * re-renders old strokes differently. Applies to pen/pencil/inkpen,
+ * not highlighter/eraser/shapes.
+ *
  * Shape gesture details (CollaNote-style): while dragging, the preview is
  * your raw freehand trace; if the pointer stays still (~350ms within
  * 2.5px) before release, the preview snaps to the perfect shape and
@@ -274,12 +285,12 @@
     var size = stroke.size || 3;
     var p = point && point.p != null ? point.p : 0.5;
     if (stroke.tool === 'highlighter') return size * 3 / 2;
-    if (stroke.tool === 'pencil') return pencilWidth(size, p) / 2;
+    if (stroke.tool === 'pencil') return pencilWidth(size, p, stroke.pen) / 2;
     if (stroke.tool === 'inkpen') {
-      return (point && point.w != null ? point.w : inkTargetWidth(size, p, 0.3)) / 2;
+      return (point && point.w != null ? point.w : inkTargetWidth(size, p, 0.3, stroke.pen)) / 2;
     }
     if (stroke.tool === 'shape') return size / 2;
-    return size * (0.4 + 0.6 * p) / 2; // pen
+    return penWidth(size, p, stroke.pen) / 2; // pen
   }
 
   function segmentsCross(ax, ay, bx, by, cx, cy, dx, dy) {
@@ -509,8 +520,69 @@
     return { tool: 'shape', shape: shape, x1: x1, y1: y1, x2: x2, y2: y2, color: color, size: size };
   }
 
+  // ------------------------------------------------------- pen settings
+  var DEFAULT_PEN_SETTINGS = {
+    smoothness: 30,   // 0..100 stabilization strength
+    pressure: 100,    // 0..200 % pressure sensitivity
+    minWidth: 40,     // % of tool size at zero pressure
+    maxWidth: 100     // % of tool size at full pressure
+  };
+  var PEN_TOOLS = { pen: 1, pencil: 1, inkpen: 1 };
+  function normalizePenSettings(s) {
+    s = s || {};
+    function num(v, fallback, lo, hi) {
+      v = Number(v);
+      return isFinite(v) ? clamp(v, lo, hi) : fallback;
+    }
+    var out = {
+      smoothness: num(s.smoothness, DEFAULT_PEN_SETTINGS.smoothness, 0, 100),
+      pressure: num(s.pressure, DEFAULT_PEN_SETTINGS.pressure, 0, 200),
+      minWidth: num(s.minWidth, DEFAULT_PEN_SETTINGS.minWidth, 5, 95),
+      maxWidth: num(s.maxWidth, DEFAULT_PEN_SETTINGS.maxWidth, 20, 220)
+    };
+    if (out.maxWidth <= out.minWidth) out.maxWidth = Math.min(220, out.minWidth + 10);
+    if (out.maxWidth <= out.minWidth) out.minWidth = out.maxWidth - 10;
+    return out;
+  }
+  /* Pressure sensitivity around the 0.5 midpoint: 100% is identity,
+     0% pins every point to 0.5 (uniform width), 200% doubles the
+     swing. A mouse (p = 0.5) is unaffected at any setting. */
+  function adjustPressure(p, settings) {
+    var sens = normalizePenSettings(settings).pressure / 100;
+    return clamp(0.5 + (clamp(p, 0, 1) - 0.5) * sens, 0, 1);
+  }
+  /* Stabilization: exponential smoothing of an incoming point toward
+     the previous stored point. Strong for tiny jittery moves, weaker
+     as the hand actually travels (distance-aware), so fast strokes
+     still keep up. smoothness 0 returns the raw point unchanged. */
+  function stabilizePoint(prev, raw, settings) {
+    var smooth = normalizePenSettings(settings).smoothness / 100;
+    if (!prev || smooth <= 0) return { x: raw.x, y: raw.y, p: raw.p };
+    var dist = Math.hypot(raw.x - prev.x, raw.y - prev.y);
+    var alpha = clamp(1 - smooth * 0.85 * Math.exp(-dist / 36), 0.12, 1);
+    var out = {
+      x: prev.x + (raw.x - prev.x) * alpha,
+      y: prev.y + (raw.y - prev.y) * alpha
+    };
+    if (raw.p != null && prev.p != null) {
+      var pAlpha = clamp(1 - smooth * 0.5, 0.5, 1);
+      out.p = prev.p + (raw.p - prev.p) * pAlpha;
+    } else if (raw.p != null) out.p = raw.p;
+    return out;
+  }
+  function penWidth(size, p, settings) {
+    var s = normalizePenSettings(settings);
+    var minF = s.minWidth / 100, maxF = s.maxWidth / 100;
+    return Math.max(0.3, size * (minF + (maxF - minF) * clamp(p, 0, 1)));
+  }
+
   // Pencil: thinner than pen, pressure -> width + darkness.
-  function pencilWidth(size, p) { return Math.max(0.4, size * (0.22 + 0.5 * p)); }
+  // Default settings give the original 0.22..0.72 x size range.
+  function pencilWidth(size, p, settings) {
+    var s = normalizePenSettings(settings);
+    var lo = (s.minWidth / 100) * 0.55, hi = (s.maxWidth / 100) * 0.72;
+    return Math.max(0.4, size * (lo + (hi - lo) * clamp(p, 0, 1)));
+  }
   function pencilAlpha(p) { return 0.18 + 0.38 * p; } // per main pass
 
   // Deterministic 0..1 hash for pencil grain (same on every render).
@@ -521,15 +593,17 @@
 
   // Ink pen target width: strong pressure curve, velocity thins the line.
   // velocity in page px per ms (slow handwriting ~0.1-0.5, fast flick ~2+).
-  function inkTargetWidth(size, p, velocity) {
-    var pressureFactor = 0.18 + 1.35 * Math.pow(clamp(p, 0, 1), 1.4);
+  function inkTargetWidth(size, p, velocity, settings) {
+    var s = normalizePenSettings(settings);
+    var lo = (s.minWidth / 100) * 0.45, hi = (s.maxWidth / 100) * 1.53;
+    var pressureFactor = lo + (hi - lo) * Math.pow(clamp(p, 0, 1), 1.4);
     var velocityFactor = clamp(1.3 - 0.38 * Math.max(0, velocity || 0), 0.45, 1.3);
     return Math.max(0.35, size * pressureFactor * velocityFactor);
   }
 
   // Full deterministic ink widths for a point list (used when w is absent,
   // and to finalise taper). Includes smoothing + start/end taper.
-  function computeInkWidths(points, size) {
+  function computeInkWidths(points, size, settings) {
     var widths = [];
     var cumLen = 0;
     var totalLen = 0;
@@ -540,7 +614,7 @@
     for (i = 0; i < points.length; i++) {
       var p = points[i].p != null ? points[i].p : 0.5;
       if (i === 0) {
-        widths.push(inkTargetWidth(size, p, 0) * 0.3); // tapered entry
+        widths.push(inkTargetWidth(size, p, 0, settings) * 0.3); // tapered entry
         continue;
       }
       dx = points[i].x - points[i - 1].x;
@@ -550,7 +624,7 @@
       dt = (points[i].t != null && points[i - 1].t != null)
         ? Math.max(1, points[i].t - points[i - 1].t) : 16;
       vel = dist / dt;
-      target = inkTargetWidth(size, p, vel);
+      target = inkTargetWidth(size, p, vel, settings);
       var smoothed = widths[i - 1] * 0.55 + target * 0.45;
       // start taper over the first ~18px, end taper over the last ~18px
       var taper = Math.min(clamp(cumLen / 18, 0.25, 1),
@@ -558,7 +632,7 @@
       widths.push(Math.max(0.3, smoothed * (i === points.length - 1 ? Math.min(taper, 0.45) : taper)));
     }
     if (points.length === 1) {
-      widths[0] = inkTargetWidth(size, points[0].p != null ? points[0].p : 0.5, 0) * 0.6;
+      widths[0] = inkTargetWidth(size, points[0].p != null ? points[0].p : 0.5, 0, settings) * 0.6;
     }
     return widths;
   }
@@ -593,6 +667,7 @@
     this.tool = 'pen';
     this.color = '#111111';
     this.size = 3;
+    this.penSettings = normalizePenSettings(this.opts.penSettings);
     this.zoom = 1;
     this.pageW = DEFAULT_PAGE_W;
     this.pageH = DEFAULT_PAGE_H;
@@ -668,6 +743,19 @@
     px = Number(px);
     if (isFinite(px)) this.size = Math.max(1, Math.min(20, px));
     this._updateEraserCursor();
+  };
+
+  DrawEngine.prototype.setPenSettings = function (settings) {
+    this.penSettings = normalizePenSettings(settings);
+    return this.getPenSettings();
+  };
+  DrawEngine.prototype.getPenSettings = function () {
+    return {
+      smoothness: this.penSettings.smoothness,
+      pressure: this.penSettings.pressure,
+      minWidth: this.penSettings.minWidth,
+      maxWidth: this.penSettings.maxWidth
+    };
   };
 
   DrawEngine.prototype.setZoom = function (z) {
@@ -854,9 +942,9 @@
       return stroke.size * 3;
     }
     if (stroke.tool === 'pencil') {
-      return pencilWidth(stroke.size, pressure);
+      return pencilWidth(stroke.size, pressure, stroke.pen);
     }
-    return stroke.size * (0.4 + 0.6 * pressure);
+    return penWidth(stroke.size, pressure, stroke.pen);
   };
 
   DrawEngine.prototype._applyStrokeStyle = function (stroke, ctx) {
@@ -899,7 +987,7 @@
       var seed = i * 1000 + Math.round(prev.x * 10) + Math.round(prev.y * 10) * 7 +
         Math.round(cur.x * 10) * 13 + Math.round(cur.y * 10) * 17;
       var baseAlpha = pencilAlpha(p);
-      ctx.lineWidth = pencilWidth(stroke.size, p);
+      ctx.lineWidth = pencilWidth(stroke.size, p, stroke.pen);
       for (var pass = 0; pass < 3; pass++) {
         var ox = pass === 0 ? 0 : (grainRand(seed + pass * 31) - 0.5) * 1.6;
         var oy = pass === 0 ? 0 : (grainRand(seed + pass * 57) - 0.5) * 1.6;
@@ -928,7 +1016,7 @@
 
     if (stroke.tool === 'inkpen') {
       ctx.lineWidth = cur.w != null ? cur.w
-        : (inkWidths ? inkWidths[i] : inkTargetWidth(stroke.size, p, 0.3));
+        : (inkWidths ? inkWidths[i] : inkTargetWidth(stroke.size, p, 0.3, stroke.pen));
     } else {
       ctx.lineWidth = this._strokeWidth(stroke, p);
     }
@@ -950,7 +1038,7 @@
     this._applyStrokeStyle(stroke, ctx);
     var inkWidths = null;
     if (stroke.tool === 'inkpen' && pts.some(function (q) { return q.w == null; })) {
-      inkWidths = computeInkWidths(pts, stroke.size);
+      inkWidths = computeInkWidths(pts, stroke.size, stroke.pen);
     }
     if (pts.length === 1) {
       var p0 = pts[0].p != null ? pts[0].p : 0.5;
@@ -1250,10 +1338,13 @@
       distanceToRuler(pos.x, pos.y, this._ruler) <= RULER_GUIDE_DIST);
     pos = this._maybeProject(pos);
     this._drawing = true;
-    var first = { x: pos.x, y: pos.y, p: this._pressure(e) };
+    var isPenTool = !!PEN_TOOLS[this.tool];
+    var first = { x: pos.x, y: pos.y,
+      p: isPenTool ? adjustPressure(this._pressure(e), this.penSettings)
+                   : this._pressure(e) };
     if (this.tool === 'inkpen') {
       first.t = e.timeStamp || Date.now();
-      first.w = inkTargetWidth(this.size, first.p, 0) * 0.3;
+      first.w = inkTargetWidth(this.size, first.p, 0, this.penSettings) * 0.3;
     }
     this._current = {
       tool: this.tool,
@@ -1261,6 +1352,14 @@
       size: this.size,
       points: [first]
     };
+    if (isPenTool) {
+      // Snapshot min/max width on the stroke: later setting changes
+      // must not re-render this stroke differently.
+      this._current.pen = {
+        minWidth: this.penSettings.minWidth,
+        maxWidth: this.penSettings.maxWidth
+      };
+    }
     if (this.tool === 'highlighter') {
       this.redraw(); // dot through the highlight layer (even colour)
     } else if (this.tool !== 'pencil' && this.tool !== 'inkpen') {
@@ -1274,15 +1373,23 @@
   };
 
   DrawEngine.prototype._appendDrawPoint = function (e) {
-    var pos = this._maybeProject(this._toPageCoords(e));
     var pts = this._current.points;
-    var point = { x: pos.x, y: pos.y, p: this._pressure(e) };
+    var isPenTool = !!PEN_TOOLS[this._current.tool];
+    var raw = this._toPageCoords(e);
+    raw.p = isPenTool ? adjustPressure(this._pressure(e), this.penSettings)
+                      : this._pressure(e);
+    // Stabilization smoothing (pen tools only), then ruler projection.
+    var smoothed = isPenTool
+      ? stabilizePoint(pts[pts.length - 1], raw, this.penSettings) : raw;
+    var pos = this._maybeProject(smoothed);
+    var point = { x: pos.x, y: pos.y, p: smoothed.p != null ? smoothed.p : raw.p };
     if (this._current.tool === 'inkpen') {
       var prev = pts[pts.length - 1];
       point.t = e.timeStamp || Date.now();
       var dist = Math.hypot(point.x - prev.x, point.y - prev.y);
       var dt = Math.max(1, point.t - (prev.t || point.t));
-      var target = inkTargetWidth(this._current.size, point.p, dist / dt);
+      var target = inkTargetWidth(this._current.size, point.p, dist / dt,
+        this._current.pen);
       point.w = Math.max(0.3, (prev.w || target) * 0.55 + target * 0.45);
     }
     pts.push(point);
@@ -1460,20 +1567,33 @@
 
     if (!this._drawing || !this._current) return;
     this._drawing = false;
-    this._guidedByRuler = false;
     var stroke = this._current;
     this._current = null;
+    // Stabilization lags behind the hand; land the stroke exactly
+    // where the pen lifted (raw final point, inside the page only).
+    if (PEN_TOOLS[stroke.tool] && e && typeof e.clientX === 'number') {
+      var endPos = this._maybeProject(this._toPageCoords(e));
+      var lastPt = stroke.points[stroke.points.length - 1];
+      if (lastPt && endPos.x >= -20 && endPos.y >= -20 &&
+          endPos.x <= this.pageW + 20 && endPos.y <= this.pageH + 20 &&
+          Math.hypot(endPos.x - lastPt.x, endPos.y - lastPt.y) > 1.5) {
+        var endPoint = { x: endPos.x, y: endPos.y,
+          p: adjustPressure(this._pressure(e), this.penSettings) };
+        if (stroke.tool === 'inkpen') endPoint.t = e.timeStamp || Date.now();
+        stroke.points.push(endPoint);
+      }
+    }
+    this._guidedByRuler = false;
     if (stroke.points.length > 0) {
       if (stroke.tool === 'inkpen') {
         // Bake final widths incl. end taper (live widths had no end taper).
-        var widths = computeInkWidths(stroke.points, stroke.size);
+        var widths = computeInkWidths(stroke.points, stroke.size, stroke.pen);
         for (var j = 0; j < stroke.points.length; j++) stroke.points[j].w = widths[j];
       }
       this.strokes.push(stroke);
       this._pushHistory();
       this._scheduleChange();
-      if (stroke.tool === 'pencil' || stroke.tool === 'inkpen' ||
-          stroke.tool === 'highlighter') {
+      if (PEN_TOOLS[stroke.tool] || stroke.tool === 'highlighter') {
         this.redraw(); // final tail/taper / highlight layer composite
       }
     }
@@ -2083,6 +2203,17 @@
   };
 
   DrawEngine.TOOLS = TOOLS.slice();
+  DrawEngine.DEFAULT_PEN_SETTINGS = {
+    smoothness: DEFAULT_PEN_SETTINGS.smoothness,
+    pressure: DEFAULT_PEN_SETTINGS.pressure,
+    minWidth: DEFAULT_PEN_SETTINGS.minWidth,
+    maxWidth: DEFAULT_PEN_SETTINGS.maxWidth
+  };
+  DrawEngine.normalizePenSettings = normalizePenSettings;
+  DrawEngine.adjustPressure = adjustPressure;
+  DrawEngine.stabilizePoint = stabilizePoint;
+  DrawEngine.penWidth = penWidth;
+  DrawEngine.pencilWidth = pencilWidth;
   DrawEngine.eraseFromStrokes = eraseFromStrokes;
   DrawEngine.SHAPE_HOLD_MS = SHAPE_HOLD_MS;
   DrawEngine.HIGHLIGHT_ALPHA = HIGHLIGHT_ALPHA;
@@ -2104,6 +2235,11 @@
       snapShape: snapShape,
       shapeCandidate: shapeCandidate,
       pencilWidth: pencilWidth,
+      penWidth: penWidth,
+      normalizePenSettings: normalizePenSettings,
+      adjustPressure: adjustPressure,
+      stabilizePoint: stabilizePoint,
+      DEFAULT_PEN_SETTINGS: DEFAULT_PEN_SETTINGS,
       pencilAlpha: pencilAlpha,
       inkTargetWidth: inkTargetWidth,
       computeInkWidths: computeInkWidths,

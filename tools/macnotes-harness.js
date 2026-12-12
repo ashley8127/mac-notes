@@ -46,6 +46,13 @@
  *   (l) scratch paper + pages sidebar + two-page spread: spread
  *       pairing/navigation math (renderer/spread.js), toolbar/panel/
  *       toggle wiring, scratch strokes never reach the Store.
+ *   (l) room zones + pen settings: reminders board centred on the
+ *       window, desk objects are separate zones (calendar / flashcard
+ *       stack / pen cup; desk body + mug open nothing), pen-settings
+ *       maths (defaults reproduce original widths, pressure curve,
+ *       stabilization), engine capture honours settings + snapshots
+ *       min/max on the stroke, flashcard sets persist/list/delete,
+ *       pen settings persist. localStorage is stubbed; no network.
  *   (k) in-app updater (main/updater.js) with mocked fetch/fs only —
  *       no real network: version compare, asset selection, GitHub
  *       error states (private-repo 404, token, rate limit, network),
@@ -1387,6 +1394,209 @@ function roomPolishChecks() {
   });
 }
 
+// ------------------------------------- (l) room zones + pen settings
+function roomZonesChecks() {
+  const PixelHome = require(path.join(repoRoot, 'renderer', 'pixel-home.js'));
+  const draw = require(path.join(repoRoot, 'renderer', 'draw.js'));
+
+  check('room zones: reminders board vertically centred on the window', () => {
+    const g = PixelHome._geometry;
+    const winC = g.WINDOW_RECT.y + g.WINDOW_RECT.h / 2;
+    const remC = g.REMIND_RECT.y + g.REMIND_RECT.h / 2;
+    assert(Math.abs(winC - remC) <= 1,
+      `board centre ${remC} vs window centre ${winC}`);
+    assert(g.REMIND_RECT.x + g.REMIND_RECT.w < g.WINDOW_RECT.x,
+      'reminders board overlaps the window');
+    return `board y=${g.REMIND_RECT.y} centre ${remC} = window centre ${winC}`;
+  });
+
+  check('room zones: desk objects are separate zones, desk body opens nothing', () => {
+    const zones = PixelHome._zones();
+    const at = (x, y) => {
+      const z = zones.find((q) => x >= q.x && x < q.x + q.w && y >= q.y && y < q.y + q.h);
+      return z ? z.id : null;
+    };
+    const g = PixelHome._geometry;
+    const centre = (r) => [r.x + r.w / 2, r.y + r.h / 2];
+    assert(at(...centre(g.DESK_CAL_RECT)) === 'calendar', 'desk calendar centre is not Calendar');
+    assert(at(...centre(g.DESK_STACK_RECT)) === 'flashcards', 'book stack centre is not Flashcard sets');
+    assert(at(...centre(g.DESK_CUP_RECT)) === 'pen-settings', 'pen cup centre is not Pen settings');
+    assert(at(...centre(g.REMIND_RECT)) === 'reminds', 'reminders board centre is not Reminders');
+    // Desk body / drawers / mug must not open Calendar (the old whole-desk zone).
+    assert(at(416, 230) === null, 'desk drawers still hit a zone: ' + at(416, 230));
+    assert(at(452, 194) === null, 'mug still hits a zone: ' + at(452, 194));
+    assert(at(380, 230) === null, 'desk front still hits a zone: ' + at(380, 230));
+    for (const tip of ['Calendar — desk calendar', 'Flashcard sets', 'Pen settings']) {
+      assert(zones.some((z) => z.tip.includes(tip)), 'hover tooltip missing: ' + tip);
+    }
+    return 'calendar/flashcards/pen-settings/reminds hit their objects only';
+  });
+
+  check('pen settings: defaults reproduce the original widths exactly', () => {
+    assert(draw.penWidth(10, 0) === 4 && draw.penWidth(10, 0.5) === 7 && draw.penWidth(10, 1) === 10,
+      'pen width changed at defaults');
+    assert(Math.abs(draw.pencilWidth(10, 0) - 2.2) < 1e-9 &&
+           Math.abs(draw.pencilWidth(10, 1) - 7.2) < 1e-9,
+      'pencil width changed at defaults');
+    const inkLo = draw.inkTargetWidth(10, 0, 0.3);
+    const inkHi = draw.inkTargetWidth(10, 1, 0.3);
+    assert(Math.abs(inkLo - 10 * 0.18 * (1.3 - 0.38 * 0.3)) < 1e-9 &&
+           Math.abs(inkHi - 10 * 1.53 * (1.3 - 0.38 * 0.3)) < 1e-9,
+      'ink width changed at defaults');
+    return 'pen 0.4-1.0x, pencil 0.22-0.72x, ink 0.18-1.53x at defaults';
+  });
+
+  check('pen settings: pressure curve, min/max width, normalization', () => {
+    assert(draw.adjustPressure(0.25, { pressure: 100 }) === 0.25, '100% must be identity');
+    assert(draw.adjustPressure(0.5, { pressure: 200 }) === 0.5, 'mouse midpoint must not move');
+    assert(draw.adjustPressure(0.75, { pressure: 200 }) === 1, '200% should saturate at 0.75');
+    assert(draw.adjustPressure(0.9, { pressure: 0 }) === 0.5, '0% must pin pressure to 0.5');
+    assert(draw.penWidth(10, 0, { minWidth: 10, maxWidth: 200 }) === 1, 'min width ignored');
+    assert(draw.penWidth(10, 1, { minWidth: 10, maxWidth: 200 }) === 20, 'max width ignored');
+    const n = draw.normalizePenSettings({ smoothness: 999, pressure: -5, minWidth: 90, maxWidth: 20 });
+    assert(n.smoothness === 100 && n.pressure === 0 && n.maxWidth > n.minWidth,
+      'normalization failed: ' + JSON.stringify(n));
+    assert(draw.normalizePenSettings(null).smoothness === draw.DEFAULT_PEN_SETTINGS.smoothness,
+      'null settings must fall back to defaults');
+    return 'curve around 0.5, min/max honoured, junk clamped';
+  });
+
+  check('pen settings: stabilization smooths jitter, keeps up with travel', () => {
+    const prev = { x: 0, y: 0, p: 0.5 };
+    const raw = { x: 2, y: 3, p: 0.9 };
+    const off = draw.stabilizePoint(prev, raw, { smoothness: 0 });
+    assert(off.x === 2 && off.y === 3, 'smoothness 0 must return the raw point');
+    const strong = draw.stabilizePoint(prev, raw, { smoothness: 100 });
+    assert(Math.hypot(strong.x, strong.y) < Math.hypot(raw.x, raw.y) * 0.4,
+      'strong smoothing barely moved the jitter point: ' + JSON.stringify(strong));
+    const far = draw.stabilizePoint(prev, { x: 120, y: 0, p: 0.5 }, { smoothness: 100 });
+    assert(far.x > 110, 'stabilization lags behind fast travel: x=' + far.x);
+    return 'jitter damped, fast stroke keeps up, 0 = raw';
+  });
+
+  check('pen settings: engine capture applies smoothing + pressure, snapshots min/max', () => {
+    const ctx = {
+      beginPath() {}, moveTo() {}, lineTo() {}, quadraticCurveTo() {},
+      stroke() {}, clearRect() {}, setTransform() {}, save() {}, restore() {},
+      closePath() {}, ellipse() {}, arc() {}, fill() {}, fillRect() {},
+    };
+    const handlers = {};
+    const canvas = {
+      style: {}, width: 0, height: 0,
+      getContext: () => ctx,
+      addEventListener(name, fn) { handlers[name] = fn; },
+      setPointerCapture() {},
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: 794, height: 1123 }),
+    };
+    const engine = new draw.DrawEngine(canvas, {
+      penSettings: { smoothness: 100, pressure: 200, minWidth: 10, maxWidth: 200 },
+    });
+    const ev = (x, y, p, t) => ({
+      clientX: x, clientY: y, pressure: p, pointerType: 'pen', button: 0,
+      timeStamp: t, preventDefault() {},
+    });
+    handlers.pointerdown(ev(100, 100, 0.75, 0));
+    handlers.pointermove(ev(102, 104, 0.75, 16)); // jittery small move
+    handlers.pointermove(ev(104, 96, 0.75, 32));
+    handlers.pointerup(ev(104, 96, 0.75, 48));
+    const strokes = engine.getStrokes();
+    assert(strokes.length === 1, 'expected 1 stroke, got ' + strokes.length);
+    const st = strokes[0];
+    assert(st.pen && st.pen.minWidth === 10 && st.pen.maxWidth === 200,
+      'min/max snapshot missing on stroke: ' + JSON.stringify(st.pen));
+    assert(st.points[0].p === 1, 'pressure 200% not applied at capture: p=' + st.points[0].p);
+    const mid = st.points[1];
+    assert(Math.abs(mid.y - 100) < 2,
+      'stabilization did not damp jitter at capture: y=' + mid.y);
+    // Changing settings afterwards must not change this stroke's width.
+    const widthBefore = engine._strokeWidth(st, 1);
+    engine.setPenSettings({ smoothness: 0, pressure: 100, minWidth: 40, maxWidth: 100 });
+    assert(engine._strokeWidth(st, 1) === widthBefore && widthBefore === 6,
+      'old stroke width changed with settings: ' + widthBefore);
+    return 'capture smoothed + pressure-shaped; snapshot immune to later changes';
+  });
+
+  check('flashcard sets: save/list/delete persist, corrupt data tolerated', () => {
+    const store = new Map();
+    const sandbox = {
+      console, setTimeout, clearTimeout,
+      localStorage: {
+        getItem: (k) => (store.has(k) ? store.get(k) : null),
+        setItem: (k, v) => store.set(k, String(v)),
+        removeItem: (k) => store.delete(k),
+      },
+    };
+    sandbox.window = sandbox;
+    vm.createContext(sandbox);
+    vm.runInContext(readRepo('renderer/ai.js'), sandbox, { filename: 'renderer/ai.js' });
+    const ai = sandbox.window.MacNotesAI;
+    assert(ai && ai.listFlashcardSets().length === 0, 'library should start empty');
+    const saved = ai.saveFlashcardSet({
+      title: 'DSA', scope: 'notebook',
+      cards: [{ front: 'Big-O?', back: 'Growth bound' }, { front: '', back: '' }],
+      quiz: [{ question: 'Pick', choices: ['a', 'b'], answerIndex: 9, explanation: 'b' },
+             { question: 'Broken', choices: ['only'], answerIndex: 0 }],
+    });
+    assert(saved && saved.cards.length === 1 && saved.quiz.length === 1 &&
+           saved.quiz[0].answerIndex === 0,
+      'set not normalized on save: ' + JSON.stringify(saved));
+    assert(ai.listFlashcardSets().length === 1 &&
+           ai.listFlashcardSets()[0].title === 'DSA', 'saved set not listed');
+    assert(store.has('macnotes-flashcard-sets'), 'set not persisted to storage');
+    assert(ai.saveFlashcardSet({ title: 'Empty', cards: [], quiz: [] }) === null,
+      'empty set must not be saved');
+    store.set('macnotes-flashcard-sets', '{corrupt json');
+    assert(ai.listFlashcardSets().length === 0, 'corrupt storage must read as empty');
+    store.set('macnotes-flashcard-sets', JSON.stringify([saved]));
+    assert(ai.deleteFlashcardSet(saved.id) === true &&
+           ai.listFlashcardSets().length === 0, 'delete did not remove the set');
+    return 'normalized, persisted, listed, deleted; corrupt reads empty';
+  });
+
+  check('pen settings: persistence round-trip via localStorage', () => {
+    const store = new Map();
+    const sandbox = {
+      console, setTimeout, clearTimeout,
+      localStorage: {
+        getItem: (k) => (store.has(k) ? store.get(k) : null),
+        setItem: (k, v) => store.set(k, String(v)),
+        removeItem: (k) => store.delete(k),
+      },
+    };
+    sandbox.window = sandbox;
+    sandbox.window.devicePixelRatio = 1;
+    vm.createContext(sandbox);
+    vm.runInContext(readRepo('renderer/draw.js'), sandbox, { filename: 'renderer/draw.js' });
+    vm.runInContext(readRepo('renderer/pen-settings.js'), sandbox,
+      { filename: 'renderer/pen-settings.js' });
+    const PS = sandbox.window.PenSettings;
+    assert(PS.load().smoothness === 30, 'defaults expected before first save');
+    PS.save({ smoothness: 80, pressure: 150, minWidth: 20, maxWidth: 160 });
+    const back = PS.load();
+    assert(back.smoothness === 80 && back.pressure === 150 &&
+           back.minWidth === 20 && back.maxWidth === 160,
+      'settings did not round-trip: ' + JSON.stringify(back));
+    assert(store.has('macnotes-pen-settings'), 'settings not persisted');
+    return 'save/load round-trip, defaults before first save';
+  });
+
+  check('room zones: UI wiring (desk zones, library, pen dialog)', () => {
+    const html = readRepo('renderer/index.html');
+    const appJs = readRepo('renderer/app.js');
+    const aiJs = readRepo('renderer/ai.js');
+    assert(html.includes('pen-settings.js'), 'pen-settings.js not loaded by index.html');
+    assert(appJs.includes("zone === 'flashcards'") &&
+           appJs.includes('openFlashcardLibrary'), 'flashcard stack zone not wired in app.js');
+    assert(appJs.includes("zone === 'pen-settings'") &&
+           appJs.includes('PenSettings.open'), 'pen cup zone not wired in app.js');
+    assert(aiJs.includes('saveFlashcardSet({') &&
+           aiJs.includes('No flashcard sets yet'), 'AI save / empty state missing');
+    assert(appJs.includes('flashcardCount: flashcardSetCount()'),
+      'desk stack badge count not fed to the room');
+    return 'stack -> library, cup -> pen dialog, AI saves sets, badge fed';
+  });
+}
+
 // ------------------------------------------------- (k) in-app updater
 // All network is mocked fetch; all filesystem work happens in temp
 // dirs. The end-to-end install uses a real zip of a fake .app.
@@ -2189,6 +2399,7 @@ async function main() {
   dialogAlignmentChecks();
   musicChecks();
   pagesChecks();
+  roomZonesChecks();
   await updaterChecks();
   profileChecks();
 

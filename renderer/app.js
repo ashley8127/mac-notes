@@ -1,7 +1,7 @@
 /* MacNotes renderer controller — round 4 UI.
    Home = pixel-art library room (pixel-home.js): bookcase shelves with
-   notebook spines, calendar desk, standing whiteboard, cork pinboard and
-   clock reminders. Dialogs/panels/notebook keep the round 3 style. Notebook view: A4 pages, paper templates +
+   notebook spines, desk objects (calendar / flashcard stack / pen cup),
+   standing whiteboard, cork pinboard and clock reminders. Dialogs/panels/notebook keep the round 3 style. Notebook view: A4 pages, paper templates +
    patterns, all draw tools, stickers/washi, page flip, overview, zoom box.
    Depends on: DrawEngine (draw.js), PDF (pdf.js), Store/Organizer
    (storage.js), MACNOTES_PALETTES (palettes.js), Paper (paper.js). */
@@ -51,7 +51,7 @@
     pinNotes: [], settings: { autoBackup: false, backupFolder: '', shortcuts: [] },
     profile: null, profilePromptDismissed: false, settingsLoaded: false,
     updater: { currentVersion: '', hasToken: false, lastCheck: null, busy: false, installing: false },
-    modalLocked: false,
+    modalLocked: false, penSettings: null,
     zoombox: { on: false, region: { x: 90, y: 320, w: 320, h: 95 }, drawing: null },
   };
 
@@ -86,6 +86,18 @@
   }
   function pad(n) { return String(n).padStart(2, '0'); }
   function dateKey(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+  function currentPenSettings() {
+    if (!state.penSettings) {
+      state.penSettings = window.PenSettings ? window.PenSettings.load()
+        : { smoothness: 30, pressure: 100, minWidth: 40, maxWidth: 100 };
+    }
+    return state.penSettings;
+  }
+  function flashcardSetCount() {
+    try {
+      return window.MacNotesAI ? window.MacNotesAI.listFlashcardSets().length : 0;
+    } catch (e) { return 0; }
+  }
 
   /* ---------------- modal ---------------- */
   function openModal(title, sub, wide) {
@@ -250,7 +262,10 @@
       try { state.notebooksByBc[bc.id] = await Store.listNotebooks(bc.id); }
       catch (e) { state.notebooksByBc[bc.id] = []; }
     }
-    if (window.PixelHome) window.PixelHome.setData({ bookcases: state.bookcases, notebooksByBc: state.notebooksByBc });
+    if (window.PixelHome) window.PixelHome.setData({
+      bookcases: state.bookcases, notebooksByBc: state.notebooksByBc,
+      flashcardCount: flashcardSetCount(),
+    });
   }
 
   /* Notebook cover preview (used by the cover picker in notebookModal). */
@@ -650,6 +665,31 @@
     ctx.save();
     ctx.strokeStyle = s.color || '#2B2135';
     ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    // Pen strokes drawn with pen settings carry a min/max snapshot:
+    // render their pressure-shaped width segment by segment. Older
+    // strokes (no snapshot) keep the original constant width.
+    if (s.pen && window.DrawEngine && s.tool !== 'highlighter') {
+      for (let i = 1; i < s.points.length; i++) {
+        const a = s.points[i - 1], b = s.points[i];
+        ctx.lineWidth = Math.max(0.6,
+          window.DrawEngine.penWidth(s.size || 3, b.p != null ? b.p : 0.5, s.pen) * scale);
+        ctx.beginPath();
+        ctx.moveTo(a.x * scale, a.y * scale);
+        ctx.lineTo(b.x * scale, b.y * scale);
+        ctx.stroke();
+      }
+      if (s.points.length === 1) {
+        const q = s.points[0];
+        ctx.lineWidth = Math.max(0.6,
+          window.DrawEngine.penWidth(s.size || 3, q.p != null ? q.p : 0.5, s.pen) * scale);
+        ctx.beginPath();
+        ctx.moveTo(q.x * scale, q.y * scale);
+        ctx.lineTo(q.x * scale + 0.1, q.y * scale);
+        ctx.stroke();
+      }
+      ctx.restore();
+      return;
+    }
     ctx.lineWidth = Math.max(0.6, (s.size || 3) * scale * (s.tool === 'highlighter' ? 3 : 1));
     ctx.beginPath();
     s.points.forEach((p, i) => {
@@ -786,6 +826,7 @@
     root.appendChild(wrap);
     const engine = new DrawEngine(cv, { onChange: () => {} });
     engine.resize(480, 360); engine.setTool('pen'); engine.setColor(state.color); engine.setSize(3);
+    if (window.PenSettings) window.PenSettings.applyToEngine(engine, currentPenSettings());
     engine.loadStrokes(note.strokes || []);
     /* Row 1: drawing tools + undo. Row 2: the 8 ink colours, labelled.
        (One shared flex row used to spill 2 dots + undo onto a second
@@ -1027,7 +1068,15 @@
         return;
       }
       if (wb.tool === 'eraser') { wb.erasing = true; wb.eraseLast = null; wbEraseAt(pos); return; }
-      wb.drawing = { tool: wb.tool, color: wb.color, size: wb.size, points: [{ x: pos.x, y: pos.y, p: e.pressure > 0 ? e.pressure : 0.5 }] };
+      const pen = currentPenSettings();
+      wb.drawing = { tool: wb.tool, color: wb.color, size: wb.size,
+        points: [{ x: pos.x, y: pos.y,
+          p: wb.tool === 'pen' && window.DrawEngine
+            ? window.DrawEngine.adjustPressure(e.pressure > 0 ? e.pressure : 0.5, pen)
+            : (e.pressure > 0 ? e.pressure : 0.5) }] };
+      if (wb.tool === 'pen') {
+        wb.drawing.pen = { minWidth: pen.minWidth, maxWidth: pen.maxWidth };
+      }
       drawWhiteboard();
     });
     cv.addEventListener('pointermove', (e) => {
@@ -1039,7 +1088,15 @@
       const pos = wbToWorld(e);
       if (wb.erasing) { wbEraseAt(pos); return; }
       if (!wb.drawing) return;
-      wb.drawing.points.push({ x: pos.x, y: pos.y, p: e.pressure > 0 ? e.pressure : 0.5 });
+      if (wb.drawing.tool === 'pen' && window.DrawEngine) {
+        const pen = currentPenSettings();
+        const raw = { x: pos.x, y: pos.y,
+          p: window.DrawEngine.adjustPressure(e.pressure > 0 ? e.pressure : 0.5, pen) };
+        const prev = wb.drawing.points[wb.drawing.points.length - 1];
+        wb.drawing.points.push(window.DrawEngine.stabilizePoint(prev, raw, pen));
+      } else {
+        wb.drawing.points.push({ x: pos.x, y: pos.y, p: e.pressure > 0 ? e.pressure : 0.5 });
+      }
       drawWhiteboard();
     });
     const finish = () => {
@@ -1210,15 +1267,22 @@
   }
   function ensureEngine() {
     if (!state.engine) {
-      state.engine = new DrawEngine($('draw-canvas'), { onChange: () => { markDirty(); drawZoombox(); } });
+      state.engine = new DrawEngine($('draw-canvas'), {
+        onChange: () => { markDirty(); drawZoombox(); },
+        penSettings: currentPenSettings(),
+      });
       state.engine.resize(PAGE_W, PAGE_H);
     }
     if (!state.engineR) {
-      state.engineR = new DrawEngine($('draw-canvas-r'), { onChange: () => { markDirty(); drawZoombox(); } });
+      state.engineR = new DrawEngine($('draw-canvas-r'), {
+        onChange: () => { markDirty(); drawZoombox(); },
+        penSettings: currentPenSettings(),
+      });
       state.engineR.resize(PAGE_W, PAGE_H);
     }
     [state.engine, state.engineR].forEach((eng) => {
       eng.setColor(state.color); eng.setSize(state.size); eng.setZoom(state.zoom);
+      eng.setPenSettings(currentPenSettings());
     });
   }
   async function selectPage(idx, skipSave) {
@@ -2873,6 +2937,25 @@
       onZone: (zone) => {
         if (zone === 'whiteboard') { closePanels(); showView('whiteboard'); return; }
         if (zone === 'vinyl') { openPanel('music'); return; }
+        if (zone === 'flashcards') {
+          closePanels();
+          if (window.MacNotesAI) window.MacNotesAI.openFlashcardLibrary();
+          return;
+        }
+        if (zone === 'pen-settings') {
+          closePanels();
+          if (window.PenSettings) {
+            window.PenSettings.open({
+              el, openModal, closeModal, toast,
+              onChange: (settings) => {
+                state.penSettings = settings;
+                if (state.engine) state.engine.setPenSettings(settings);
+                if (state.engineR) state.engineR.setPenSettings(settings);
+              },
+            });
+          }
+          return;
+        }
         openPanel(zone);
       },
       onDropPdf: async (bc, file) => {
@@ -2904,6 +2987,9 @@
           if (!page) return;
           page.aiText = text;
           markDirty();
+        },
+        onFlashcardSetsChanged: (count) => {
+          if (window.PixelHome) window.PixelHome.setData({ flashcardCount: count });
         },
         insertTextBox: (text) => {
           const page = currentPage();
