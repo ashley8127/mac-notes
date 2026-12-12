@@ -364,7 +364,7 @@
     });
     zones.push({ id: 'whiteboard', x: 34, y: 52, w: 76, h: 168, tip: 'Whiteboard',
       action: function () { cb.onZone && cb.onZone('whiteboard'); } });
-    zones.push({ id: 'vinyl', x: 38, y: 222, w: 94, h: 60, tip: 'Focus music',
+    zones.push({ id: 'vinyl', x: 4, y: 172, w: 122, h: 112, tip: 'Focus music',
       action: function () { cb.onZone && cb.onZone('vinyl'); } });
     zones.push({ id: 'reminds', x: REMIND_RECT.x - 2, y: REMIND_RECT.y - 2,
       w: REMIND_RECT.w + 4, h: REMIND_RECT.h + 4, tip: 'Reminders — tap the clock',
@@ -905,77 +905,80 @@
     R(x + 5, y - 6, 2, 2, color);
   }
   function drawVinylShelf(P, step, now) {
+    // Antique gramophone (owner 0.6.1): brass horn facing RIGHT into
+    // the room, black disc with red label on a wooden cabinet, a stack
+    // of records beside it on the floor, far left of the room. Clicking
+    // opens the focus-music player; while playing the disc spins and
+    // music notes stream out of the horn.
     var dy = liftFor('vinyl', now);
-    var x = 40, w = 88;              // crate body x..x+w (40..128)
-    var top = 226 + dy;              // sleeve tops, below the whiteboard casters
-    ellipse(x + w / 2, 282, 48, 4, 'rgba(90,45,30,0.25)');
-    // crate back board + side posts (records sit inside)
-    R(x, 246 + dy, w, 30, P.woodDark);
-    R(x, 246 + dy, w, 2, P.wood);
-    // leaning sleeves (parallelogram rows: tops shifted right)
-    var sleeves = [
-      { x: 44, color: '#E88CA0', dark: '#C65D7B', motif: 'sun' },
-      { x: 60, color: '#7FC8B5', dark: '#4FA98F', motif: 'stripes' },
-      { x: 76, color: '#CEB5D4', dark: '#A98BC0', motif: 'moon' },
-      { x: 92, color: '#F6CBD8', dark: '#E39DB4', motif: 'heart' }
-    ];
-    var sh = 34; // sleeve height; bottoms hide behind the crate front
-    sleeves.forEach(function (s) {
-      for (var r = 0; r < sh; r++) {
-        var lean = Math.round((sh - r) / sh * 5);
-        R(s.x + lean, top + r, 28, 1, s.color);
-      }
-      // outline: top + leaning sides
-      R(s.x + 5, top, 28, 1, s.dark);
-      for (var e = 0; e < sh; e++) {
-        var el = Math.round((sh - e) / sh * 5);
-        px(s.x + el, top + e, s.dark);
-        px(s.x + el + 27, top + e, s.dark);
-      }
-      var mx = s.x + 17, my = top + 13; // motif centre (lean-compensated)
-      if (s.motif === 'sun') {
-        circle(mx, my, 5, '#F5C86B'); circle(mx, my, 3, '#FFE9BE');
-      } else if (s.motif === 'stripes') {
-        R(mx - 8, my - 5, 17, 2, '#FFF9F2'); R(mx - 8, my, 17, 2, '#FFF9F2');
-        R(mx - 8, my + 5, 17, 2, '#FFF9F2');
-      } else if (s.motif === 'moon') {
-        circle(mx, my, 6, '#F7E7C8'); circle(mx + 3, my - 2, 5, s.color);
-        star4(mx + 8, my + 5, '#FFF3E2');
-      } else {
-        px(mx - 3, my - 3, '#C65D7B'); px(mx + 3, my - 3, '#C65D7B');
-        R(mx - 4, my - 2, 9, 4, '#C65D7B'); R(mx - 3, my + 2, 7, 2, '#C65D7B');
-        R(mx - 1, my + 4, 3, 2, '#C65D7B'); px(mx, my + 6, '#C65D7B');
-      }
-    });
-    // black disc leaning out of the crate's right end, in front of
-    // the last sleeve; its label marker spins while music plays
-    var dcx = 116, dcy = 242 + dy;
-    circle(dcx, dcy, 14, '#2B2135');
-    circle(dcx, dcy, 10, '#3A2E47');
-    circle(dcx, dcy, 6, '#C65D7B');
-    circle(dcx, dcy, 2, '#FFF3E2');
-    if (data.musicPlaying) {
-      var a = (step % 8) * Math.PI / 4;
-      px(dcx + Math.round(Math.cos(a) * 4), dcy + Math.round(Math.sin(a) * 4), '#FFF3E2');
-    } else {
-      px(dcx + 4, dcy, '#FFF3E2');
+    ellipse(66, 284, 58, 4, 'rgba(90,45,30,0.25)');
+    // ---- stack of records beside the cabinet (left) ----
+    var stackCols = ['#2B2135', '#3A2E47', '#2B2135', '#453254', '#2B2135'];
+    for (var si = 0; si < 5; si++) {
+      var sy2 = 276 - si * 4 + dy;
+      ellipse(26, sy2, 17, 4, stackCols[si]);
+      ellipse(26, sy2 - 1, 17, 4, si % 2 ? '#4A3A5E' : '#3A2E47');
+      ellipse(26, sy2 - 1, 6, 2, ['#C65D7B', '#E8A13C', '#7FC8B5', '#CEB5D4', '#E88CA0'][si]);
     }
-    // crate front: slatted wood, top rail, handle slot, feet
-    R(x, 254 + dy, w, 22, P.wood); outline(x, 254 + dy, w, 22, P.woodDark);
-    R(x, 254 + dy, w, 3, P.woodLight);
-    R(x + 3, 262 + dy, w - 6, 1, P.woodDark);
-    R(x + 3, 269 + dy, w - 6, 1, P.woodDark);
-    [x + 14, x + 44, x + 74].forEach(function (vx) { R(vx, 257 + dy, 1, 19, 'rgba(90,45,30,0.35)'); });
-    roundedRect(x + w / 2 - 11, 259 + dy, 22, 6, 3, P.woodDark);
-    R(x - 2, 276 + dy, w + 4, 4, P.woodDark);
-    R(x - 2, 276 + dy, w + 4, 1, P.woodLight);
-    R(x + 4, 280 + dy, 6, 3, P.woodDark); R(x + w - 10, 280 + dy, 6, 3, P.woodDark);
-    // floating notes while the player is playing
+    // one record leaning against the stack
+    circle(14, 252 + dy, 13, '#2B2135');
+    circle(14, 252 + dy, 9, '#3A2E47');
+    circle(14, 252 + dy, 4, '#E8A13C');
+    circle(14, 252 + dy, 1, '#FFF3E2');
+    // ---- wooden cabinet ----
+    var cx0 = 48, cw = 52, ctop = 242 + dy;
+    R(cx0, ctop, cw, 34, '#8A5A34'); outline(cx0, ctop, cw, 34, '#5E3B1E');
+    R(cx0, ctop, cw, 4, '#A9713F');
+    R(cx0 + 4, ctop + 8, cw - 8, 20, '#7A4E2A');
+    outline(cx0 + 4, ctop + 8, cw - 8, 20, '#5E3B1E');
+    // decorative grille diamond on cabinet front
+    var gx = cx0 + cw / 2, gy = ctop + 18;
+    [[0,-6],[3,-3],[6,0],[3,3],[0,6],[-3,3],[-6,0],[-3,-3]].forEach(function(o){ px(gx+o[0], gy+o[1], '#D9AC77'); });
+    circle(gx, gy, 2, '#D9AC77');
+    // crank handle on the right side
+    R(cx0 + cw, ctop + 12, 5, 2, '#5E3B1E'); R(cx0 + cw + 4, ctop + 12, 2, 6, '#5E3B1E');
+    circle(cx0 + cw + 5, ctop + 19, 2, '#D9AC77');
+    // legs + base shelf
+    R(cx0 - 2, ctop + 34, cw + 4, 3, '#5E3B1E');
+    R(cx0 + 3, ctop + 37, 5, 4, '#5E3B1E'); R(cx0 + cw - 8, ctop + 37, 5, 4, '#5E3B1E');
+    // ---- turntable disc on top (spins while playing) ----
+    var dcx = cx0 + 24, dcy = ctop - 2;
+    ellipse(dcx, dcy, 25, 6, '#1E1626');
+    ellipse(dcx, dcy - 1, 25, 6, '#2B2135');
+    ellipse(dcx, dcy - 1, 17, 4, '#3A2E47');
+    ellipse(dcx, dcy - 1, 8, 2, '#C0392B');
+    px(dcx, dcy - 1, '#FFF3E2');
+    var ang = data.musicPlaying ? (step % 12) * Math.PI / 6 : 0.6;
+    px(dcx + Math.round(Math.cos(ang) * 20), dcy - 1 + Math.round(Math.sin(ang) * 4), '#FFF3E2');
+    px(dcx + Math.round(Math.cos(ang + 2.4) * 13), dcy - 1 + Math.round(Math.sin(ang + 2.4) * 3), '#E8D9B0');
+    // tonearm from cabinet corner to disc
+    for (var ti = 0; ti <= 8; ti++) px(cx0 + cw - 6 - ti * 2, ctop - 6 + Math.round(ti * 0.4), '#8A6A3A');
+    circle(cx0 + cw - 6, ctop - 6, 3, '#6E5228');
+    // ---- brass horn, bell facing RIGHT ----
+    // cone: stepped rows from bell (right, wide) narrowing to cabinet
+    var bellX = 112, bellY = 204 + dy;
+    for (var hi = 0; hi <= 10; hi++) {
+      var t = hi / 10;                       // 0 at bell, 1 at throat
+      var hx = Math.round(bellX - t * 26);
+      var hy = Math.round(bellY + t * 30);
+      var hr = Math.round(27 - t * 22);      // half-height of cone
+      var col = hi % 2 ? '#D9A441' : '#E8BC5E';
+      R(hx, hy - hr, 4, hr * 2, col);
+    }
+    // bell rim + inner shading (opening faces right)
+    ellipse(bellX + 2, bellY, 10, 29, '#B97F26');
+    ellipse(bellX + 3, bellY, 9, 27, '#E8BC5E');
+    ellipse(bellX + 4, bellY, 7, 23, '#C98F2E');
+    ellipse(bellX + 5, bellY, 6, 18, '#8A5E1A');
+    ellipse(bellX + 5, bellY - 6, 2, 8, '#F6D98A');
+    // horn support strut down to cabinet
+    for (var s2 = 0; s2 <= 6; s2++) px(96 - s2, 228 + dy + s2 * 2, '#6E5228');
+    // ---- music notes streaming from the horn while playing ----
     if (data.musicPlaying) {
-      [56, 82, 108].forEach(function (nx, i) {
-        var phase = (step + i * 3) % 9;
-        ctx.globalAlpha = 0.95 - phase * 0.09;
-        musicNote(nx + (phase % 2 ? 1 : -1), 220 - phase * 2,
+      [0, 1, 2].forEach(function (i) {
+        var phase = (step + i * 4) % 12;
+        ctx.globalAlpha = Math.max(0, 0.95 - phase * 0.08);
+        musicNote(bellX + 12 + phase * 3, bellY - 8 - phase * 2 + (i % 2 ? 6 : -4),
           isDark() ? '#F3C6D3' : '#C65D7B');
       });
       ctx.globalAlpha = 1;

@@ -504,12 +504,12 @@ function pinboardChecks() {
     assert(addPin, '"+ Sticky note" handler does not open textPromptModal');
     return calls + ' textPromptModal call sites; + Sticky note opens the modal';
   });
-  check('pinboard: text sticky keeps its washi tape + pin', () => {
-    assert(/\.pin-note::after\{[^}]*--pin-washi/.test(css),
-      'text sticky washi rule (.pin-note::after) missing');
+  check('pinboard: text sticky has NO washi tape, pin only (owner 0.6.1)', () => {
+    assert(/\.pin-note::after\{content:none/.test(css),
+      'sticky washi must be disabled (.pin-note::after content:none)');
     assert(/\.pin-note::before\{[^}]*--pin-head/.test(css),
       'push-pin rule (.pin-note::before) missing');
-    return 'tape + glossy pin still styled for text stickies';
+    return 'no tape on stickies; glossy pin only';
   });
 }
 

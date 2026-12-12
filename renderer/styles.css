@@ -344,14 +344,8 @@ html[data-theme="dark"] .bc-nb-row button{background:rgba(42,46,74,.92)}
     radial-gradient(circle at 50% 55%,rgba(255,255,255,.28),rgba(0,0,0,.20) 82%),var(--pin-head);
   box-shadow:0 3px 5px rgba(60,20,35,.42),inset 0 -2px 3px rgba(0,0,0,.26),
     0 0 0 2px rgba(255,255,255,.34)}
-/* washi-tape corner (text stickies only — pinned pictures are held by
-   the push-pin alone, no tape; see .pin-note-picture::after below) */
-.pin-note::after{content:'';position:absolute;top:-7px;left:-15px;z-index:2;width:66px;height:18px;
-  transform:rotate(-38deg);pointer-events:none;opacity:.88;
-  background:repeating-linear-gradient(45deg,rgba(255,255,255,.36) 0 6px,transparent 6px 12px),
-    var(--pin-washi);
-  border-left:2px dashed rgba(255,255,255,.72);border-right:2px dashed rgba(255,255,255,.72);
-  box-shadow:0 1px 3px rgba(60,35,10,.24)}
+/* owner 0.6.1: NO washi tape on sticky notes — push-pin only */
+.pin-note::after{content:none;display:none}
 .pin-note .pin-text{position:relative;z-index:1;white-space:pre-wrap;word-break:break-word;
   max-height:118px;overflow:hidden}
 /* pinned picture = white polaroid paper, whatever colour was stored;
@@ -1073,3 +1067,13 @@ h4.coffee-subhead{font-size:13px;font-family:var(--sans);font-weight:800}
 .drive-backup-row .grow{flex:1;min-width:0}
 .drive-backup-row b{display:block;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .drive-backup-row small{color:var(--muted)}
+
+/* owner 0.6.1: calendar panel must never overflow/clip at right edge */
+.zone-panel{max-width:calc(100% - 44px)}
+.zone-panel.zone-calendar{width:min(540px,calc(100vw - 44px));right:22px;left:auto}
+.zone-panel *{min-width:0}
+.cal-weekdays,.cal-grid{grid-template-columns:repeat(7,minmax(0,1fr))}
+.cal-day{min-width:0;overflow:hidden}
+.event-form{display:flex;gap:8px}
+.event-form input{flex:1 1 auto;min-width:0}
+.cal-detail textarea{box-sizing:border-box;max-width:100%}

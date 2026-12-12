@@ -80,22 +80,15 @@ function drawIcon(ctx, size) {
     ctx.save();
     ctx.translate(cx, cy);
     ctx.rotate(angle);
-    ctx.translate(0, -64); // petal base sits just off the centre
+    ctx.translate(0, -118); // clean gap between petal base and centre (owner 0.6.1: no overlapping elements)
     ctx.beginPath();
     ctx.moveTo(0, 0);
-    ctx.bezierCurveTo(-96, -54, -114, -172, -58, -272);
-    ctx.quadraticCurveTo(-34, -306, 0, -258);   // notch valley
-    ctx.quadraticCurveTo(34, -306, 64, -272);
-    ctx.bezierCurveTo(114, -172, 96, -54, 0, 0);
+    ctx.bezierCurveTo(-78, -44, -92, -140, -47, -222);
+    ctx.quadraticCurveTo(-28, -250, 0, -211);   // notch valley
+    ctx.quadraticCurveTo(28, -250, 47, -222);
+    ctx.bezierCurveTo(92, -140, 78, -44, 0, 0);
     ctx.fillStyle = 'rgba(255,246,248,0.07)';
     ctx.fill();
-    ctx.stroke();
-    // centre vein
-    ctx.beginPath();
-    ctx.moveTo(0, -26);
-    ctx.quadraticCurveTo(4, -140, 0, -238);
-    ctx.lineWidth = 9;
-    ctx.strokeStyle = 'rgba(255,246,248,0.45)';
     ctx.stroke();
     ctx.restore();
     ctx.lineWidth = 17;
@@ -104,16 +97,16 @@ function drawIcon(ctx, size) {
   for (var i = 0; i < 5; i++) petal(-Math.PI / 2 + i * (Math.PI * 2 / 5) + Math.PI / 2);
   // stamens: thin lines with dot tips around a small centre ring
   ctx.lineWidth = 10;
-  for (var j = 0; j < 9; j++) {
-    var a = (j / 9) * Math.PI * 2 + 0.35;
-    var x1 = cx + Math.cos(a) * 26, y1 = cy + Math.sin(a) * 26;
-    var x2 = cx + Math.cos(a) * 68, y2 = cy + Math.sin(a) * 68;
+  for (var j = 0; j < 5; j++) {
+    var a = (j / 5) * Math.PI * 2 - Math.PI / 2 + 0.63;
+    var x1 = cx + Math.cos(a) * 20, y1 = cy + Math.sin(a) * 20;
+    var x2 = cx + Math.cos(a) * 52, y2 = cy + Math.sin(a) * 52;
     ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
-    ctx.beginPath(); ctx.arc(x2, y2, 11, 0, Math.PI * 2);
+    ctx.beginPath(); ctx.arc(x2, y2, 9, 0, Math.PI * 2);
     ctx.fillStyle = '#FFF6F8'; ctx.fill();
   }
-  ctx.beginPath(); ctx.arc(cx, cy, 24, 0, Math.PI * 2);
-  ctx.lineWidth = 12; ctx.stroke();
+  ctx.beginPath(); ctx.arc(cx, cy, 15, 0, Math.PI * 2);
+  ctx.fillStyle = '#FFF6F8'; ctx.fill();
   ctx.restore();
 }
 `;
@@ -221,21 +214,20 @@ header.writeUInt32BE(total, 4);
 fs.writeFileSync(path.join(buildDir, 'icon.icns'), Buffer.concat([header, ...chunks]));
 
 /* Vector source mirroring the canvas drawing. */
-const petalPath = 'M0 0 C-96 -54 -114 -172 -58 -272 Q-34 -306 0 -258 ' +
-  'Q34 -306 58 -272 C114 -172 96 -54 0 0 Z';
+const petalPath = 'M0 0 C-78 -44 -92 -140 -47 -222 Q-28 -250 0 -211 ' +
+  'Q28 -250 47 -222 C92 -140 78 -44 0 0 Z';
 const petals = [0, 72, 144, 216, 288].map((deg) =>
-  `  <g transform="translate(512 512) rotate(${deg}) translate(0 -64)">\n` +
+  `  <g transform="translate(512 512) rotate(${deg}) translate(0 -118)">\n` +
   `    <path d="${petalPath}" fill="rgba(255,246,248,0.07)" stroke="#FFF6F8" stroke-width="17" stroke-linejoin="round"/>\n` +
-  '    <path d="M0 -26 Q4 -140 0 -238" fill="none" stroke="rgba(255,246,248,0.45)" stroke-width="9" stroke-linecap="round"/>\n' +
   '  </g>').join('\n');
-const stamens = Array.from({ length: 9 }, (_, j) => {
-  const a = (j / 9) * Math.PI * 2 + 0.35;
-  const x1 = (512 + Math.cos(a) * 26).toFixed(1);
-  const y1 = (512 + Math.sin(a) * 26).toFixed(1);
-  const x2 = (512 + Math.cos(a) * 68).toFixed(1);
-  const y2 = (512 + Math.sin(a) * 68).toFixed(1);
+const stamens = Array.from({ length: 5 }, (_, j) => {
+  const a = (j / 5) * Math.PI * 2 - Math.PI / 2 + 0.63;
+  const x1 = (512 + Math.cos(a) * 20).toFixed(1);
+  const y1 = (512 + Math.sin(a) * 20).toFixed(1);
+  const x2 = (512 + Math.cos(a) * 52).toFixed(1);
+  const y2 = (512 + Math.sin(a) * 52).toFixed(1);
   return `  <line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#FFF6F8" stroke-width="10" stroke-linecap="round"/>\n` +
-    `  <circle cx="${x2}" cy="${y2}" r="11" fill="#FFF6F8"/>`;
+    `  <circle cx="${x2}" cy="${y2}" r="9" fill="#FFF6F8"/>`;
 }).join('\n');
 const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
   <!-- MacNotes app icon: sakura in thin white line on a deep-red
@@ -251,7 +243,7 @@ const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
         stroke="rgba(255,255,255,0.16)" stroke-width="3"/>
 ${petals}
 ${stamens}
-  <circle cx="512" cy="512" r="24" fill="none" stroke="#FFF6F8" stroke-width="12"/>
+  <circle cx="512" cy="512" r="15" fill="#FFF6F8"/>
 </svg>
 `;
 fs.writeFileSync(path.join(buildDir, 'icon.svg'), svg);

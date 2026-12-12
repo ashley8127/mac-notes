@@ -1,8 +1,8 @@
 # MacNotes
 
-## ⬇️ [Download MacNotes 0.6.0](https://github.com/ashley8127/mac-notes/releases/tag/v0.6.0)
+## ⬇️ [Download MacNotes 0.6.1](https://github.com/ashley8127/mac-notes/releases/tag/v0.6.1)
 
-Download `MacNotes-0.6.0-arm64-mac.zip` from the release page, unzip it, then
+Download `MacNotes-0.6.1-arm64-mac.zip` from the release page, unzip it, then
 right-click `MacNotes.app` → **Open** on first launch (unsigned app). Apple
 Silicon (arm64) macOS. The zip is large (~260 MB) because 0.6.0 bundles a
 145.7 MB offline focus-music soundtrack (6 tracks, listed under Focus music
@@ -401,6 +401,13 @@ no key).
   notebook header stays on one row down to 900px; before/after audit
   screenshots `docs/shots/buttons-{before,after}-*.png` (regenerate
   with `node tools/render-buttons-demo.js [prefix]`).
+- **0.6.1 (2026-12-13):** owner demo-feedback fixes — calendar panel no
+  longer clips/overflows at the right edge; washi tape removed from
+  pinboard sticky notes (push-pin only); the focus-music corner is now
+  an antique gramophone (brass horn facing right, spinning disc +
+  music notes while playing) with a stack of records beside it, far
+  left of the room; sakura app icon redrawn clean with no overlapping
+  elements. Harness **188/188**, dialog audit clean.
 - **0.6.0 (2026-12-13):** room zones (centred reminders board, desk
   calendar / flashcard stack / pen cup / coffee mug as separate zones,
   exam-countdown pill, bottom hint bar removed), flashcard sets library,
@@ -421,7 +428,7 @@ no key).
   ~260 MB with the bundled soundtrack).
 
 ## Install
-1. Download and unzip `MacNotes-0.6.0-arm64-mac.zip` → `MacNotes.app`.
+1. Download and unzip `MacNotes-0.6.1-arm64-mac.zip` → `MacNotes.app`.
 2. The app is unsigned, so on first launch **right-click the app → Open**
    (don't double-click), then confirm **Open** in the dialog. If macOS
    still blocks it: System Settings → Privacy & Security → **Open Anyway**.

@@ -10,43 +10,30 @@
   </defs>
   <rect x="96" y="96" width="832" height="832" rx="196" fill="url(#bg)"
         stroke="rgba(255,255,255,0.16)" stroke-width="3"/>
-  <g transform="translate(512 512) rotate(0) translate(0 -64)">
-    <path d="M0 0 C-96 -54 -114 -172 -58 -272 Q-34 -306 0 -258 Q34 -306 58 -272 C114 -172 96 -54 0 0 Z" fill="rgba(255,246,248,0.07)" stroke="#FFF6F8" stroke-width="17" stroke-linejoin="round"/>
-    <path d="M0 -26 Q4 -140 0 -238" fill="none" stroke="rgba(255,246,248,0.45)" stroke-width="9" stroke-linecap="round"/>
+  <g transform="translate(512 512) rotate(0) translate(0 -118)">
+    <path d="M0 0 C-78 -44 -92 -140 -47 -222 Q-28 -250 0 -211 Q28 -250 47 -222 C92 -140 78 -44 0 0 Z" fill="rgba(255,246,248,0.07)" stroke="#FFF6F8" stroke-width="17" stroke-linejoin="round"/>
   </g>
-  <g transform="translate(512 512) rotate(72) translate(0 -64)">
-    <path d="M0 0 C-96 -54 -114 -172 -58 -272 Q-34 -306 0 -258 Q34 -306 58 -272 C114 -172 96 -54 0 0 Z" fill="rgba(255,246,248,0.07)" stroke="#FFF6F8" stroke-width="17" stroke-linejoin="round"/>
-    <path d="M0 -26 Q4 -140 0 -238" fill="none" stroke="rgba(255,246,248,0.45)" stroke-width="9" stroke-linecap="round"/>
+  <g transform="translate(512 512) rotate(72) translate(0 -118)">
+    <path d="M0 0 C-78 -44 -92 -140 -47 -222 Q-28 -250 0 -211 Q28 -250 47 -222 C92 -140 78 -44 0 0 Z" fill="rgba(255,246,248,0.07)" stroke="#FFF6F8" stroke-width="17" stroke-linejoin="round"/>
   </g>
-  <g transform="translate(512 512) rotate(144) translate(0 -64)">
-    <path d="M0 0 C-96 -54 -114 -172 -58 -272 Q-34 -306 0 -258 Q34 -306 58 -272 C114 -172 96 -54 0 0 Z" fill="rgba(255,246,248,0.07)" stroke="#FFF6F8" stroke-width="17" stroke-linejoin="round"/>
-    <path d="M0 -26 Q4 -140 0 -238" fill="none" stroke="rgba(255,246,248,0.45)" stroke-width="9" stroke-linecap="round"/>
+  <g transform="translate(512 512) rotate(144) translate(0 -118)">
+    <path d="M0 0 C-78 -44 -92 -140 -47 -222 Q-28 -250 0 -211 Q28 -250 47 -222 C92 -140 78 -44 0 0 Z" fill="rgba(255,246,248,0.07)" stroke="#FFF6F8" stroke-width="17" stroke-linejoin="round"/>
   </g>
-  <g transform="translate(512 512) rotate(216) translate(0 -64)">
-    <path d="M0 0 C-96 -54 -114 -172 -58 -272 Q-34 -306 0 -258 Q34 -306 58 -272 C114 -172 96 -54 0 0 Z" fill="rgba(255,246,248,0.07)" stroke="#FFF6F8" stroke-width="17" stroke-linejoin="round"/>
-    <path d="M0 -26 Q4 -140 0 -238" fill="none" stroke="rgba(255,246,248,0.45)" stroke-width="9" stroke-linecap="round"/>
+  <g transform="translate(512 512) rotate(216) translate(0 -118)">
+    <path d="M0 0 C-78 -44 -92 -140 -47 -222 Q-28 -250 0 -211 Q28 -250 47 -222 C92 -140 78 -44 0 0 Z" fill="rgba(255,246,248,0.07)" stroke="#FFF6F8" stroke-width="17" stroke-linejoin="round"/>
   </g>
-  <g transform="translate(512 512) rotate(288) translate(0 -64)">
-    <path d="M0 0 C-96 -54 -114 -172 -58 -272 Q-34 -306 0 -258 Q34 -306 58 -272 C114 -172 96 -54 0 0 Z" fill="rgba(255,246,248,0.07)" stroke="#FFF6F8" stroke-width="17" stroke-linejoin="round"/>
-    <path d="M0 -26 Q4 -140 0 -238" fill="none" stroke="rgba(255,246,248,0.45)" stroke-width="9" stroke-linecap="round"/>
+  <g transform="translate(512 512) rotate(288) translate(0 -118)">
+    <path d="M0 0 C-78 -44 -92 -140 -47 -222 Q-28 -250 0 -211 Q28 -250 47 -222 C92 -140 78 -44 0 0 Z" fill="rgba(255,246,248,0.07)" stroke="#FFF6F8" stroke-width="17" stroke-linejoin="round"/>
   </g>
-  <line x1="536.4" y1="520.9" x2="575.9" y2="535.3" stroke="#FFF6F8" stroke-width="10" stroke-linecap="round"/>
-  <circle cx="575.9" cy="535.3" r="11" fill="#FFF6F8"/>
-  <line x1="525.0" y1="534.5" x2="545.9" y2="570.9" stroke="#FFF6F8" stroke-width="10" stroke-linecap="round"/>
-  <circle cx="545.9" cy="570.9" r="11" fill="#FFF6F8"/>
-  <line x1="507.5" y1="537.6" x2="500.1" y2="579.0" stroke="#FFF6F8" stroke-width="10" stroke-linecap="round"/>
-  <circle cx="500.1" cy="579.0" r="11" fill="#FFF6F8"/>
-  <line x1="492.1" y1="528.7" x2="459.9" y2="555.7" stroke="#FFF6F8" stroke-width="10" stroke-linecap="round"/>
-  <circle cx="459.9" cy="555.7" r="11" fill="#FFF6F8"/>
-  <line x1="486.0" y1="512.0" x2="444.0" y2="511.9" stroke="#FFF6F8" stroke-width="10" stroke-linecap="round"/>
-  <circle cx="444.0" cy="511.9" r="11" fill="#FFF6F8"/>
-  <line x1="492.1" y1="495.3" x2="459.9" y2="468.2" stroke="#FFF6F8" stroke-width="10" stroke-linecap="round"/>
-  <circle cx="459.9" cy="468.2" r="11" fill="#FFF6F8"/>
-  <line x1="507.5" y1="486.4" x2="500.3" y2="445.0" stroke="#FFF6F8" stroke-width="10" stroke-linecap="round"/>
-  <circle cx="500.3" cy="445.0" r="11" fill="#FFF6F8"/>
-  <line x1="525.0" y1="489.5" x2="546.1" y2="453.1" stroke="#FFF6F8" stroke-width="10" stroke-linecap="round"/>
-  <circle cx="546.1" cy="453.1" r="11" fill="#FFF6F8"/>
-  <line x1="536.4" y1="503.1" x2="575.9" y2="488.8" stroke="#FFF6F8" stroke-width="10" stroke-linecap="round"/>
-  <circle cx="575.9" cy="488.8" r="11" fill="#FFF6F8"/>
-  <circle cx="512" cy="512" r="24" fill="none" stroke="#FFF6F8" stroke-width="12"/>
+  <line x1="523.8" y1="495.8" x2="542.6" y2="470.0" stroke="#FFF6F8" stroke-width="10" stroke-linecap="round"/>
+  <circle cx="542.6" cy="470.0" r="9" fill="#FFF6F8"/>
+  <line x1="531.0" y1="518.2" x2="561.4" y2="528.2" stroke="#FFF6F8" stroke-width="10" stroke-linecap="round"/>
+  <circle cx="561.4" cy="528.2" r="9" fill="#FFF6F8"/>
+  <line x1="512.0" y1="532.0" x2="511.9" y2="564.0" stroke="#FFF6F8" stroke-width="10" stroke-linecap="round"/>
+  <circle cx="511.9" cy="564.0" r="9" fill="#FFF6F8"/>
+  <line x1="493.0" y1="518.1" x2="462.5" y2="528.0" stroke="#FFF6F8" stroke-width="10" stroke-linecap="round"/>
+  <circle cx="462.5" cy="528.0" r="9" fill="#FFF6F8"/>
+  <line x1="500.3" y1="495.8" x2="481.5" y2="469.9" stroke="#FFF6F8" stroke-width="10" stroke-linecap="round"/>
+  <circle cx="481.5" cy="469.9" r="9" fill="#FFF6F8"/>
+  <circle cx="512" cy="512" r="15" fill="#FFF6F8"/>
 </svg>
