@@ -49,10 +49,15 @@ function validatePageTemplate(template) {
   return template;
 }
 
+/* Notebook pages are always A4 at 96 CSS px/inch (210x297mm):
+   794x1123. There is no page-size choice anywhere (round 3). */
+const PAGE_W = 794;
+const PAGE_H = 1123;
+
 function newPage(id, kind, pdfRef, template) {
   return {
     id, title: '', kind: kind || 'blank',
-    width: 794, height: 1123,
+    width: PAGE_W, height: PAGE_H,
     strokes: [], texts: [], images: [], stickers: [],
     bookmark: null,
     template: template || 'blank',
@@ -61,11 +66,14 @@ function newPage(id, kind, pdfRef, template) {
 }
 
 /* Fill round-2 page fields on read (old page JSON lacks them) without
-   stripping any unknown fields the frontend stored. */
+   stripping any unknown fields the frontend stored. Width/height are
+   forced to A4: pages have no size choice, so a legacy/corrupt page (or
+   a savePage payload) carrying other dims is normalised, never kept. */
 function normalizePage(page, notebookMeta) {
   const fallbackTemplate = notebookMeta && notebookMeta.paper ? notebookMeta.paper.template : 'blank';
   return {
     ...page,
+    width: PAGE_W, height: PAGE_H,
     stickers: Array.isArray(page.stickers) ? page.stickers : [],
     bookmark: typeof page.bookmark === 'string' ? page.bookmark : null,
     template: PAGE_TEMPLATES.includes(page.template) ? page.template : fallbackTemplate,

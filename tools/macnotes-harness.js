@@ -16,6 +16,15 @@
  *   (e) IPC surface cross-check (static): renderer calls vs preload
  *       exposures vs main.js ipcMain.handle channels
  *   (f) package.json: main, mac/arm64/zip build target, build.files exist
+ *   (g) round 3 A4: page constants/defaults (app.js, draw.js, storage,
+ *       index.html, styles.css), no page-size choice UI, PNG/PDF export
+ *       dimensions (794x1123 CSS px = A4 at 96dpi; printToPDF 'A4')
+ *   (h) round 3 English UI: renderer/index.html + renderer/app.js string
+ *       literals must contain no Vietnamese diacritics. EXPECTED TO FAIL
+ *       until the round-3 i18n work lands — it lists every offender
+ *       (file:line + text) so the translation pass can work from it.
+ *       Scope is exactly those two files per the round-3 spec; other
+ *       files (paper.js, palettes.js, pdf.js, main/*) are not scanned.
  */
 'use strict';
 
@@ -471,6 +480,297 @@ function packageChecks() {
   });
 }
 
+// ------------------------------------------------- (g) round 3: A4 pages
+// A4 = 210x297mm. At 96 CSS px/inch that is 793.7x1122.5 -> 794x1123 px;
+// in PDF points (72/inch) it is 595.3x841.9 -> 595x842pt. Notebook pages
+// are always this size; there is no page-size choice in the UI.
+const A4_W = 794;
+const A4_H = 1123;
+
+function readRepo(rel) {
+  return fs.readFileSync(path.join(repoRoot, rel), 'utf8');
+}
+
+function a4Checks() {
+  const appSrc = readRepo('renderer/app.js');
+  const drawSrc = readRepo('renderer/draw.js');
+  const htmlSrc = readRepo('renderer/index.html');
+  const cssSrc = readRepo('renderer/styles.css');
+  const mainSrc = readRepo('main.js');
+
+  check('a4: app.js PAGE_W/PAGE_H are 794x1123', () => {
+    const m = appSrc.match(/const PAGE_W = (\d+), PAGE_H = (\d+);/);
+    assert(m, 'PAGE_W/PAGE_H declaration not found in renderer/app.js');
+    assert(Number(m[1]) === A4_W && Number(m[2]) === A4_H,
+      `PAGE_W/PAGE_H = ${m[1]}x${m[2]}, expected ${A4_W}x${A4_H}`);
+    const ratio = A4_W / A4_H;
+    assert(Math.abs(ratio - 210 / 297) < 0.001, 'ratio ' + ratio + ' is not A4 (210/297)');
+    return '794x1123, ratio ' + ratio.toFixed(5) + ' vs A4 ' + (210 / 297).toFixed(5);
+  });
+
+  check('a4: draw.js defaults + engine instance are 794x1123', () => {
+    const w = drawSrc.match(/var DEFAULT_PAGE_W = (\d+);/);
+    const h = drawSrc.match(/var DEFAULT_PAGE_H = (\d+);/);
+    assert(w && h, 'DEFAULT_PAGE_W/H not found in renderer/draw.js');
+    assert(Number(w[1]) === A4_W && Number(h[1]) === A4_H,
+      `DEFAULT_PAGE_W/H = ${w[1]}x${h[1]}, expected ${A4_W}x${A4_H}`);
+    // Behavioural: a fresh engine (no resize call) starts A4, and the
+    // app's resize(PAGE_W, PAGE_H) keeps it A4 at zoom 1 / DPR 1.
+    const ctx = {
+      beginPath() {}, moveTo() {}, lineTo() {}, quadraticCurveTo() {},
+      stroke() {}, clearRect() {}, setTransform() {}, save() {}, restore() {},
+    };
+    const canvas = {
+      style: {}, width: 0, height: 0,
+      getContext: () => ctx, addEventListener() {}, setPointerCapture() {},
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: A4_W, height: A4_H }),
+    };
+    const sandbox = { window: { devicePixelRatio: 1 }, console, setTimeout, clearTimeout };
+    sandbox.window.window = sandbox.window;
+    vm.createContext(sandbox);
+    vm.runInContext(drawSrc, sandbox, { filename: 'renderer/draw.js' });
+    const engine = new sandbox.window.DrawEngine(canvas, {});
+    assert(engine.pageW === A4_W && engine.pageH === A4_H,
+      `engine pageW/pageH = ${engine.pageW}x${engine.pageH} before resize`);
+    engine.resize(A4_W, A4_H); // what app.js ensureEngine() does
+    assert(canvas.width === A4_W && canvas.height === A4_H,
+      `canvas backing store = ${canvas.width}x${canvas.height} at zoom 1, DPR 1`);
+    return 'defaults, fresh engine and resized canvas all 794x1123';
+  });
+
+  check('a4: storage seeds/adds/inserts only 794x1123 pages (dims forced)', () => {
+    const storage = require(path.join(repoRoot, 'main', 'storage.js'));
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-a4-'));
+    try {
+      const bc = storage.createBookcase(tmp, 'QA A4');
+      const nb = storage.createNotebook(tmp, bc.id, 'QA A4 Notebook');
+      const added = storage.addPage(tmp, bc.id, nb.id, 'blank', null);
+      const inserted = storage.insertPage(tmp, bc.id, nb.id, 0, 'blank', null);
+      const pdfPage = storage.addPage(tmp, bc.id, nb.id, 'pdf',
+        { file: 'assets/book.pdf', pageIndex: 0 });
+      for (const [label, page] of [['addPage', added], ['insertPage', inserted], ['pdf page', pdfPage]]) {
+        assert(page.width === A4_W && page.height === A4_H,
+          `${label} page is ${page.width}x${page.height}, expected ${A4_W}x${A4_H}`);
+      }
+      // A savePage payload carrying non-A4 dims must not stick: pages have
+      // no size choice, so normalizePage forces A4 on save and on read.
+      const got = storage.getNotebook(tmp, bc.id, nb.id);
+      assert(got.pages.length === 4, 'expected 4 pages, got ' + got.pages.length);
+      for (const page of got.pages) {
+        assert(page.width === A4_W && page.height === A4_H,
+          `stored page ${page.id} is ${page.width}x${page.height}`);
+      }
+      const victim = { ...got.pages[0], width: 612, height: 792 }; // US Letter
+      storage.savePage(tmp, bc.id, nb.id, victim);
+      const back = storage.getNotebook(tmp, bc.id, nb.id).pages
+        .find((p) => p.id === victim.id);
+      assert(back.width === A4_W && back.height === A4_H,
+        `savePage kept ${back.width}x${back.height}, expected forced ${A4_W}x${A4_H}`);
+      return 'seed + addPage + insertPage + pdf page A4; Letter dims forced back to A4';
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  check('a4: index.html paper canvas + styles.css page box are 794x1123', () => {
+    const m = htmlSrc.match(/<canvas id="paper-canvas" width="(\d+)" height="(\d+)"/);
+    assert(m, 'paper-canvas with explicit width/height not found in index.html');
+    assert(Number(m[1]) === A4_W && Number(m[2]) === A4_H,
+      `paper-canvas = ${m[1]}x${m[2]}, expected ${A4_W}x${A4_H}`);
+    for (const sel of ['#page-wrap', '#paper-canvas,#pdf-canvas,#draw-canvas']) {
+      const rule = cssSrc.match(new RegExp(
+        sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\{[^}]*width:(\\d+)px;height:(\\d+)px'));
+      assert(rule, `no width/height rule for ${sel} in styles.css`);
+      assert(Number(rule[1]) === A4_W && Number(rule[2]) === A4_H,
+        `${sel} = ${rule[1]}x${rule[2]}px, expected ${A4_W}x${A4_H}px`);
+    }
+    return 'paper-canvas, #page-wrap and stacked canvases all 794x1123';
+  });
+
+  check('a4: no page-size choice UI (index.html + app.js)', () => {
+    // Pen-size sliders (#size-range) are fine; a page/paper SIZE picker is
+    // not. Flag size names, page-size wording, and size-picker ids.
+    // \b before page/paper so the PDF.getPageSize() API (reading a source
+    // PDF's size to scale it onto the A4 page) is not flagged as a picker.
+    const banned = /\b(A3|A5|Letter|Legal|Tabloid)\b|\bpage[-_ ]?size|\bpaper[-_ ]?size|khổ giấy/i;
+    const offenders = [];
+    for (const [rel, src] of [['renderer/index.html', htmlSrc], ['renderer/app.js', appSrc]]) {
+      src.split('\n').forEach((line, i) => {
+        if (banned.test(line)) offenders.push(`${rel}:${i + 1}: ${line.trim().slice(0, 90)}`);
+      });
+    }
+    assert(offenders.length === 0, 'page-size choice found: ' + offenders.join(' | '));
+    return 'no A3/A5/Letter/Legal/page-size picker; pages are auto-A4';
+  });
+
+  check('a4: Paper.draw always called at PAGE_W x PAGE_H', () => {
+    // paper.js itself is size-agnostic (draw(ctx, w, h, paper)); every
+    // caller in app.js must pass the A4 page dims (thumbnails scale the
+    // ctx first, then still draw in PAGE_W/PAGE_H coordinates).
+    // Line-based (args contain nested parens, e.g. cv.getContext('2d')).
+    const callLines = appSrc.split('\n')
+      .map((line, i) => ({ line: line.trim(), n: i + 1 }))
+      .filter(({ line }) => line.includes('Paper.draw('));
+    assert(callLines.length > 0, 'no Paper.draw calls found in app.js');
+    const bad = callLines.filter(({ line }) => !/Paper\.draw\(.*,\s*PAGE_W,\s*PAGE_H\s*,/.test(line));
+    assert(bad.length === 0, 'Paper.draw called with non-A4 dims: ' +
+      bad.map(({ line, n }) => `app.js:${n}: ${line.slice(0, 90)}`).join(' | '));
+    return `${callLines.length} Paper.draw call sites, all PAGE_W x PAGE_H`;
+  });
+
+  check('a4: PNG export composites at 794x1123 (A4 ratio)', () => {
+    const fn = appSrc.match(/async function compositePageCanvas\(page\) \{([\s\S]*?)\n  \}/);
+    assert(fn, 'compositePageCanvas not found in app.js');
+    assert(/out\.width = PAGE_W; out\.height = PAGE_H;/.test(fn[1]),
+      'composite canvas is not sized PAGE_W x PAGE_H');
+    assert(/exportCurrentPagePng[\s\S]*?compositePageCanvas\(currentPage\(\)\)/.test(appSrc),
+      'exportCurrentPagePng does not export the composite canvas');
+    // 794x1123 px at 96dpi = 210.0x297.0mm; ratio checked in check 1 above.
+    return 'PNG is exactly 794x1123 px (A4 @ 96dpi)';
+  });
+
+  check('a4: PDF export is A4 (printToPDF A4, no margins, 794x1123 images)', () => {
+    const m = mainSrc.match(/printToPDF\(\{([\s\S]*?)\}\)/);
+    assert(m, 'printToPDF call not found in main.js');
+    assert(/pageSize:\s*'A4'/.test(m[1]), "printToPDF pageSize is not 'A4': " + m[1].trim());
+    assert(/marginType:\s*'none'/.test(m[1]),
+      'printToPDF margins not none — default margins clip the full-bleed A4 image');
+    assert(/width:794px;height:1123px/.test(appSrc),
+      'PDF export page images are not styled 794x1123px in app.js');
+    // A4 in points: 210mm/25.4*72 = 595.3, 297mm/25.4*72 = 841.9.
+    // The 794x1123px images at 96dpi are 595.5x842.3pt — A4 within
+    // rounding, so they fill the printToPDF A4 page edge to edge.
+    const ptW = A4_W / 96 * 72;
+    const ptH = A4_H / 96 * 72;
+    assert(Math.abs(ptW - 595.3) < 1 && Math.abs(ptH - 841.9) < 1,
+      `image size ${ptW}x${ptH}pt is not A4`);
+    return `pageSize 'A4' (=595x842pt), margins none, images 794x1123px ` +
+      `(=${ptW.toFixed(1)}x${ptH.toFixed(1)}pt @96dpi)`;
+  });
+}
+
+// ------------------------------------------- (h) round 3: English UI only
+// Vietnamese diacritics live in Latin Extended-A/B (ă đ ê ô ơ ư, U+00C0-024F)
+// and Latin Extended Additional (toned vowels, U+1E00-1EFF). '×'/'÷' are
+// excluded (legit in English UI, e.g. "794 × 1123"). Emoji, curly quotes
+// and '·'/'…' are below U+00C0 and never flagged.
+function hasVietnameseDiacritics(s) {
+  for (const ch of s) {
+    const c = ch.codePointAt(0);
+    if (c === 0x00d7 || c === 0x00f7) continue; // × ÷
+    if ((c >= 0x00c0 && c <= 0x024f) || (c >= 0x1e00 && c <= 0x1eff)) return true;
+  }
+  return false;
+}
+
+// Extract string literals ('...', "...", `...` literal parts) with line
+// numbers, skipping comments and regex literals (a regex may contain
+// quote characters, e.g. /[\\/:*?"<>|]/g in app.js export naming).
+function jsStringLiterals(src) {
+  const out = [];
+  let i = 0; let line = 1; let lastSig = ''; let lastWord = '';
+  const regexAllowed = () => lastSig === '' ||
+    '({[,;:=!&|?+-*%<>^~'.includes(lastSig) ||
+    ['return', 'typeof', 'case', 'in', 'of', 'new', 'delete', 'void', 'instanceof'].includes(lastWord);
+  while (i < src.length) {
+    const c = src[i]; const n = src[i + 1] || '';
+    if (c === '\n') { line++; i++; continue; }
+    if (c === '/' && n === '/') { while (i < src.length && src[i] !== '\n') i++; continue; }
+    if (c === '/' && n === '*') {
+      i += 2;
+      while (i < src.length && !(src[i] === '*' && src[i + 1] === '/')) {
+        if (src[i] === '\n') line++;
+        i++;
+      }
+      i += 2; continue;
+    }
+    if (c === '/' && regexAllowed()) { // regex literal: skip it whole
+      i++;
+      let inClass = false;
+      while (i < src.length && src[i] !== '\n') {
+        if (src[i] === '\\') { i += 2; continue; }
+        if (src[i] === '[') inClass = true;
+        else if (src[i] === ']') inClass = false;
+        else if (src[i] === '/' && !inClass) { i++; break; }
+        i++;
+      }
+      while (i < src.length && /[a-z]/i.test(src[i])) i++; // flags
+      lastSig = ')'; lastWord = ''; continue;
+    }
+    if (c === "'" || c === '"' || c === '`') {
+      const q = c; const startLine = line; let s = ''; i++;
+      while (i < src.length) {
+        const ch = src[i];
+        if (ch === '\\') { s += src[i + 1] || ''; i += 2; continue; }
+        if (q === '`' && ch === '$' && src[i + 1] === '{') {
+          // Template interpolation: keep only the literal parts.
+          let depth = 1; i += 2;
+          while (i < src.length && depth > 0) {
+            if (src[i] === '{') depth++;
+            else if (src[i] === '}') depth--;
+            if (src[i] === '\n') line++;
+            i++;
+          }
+          continue;
+        }
+        if (ch === q) { i++; break; }
+        if (ch === '\n') { line++; if (q !== '`') break; }
+        s += ch; i++;
+      }
+      out.push({ line: startLine, text: s });
+      lastSig = ')'; lastWord = ''; continue;
+    }
+    if (/[A-Za-z_$]/.test(c)) {
+      let w = '';
+      while (i < src.length && /[\w$]/.test(src[i])) w += src[i++];
+      lastWord = w; lastSig = 'x'; continue;
+    }
+    if (!/\s/.test(c)) { lastSig = c; lastWord = ''; }
+    i++;
+  }
+  return out;
+}
+
+// Visible HTML strings: text nodes + attribute values, with line numbers.
+function htmlStrings(src) {
+  const out = [];
+  const stripped = src.replace(/<!--[\s\S]*?-->/g, (m) => m.replace(/[^\n]/g, ' '));
+  const lineOf = (idx) => stripped.slice(0, idx).split('\n').length;
+  for (const m of stripped.matchAll(/>([^<]+)</g)) {
+    const t = m[1].trim();
+    if (t) out.push({ line: lineOf(m.index), text: t });
+  }
+  for (const m of stripped.matchAll(/([\w-]+)="([^"]*)"/g)) {
+    out.push({ line: lineOf(m.index), text: `${m[1]}="${m[2]}"` });
+  }
+  return out.sort((a, b) => a.line - b.line);
+}
+
+function englishUiChecks() {
+  check('english-ui: no Vietnamese diacritics in index.html + app.js strings', () => {
+    const offenders = [];
+    for (const s of htmlStrings(readRepo('renderer/index.html'))) {
+      if (hasVietnameseDiacritics(s.text)) {
+        offenders.push(`renderer/index.html:${s.line}: ${JSON.stringify(s.text)}`);
+      }
+    }
+    for (const s of jsStringLiterals(readRepo('renderer/app.js'))) {
+      if (hasVietnameseDiacritics(s.text)) {
+        offenders.push(`renderer/app.js:${s.line}: ${JSON.stringify(s.text)}`);
+      }
+    }
+    if (offenders.length > 0) {
+      // List every offender (the i18n pass works from this list), then FAIL.
+      console.log(`  english-ui offenders (${offenders.length}):`);
+      for (const o of offenders) console.log('    ' + o);
+    }
+    assert(offenders.length === 0,
+      `${offenders.length} Vietnamese string(s) remain (listed above) — ` +
+      'expected until round-3 i18n lands');
+    return 'all UI strings in index.html + app.js are diacritic-free';
+  });
+}
+
 // ------------------------------------------------------------------- main
 async function main() {
   console.log(`MacNotes QA harness — repo: ${repoRoot}`);
@@ -481,6 +781,8 @@ async function main() {
   await pdfChecks();
   ipcChecks();
   packageChecks();
+  a4Checks();
+  englishUiChecks();
 
   const passed = results.filter((r) => r.status === 'PASS').length;
   const skipped = results.filter((r) => r.status === 'SKIP').length;

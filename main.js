@@ -315,7 +315,12 @@ function registerIpc() {
   ipcMain.handle('export:notebook-pdf', safe(async (e, defaultName) => {
     const win = BrowserWindow.getFocusedWindow() || mainWindow;
     if (!win) return { error: 'No window available' };
-    const pdfData = await win.webContents.printToPDF({ pageSize: 'A4', printBackground: true });
+    // Full-bleed A4: each exported page image is exactly 794x1123 CSS px
+    // (210x297mm at 96dpi), so margins must be none or Chromium's default
+    // margins shrink/clip it and spill onto extra pages.
+    const pdfData = await win.webContents.printToPDF({
+      pageSize: 'A4', printBackground: true, margins: { marginType: 'none' },
+    });
     const { canceled, filePath } = await dialog.showSaveDialog(win, {
       defaultPath: defaultName || 'notebook.pdf',
       filters: [{ name: 'PDF', extensions: ['pdf'] }],
