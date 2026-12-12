@@ -669,7 +669,9 @@ function exportLibraryZip(baseDir, destPath) {
   fs.mkdirSync(baseDir, { recursive: true });
   fs.mkdirSync(path.dirname(path.resolve(destPath)), { recursive: true });
   fs.rmSync(destPath, { force: true });
-  const excludes = ['*.tmp-*'];
+  // ai-config.json holds the Gemini API key: it must never ride along
+  // in a library backup zip.
+  const excludes = ['*.tmp-*', 'ai-config.json'];
   const rel = path.relative(path.resolve(baseDir), path.resolve(destPath));
   if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) excludes.push(rel);
   const args = ['-r', '-q', path.resolve(destPath), '.', '-x', ...excludes];

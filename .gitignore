@@ -1,3 +1,5 @@
 node_modules/
 dist/
 .DS_Store
+# Gemini API key config — provisioned locally, never committed
+ai-config.json
