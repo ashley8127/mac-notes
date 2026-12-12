@@ -1561,3 +1561,8 @@ html[data-theme="dark"] .mood-prompt{background:rgba(42,46,74,.94)}
 #stage{align-items:center}
 #page-row{margin-left:auto;margin-right:auto;justify-content:center}
 .nb-header{flex-wrap:nowrap}
+
+.support-creator{display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center;padding:18px 12px 6px;margin-top:8px;border-top:1.5px dashed var(--border)}
+.support-creator>b{font-size:17px}
+.support-creator .muted{max-width:420px;line-height:1.5}
+.support-qr{width:210px;height:210px;border-radius:18px;box-shadow:0 8px 24px rgba(0,0,0,.12)}
