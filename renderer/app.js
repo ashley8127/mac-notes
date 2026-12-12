@@ -5517,6 +5517,17 @@
       row.append(select, keyBtn);
       modal.body.appendChild(row);
     }
+    const support = el('div', 'support-creator');
+    support.appendChild(el('b', null, 'Support the little creator'));
+    support.appendChild(el('div', 'muted small',
+      'MacNotes is made with love by a tiny one-person studio. If it makes your study days cozier, a little MoMo treat keeps the gramophone spinning. Thank you!'));
+    const qr = el('img', 'support-qr');
+    qr.src = 'assets/momo-qr.png';
+    qr.alt = 'MoMo QR code to support the creator';
+    support.appendChild(qr);
+    support.appendChild(el('div', 'muted small', 'NGUYEN NGOC ANH · MoMo / VietQR'));
+    modal.body.appendChild(support);
+
     modalButtons(modal, 'Save settings', async () => {
       state.settings = {
         ...state.settings,
