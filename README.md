@@ -405,7 +405,8 @@ no key).
   pixel artwork (background removed, flipped so the horn faces right),
   record stack tight against its right side, spinning-disc marker +
   music notes while playing; new app icon — deep-red solid sakura on
-  pale pink (owner-picked option 5).
+  pale pink (owner-picked option 5); highlighter toolbar icon redrawn;
+  save status sits at the head of the header row, beside Prev.
 - **0.6.2 (2026-12-13):** hand-drawn icon set across the whole app
   (`renderer/icons.js`, one line style) — music player (note, shuffle,
   repeat, volume, transport, disc), toolbar tools, panels, headings,

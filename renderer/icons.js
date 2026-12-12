@@ -34,7 +34,7 @@
     pen: '<path d="M5 19l1-4L16.5 4.5a2.1 2.1 0 0 1 3 3L9 18z"/><path d="M14.5 6.5l3 3"/>',
     pencil: '<path d="M4 20l1.5-4.5L16 5l3 3L8.5 18.5z"/><path d="M14 7l3 3"/>',
     ink: '<path d="M12 3l4 7-4 11L8 10z"/><circle cx="12" cy="11" r="1.4"/><path d="M12 12.5V18"/>',
-    highlight: '<path d="M9 15l-4.5 4.5"/><path d="M13 4l7 7-8.5 8.5H7L5.5 15z"/><path d="M4 21h9"/>',
+    highlight: '<path d="M15.5 3.5l5 5L11 18H6v-5z"/><path d="M13.5 5.5l5 5"/><path d="M6 13l5 5"/><path d="M3.5 21h11"/>',
     eraser: '<path d="M7 20h13"/><path d="M5 15l8.5-8.5a2 2 0 0 1 2.8 0l3.2 3.2a2 2 0 0 1 0 2.8L13 19H8z"/><path d="M8.5 11.5l4 4"/>',
     ruler: '<rect x="3" y="9" width="18" height="6" rx="1" transform="rotate(-18 12 12)"/><path d="M8 10.2l.8 2M12 8.9l.8 2M16 7.6l.8 2"/>',
     search: '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l5 5"/>',
