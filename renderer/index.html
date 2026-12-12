@@ -4,8 +4,8 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>MacNotes — Library</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,500;0,700;1,500&display=swap" rel="stylesheet">
+<!-- No web fonts / CDN: the app must work fully offline (except AI).
+     Headings use the local serif stack in styles.css. -->
 <link rel="stylesheet" href="styles.css">
 <script>
   // Apply saved theme before first paint (persisted in localStorage).
@@ -18,7 +18,7 @@
 <div id="view-home" class="view">
   <div class="room-stage" id="room-stage">
     <canvas id="pixel-canvas" width="1920" height="1200" tabindex="0" role="img"
-         aria-label="A cozy pixel-art library room. Click the bookshelves, desk calendar, standing whiteboard, pinboard or clock to explore. Tab through the room objects and press Enter to open one."></canvas>
+         aria-label="A cozy pixel-art library room. Click the bookshelves, desk calendar, standing whiteboard, pinboard, clock or vinyl record crate to explore. Tab through the room objects and press Enter to open one."></canvas>
 
     <!-- floating controls -->
     <header class="room-header">
@@ -101,6 +101,67 @@
     <div id="pinboard" class="pinboard"></div>
     <p class="muted small">Drag to move · ✎ to draw on a note · double-click to edit its text</p>
   </section>
+
+  <section class="card card-pink-soft zone-panel zone-music hidden" id="zone-music" aria-label="Focus music panel">
+    <div class="card-head">
+      <h2>🎵 Focus music</h2>
+      <button class="pill-btn panel-close" data-close-panel>← Back to room</button>
+    </div>
+    <div class="music-now">
+      <span class="music-now-disc" id="music-now-disc" aria-hidden="true">◉</span>
+      <div class="grow">
+        <b id="music-now-title">Nothing selected yet</b>
+        <div class="muted small" id="music-now-sub">Add a music source to get started</div>
+      </div>
+    </div>
+    <div class="music-transport">
+      <button id="music-shuffle" class="music-btn music-toggle" title="Shuffle off">🔀</button>
+      <button id="music-prev" class="music-btn" title="Previous track">⏮</button>
+      <button id="music-play" class="music-btn music-btn-play" title="Play">▶</button>
+      <button id="music-next" class="music-btn" title="Next track">⏭</button>
+      <button id="music-stop" class="music-btn" title="Stop">⏹</button>
+      <button id="music-loop" class="music-btn music-toggle" title="Loop off">🔁</button>
+    </div>
+    <div class="music-progress-row">
+      <span id="music-time-current" class="music-time">0:00</span>
+      <input id="music-progress" type="range" min="0" max="1000" value="0" step="1" disabled aria-label="Track progress">
+      <span id="music-time-total" class="music-time">--:--</span>
+    </div>
+    <div class="music-volume-row">
+      <label for="music-volume">🔊 Volume</label>
+      <input id="music-volume" type="range" min="0" max="100" value="80" step="1">
+      <span id="music-volume-label" class="music-time">80%</span>
+    </div>
+    <p id="music-status" class="music-status hidden" role="status"></p>
+    <h3 class="music-list-head">Soundtrack</h3>
+    <div id="music-empty" class="music-empty hidden">
+      <b>Add a music source</b>
+      <p class="muted small">Paste a direct audio stream URL below — an mp3/ogg file
+        or a radio stream. YouTube and other embed pages cannot play inside the app.</p>
+    </div>
+    <div id="music-list" class="music-list"></div>
+    <div class="music-add">
+      <input id="music-add-title" type="text" placeholder="Title (optional)" aria-label="Source title">
+      <input id="music-add-url" type="url" placeholder="https://…/stream.mp3" aria-label="Source URL">
+      <button id="music-add-btn" class="pill-btn solid">＋ Add source</button>
+    </div>
+    <p class="muted small">The bundled soundtrack plays fully offline. You can also add
+      your own direct stream URL above. Music keeps playing while you write — use the
+      mini player at the bottom of the screen to pause or stop it.</p>
+  </section>
+</div>
+
+<!-- focus-music mini player: body level so playback UI survives view changes -->
+<div id="music-mini" class="music-mini hidden" aria-label="Focus music mini player">
+  <span class="music-disc" id="music-mini-disc" aria-hidden="true">◉</span>
+  <div class="grow">
+    <b id="music-mini-title"></b>
+    <div class="muted small" id="music-mini-sub">Focus music</div>
+  </div>
+  <button id="music-mini-play" class="music-btn" title="Play">▶</button>
+  <button id="music-mini-next" class="music-btn" title="Next track">⏭</button>
+  <button id="music-mini-stop" class="music-btn" title="Stop">⏹</button>
+  <button id="music-mini-open" class="pill-btn" title="Open the focus music player">Open</button>
 </div>
 
 <!-- ================= NOTEBOOK / BOOK ================= -->
@@ -233,6 +294,7 @@
 <script src="pdf.js"></script>
 <script src="storage.js"></script>
 <script src="pixel-home.js"></script>
+<script src="music.js"></script>
 <script src="ai.js"></script>
 <script src="app.js"></script>
 </body>

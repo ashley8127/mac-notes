@@ -66,7 +66,7 @@
 
   /* ---------- state ---------- */
   var canvas = null, ctx = null, cb = {};
-  var data = { bookcases: [], notebooksByBc: {}, pinNotes: [], remindCount: 0 };
+  var data = { bookcases: [], notebooksByBc: {}, pinNotes: [], remindCount: 0, musicPlaying: false };
   var hover = null;          // hovered hit-zone
   var pop = null;            // {id, start} click bounce
   var sparkles = [];         // click sparkle particles
@@ -351,6 +351,8 @@
     });
     zones.push({ id: 'whiteboard', x: 34, y: 52, w: 76, h: 168, tip: 'Whiteboard',
       action: function () { cb.onZone && cb.onZone('whiteboard'); } });
+    zones.push({ id: 'vinyl', x: 38, y: 222, w: 94, h: 60, tip: 'Focus music',
+      action: function () { cb.onZone && cb.onZone('vinyl'); } });
     zones.push({ id: 'reminds', x: 338, y: 40, w: 54, h: 74, tip: 'Reminders — tap the clock',
       action: function () { cb.onZone && cb.onZone('reminds'); } });
     zones.push({ id: 'pinboard', x: 394, y: 114, w: 78, h: 62, tip: 'Pinboard — sticky notes & pictures',
@@ -823,6 +825,95 @@
         bg: '#C65D7B', border: '#8A3A52' });
   }
 
+  /* Vinyl record crate on the floor under the whiteboard, beside the
+     tulip pot: colourful sleeves leaning in a low wooden crate, one
+     black disc peeking out. Clicking it opens the focus-music player
+     (renderer/music.js); while music plays, notes float up and the
+     disc label marker spins. */
+  function musicNote(x, y, color) {
+    ellipse(x, y, 3, 2, color);
+    R(x + 3, y - 8, 1, 8, color);
+    R(x + 4, y - 8, 3, 2, color);
+    R(x + 5, y - 6, 2, 2, color);
+  }
+  function drawVinylShelf(P, step, now) {
+    var dy = liftFor('vinyl', now);
+    var x = 40, w = 88;              // crate body x..x+w (40..128)
+    var top = 226 + dy;              // sleeve tops, below the whiteboard casters
+    ellipse(x + w / 2, 282, 48, 4, 'rgba(90,45,30,0.25)');
+    // crate back board + side posts (records sit inside)
+    R(x, 246 + dy, w, 30, P.woodDark);
+    R(x, 246 + dy, w, 2, P.wood);
+    // leaning sleeves (parallelogram rows: tops shifted right)
+    var sleeves = [
+      { x: 44, color: '#E88CA0', dark: '#C65D7B', motif: 'sun' },
+      { x: 60, color: '#7FC8B5', dark: '#4FA98F', motif: 'stripes' },
+      { x: 76, color: '#CEB5D4', dark: '#A98BC0', motif: 'moon' },
+      { x: 92, color: '#F6CBD8', dark: '#E39DB4', motif: 'heart' }
+    ];
+    var sh = 34; // sleeve height; bottoms hide behind the crate front
+    sleeves.forEach(function (s) {
+      for (var r = 0; r < sh; r++) {
+        var lean = Math.round((sh - r) / sh * 5);
+        R(s.x + lean, top + r, 28, 1, s.color);
+      }
+      // outline: top + leaning sides
+      R(s.x + 5, top, 28, 1, s.dark);
+      for (var e = 0; e < sh; e++) {
+        var el = Math.round((sh - e) / sh * 5);
+        px(s.x + el, top + e, s.dark);
+        px(s.x + el + 27, top + e, s.dark);
+      }
+      var mx = s.x + 17, my = top + 13; // motif centre (lean-compensated)
+      if (s.motif === 'sun') {
+        circle(mx, my, 5, '#F5C86B'); circle(mx, my, 3, '#FFE9BE');
+      } else if (s.motif === 'stripes') {
+        R(mx - 8, my - 5, 17, 2, '#FFF9F2'); R(mx - 8, my, 17, 2, '#FFF9F2');
+        R(mx - 8, my + 5, 17, 2, '#FFF9F2');
+      } else if (s.motif === 'moon') {
+        circle(mx, my, 6, '#F7E7C8'); circle(mx + 3, my - 2, 5, s.color);
+        star4(mx + 8, my + 5, '#FFF3E2');
+      } else {
+        px(mx - 3, my - 3, '#C65D7B'); px(mx + 3, my - 3, '#C65D7B');
+        R(mx - 4, my - 2, 9, 4, '#C65D7B'); R(mx - 3, my + 2, 7, 2, '#C65D7B');
+        R(mx - 1, my + 4, 3, 2, '#C65D7B'); px(mx, my + 6, '#C65D7B');
+      }
+    });
+    // black disc leaning out of the crate's right end, in front of
+    // the last sleeve; its label marker spins while music plays
+    var dcx = 116, dcy = 242 + dy;
+    circle(dcx, dcy, 14, '#2B2135');
+    circle(dcx, dcy, 10, '#3A2E47');
+    circle(dcx, dcy, 6, '#C65D7B');
+    circle(dcx, dcy, 2, '#FFF3E2');
+    if (data.musicPlaying) {
+      var a = (step % 8) * Math.PI / 4;
+      px(dcx + Math.round(Math.cos(a) * 4), dcy + Math.round(Math.sin(a) * 4), '#FFF3E2');
+    } else {
+      px(dcx + 4, dcy, '#FFF3E2');
+    }
+    // crate front: slatted wood, top rail, handle slot, feet
+    R(x, 254 + dy, w, 22, P.wood); outline(x, 254 + dy, w, 22, P.woodDark);
+    R(x, 254 + dy, w, 3, P.woodLight);
+    R(x + 3, 262 + dy, w - 6, 1, P.woodDark);
+    R(x + 3, 269 + dy, w - 6, 1, P.woodDark);
+    [x + 14, x + 44, x + 74].forEach(function (vx) { R(vx, 257 + dy, 1, 19, 'rgba(90,45,30,0.35)'); });
+    roundedRect(x + w / 2 - 11, 259 + dy, 22, 6, 3, P.woodDark);
+    R(x - 2, 276 + dy, w + 4, 4, P.woodDark);
+    R(x - 2, 276 + dy, w + 4, 1, P.woodLight);
+    R(x + 4, 280 + dy, 6, 3, P.woodDark); R(x + w - 10, 280 + dy, 6, 3, P.woodDark);
+    // floating notes while the player is playing
+    if (data.musicPlaying) {
+      [56, 82, 108].forEach(function (nx, i) {
+        var phase = (step + i * 3) % 9;
+        ctx.globalAlpha = 0.95 - phase * 0.09;
+        musicNote(nx + (phase % 2 ? 1 : -1), 220 - phase * 2,
+          isDark() ? '#F3C6D3' : '#C65D7B');
+      });
+      ctx.globalAlpha = 1;
+    }
+  }
+
   function drawLamp(P, step) {
     var cx = 346;
     // stepped flicker glow (stronger in the evening)
@@ -1012,6 +1103,7 @@
     });
     drawWhiteboard(P, now);
     drawPlant(P, step);
+    drawVinylShelf(P, step, now);
     drawLamp(P, step);
     drawDesk(P, now, date, step);
     // sofa + coffee table (incl. cat) shifted left as one group;
@@ -1164,6 +1256,7 @@
       if (d.notebooksByBc) data.notebooksByBc = d.notebooksByBc;
       if (d.pinNotes) data.pinNotes = d.pinNotes;
       if (typeof d.remindCount === 'number') data.remindCount = d.remindCount;
+      if (typeof d.musicPlaying === 'boolean') data.musicPlaying = d.musicPlaying;
       buildZones();
       if (ctx) drawScene(performance.now(), new Date());
     },

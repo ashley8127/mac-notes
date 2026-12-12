@@ -61,6 +61,11 @@
  *       prompt + Settings entry wiring, and the exported-page
  *       footer ("This notebook was created by <name>!") requested
  *       by PDF/PNG export only — never by the AI composite.
+ *   (l) focus music: vinyl crate zone/tooltip in the pixel room,
+ *       player panel + mini bar wiring, source classification
+ *       (direct audio vs YouTube/embed/playlist/invalid), and
+ *       settings persistence (sources/volume/last track sanitized
+ *       round-trip). No real audio or network.
  */
 'use strict';
 
@@ -934,7 +939,8 @@ function englishUiChecks() {
     const jsFiles = [
       'renderer/app.js', 'renderer/pixel-home.js', 'renderer/paper.js',
       'renderer/palettes.js', 'renderer/draw.js', 'renderer/pdf.js',
-      'renderer/storage.js', 'renderer/ai.js', 'main.js', 'main/storage.js',
+      'renderer/storage.js', 'renderer/ai.js', 'renderer/music.js',
+      'main.js', 'main/storage.js',
       'main/organizer.js', 'main/updater.js', 'main/ai.js',
       'tools/render-pixel-demo.js',
     ];
@@ -1169,6 +1175,162 @@ async function aiChecks() {
 }
 
 // ------------------------------------------- (i) 0.4.4 room polish (static)
+// ------------------------------------------------- (l) focus music
+function musicChecks() {
+  const pixelSrc = readRepo('renderer/pixel-home.js');
+  const htmlSrc = readRepo('renderer/index.html');
+  const appSrc = readRepo('renderer/app.js');
+  const cssSrc = readRepo('renderer/styles.css');
+  const music = require(path.join(repoRoot, 'renderer', 'music.js'));
+
+  check('music: vinyl crate zone + "Focus music" tooltip in the room', () => {
+    assert(pixelSrc.includes("id: 'vinyl'") && pixelSrc.includes("tip: 'Focus music'"),
+      'vinyl zone / Focus music tooltip missing from pixel-home.js');
+    assert(pixelSrc.includes('function drawVinylShelf(') &&
+           pixelSrc.includes('drawVinylShelf(P, step, now)'),
+      'drawVinylShelf not drawn in drawScene');
+    assert(pixelSrc.includes("cb.onZone('vinyl')"), 'vinyl zone does not fire onZone');
+    return 'crate drawn under the whiteboard; hover tooltip "Focus music"';
+  });
+
+  check('music: player panel + mini bar wired (panel, transport, add/remove)', () => {
+    for (const id of ['zone-music', 'music-list', 'music-empty', 'music-play',
+      'music-prev', 'music-next', 'music-stop', 'music-volume', 'music-progress',
+      'music-add-title', 'music-add-url', 'music-add-btn',
+      'music-mini', 'music-mini-play', 'music-mini-next', 'music-mini-stop']) {
+      assert(htmlSrc.includes(`id="${id}"`), 'index.html missing #' + id);
+    }
+    assert(htmlSrc.includes('Add a music source'), 'empty state missing');
+    assert(htmlSrc.indexOf('music.js') < htmlSrc.indexOf('app.js'),
+      'music.js must load before app.js');
+    assert(appSrc.includes("zone === 'vinyl'") && appSrc.includes("openPanel('music')"),
+      'app.js does not route the vinyl zone to the music panel');
+    assert(appSrc.includes('window.MacNotesMusic.init'), 'music player not initialised');
+    assert(cssSrc.includes('.zone-panel.zone-music') && cssSrc.includes('.music-mini{'),
+      'music panel/mini styles missing');
+    return 'panel + body-level mini bar present and routed';
+  });
+
+  check('music: source classification (audio vs youtube/embed/playlist/invalid)', () => {
+    const kind = (u) => music._classifySource(u).kind;
+    assert(kind('https://example.com/lofi.mp3') === 'audio', 'mp3 not audio');
+    assert(kind('https://radio.example.com/stream') === 'audio', 'extensionless radio not audio');
+    assert(kind('http://example.com/a.ogg?x=1') === 'audio', 'ogg not audio');
+    assert(kind('https://www.youtube.com/watch?v=abc') === 'youtube', 'youtube not flagged');
+    assert(kind('https://youtu.be/abc') === 'youtube', 'youtu.be not flagged');
+    assert(kind('https://open.spotify.com/playlist/abc') === 'embed', 'spotify not flagged');
+    assert(kind('https://example.com/list.m3u8') === 'playlist', 'm3u8 not flagged');
+    assert(kind('https://example.com/page.html') === 'embed', 'html page not flagged');
+    assert(kind('music/fountain-of-belleau-disc1.opus') === 'audio', 'bundled track not audio');
+    assert(kind('not a url') === 'invalid', 'garbage not invalid');
+    assert(kind('ftp://example.com/a.mp3') === 'invalid', 'ftp not invalid');
+    assert(/direct audio stream/.test(music._classifySource('https://youtu.be/abc').message),
+      'youtube message should point at direct streams');
+    return 'mp3/ogg/radio play; youtube/embed/playlist/invalid explained';
+  });
+
+  check('music: normalize + formatTime + titleFromUrl helpers', () => {
+    const n = music._normalizeMusic({
+      sources: [
+        { id: 'a', title: ' Lofi ', url: 'https://example.com/lofi-beats.mp3' },
+        { id: 'b', title: '', url: 'https://radio.example.com/jazz' },
+        { id: 'c', title: 'bad', url: 'javascript:alert(1)' },
+        'junk',
+      ],
+      volume: 1.7, lastTrackId: 'missing',
+    });
+    assert(n.sources.length === 2, 'bad sources kept: ' + JSON.stringify(n.sources));
+    assert(n.sources[0].title === 'Lofi', 'title not trimmed');
+    assert(n.sources[1].title === 'jazz', 'derived title = ' + n.sources[1].title);
+    assert(n.volume === 1, 'volume not clamped: ' + n.volume);
+    assert(n.lastTrackId === 'missing', 'lastTrackId should pass through for bundled ids');
+    assert(n.loop === 'off' && n.shuffle === false, 'loop/shuffle defaults wrong');
+    const n2 = music._normalizeMusic({ loop: 'one', shuffle: true });
+    assert(n2.loop === 'one' && n2.shuffle === true, 'loop/shuffle not kept');
+    assert(music._formatTime(65) === '1:05' && music._formatTime(NaN) === '--:--' &&
+           music._formatTime(Infinity) === '--:--', 'formatTime wrong');
+    assert(music._titleFromUrl('https://x.example/my_focus_mix.ogg') === 'my focus mix',
+      'titleFromUrl wrong');
+    return 'sources sanitized, volume clamped, times formatted';
+  });
+
+  check('music: settings persist sources/volume/last track (sanitized)', () => {
+    const storage = require(path.join(repoRoot, 'main', 'storage.js'));
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-music-'));
+    try {
+      const fresh = storage.getSettings(tmp);
+      assert(fresh.music.sources.length === 0 && fresh.music.volume === 0.8 &&
+             fresh.music.lastTrackId === null && fresh.music.loop === 'off' &&
+             fresh.music.shuffle === false,
+        'fresh music defaults wrong: ' + JSON.stringify(fresh.music));
+      storage.saveSettings(tmp, { autoBackup: true });
+      const saved = storage.saveSettings(tmp, { music: {
+        sources: [
+          { id: 's1', title: 'Lofi radio', url: 'https://radio.example.com/lofi' },
+          { id: 's2', title: 'YT', url: 'https://www.youtube.com/watch?v=abc' },
+          { id: 's3', title: 'bad', url: 'file:///etc/passwd' },
+        ],
+        volume: 0.35, lastTrackId: 'bundled-fountain', loop: 'all', shuffle: true,
+      } });
+      assert(saved.autoBackup === true, 'music patch clobbered other settings');
+      assert(saved.music.sources.length === 2, 'non-http source kept');
+      assert(saved.music.volume === 0.35 && saved.music.lastTrackId === 'bundled-fountain' &&
+             saved.music.loop === 'all' && saved.music.shuffle === true,
+        'volume/last track/loop/shuffle not saved: ' + JSON.stringify(saved.music));
+      const back = storage.getSettings(tmp);
+      assert(JSON.stringify(back.music) === JSON.stringify(saved.music),
+        'music settings did not round-trip');
+      let threw = null;
+      try { storage.saveSettings(tmp, { music: 'nope' }); } catch (err) { threw = err; }
+      assert(threw && /Invalid music/.test(threw.message), 'invalid music accepted');
+      return 'sources/volume/lastTrackId round-trip; junk dropped; patch merge safe';
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  check('music: bundled soundtrack on disk, offline, under the 150MB cap', () => {
+    const tracks = music._bundledTracks;
+    assert(Array.isArray(tracks) && tracks.length >= 4, 'bundled track list too small');
+    let total = 0;
+    for (const t of tracks) {
+      const file = path.join(repoRoot, 'renderer', t.url);
+      assert(fs.existsSync(file), 'bundled track missing on disk: ' + t.url);
+      const size = fs.statSync(file).size;
+      assert(size > 100000, 'bundled track suspiciously small: ' + t.url + ' ' + size);
+      total += size;
+      assert(t.duration > 0 && t.title && t.album, 'bundled track metadata incomplete: ' + t.id);
+    }
+    assert(total <= 150 * 1024 * 1024,
+      'bundled audio ' + (total / 1048576).toFixed(1) + 'MB exceeds the 150MB cap');
+    return tracks.length + ' bundled tracks, ' + (total / 1048576).toFixed(1) + 'MB total';
+  });
+
+  check('music: loop/shuffle + spinning vinyl wiring', () => {
+    for (const id of ['music-shuffle', 'music-loop', 'music-now-disc', 'music-mini-disc']) {
+      assert(htmlSrc.includes(`id="${id}"`), 'index.html missing #' + id);
+    }
+    const musicSrc = readRepo('renderer/music.js');
+    assert(musicSrc.includes("settings.loop === 'one'") && musicSrc.includes('settings.shuffle'),
+      'loop/shuffle logic missing');
+    assert(musicSrc.includes("classList.toggle('spinning', playing)"),
+      'spinning disc toggle missing');
+    assert(cssSrc.includes('.music-now-disc.spinning'), 'panel disc spin CSS missing');
+    assert(pixelSrc.includes('data.musicPlaying'), 'room playing indicator missing');
+    return 'shuffle, loop off/all/one, spinning disc in panel/mini/room';
+  });
+
+  check('offline: no web fonts/CDN in the renderer; updater fails silently', () => {
+    assert(!/fonts\.googleapis|fonts\.gstatic|cdn\.|unpkg|jsdelivr/.test(htmlSrc + cssSrc),
+      'external font/CDN reference remains');
+    assert(!/<link[^>]+href="https?:/.test(htmlSrc), 'external stylesheet link remains');
+    const mainSrc = readRepo('main.js');
+    assert(mainSrc.includes('runUpdateCheck(true).catch'),
+      'quiet update check must swallow offline errors');
+    return 'renderer loads zero network resources; quiet update check is silent offline';
+  });
+}
+
 function roomPolishChecks() {
   const pixelSrc = readRepo('renderer/pixel-home.js');
   const htmlSrc = readRepo('renderer/index.html');
@@ -1938,6 +2100,7 @@ async function main() {
   await aiChecks();
   roomPolishChecks();
   dialogAlignmentChecks();
+  musicChecks();
   await updaterChecks();
   profileChecks();
 

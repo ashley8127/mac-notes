@@ -2545,7 +2545,7 @@
   /* ---------------- init ---------------- */
   /* Zone panels float over the room; room objects open them. */
   function openPanel(name) {
-    ['calendar', 'reminds', 'pinboard'].forEach((zone) => {
+    ['calendar', 'reminds', 'pinboard', 'music'].forEach((zone) => {
       $('zone-' + zone).classList.toggle('hidden', zone !== name);
     });
     $('panel-backdrop').classList.toggle('hidden', !name);
@@ -2565,6 +2565,7 @@
       onOverflow: () => allBookcasesModal(),
       onZone: (zone) => {
         if (zone === 'whiteboard') { closePanels(); showView('whiteboard'); return; }
+        if (zone === 'vinyl') { openPanel('music'); return; }
         openPanel(zone);
       },
       onDropPdf: async (bc, file) => {
@@ -2611,6 +2612,15 @@
           renderOverlay(page);
           markDirty();
         },
+      });
+    }
+    if (window.MacNotesMusic) {
+      window.MacNotesMusic.init({
+        toast,
+        onPlayingChange: (playing) => {
+          if (window.PixelHome) window.PixelHome.setData({ musicPlaying: playing });
+        },
+        onOpenPanel: () => { showView('home'); openPanel('music'); },
       });
     }
     wireTheme();
