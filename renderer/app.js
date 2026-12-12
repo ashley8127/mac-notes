@@ -14,6 +14,9 @@
   const INK_COLORS = ['#2B2135', '#C65D7B', '#E03131', '#F08C00', '#E9C46A', '#2F9E44',
     '#1971C2', '#4E7AB1', '#7048E8', '#9B5FA6', '#8A6D4B', '#FFFFFF'];
   const PIN_COLORS = ['#FFE8A3', '#FFC9D6', '#C9E8D8', '#C5DBF5', '#E3D4F5', '#FFD9BE'];
+  /* Pinned pictures always sit on white polaroid paper (older boards stored
+     them yellow — normalize at render; text stickies keep their colour). */
+  const PIN_PICTURE_COLOR = '#FFFFFF';
   const COVER_STYLES = [
     { id: 'classic', name: 'Classic' }, { id: 'minimal', name: 'Minimal' },
     { id: 'floral', name: 'Floral' }, { id: 'stripes', name: 'Stripes' },
@@ -563,6 +566,12 @@
   }
 
   /* ---------------- pinboard ---------------- */
+  let pinZTop = 2;
+  function isPinPicture(note) { return !!(note && note.image && note.image.dataUrl); }
+  function pinPaperColor(note, idx) {
+    if (isPinPicture(note)) return PIN_PICTURE_COLOR;
+    return (note && note.color) || PIN_COLORS[(idx || 0) % PIN_COLORS.length];
+  }
   function renderStrokesTo(ctx, strokes, scale) {
     (strokes || []).forEach((s) => {
       if (!s.points || !s.points.length) return;
@@ -588,12 +597,21 @@
   }
   function renderPinboard() {
     const board = $('pinboard'); board.innerHTML = '';
+    if (!state.pinNotes.length) {
+      const empty = el('div', 'pin-empty');
+      empty.appendChild(el('div', 'pin-empty-pin', '📌'));
+      empty.appendChild(el('div', 'pin-empty-title', 'Pin something lovely'));
+      empty.appendChild(el('div', 'pin-empty-sub',
+        'Add a sticky note or pin a picture — drag notes around the board, ✎ to draw on one.'));
+      board.appendChild(empty);
+    }
     state.pinNotes.forEach((note, idx) => {
-      const n = el('div', 'pin-note');
+      const picture = isPinPicture(note);
+      const n = el('div', 'pin-note ' + (picture ? 'pin-note-picture' : 'pin-note-text'));
       n.style.left = (note.x || 0) + 'px'; n.style.top = (note.y || 0) + 'px';
-      n.style.background = note.color || PIN_COLORS[idx % PIN_COLORS.length];
-      n.style.transform = 'rotate(' + (((idx * 37) % 5) - 2) + 'deg)';
-      if (note.image && note.image.dataUrl) {
+      n.style.backgroundColor = pinPaperColor(note, idx);
+      n.style.setProperty('--pin-rot', (((idx * 37) % 5) - 2) + 'deg');
+      if (picture) {
         const img = document.createElement('img'); img.src = note.image.dataUrl; img.alt = 'Pinned picture';
         n.appendChild(img);
       }
@@ -605,8 +623,10 @@
       }
       const actions = el('div', 'pin-actions');
       const drawBtn = el('button', null, '✎'); drawBtn.title = 'Draw on this note';
+      drawBtn.setAttribute('aria-label', 'Draw on this note');
       drawBtn.onclick = (e) => { e.stopPropagation(); pinDrawModal(note); };
       const del = el('button', null, '×'); del.title = 'Remove note';
+      del.setAttribute('aria-label', 'Remove note');
       del.onclick = async (e) => { e.stopPropagation(); await Organizer.deletePinNote(note.id); await refreshPinboard(); };
       actions.append(drawBtn, del); n.appendChild(actions);
       n.addEventListener('dblclick', async () => {
@@ -624,6 +644,8 @@
       const board = $('pinboard').getBoundingClientRect();
       const startX = e.clientX, startY = e.clientY, ox = note.x || 0, oy = note.y || 0;
       let moved = false;
+      node.classList.add('is-dragging');
+      node.style.zIndex = String(++pinZTop);
       const move = (ev) => {
         moved = true;
         note.x = Math.max(0, Math.min(board.width - 120, ox + ev.clientX - startX));
@@ -631,6 +653,7 @@
         node.style.left = note.x + 'px'; node.style.top = note.y + 'px';
       };
       const up = async () => {
+        node.classList.remove('is-dragging');
         window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up);
         if (moved) { try { await Organizer.updatePinNote(note.id, { x: note.x, y: note.y }); } catch (err) { /* noop */ } }
       };
@@ -641,7 +664,7 @@
     const modal = openModal('Draw on the sticky note', 'Draw freely — your strokes are saved right on the pinned note.');
     const wrap = el('div');
     wrap.style.cssText = 'position:relative;width:480px;height:360px;max-width:100%;border-radius:12px;overflow:hidden;box-shadow:var(--shadow-sm)';
-    wrap.style.background = note.color || '#FFE8A3';
+    wrap.style.background = pinPaperColor(note);
     if (note.image && note.image.dataUrl) {
       const img = document.createElement('img'); img.src = note.image.dataUrl;
       img.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:.85';
@@ -686,7 +709,7 @@
       const x = 30 + (i % 5) * 46, y = 26 + (i % 4) * 40;
       try { await Organizer.addPinPicture(dataUrl, x, y); }
       catch (e) {
-        state.pinNotes.push({ id: crypto.randomUUID(), text: '', color: '#FFF9FB', x, y, image: { dataUrl } });
+        state.pinNotes.push({ id: crypto.randomUUID(), text: '', color: PIN_PICTURE_COLOR, x, y, image: { dataUrl } });
         await Organizer.savePinboard({ notes: state.pinNotes });
       }
       await refreshPinboard(); toast('Picture pinned 📌');

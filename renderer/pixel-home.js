@@ -541,7 +541,7 @@
     notes.forEach(function (note, i) {
       var col = i % 3, row = Math.floor(i / 3);
       var nx = x + 6 + col * 23, ny = y + 6 + row * 25;
-      R(nx, ny, 20, 21, note.color || PIN_COLORS[i % PIN_COLORS.length]);
+      R(nx, ny, 20, 21, (note.image && note.image.dataUrl) ? '#FFFFFF' : (note.color || PIN_COLORS[i % PIN_COLORS.length]));
       outline(nx, ny, 20, 21, 'rgba(120,80,20,0.4)');
       R(nx, ny + 18, 20, 3, 'rgba(120,80,20,0.18)');
       circle(nx + 10, ny + 3, 2, '#D6455B'); px(nx + 9, ny + 2, '#FFD3DE');
