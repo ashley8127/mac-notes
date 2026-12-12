@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /* Render pixel-home demo screenshots with headless Electron (real
-   Chromium canvas, so the bold-sans room labels and Vietnamese
-   diacritics render exactly as in the app — the old fillRect shim
-   could not draw real text at all).
+   Chromium canvas, so the semibold-sans room labels render exactly as
+   in the app — the old fillRect shim could not draw real text at
+   all). Demo seed titles are English, like the app defaults.
    Usage: node tools/render-pixel-demo.js [outDir] [scale]
      scale = CSS px per scene unit; default 4 = the 1920x1200 backing
      store, i.e. a 1:1 screenshot. Electron is taken from
@@ -22,7 +22,7 @@ fs.mkdirSync(outDir, { recursive: true });
 const demoData = {
   bookcases: [
     { id: 'bc1', title: 'Study', palette: ['#102B53', '#50698D', '#CEB5D4', '#4E7AB1', '#7D9FC0'] },
-    { id: 'bc2', title: 'Giá sách của tôi', palette: ['#C65D7B', '#EFA8BE', '#F9E8EE', '#F3C6D3', '#E88CA0'] },
+    { id: 'bc2', title: 'My Bookshelf', palette: ['#C65D7B', '#EFA8BE', '#F9E8EE', '#F3C6D3', '#E88CA0'] },
     { id: 'bc3', title: 'Ideas', palette: ['#2E7D6B', '#7FC8B5', '#DFF5EE', '#A8DFCF', '#4FA98F'] },
   ],
   notebooksByBc: {
@@ -33,7 +33,7 @@ const demoData = {
     ],
     bc2: [],
     bc3: [
-      { id: 'n7', title: 'Sketches', pageCount: 9 }, { id: 'n8', title: 'Ghi chú', pageCount: 14 },
+      { id: 'n7', title: 'Sketches', pageCount: 9 }, { id: 'n8', title: 'Notes', pageCount: 14 },
       { id: 'n9', title: 'Travel', pageCount: 7 }, { id: 'n10', title: 'Poems', pageCount: 5 },
     ],
   },

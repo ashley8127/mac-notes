@@ -13,7 +13,7 @@ with pen-tablet pressure support, PDF annotation, autosave — no account, no cl
 - **Home = pixel-art library room** (`renderer/pixel-home.js`): the room is
   drawn with `fillRect` in a 480×300 scene on a 1920×1200 backing canvas
   (4× supersampled) — chunky indie-game pixels, while room labels are
-  crisp bold-sans pills/nameplates at backing resolution (readable,
+  crisp semibold-sans pills/nameplates at backing resolution (readable,
   Vietnamese diacritics included), and stepped ambient animation (lamp
   flicker, dust motes, plant sway, mug steam, live clock, cat breathing,
   drifting clouds / twinkling stars). A cozy room — wooden bookshelves
@@ -44,7 +44,7 @@ with pen-tablet pressure support, PDF annotation, autosave — no account, no cl
     undo/redo, autosave.
   - **Reminders**: add / toggle / delete with due date-time,
     overdue highlighting.
-  - **Pinboard (bảng ghim)**: corkboard, draggable sticky papernotes, pin a
+  - **Pinboard**: corkboard, draggable sticky papernotes, pin a
     picture, draw on a papernote (editor overlay reusing the draw engine).
 - Notebooks: create with cover style/color + paper template/pattern; edit
   later; password lock UI (privacy lock, unlock prompt, re-lock button).

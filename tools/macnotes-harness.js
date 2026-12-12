@@ -747,27 +747,44 @@ function htmlStrings(src) {
 }
 
 function englishUiChecks() {
-  check('english-ui: no Vietnamese diacritics in index.html + app.js strings', () => {
+  // Full-English app: UI strings, defaults and demo seeds alike. Scans
+  // string literals in every app/demo JS file (user-entered text is
+  // data, never a literal, so it cannot false-positive), visible HTML
+  // strings, and README lines. Excludes this harness itself (it holds
+  // Vietnamese test patterns) and docs/TEST-REPORT.md (historical).
+  check('english-ui: no Vietnamese diacritics in UI/default/demo strings + README', () => {
     const offenders = [];
     for (const s of htmlStrings(readRepo('renderer/index.html'))) {
       if (hasVietnameseDiacritics(s.text)) {
         offenders.push(`renderer/index.html:${s.line}: ${JSON.stringify(s.text)}`);
       }
     }
-    for (const s of jsStringLiterals(readRepo('renderer/app.js'))) {
-      if (hasVietnameseDiacritics(s.text)) {
-        offenders.push(`renderer/app.js:${s.line}: ${JSON.stringify(s.text)}`);
+    const jsFiles = [
+      'renderer/app.js', 'renderer/pixel-home.js', 'renderer/paper.js',
+      'renderer/palettes.js', 'renderer/draw.js', 'renderer/pdf.js',
+      'renderer/storage.js', 'main.js', 'main/storage.js',
+      'main/organizer.js', 'tools/render-pixel-demo.js',
+    ];
+    for (const file of jsFiles) {
+      for (const s of jsStringLiterals(readRepo(file))) {
+        if (hasVietnameseDiacritics(s.text)) {
+          offenders.push(`${file}:${s.line}: ${JSON.stringify(s.text)}`);
+        }
       }
     }
+    readRepo('README.md').split('\n').forEach((line, i) => {
+      if (hasVietnameseDiacritics(line)) {
+        offenders.push(`README.md:${i + 1}: ${JSON.stringify(line.trim())}`);
+      }
+    });
     if (offenders.length > 0) {
-      // List every offender (the i18n pass works from this list), then FAIL.
       console.log(`  english-ui offenders (${offenders.length}):`);
       for (const o of offenders) console.log('    ' + o);
     }
     assert(offenders.length === 0,
-      `${offenders.length} Vietnamese string(s) remain (listed above) — ` +
-      'expected until round-3 i18n lands');
-    return 'all UI strings in index.html + app.js are diacritic-free';
+      `${offenders.length} Vietnamese string(s) remain (listed above)`);
+    return `all UI/default/demo strings (${jsFiles.length} JS files + index.html) ` +
+      'and README are diacritic-free';
   });
 }
 

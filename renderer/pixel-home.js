@@ -1,8 +1,8 @@
 /* MacNotes — PIXEL ART library room home.
    The scene is laid out in 480x300 logical units but rendered onto a
    1920x1200 backing canvas (SS=4): every pixel-art rect is drawn SSxSS,
-   so the art stays chunky, while text is real bold sans-serif rendered
-   at backing resolution — crisp and fully readable, Vietnamese
+   so the art stays chunky, while text is real semibold (600) sans-serif
+   rendered at backing resolution — crisp and fully readable, Vietnamese
    diacritics included (the old 3x5 bitmap font was neither).
    All furniture is placed like a real room: shelves on the back wall, a
    standing office whiteboard (metal frame, legs, caster wheels, marker
@@ -19,6 +19,7 @@
 
   var SS = 4; // backing-store supersample: 480x300 scene -> 1920x1200 canvas
   var FONT_STACK = 'system-ui, -apple-system, "Segoe UI", "Helvetica Neue", Arial, "Noto Sans", sans-serif';
+  var LABEL_WEIGHT = 600; // semibold room labels/tags/nameplates (owner round 4)
 
   /* ---------- colour helpers ---------- */
   function hexRgb(hex) {
@@ -123,7 +124,7 @@
   }
   /* ---------- readable text (real sans, backing resolution) ---------- */
   function setFont(size, weight, spacing, italic) {
-    ctx.font = (italic ? 'italic ' : '') + (weight || 700) + ' ' +
+    ctx.font = (italic ? 'italic ' : '') + (weight || LABEL_WEIGHT) + ' ' +
       (size * SS) + 'px ' + FONT_STACK;
     try { ctx.letterSpacing = ((spacing || 0) * SS) + 'px'; } catch (e) {}
   }
@@ -198,11 +199,11 @@
   /* Notebook-spine title: rotated, reading bottom-to-top, fitted to the
      spine length. Diacritics render normally, just sideways. */
   function spineText(str, cx, cy, maxLen, color) {
-    var fit = fitText(str, maxLen, 7.5, 700, 0.2, 6);
+    var fit = fitText(str, maxLen, 7.5, LABEL_WEIGHT, 0.2, 6);
     ctx.save();
     ctx.translate(cx * SS, cy * SS);
     ctx.rotate(-Math.PI / 2);
-    setFont(fit.size, 700, 0.2);
+    setFont(fit.size, LABEL_WEIGHT, 0.2);
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillStyle = color;
     ctx.fillText(fit.str, 0, 0);
@@ -474,7 +475,7 @@
     roundedRect(x, y, w, h, 5, '#FFF3E2', P.woodDark);
     R(x + 4, y + 2, w - 8, 2, P.woodLight);
     drawText('+ Bookcase', x + w / 2, y + h / 2 + 1, '#A63D57',
-      { size: 9.5, weight: 800, maxW: w - 26 });
+      { size: 9.5, weight: LABEL_WEIGHT, maxW: w - 26 });
     heart(x + 9, y + 8, '#E88CA0');
     heart(x + w - 9, y + 8, '#E88CA0');
   }
@@ -708,7 +709,7 @@
     // nameplate pill, perfectly centred; title keeps its own case and
     // diacritics, shrinking/ellipsising only if the cell is narrow
     pill(x + w / 2, y + 8.5, bc.title, '#6E4525',
-      { size: 9, weight: 800, maxW: w - 18, minSize: 6.5, padX: 13, h: 14,
+      { size: 9, weight: LABEL_WEIGHT, maxW: w - 18, minSize: 6.5, padX: 13, h: 14,
         bg: '#FFF3E2', border: P.woodDark, shadow: false });
     // palette dots along the bottom frame
     palette.slice(0, 5).forEach(function (hex, i) {
@@ -721,7 +722,7 @@
       // Empty shelf: hint + "+" share one centre line, no overlap.
       var cxm = x + Math.floor(w / 2), cym = y + Math.floor(h / 2);
       pill(cxm, cym - 32, 'An empty shelf', '#FFE9D2',
-        { size: 9, weight: 800, maxW: w - 20, minSize: 6.5, padX: 12, h: 15,
+        { size: 9, weight: LABEL_WEIGHT, maxW: w - 20, minSize: 6.5, padX: 12, h: 15,
           bg: 'rgba(46,26,18,0.45)', border: 'rgba(255,233,210,0.4)' });
       var pid = 'plus:' + bc.id;
       var pdy = (hover && hover.id === pid) ? -3 : liftFor(pid, now);
@@ -731,9 +732,9 @@
       for (var j = 0; j < 30; j += 3) { px(bx, by + j, '#FFE9D2'); px(bx + 15, by + j, '#FFE9D2'); }
       R(cxm - 1, by + 10, 3, 11, '#FFE9D2'); R(cxm - 5, by + 14, 11, 3, '#FFE9D2');
       drawText('Tap + to add', cxm, cym + 23, '#FFE9D2',
-        { size: 8.5, weight: 700, maxW: w - 16, shadow: 'rgba(46,26,18,0.8)' });
+        { size: 8.5, weight: LABEL_WEIGHT, maxW: w - 16, shadow: 'rgba(46,26,18,0.8)' });
       drawText('a notebook', cxm, cym + 34, '#FFE9D2',
-        { size: 8.5, weight: 700, maxW: w - 16, shadow: 'rgba(46,26,18,0.8)' });
+        { size: 8.5, weight: LABEL_WEIGHT, maxW: w - 16, shadow: 'rgba(46,26,18,0.8)' });
       heart(cxm, cym - 46, '#E88CA0');
     } else {
       lay.decor.forEach(function (area) {
@@ -771,7 +772,7 @@
       R(x + 3, baseline, w - 6, 4, P.woodDark);
     }
     pill(x + w / 2, y + h / 2, '+' + cell.overflow.length + ' more', '#FFFFFF',
-      { size: 10, weight: 800, maxW: w - 12, minSize: 7, padX: 12, h: 18,
+      { size: 10, weight: LABEL_WEIGHT, maxW: w - 12, minSize: 7, padX: 12, h: 18,
         bg: '#C65D7B', border: '#8A3A52' });
   }
 
@@ -795,11 +796,11 @@
     roundedRect(x + 20, sy, w - 40, 70, 7,
       isDark() ? '#322A4C' : '#FFF9FB', isDark() ? '#5A4C86' : '#E7B7C8');
     var ink = isDark() ? '#F3C6D3' : '#A63D57';
-    drawText('Your library', cxm, sy + 16, ink, { size: 15, weight: 800, maxW: w - 56 });
-    drawText('is waiting', cxm, sy + 33, ink, { size: 15, weight: 800, maxW: w - 56 });
+    drawText('Your library', cxm, sy + 16, ink, { size: 15, weight: LABEL_WEIGHT, maxW: w - 56 });
+    drawText('is waiting', cxm, sy + 33, ink, { size: 15, weight: LABEL_WEIGHT, maxW: w - 56 });
     var dy = liftFor('create-first', now);
     pill(cxm, sy + 54 + dy, '+ Create a bookcase', '#FFFFFF',
-      { size: 9.5, weight: 800, maxW: w - 64, padX: 18, h: 18,
+      { size: 9.5, weight: LABEL_WEIGHT, maxW: w - 64, padX: 18, h: 18,
         bg: '#C65D7B', border: '#8A3A52' });
   }
 
@@ -988,7 +989,7 @@
   function tag(P, cx, cy, label, id, now) {
     var dy = (hover && hover.id === id) ? -2 : 0;
     pill(cx, cy + dy, label, P.tagText,
-      { size: 8.5, weight: 800, spacing: 0.5, padX: 15, h: 15,
+      { size: 8.5, weight: LABEL_WEIGHT, spacing: 0.5, padX: 15, h: 15,
         bg: P.tagBg, border: P.tagBorder });
   }
 
@@ -1030,7 +1031,10 @@
     tag(P, 72, 234, 'Whiteboard', 'whiteboard', now);
     tag(P, 363, 124, 'Reminders', 'reminds', now);
     tag(P, 433, 183, 'Pinboard', 'pinboard', now);
-    tag(P, 416, 276, 'Calendar', 'calendar', now);
+    // Calendar tag sits just under the desk calendar (366,166, 30x34;
+    // desktop top at y=200): centred on the desk's left drawer, clear
+    // of the calendar/book stack/mug above and the Pinboard tag.
+    tag(P, 386, 218, 'Calendar', 'calendar', now);
     // hover glow outline (spines draw their own)
     if (hover && hover.kind !== 'spine' && hover.kind !== 'plus') {
       ctx.globalAlpha = 0.9;
