@@ -34,6 +34,13 @@
  *       top-bar sizing stay), no decorative fake spines/stacks and
  *       exactly one lily-vase draw site, hanging sign lowered, sofa
  *       group shifted left.
+ *   (k) in-app updater (main/updater.js) with mocked fetch/fs only —
+ *       no real network: version compare, asset selection, GitHub
+ *       error states (private-repo 404, token, rate limit, network),
+ *       download progress/size/digest + redirect auth stripping,
+ *       bundle verification, swap + rollback, end-to-end install
+ *       from a real zip, token store (0600, encrypted, excluded
+ *       from library backups), pending-backup cleanup, UI wiring.
  */
 'use strict';
 
@@ -882,7 +889,7 @@ function englishUiChecks() {
       'renderer/app.js', 'renderer/pixel-home.js', 'renderer/paper.js',
       'renderer/palettes.js', 'renderer/draw.js', 'renderer/pdf.js',
       'renderer/storage.js', 'main.js', 'main/storage.js',
-      'main/organizer.js', 'tools/render-pixel-demo.js',
+      'main/organizer.js', 'main/updater.js', 'tools/render-pixel-demo.js',
     ];
     for (const file of jsFiles) {
       for (const s of jsStringLiterals(readRepo(file))) {
@@ -957,6 +964,523 @@ function roomPolishChecks() {
   });
 }
 
+// ------------------------------------------------- (k) in-app updater
+// All network is mocked fetch; all filesystem work happens in temp
+// dirs. The end-to-end install uses a real zip of a fake .app.
+function mockHeaders(obj) {
+  const lower = {};
+  for (const [k, v] of Object.entries(obj || {})) lower[k.toLowerCase()] = v;
+  return { get: (name) => (name.toLowerCase() in lower ? lower[name.toLowerCase()] : null) };
+}
+function mockResponse({ status = 200, json = null, headers = {}, chunks = null } = {}) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    headers: mockHeaders(headers),
+    json: async () => json,
+    body: chunks ? {
+      getReader() {
+        let i = 0;
+        return {
+          read: async () => (i < chunks.length
+            ? { done: false, value: chunks[i++] }
+            : { done: true, value: undefined }),
+        };
+      },
+    } : null,
+  };
+}
+function fakeRelease(tag, assets) {
+  return {
+    tag_name: tag,
+    name: 'MacNotes ' + String(tag).replace(/^v/, ''),
+    body: '## What is new\n\n- **Faster** shelves\n- `pinboard` polish\n\nSee [notes](https://example.invalid).',
+    published_at: '2026-12-12T00:00:00Z',
+    assets: assets || [{
+      id: 42, name: 'MacNotes-0.5.0-arm64-mac.zip', size: 12345,
+      url: 'https://api.github.com/repos/ashley8127/mac-notes/releases/assets/42',
+      browser_download_url: 'https://github.com/ashley8127/mac-notes/releases/download/v0.5.0/MacNotes-0.5.0-arm64-mac.zip',
+    }],
+  };
+}
+function writeFakeApp(appPath, version, marker, bundleId) {
+  fs.mkdirSync(path.join(appPath, 'Contents', 'MacOS'), { recursive: true });
+  fs.writeFileSync(path.join(appPath, 'Contents', 'Info.plist'),
+    '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict>\n' +
+    '<key>CFBundleShortVersionString</key><string>' + version + '</string>\n' +
+    '<key>CFBundleIdentifier</key><string>' + (bundleId || 'com.ashley8127.macnotes') + '</string>\n' +
+    '<key>CFBundleExecutable</key><string>MacNotes</string>\n</dict></plist>\n');
+  const exe = path.join(appPath, 'Contents', 'MacOS', 'MacNotes');
+  fs.writeFileSync(exe, '#!/bin/sh\necho ' + marker + '\n');
+  fs.chmodSync(exe, 0o755);
+  fs.writeFileSync(path.join(appPath, 'Contents', 'marker.txt'), marker);
+}
+async function expectUpdateError(promise, code) {
+  let err = null;
+  try { await promise; } catch (e) { err = e; }
+  assert(err, 'expected UpdateError ' + code + ', but the call succeeded');
+  assert(err.code === code, 'expected error code ' + code + ', got ' + err.code + ' (' + err.message + ')');
+  return err;
+}
+
+async function updaterChecks() {
+  const Updater = require(path.join(repoRoot, 'main', 'updater.js'));
+  const crypto = require('crypto');
+
+  check('updater: version compare (numeric, v-prefix, prerelease)', () => {
+    const cases = [
+      ['0.4.5', '0.4.5', 0], ['v0.4.6', '0.4.5', 1], ['0.4.5', '0.4.10', -1],
+      ['0.10.0', '0.9.9', 1], ['1.0.0', '0.99.99', 1], ['1.0.0-beta', '1.0.0', -1],
+      ['1.0.0-beta.2', '1.0.0-beta.10', -1], ['1.0.0+build5', '1.0.0', 0],
+    ];
+    for (const [a, b, want] of cases) {
+      assert(Updater.compareVersions(a, b) === want,
+        `compareVersions(${a}, ${b}) = ${Updater.compareVersions(a, b)}, want ${want}`);
+    }
+    assert(Updater.isNewerVersion('v0.5.0', '0.4.5') === true, '0.5.0 should be newer');
+    assert(Updater.isNewerVersion('0.4.5', '0.4.5') === false, 'same version is not newer');
+    return cases.length + ' comparisons';
+  });
+
+  check('updater: unparseable versions are rejected, never guessed', () => {
+    for (const bad of ['', 'latest', '0.4', 'v1', 'a.b.c', null, undefined, 42]) {
+      assert(Updater.parseVersion(bad) === null, 'parseVersion accepted ' + JSON.stringify(bad));
+      assert(Updater.compareVersions(bad, '0.4.5') === null, 'compareVersions guessed for ' + JSON.stringify(bad));
+      assert(Updater.isNewerVersion(bad, '0.4.5') === false, 'isNewerVersion true for ' + JSON.stringify(bad));
+    }
+    return 'empty/short/non-numeric tags all null';
+  });
+
+  check('updater: asset selection picks the arm64 mac zip among decoys', () => {
+    const assets = [
+      { id: 1, name: 'MacNotes-0.5.0-arm64-mac.zip.blockmap', size: 100, url: 'https://api.github.com/x/1' },
+      { id: 2, name: 'MacNotes-0.5.0-x64-mac.zip', size: 200, url: 'https://api.github.com/x/2' },
+      { id: 3, name: 'Source code.zip', size: 300, url: 'https://api.github.com/x/3' },
+      { id: 4, name: 'MacNotes-0.5.0-arm64-mac.zip', size: 400, url: 'https://api.github.com/x/4', digest: 'sha256:abc' },
+      { id: 5, name: 'notes.txt', size: 10, url: 'https://api.github.com/x/5' },
+    ];
+    const picked = Updater.selectAsset(assets, { version: '0.5.0', arch: 'arm64' });
+    assert(picked && picked.id === 4 && picked.size === 400 && picked.digest === 'sha256:abc',
+      'picked ' + JSON.stringify(picked));
+    const intel = Updater.selectAsset(assets, { version: '0.5.0', arch: 'x64' });
+    assert(intel && intel.id === 2, 'x64 picked ' + JSON.stringify(intel));
+    return 'blockmap/intel/source decoys skipped; arch honoured both ways';
+  });
+
+  check('updater: asset selection with no usable zip returns null', () => {
+    assert(Updater.selectAsset([], { version: '0.5.0', arch: 'arm64' }) === null, 'empty assets');
+    assert(Updater.selectAsset(null, {}) === null, 'null assets');
+    assert(Updater.selectAsset([{ name: 'a.zip', size: 0, url: 'u' }], {}) === null, 'zero-size zip');
+    assert(Updater.selectAsset([{ name: 'a.dmg', size: 5, url: 'u' }], {}) === null, 'dmg only');
+    assert(Updater.selectAsset(
+      [{ name: 'a.zip', size: 5, url: 'http://example.invalid/a.zip' }], {}) === null,
+      'plain-http asset accepted');
+    return 'no zip -> null (UI shows no-asset state, no Update button)';
+  });
+
+  await check('updater: check finds newer release, sends token only to api.github.com', async () => {
+    const seen = [];
+    const fetchImpl = async (url, opts) => {
+      seen.push({ url, headers: opts.headers });
+      return mockResponse({ json: fakeRelease('v0.5.0') });
+    };
+    const res = await Updater.checkForUpdates({
+      fetchImpl, token: 'github_pat_TESTTOKEN1234567890', currentVersion: '0.4.5', arch: 'arm64',
+    });
+    assert(res.status === 'update-available' && res.latestVersion === '0.5.0', JSON.stringify(res));
+    assert(res.asset && res.asset.name === 'MacNotes-0.5.0-arm64-mac.zip', 'asset missing');
+    assert(res.notes.includes('Faster shelves') && !res.notes.includes('**') && !res.notes.includes('##'),
+      'notes snippet not cleaned: ' + JSON.stringify(res.notes));
+    assert(seen.length === 1 && seen[0].url ===
+      'https://api.github.com/repos/ashley8127/mac-notes/releases/latest', 'url = ' + seen[0].url);
+    assert(seen[0].headers.Authorization === 'Bearer github_pat_TESTTOKEN1234567890', 'auth header missing');
+    assert(/MacNotes\/0\.4\.5/.test(seen[0].headers['User-Agent']), 'user-agent missing version');
+    return 'update-available 0.5.0, snippet cleaned, auth + UA sent';
+  });
+
+  await check('updater: check reports up-to-date for same and older releases', async () => {
+    for (const tag of ['v0.4.5', 'v0.4.4']) {
+      const res = await Updater.checkForUpdates({
+        fetchImpl: async () => mockResponse({ json: fakeRelease(tag) }),
+        token: null, currentVersion: '0.4.5', arch: 'arm64',
+      });
+      assert(res.status === 'up-to-date' && res.asset === null, tag + ' -> ' + res.status);
+    }
+    return 'v0.4.5 and v0.4.4 both up-to-date against 0.4.5';
+  });
+
+  await check('updater: private-repo 404 without token explains the token', async () => {
+    let sentAuth = 'unset';
+    const err = await expectUpdateError(Updater.checkForUpdates({
+      fetchImpl: async (url, opts) => {
+        sentAuth = opts.headers.Authorization;
+        return mockResponse({ status: 404, json: { message: 'Not Found' } });
+      },
+      token: null, currentVersion: '0.4.5',
+    }), 'private-repo');
+    assert(/private/i.test(err.message) && /token/i.test(err.message),
+      'message does not explain: ' + err.message);
+    assert(sentAuth === undefined, 'Authorization sent without a token');
+    return '404 + no token -> private-repo, actionable message, no auth header';
+  });
+
+  await check('updater: token/access/rate-limit error states are distinct', async () => {
+    const mk = (status, headers) => Updater.checkForUpdates({
+      fetchImpl: async () => mockResponse({ status, headers, json: {} }),
+      token: 'github_pat_TESTTOKEN1234567890', currentVersion: '0.4.5',
+    });
+    await expectUpdateError(mk(404), 'token-access');
+    await expectUpdateError(mk(401), 'token-rejected');
+    await expectUpdateError(mk(403, { 'x-ratelimit-remaining': '0' }), 'rate-limited');
+    await expectUpdateError(mk(429), 'rate-limited');
+    await expectUpdateError(mk(403, { 'x-ratelimit-remaining': '59' }), 'forbidden');
+    await expectUpdateError(mk(500), 'http-500');
+    return '404/token, 401, 403+0, 429, 403, 500 mapped';
+  });
+
+  await check('updater: network failure and bad release tag are clear errors', async () => {
+    await expectUpdateError(Updater.checkForUpdates({
+      fetchImpl: async () => { throw new Error('getaddrinfo ENOTFOUND'); },
+      token: null, currentVersion: '0.4.5',
+    }), 'network');
+    await expectUpdateError(Updater.checkForUpdates({
+      fetchImpl: async () => mockResponse({ json: fakeRelease('nightly') }),
+      token: null, currentVersion: '0.4.5',
+    }), 'bad-release');
+    return 'offline -> network; non-version tag -> bad-release';
+  });
+
+  await check('updater: download reports progress, verifies size + digest, strips auth on redirect', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-upd-'));
+    try {
+      const payload = Buffer.alloc(3000, 7);
+      const digest = 'sha256:' + crypto.createHash('sha256').update(payload).digest('hex');
+      const calls = [];
+      const fetchImpl = async (url, opts) => {
+        calls.push({ url, auth: opts.headers.Authorization });
+        if (url.startsWith('https://api.github.com/')) {
+          return mockResponse({
+            status: 302,
+            headers: { location: 'https://release-assets.githubusercontent.com/signed?sig=x' },
+          });
+        }
+        return mockResponse({
+          chunks: [payload.subarray(0, 1000), payload.subarray(1000, 2000), payload.subarray(2000)],
+        });
+      };
+      const progress = [];
+      const dest = path.join(tmp, 'update.zip');
+      const out = await Updater.downloadAsset({
+        fetchImpl,
+        asset: { name: 'update.zip', size: payload.length, digest, url: 'https://api.github.com/repos/ashley8127/mac-notes/releases/assets/42' },
+        token: 'github_pat_TESTTOKEN1234567890',
+        destPath: dest,
+        currentVersion: '0.4.5',
+        onProgress: (p) => progress.push(p),
+      });
+      assert(out.bytes === 3000 && fs.statSync(dest).size === 3000, 'downloaded bytes wrong');
+      assert(progress.length === 3 && progress[2].percent === 100 &&
+        progress[0].received === 1000 && progress[1].received === 2000,
+        'progress wrong: ' + JSON.stringify(progress));
+      assert(calls[0].auth === 'Bearer github_pat_TESTTOKEN1234567890', 'auth missing on API hop');
+      assert(calls[1].auth === undefined, 'token leaked to redirect host: ' + calls[1].url);
+      return '3 progress events to 100%; size+sha256 verified; auth stripped cross-host';
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  await check('updater: incomplete or corrupt download is deleted, never installed', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-upd-'));
+    try {
+      const dest = path.join(tmp, 'update.zip');
+      await expectUpdateError(Updater.downloadAsset({
+        fetchImpl: async () => mockResponse({ chunks: [Buffer.alloc(10)] }),
+        asset: { name: 'update.zip', size: 9999, url: 'https://api.github.com/x/1' },
+        destPath: dest,
+      }), 'size-mismatch');
+      assert(!fs.existsSync(dest), 'partial download left on disk');
+      const payload = Buffer.alloc(100, 3);
+      await expectUpdateError(Updater.downloadAsset({
+        fetchImpl: async () => mockResponse({ chunks: [payload] }),
+        asset: {
+          name: 'update.zip', size: 100,
+          digest: 'sha256:' + '0'.repeat(64), url: 'https://api.github.com/x/1',
+        },
+        destPath: dest,
+      }), 'digest-mismatch');
+      assert(!fs.existsSync(dest), 'corrupt download left on disk');
+      return 'size-mismatch + digest-mismatch both clean up';
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  await check('updater: bundle verification (version, bundle id, executable)', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-upd-'));
+    try {
+      const app = path.join(tmp, 'MacNotes.app');
+      writeFakeApp(app, '0.5.0', 'new');
+      const ok = await Updater.verifyAppBundle(app, { expectedVersion: '0.5.0' });
+      assert(ok.version === '0.5.0' && ok.executable === 'MacNotes', JSON.stringify(ok));
+      await expectUpdateError(
+        Updater.verifyAppBundle(app, { expectedVersion: '0.6.0' }), 'version-mismatch');
+      const wrongId = path.join(tmp, 'Other.app');
+      writeFakeApp(wrongId, '0.5.0', 'x', 'com.example.other');
+      await expectUpdateError(
+        Updater.verifyAppBundle(wrongId, { expectedVersion: '0.5.0' }), 'bad-bundle');
+      const noExe = path.join(tmp, 'Broken.app');
+      writeFakeApp(noExe, '0.5.0', 'x');
+      fs.rmSync(path.join(noExe, 'Contents', 'MacOS', 'MacNotes'));
+      await expectUpdateError(
+        Updater.verifyAppBundle(noExe, { expectedVersion: '0.5.0' }), 'bad-bundle');
+      await expectUpdateError(
+        Updater.verifyAppBundle(path.join(tmp, 'Missing.app'), { expectedVersion: '0.5.0' }),
+        'bad-bundle');
+      return 'exact version + bundle id + executable all enforced';
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  await check('updater: swap installs new bundle and keeps old as backup', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-upd-'));
+    try {
+      const apps = path.join(tmp, 'Applications');
+      const current = path.join(apps, 'MacNotes.app');
+      const fresh = path.join(tmp, 'downloaded', 'MacNotes.app');
+      writeFakeApp(current, '0.4.5', 'old');
+      writeFakeApp(fresh, '0.5.0', 'new');
+      const { installedPath, backupPath } = await Updater.stageAndSwap({
+        currentAppPath: current, newAppPath: fresh,
+      });
+      assert(installedPath === current, 'installed path changed');
+      assert(fs.readFileSync(path.join(current, 'Contents', 'marker.txt'), 'utf8') === 'new',
+        'new bundle not in place');
+      assert(/\.MacNotes-backup-[\w-]+\.app$/.test(backupPath), 'backup name: ' + backupPath);
+      assert(fs.readFileSync(path.join(backupPath, 'Contents', 'marker.txt'), 'utf8') === 'old',
+        'backup does not hold the old bundle');
+      const leftovers = fs.readdirSync(apps).filter((n) => n.includes('update-'));
+      assert(leftovers.length === 0, 'staged bundle left behind: ' + leftovers);
+      return 'new in place, old preserved as .MacNotes-backup-*.app';
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  await check('updater: failed swap restores the old bundle untouched', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-upd-'));
+    try {
+      const apps = path.join(tmp, 'Applications');
+      const current = path.join(apps, 'MacNotes.app');
+      const fresh = path.join(tmp, 'downloaded', 'MacNotes.app');
+      writeFakeApp(current, '0.4.5', 'old');
+      writeFakeApp(fresh, '0.5.0', 'new');
+      const renameImpl = async (a, b) => {
+        if (a.includes('.MacNotes-update-')) throw new Error('simulated rename failure');
+        return fs.promises.rename(a, b);
+      };
+      await expectUpdateError(Updater.stageAndSwap({
+        currentAppPath: current, newAppPath: fresh, renameImpl,
+      }), 'install-failed');
+      assert(fs.readFileSync(path.join(current, 'Contents', 'marker.txt'), 'utf8') === 'old',
+        'old bundle not restored');
+      assert(fs.readdirSync(apps).join(',') === 'MacNotes.app',
+        'leftovers after rollback: ' + fs.readdirSync(apps));
+      return 'rename failure mid-swap -> old app back, no staged/backup litter';
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  await check('updater: end-to-end install from a real zip (mocked download)', async () => {
+    let hasZip = true;
+    try { execFileSync('which', ['zip'], { stdio: 'pipe' }); } catch (e) { hasZip = false; }
+    if (!hasZip) return 'SKIP-NOTE: zip command unavailable';
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-upd-'));
+    try {
+      const apps = path.join(tmp, 'Applications');
+      const current = path.join(apps, 'MacNotes.app');
+      writeFakeApp(current, '0.4.5', 'old');
+      const stage = path.join(tmp, 'stage');
+      writeFakeApp(path.join(stage, 'MacNotes.app'), '0.5.0', 'new');
+      const zipPath = path.join(tmp, 'MacNotes-0.5.0-arm64-mac.zip');
+      execFileSync('zip', ['-r', '-q', zipPath, 'MacNotes.app'], { cwd: stage });
+      const zipBytes = fs.readFileSync(zipPath);
+      const check = Updater.interpretRelease(fakeRelease('v0.5.0', [{
+        id: 42, name: 'MacNotes-0.5.0-arm64-mac.zip', size: zipBytes.length,
+        url: 'https://api.github.com/repos/ashley8127/mac-notes/releases/assets/42',
+        digest: 'sha256:' + crypto.createHash('sha256').update(zipBytes).digest('hex'),
+      }]), '0.4.5', 'arm64');
+      const stages = [];
+      const result = await Updater.performUpdate({
+        check,
+        token: 'github_pat_TESTTOKEN1234567890',
+        currentAppPath: current,
+        tmpRoot: tmp,
+        platform: 'linux', // unzip path; ditto is the darwin branch
+        fetchImpl: async () => mockResponse({
+          chunks: [zipBytes.subarray(0, 500), zipBytes.subarray(500)],
+        }),
+        onProgress: (p) => stages.push(p.stage),
+      });
+      assert(result.version === '0.5.0', 'result version ' + result.version);
+      assert(fs.readFileSync(path.join(current, 'Contents', 'marker.txt'), 'utf8') === 'new',
+        'installed bundle is not the new one');
+      assert(fs.readFileSync(path.join(result.backupPath, 'Contents', 'marker.txt'), 'utf8') === 'old',
+        'backup does not hold the old bundle');
+      for (const stageName of ['downloading', 'extracting', 'verifying', 'installing', 'restarting']) {
+        assert(stages.includes(stageName), 'progress stage missing: ' + stageName + ' in ' + stages);
+      }
+      // Pending marker + first launch of the new version cleans up.
+      const userData = path.join(tmp, 'userData');
+      Updater.writePending(userData, {
+        newVersion: '0.5.0', previousVersion: '0.4.5', backupPath: result.backupPath,
+      });
+      const wrong = await Updater.cleanupPendingUpdate({
+        dir: userData, currentVersion: '0.4.5', currentAppPath: current,
+      });
+      assert(wrong.cleaned === false && fs.existsSync(result.backupPath),
+        'backup cleaned before the new version ever launched');
+      const cleaned = await Updater.cleanupPendingUpdate({
+        dir: userData, currentVersion: '0.5.0', currentAppPath: current,
+      });
+      assert(cleaned.cleaned === true && !fs.existsSync(result.backupPath),
+        'backup not cleaned after new version launched');
+      assert(!fs.existsSync(path.join(userData, 'updater-pending.json')), 'pending marker left');
+      return 'download->verify->swap->backup; backup removed on new-version launch';
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  await check('updater: wrong-version zip never touches the installed app', async () => {
+    let hasZip = true;
+    try { execFileSync('which', ['zip'], { stdio: 'pipe' }); } catch (e) { hasZip = false; }
+    if (!hasZip) return 'SKIP-NOTE: zip command unavailable';
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-upd-'));
+    try {
+      const apps = path.join(tmp, 'Applications');
+      const current = path.join(apps, 'MacNotes.app');
+      writeFakeApp(current, '0.4.5', 'old');
+      const stage = path.join(tmp, 'stage');
+      writeFakeApp(path.join(stage, 'MacNotes.app'), '9.9.9', 'impostor');
+      const zipPath = path.join(tmp, 'MacNotes-0.5.0-arm64-mac.zip');
+      execFileSync('zip', ['-r', '-q', zipPath, 'MacNotes.app'], { cwd: stage });
+      const zipBytes = fs.readFileSync(zipPath);
+      const check = Updater.interpretRelease(fakeRelease('v0.5.0', [{
+        id: 42, name: 'MacNotes-0.5.0-arm64-mac.zip', size: zipBytes.length,
+        url: 'https://api.github.com/repos/ashley8127/mac-notes/releases/assets/42',
+      }]), '0.4.5', 'arm64');
+      await expectUpdateError(Updater.performUpdate({
+        check, currentAppPath: current, tmpRoot: tmp, platform: 'linux',
+        fetchImpl: async () => mockResponse({ chunks: [zipBytes] }),
+      }), 'version-mismatch');
+      assert(fs.readFileSync(path.join(current, 'Contents', 'marker.txt'), 'utf8') === 'old',
+        'installed app changed');
+      assert(fs.readdirSync(apps).join(',') === 'MacNotes.app',
+        'litter next to installed app: ' + fs.readdirSync(apps));
+      return 'plist 9.9.9 vs release 0.5.0 -> refused before swap';
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  check('updater: token store (0600, encrypted, state never exposes it)', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-upd-'));
+    try {
+      const cipher = {
+        encrypt: (plain) => Buffer.from('enc:' + plain.split('').reverse().join('')),
+        decrypt: (buf) => buf.toString().replace(/^enc:/, '').split('').reverse().join(''),
+      };
+      const store = Updater.createTokenStore({ dir: tmp, ...cipher });
+      assert(store.hasToken() === false && store.load() === null, 'empty store should have no token');
+      const secret = 'github_pat_TESTTOKEN1234567890';
+      const state = store.save('  ' + secret + '  ');
+      assert(state.hasToken === true && !JSON.stringify(state).includes(secret),
+        'state leaks the token: ' + JSON.stringify(state));
+      assert(store.load() === secret, 'encrypted round-trip failed');
+      const onDisk = fs.readFileSync(path.join(tmp, 'updater-token.json'), 'utf8');
+      assert(!onDisk.includes(secret), 'token stored in plain text despite cipher');
+      if (process.platform !== 'win32') {
+        const mode = fs.statSync(path.join(tmp, 'updater-token.json')).mode & 0o777;
+        assert(mode === 0o600, 'token file mode = ' + mode.toString(8) + ', want 600');
+      }
+      for (const bad of ['', 'short', 'has spaces in it ..........', null]) {
+        let threw = null;
+        try { store.save(bad); } catch (e) { threw = e; }
+        assert(threw && threw.code === 'bad-token', 'accepted bad token ' + JSON.stringify(bad));
+      }
+      store.clear();
+      assert(store.hasToken() === false && store.load() === null, 'clear did not remove token');
+      return 'save/load/clear, 0600, ciphertext on disk, bad tokens rejected';
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  check('updater: token file is excluded from library backup zip', () => {
+    const storage = require(path.join(repoRoot, 'main', 'storage.js'));
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-upd-'));
+    try {
+      const baseDir = path.join(tmp, 'userData');
+      fs.mkdirSync(baseDir, { recursive: true });
+      fs.writeFileSync(path.join(baseDir, 'settings.json'), '{"autoBackup":false}');
+      fs.writeFileSync(path.join(baseDir, 'updater-token.json'), '{"data":"SECRET"}');
+      fs.writeFileSync(path.join(baseDir, 'updater-pending.json'), '{}');
+      const dest = path.join(tmp, 'backup.zip');
+      storage.exportLibraryZip(baseDir, dest);
+      const listing = execFileSync('unzip', ['-l', dest], { encoding: 'utf8' });
+      assert(listing.includes('settings.json'), 'settings.json missing from backup');
+      assert(!listing.includes('updater-token.json'), 'TOKEN LEAKED INTO BACKUP ZIP');
+      assert(!listing.includes('updater-pending.json'), 'pending marker leaked into backup');
+      return 'backup has settings.json, no updater-token/pending';
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  await check('updater: pending cleanup refuses tampered backup paths', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-upd-'));
+    try {
+      const victim = path.join(tmp, 'Applications', 'Important.app');
+      fs.mkdirSync(victim, { recursive: true });
+      fs.writeFileSync(path.join(victim, 'keep.txt'), 'keep');
+      const userData = path.join(tmp, 'userData');
+      Updater.writePending(userData, {
+        newVersion: '0.5.0', previousVersion: '0.4.5', backupPath: victim,
+      });
+      const res = await Updater.cleanupPendingUpdate({
+        dir: userData, currentVersion: '0.5.0',
+        currentAppPath: path.join(tmp, 'Applications', 'MacNotes.app'),
+      });
+      assert(res.cleaned === true && res.backupPath === null, JSON.stringify(res));
+      assert(fs.existsSync(path.join(victim, 'keep.txt')), 'tampered marker deleted a folder');
+      return 'only .MacNotes-backup-*.app siblings are ever removed';
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  check('updater: UI wiring (badge dot, Settings section, quiet check)', () => {
+    const html = readRepo('renderer/index.html');
+    const appJs = readRepo('renderer/app.js');
+    const mainJs = readRepo('main.js');
+    const css = readRepo('renderer/styles.css');
+    assert(html.includes('id="settings-update-dot"'), 'badge dot missing from Settings button');
+    assert(css.includes('.settings-update-dot{'), 'badge dot CSS missing');
+    assert(appJs.includes("'Check for updates'") && appJs.includes('updater-token-input') &&
+      appJs.includes('renderSettingsBadge'), 'Settings updater section missing');
+    assert(mainJs.includes('scheduleQuietUpdateCheck') &&
+      mainJs.includes('runUpdateCheck(true)'), 'quiet launch check missing');
+    assert(!/lastCheck:\s*lastUpdateCheck\b/.test(mainJs),
+      'main sends the full check (with asset URL) to the renderer');
+    assert(mainJs.includes('publicUpdateCheck(lastUpdateCheck)'),
+      'renderer state is not the public projection');
+    return 'dot + section + quiet check present; renderer gets public state only';
+  });
+}
+
 // ------------------------------------------------------------------- main
 async function main() {
   console.log(`MacNotes QA harness — repo: ${repoRoot}`);
@@ -971,6 +1495,7 @@ async function main() {
   a4Checks();
   englishUiChecks();
   roomPolishChecks();
+  await updaterChecks();
 
   const passed = results.filter((r) => r.status === 'PASS').length;
   const skipped = results.filter((r) => r.status === 'SKIP').length;

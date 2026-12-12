@@ -68,4 +68,22 @@ contextBridge.exposeInMainWorld('macNotes', {
     savePng: (dataUrl, defaultName) => ipcRenderer.invoke('export:save-png', dataUrl, defaultName),
     notebookPdf: (defaultName) => ipcRenderer.invoke('export:notebook-pdf', defaultName),
   },
+  updater: {
+    getState: () => ipcRenderer.invoke('updater:get-state'),
+    setToken: (token) => ipcRenderer.invoke('updater:set-token', token),
+    clearToken: () => ipcRenderer.invoke('updater:clear-token'),
+    check: () => ipcRenderer.invoke('updater:check'),
+    install: () => ipcRenderer.invoke('updater:install'),
+    openTokenPage: () => ipcRenderer.invoke('updater:open-token-page'),
+    onProgress: (cb) => {
+      const listener = (e, payload) => cb(payload);
+      ipcRenderer.on('updater:progress', listener);
+      return () => ipcRenderer.removeListener('updater:progress', listener);
+    },
+    onState: (cb) => {
+      const listener = (e, payload) => cb(payload);
+      ipcRenderer.on('updater:state', listener);
+      return () => ipcRenderer.removeListener('updater:state', listener);
+    },
+  },
 });

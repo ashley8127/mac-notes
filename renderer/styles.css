@@ -622,3 +622,34 @@ html[data-theme="dark"] .pin-draw-tools .pill-btn.active{color:#2A1830}
    may still wrap the dots rather than clip them. */
 #color-swatches,#wb-colors{flex-wrap:nowrap}
 @media(max-width:560px){#color-swatches,#wb-colors{flex-wrap:wrap}}
+
+/* ---------- in-app updater (Settings) ---------- */
+/* Quiet launch check: an available update is only this dot on the
+   Settings button — no popup. Absolute so the uniform top-bar
+   sizing (132x38) is untouched. */
+#btn-settings{position:relative}
+.settings-update-dot{position:absolute;top:5px;right:7px;width:10px;height:10px;border-radius:50%;
+  background:var(--danger);border:2px solid var(--card);box-shadow:var(--shadow-sm)}
+.pill-btn:disabled{opacity:.55;cursor:default;transform:none}
+.pill-btn:disabled:hover{transform:none;border-color:var(--border)}
+.pill-btn.solid:disabled:hover{border-color:rgba(198,93,123,.5);
+  border-color:color-mix(in srgb,var(--accent) 55%,transparent)}
+.updater-section{padding:2px 0 4px}
+.updater-status{margin-top:9px;background:var(--accent-soft);border:1.5px solid var(--border);
+  border-radius:14px;padding:10px 13px;font-size:13px;line-height:1.5;overflow-wrap:anywhere}
+.updater-status b{color:var(--accent-strong)}
+.updater-status.is-error{background:transparent;border-color:var(--danger);color:var(--text)}
+.updater-status.is-error b{color:var(--danger)}
+.updater-notes{margin-top:8px;white-space:pre-wrap;max-height:132px;overflow-y:auto;
+  background:var(--input);border:1.5px dashed var(--border);border-radius:12px;
+  padding:9px 12px;font-size:12.5px;line-height:1.55;color:var(--text)}
+.updater-progress{margin-top:10px}
+.updater-progress-track{height:10px;border-radius:999px;background:var(--accent-soft);
+  border:1.5px solid var(--border);overflow:hidden}
+.updater-progress-bar{height:100%;width:0;border-radius:999px;
+  background:linear-gradient(90deg,var(--card-pink2),var(--accent));transition:width .25s ease}
+.updater-progress-label{margin-top:6px;font-size:12px;color:var(--muted);font-weight:700}
+.updater-token-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:9px}
+.updater-token-row input{flex:1 1 260px;min-width:0}
+.updater-token-row .pill-btn{flex:0 0 auto}
+.updater-help{margin-top:8px}

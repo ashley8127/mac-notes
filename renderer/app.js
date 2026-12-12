@@ -44,6 +44,8 @@
     engine: null, pdfDoc: null, saveTimer: null, flipping: false,
     calCursor: null, calSelected: null, calNotes: {}, calEvents: [],
     pinNotes: [], settings: { autoBackup: false, backupFolder: '', shortcuts: [] },
+    updater: { currentVersion: '', hasToken: false, lastCheck: null, busy: false, installing: false },
+    modalLocked: false,
     zoombox: { on: false, region: { x: 90, y: 320, w: 320, h: 95 }, drawing: null },
   };
 
@@ -93,7 +95,10 @@
     $('modal-root').appendChild(back);
     return { body, actions, box, close: closeModal };
   }
-  function closeModal() { $('modal-root').innerHTML = ''; }
+  function closeModal() {
+    if (state.modalLocked) return; // an update install is in progress
+    $('modal-root').innerHTML = '';
+  }
   function modalButtons(modal, okLabel, onOk) {
     const cancel = el('button', 'pill-btn', 'Cancel'); cancel.onclick = closeModal;
     const ok = el('button', 'pill-btn solid', okLabel);
@@ -1855,8 +1860,292 @@
       if (e.key === 'ArrowRight') flipTo(state.currentPageIdx + 1);
     });
   }
+  /* ---------------- settings: in-app updater ----------------
+     The check/download/swap all happen in the main process
+     (main/updater.js); this section only renders state. The saved
+     GitHub token never comes back to the renderer — only whether
+     one exists. A quiet launch check in main puts a dot on the
+     Settings button when an update is waiting; no popup. */
+  function updaterBridge() {
+    return (window.macNotes && window.macNotes.updater) || null;
+  }
+  function formatBytes(n) {
+    if (!n && n !== 0) return '';
+    if (n < 1024) return n + ' B';
+    if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+    return (n / (1024 * 1024)).toFixed(1) + ' MB';
+  }
+  function renderSettingsBadge() {
+    const dot = $('settings-update-dot');
+    const btn = $('btn-settings');
+    if (!dot || !btn) return;
+    const check = state.updater.lastCheck;
+    const available = !!(check && check.status === 'update-available');
+    dot.classList.toggle('hidden', !available);
+    btn.title = available
+      ? 'MacNotes ' + check.latestVersion + ' is available — open Settings to update'
+      : 'Backup & settings';
+  }
+  function applyUpdaterState(s) {
+    if (!s || typeof s !== 'object') return;
+    if (s.currentVersion) state.updater.currentVersion = s.currentVersion;
+    if (typeof s.hasToken === 'boolean') state.updater.hasToken = s.hasToken;
+    if ('lastCheck' in s) state.updater.lastCheck = s.lastCheck;
+    renderSettingsBadge();
+    renderUpdaterSection();
+  }
+  async function loadUpdater() {
+    const bridge = updaterBridge();
+    if (!bridge) return;
+    try { applyUpdaterState(await bridge.getState()); } catch (e) { /* older backend */ }
+    if (typeof bridge.onState === 'function') bridge.onState(applyUpdaterState);
+    if (typeof bridge.onProgress === 'function') bridge.onProgress(renderUpdaterProgress);
+  }
+  function renderUpdaterProgress(p) {
+    const wrap = $('updater-progress');
+    if (!wrap || !p) return;
+    const bar = $('updater-progress-bar');
+    const label = $('updater-progress-label');
+    wrap.classList.remove('hidden');
+    if (p.stage === 'downloading') {
+      const pct = typeof p.percent === 'number' ? p.percent : 0;
+      if (bar) bar.style.width = pct + '%';
+      if (label) {
+        label.textContent = 'Downloading… ' + pct + '%' +
+          (p.total ? ' (' + formatBytes(p.received) + ' of ' + formatBytes(p.total) + ')' : '');
+      }
+    } else {
+      if (bar) bar.style.width = p.stage === 'restarting' ? '100%' : '92%';
+      if (label) label.textContent = p.message || 'Working…';
+    }
+  }
+  function renderUpdaterSection() {
+    const statusBox = $('updater-status');
+    if (!statusBox) return; // Settings dialog not open
+    const u = state.updater;
+    const check = u.lastCheck;
+    const checkBtn = $('updater-check-btn');
+    const updateBtn = $('updater-update-btn');
+    const versionLine = $('updater-version-line');
+    if (versionLine) {
+      versionLine.textContent = u.currentVersion
+        ? 'You are on MacNotes ' + u.currentVersion + '.'
+        : 'Checking which version this is…';
+    }
+    statusBox.innerHTML = '';
+    statusBox.classList.remove('is-error');
+    let showUpdate = false;
+    if (u.installing) {
+      statusBox.appendChild(el('b', null, 'Installing the update…'));
+      statusBox.appendChild(el('div', null,
+        'MacNotes will restart by itself when it is done. Your library is not touched.'));
+    } else if (u.busy) {
+      statusBox.textContent = 'Checking GitHub for a newer version…';
+    } else if (!check) {
+      statusBox.textContent = u.hasToken
+        ? 'Press “Check for updates” to see whether a newer MacNotes is out.'
+        : 'MacNotes releases live in a private GitHub repository, so checking ' +
+          'needs a GitHub token (below). Without one, GitHub hides the releases.';
+    } else if (check.status === 'up-to-date') {
+      statusBox.appendChild(el('b', null, 'You are up to date.'));
+      statusBox.appendChild(el('div', null,
+        'MacNotes ' + (check.latestVersion || u.currentVersion) + ' is the latest release.'));
+    } else if (check.status === 'update-available') {
+      statusBox.appendChild(el('b', null, 'MacNotes ' + check.latestVersion + ' is available.'));
+      const detail = check.asset
+        ? 'Download size: ' + formatBytes(check.asset.size) + '. Installing keeps a backup ' +
+          'of this version until the new one has launched successfully.'
+        : 'That release has no downloadable macOS zip, so it cannot be installed from here.';
+      statusBox.appendChild(el('div', null, detail));
+      if (check.notes) statusBox.appendChild(el('div', 'updater-notes', check.notes));
+      showUpdate = !!check.asset;
+    } else if (check.status === 'error') {
+      statusBox.classList.add('is-error');
+      statusBox.appendChild(el('b', null, 'Update check failed.'));
+      statusBox.appendChild(el('div', null, check.message || 'Something went wrong. Try again.'));
+    }
+    if (checkBtn) checkBtn.disabled = u.busy || u.installing;
+    if (updateBtn) {
+      updateBtn.classList.toggle('hidden', !showUpdate && !u.installing);
+      updateBtn.disabled = u.busy || u.installing;
+      updateBtn.textContent = check && check.latestVersion
+        ? '⬆ Update to ' + check.latestVersion : '⬆ Update';
+    }
+    const tokenInput = $('updater-token-input');
+    const clearBtn = $('updater-token-clear');
+    if (tokenInput) {
+      tokenInput.placeholder = u.hasToken
+        ? 'A token is saved on this Mac — paste a new one to replace it'
+        : 'Paste a GitHub token (Contents: read-only)';
+      tokenInput.disabled = u.busy || u.installing;
+    }
+    if (clearBtn) {
+      clearBtn.classList.toggle('hidden', !u.hasToken);
+      clearBtn.disabled = u.busy || u.installing;
+    }
+    for (const id of ['updater-token-save', 'updater-token-page']) {
+      const btn = $(id);
+      if (btn) btn.disabled = u.busy || u.installing;
+    }
+    // While installing, the dialog footer is inert too (the modal
+    // itself is locked open so progress stays on screen).
+    document.querySelectorAll('.modal-actions .pill-btn').forEach((btn) => {
+      btn.disabled = u.installing;
+    });
+  }
+  async function runUpdaterCheck() {
+    const bridge = updaterBridge();
+    if (!bridge || state.updater.busy || state.updater.installing) return;
+    state.updater.busy = true;
+    renderUpdaterSection();
+    try {
+      const check = await bridge.check();
+      state.updater.lastCheck = check;
+      if (check && check.error) {
+        state.updater.lastCheck = { status: 'error', message: check.error };
+      }
+    } catch (e) {
+      state.updater.lastCheck = { status: 'error', message: e.message };
+    } finally {
+      state.updater.busy = false;
+      renderSettingsBadge();
+      renderUpdaterSection();
+    }
+  }
+  async function runUpdaterInstall() {
+    const bridge = updaterBridge();
+    if (!bridge || state.updater.installing) return;
+    state.updater.installing = true;
+    state.modalLocked = true; // keep the progress dialog on screen
+    renderUpdaterSection();
+    renderUpdaterProgress({ stage: 'downloading', received: 0, total: null, percent: 0 });
+    try {
+      const res = await bridge.install();
+      if (res && res.status === 'restarting') {
+        renderUpdaterProgress({ stage: 'restarting', message: 'Update installed. Restarting MacNotes…' });
+        return; // main relaunches the app; stay locked
+      }
+      state.updater.installing = false;
+      state.modalLocked = false;
+      const progress = $('updater-progress');
+      if (progress) progress.classList.add('hidden');
+      if (res && res.status === 'up-to-date') {
+        state.updater.lastCheck = res;
+        toast('You are already on the latest version');
+      } else {
+        state.updater.lastCheck = {
+          status: 'error',
+          message: (res && (res.message || res.error)) || 'The update could not be installed.',
+        };
+      }
+      renderSettingsBadge();
+      renderUpdaterSection();
+    } catch (e) {
+      state.updater.installing = false;
+      state.modalLocked = false;
+      const progress = $('updater-progress');
+      if (progress) progress.classList.add('hidden');
+      state.updater.lastCheck = { status: 'error', message: e.message };
+      renderUpdaterSection();
+    }
+  }
+  function updaterSection() {
+    const section = el('div', 'updater-section');
+    const row = el('div', 'settings-row');
+    const text = el('div', 'grow');
+    text.appendChild(el('b', null, 'Check for updates'));
+    const versionLine = el('div', 'muted small', '');
+    versionLine.id = 'updater-version-line';
+    text.appendChild(versionLine);
+    const checkBtn = el('button', 'pill-btn', 'Check for updates');
+    checkBtn.id = 'updater-check-btn';
+    checkBtn.onclick = runUpdaterCheck;
+    const updateBtn = el('button', 'pill-btn solid hidden', '⬆ Update');
+    updateBtn.id = 'updater-update-btn';
+    updateBtn.onclick = runUpdaterInstall;
+    row.append(text, checkBtn, updateBtn);
+    section.appendChild(row);
+
+    const statusBox = el('div', 'updater-status');
+    statusBox.id = 'updater-status';
+    statusBox.setAttribute('aria-live', 'polite');
+    section.appendChild(statusBox);
+
+    const progress = el('div', 'updater-progress hidden');
+    progress.id = 'updater-progress';
+    const track = el('div', 'updater-progress-track');
+    const bar = el('div', 'updater-progress-bar');
+    bar.id = 'updater-progress-bar';
+    track.appendChild(bar);
+    const label = el('div', 'updater-progress-label', '');
+    label.id = 'updater-progress-label';
+    progress.append(track, label);
+    section.appendChild(progress);
+
+    const tokenRow = el('div', 'updater-token-row');
+    const tokenInput = el('input');
+    tokenInput.id = 'updater-token-input';
+    tokenInput.type = 'password';
+    tokenInput.autocomplete = 'off';
+    tokenInput.spellcheck = false;
+    tokenInput.setAttribute('aria-label', 'GitHub token for update checks');
+    const saveBtn = el('button', 'pill-btn', 'Save token');
+    saveBtn.id = 'updater-token-save';
+    saveBtn.onclick = async () => {
+      const bridge = updaterBridge();
+      if (!bridge) return;
+      try {
+        const res = await bridge.setToken(tokenInput.value);
+        if (res && res.error) throw new Error(res.error);
+        applyUpdaterState(res);
+        tokenInput.value = '';
+        toast('Token saved on this Mac 🔑');
+        await runUpdaterCheck();
+      } catch (e) {
+        state.updater.lastCheck = { status: 'error', message: e.message || String(e) };
+        renderUpdaterSection();
+      }
+    };
+    const clearBtn = el('button', 'pill-btn danger hidden', 'Remove saved token');
+    clearBtn.id = 'updater-token-clear';
+    clearBtn.onclick = async () => {
+      const bridge = updaterBridge();
+      if (!bridge) return;
+      try {
+        const res = await bridge.clearToken();
+        if (res && res.error) throw new Error(res.error);
+        applyUpdaterState(res);
+        toast('Saved token removed');
+      } catch (e) { toast(e.message); }
+    };
+    tokenRow.append(tokenInput, saveBtn, clearBtn);
+    section.appendChild(tokenRow);
+
+    const help = el('div', 'muted small updater-help',
+      'The token is stored only on this Mac (in the macOS Keychain when available), ' +
+      'is never included in library backups, and is only sent to GitHub to read releases. ' +
+      'A fine-grained token limited to the ashley8127/mac-notes repository with ' +
+      'Contents: read-only is enough.');
+    const tokenPageBtn = el('button', 'pill-btn', 'Create a token on GitHub…');
+    tokenPageBtn.id = 'updater-token-page';
+    tokenPageBtn.onclick = async () => {
+      const bridge = updaterBridge();
+      if (bridge) { try { await bridge.openTokenPage(); } catch (e) { toast(e.message); } }
+    };
+    const helpRow = el('div', 'row-gap');
+    helpRow.appendChild(tokenPageBtn);
+    section.append(help, helpRow);
+    return section;
+  }
+
   function settingsModal() {
-    const modal = openModal('Settings & backup', 'Export your whole library, set up automatic backups, and map shortcuts for the Deco 640’s 8 hardware keys.', true);
+    const modal = openModal('Settings & backup', 'Check for updates, export your whole library, set up automatic backups, and map shortcuts for the Deco 640’s 8 hardware keys.', true);
+    modal.body.appendChild(updaterSection());
+    renderUpdaterSection();
+    // Refresh version/token/last-check in case the quiet launch
+    // check finished after this dialog was opened earlier.
+    const bridge = updaterBridge();
+    if (bridge) bridge.getState().then(applyUpdaterState).catch(() => {});
     const backupRow = el('div', 'settings-row');
     const backupText = el('div', 'grow');
     backupText.appendChild(el('b', null, 'Export library (.zip)'));
@@ -1974,6 +2263,7 @@
     wireKeyboard();
     setTool('pen');
     await loadSettings();
+    await loadUpdater();
     await refreshLibrary();
     await refreshCalendar();
     await refreshReminders();
