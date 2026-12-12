@@ -24,7 +24,7 @@ with pen-tablet pressure support, PDF annotation, autosave — no account, no cl
   Demo screenshots: `docs/shots/pixel-home-light.png` /
   `pixel-home-dark.png` (regenerate with `node tools/render-pixel-demo.js`). The room
   itself is the navigation (all UI text in English): each bookcase is a shelf
-  unit themed by a 5-color palette (33 curated palettes in
+  unit themed by a colour palette (33 curated palettes in
   `renderer/palettes.js`, incl. the owner's Space Cadet) and each notebook is
   a book spine on the shelf (colour/decoration only, no title text on the
   spine; the title shows in the hover tooltip) — click a spine to open it, a nameplate for
