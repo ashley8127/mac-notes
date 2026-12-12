@@ -447,3 +447,15 @@ prove the badges are gone. Independent verifier: APPROVE (diff
 limited to pixel-home.js + screenshots, node --check clean,
 harness 56/56, shots read as images). Merged to main, packaged
 `MacNotes-0.4.3-arm64-mac.zip`, GitHub Release v0.4.3.
+
+## 0.4.4 polish QA (2026-12-12)
+
+Owner feedback batch: remove zone tags, remove top-bar + Bookcase
+(keep Ready), one lily vase, spines only for real notebooks, no
+washi on pinned pictures, area eraser (stroke splitting), sofa
+left, hanging sign lowered. Branches fix/room-polish-044 (2f977b0,
+harness 60/60) + fix/pinboard-eraser-044 (bc574f8, harness 62/62).
+Independent verifier: APPROVE (temp-clone merge zero conflicts,
+combined harness 66/66, node --check clean, screenshots inspected).
+Merged to main, packaged MacNotes-0.4.4-arm64-mac.zip, GitHub
+Release v0.4.4. Real-Mac smoke test remains the owner's.

@@ -1,8 +1,8 @@
 # MacNotes
 
-## ⬇️ [Download MacNotes 0.4.3](https://github.com/ashley8127/mac-notes/releases/tag/v0.4.3)
+## ⬇️ [Download MacNotes 0.4.4](https://github.com/ashley8127/mac-notes/releases/tag/v0.4.4)
 
-Download `MacNotes-0.4.3-arm64-mac.zip` from the release page, unzip it, then
+Download `MacNotes-0.4.4-arm64-mac.zip` from the release page, unzip it, then
 right-click `MacNotes.app` → **Open** on first launch (unsigned app). Apple
 Silicon (arm64) macOS.
 
@@ -138,10 +138,20 @@ features, lecture audio recording.
   spine foot are gone; locked/PDF state still shows in the hover
   tooltip. Harness 56/56; screenshots
   `docs/shots/pixel-home-{light,dark}.png`.
-- Packaged build: `MacNotes-0.4.3-arm64-mac.zip` (macOS arm64, unsigned).
+- **0.4.4 polish (2026-12-12):** zone caption tags (Calendar,
+  Whiteboard, Pinboard, Reminders) removed from the room; duplicate
+  top-bar "+ Bookcase" button removed (Ready kept); exactly one glass
+  lily vase; no decorative fake spines — a spine exists only for a
+  real notebook, in its color; washi tape removed from pinned
+  picture notes (pin only); eraser is now a normal area eraser
+  (partial stroke erase, undo + export consistent); sofa/table moved
+  left; hanging "+ Bookcase" sign lowered so it is not clipped.
+  Harness 66/66; screenshots `docs/shots/pixel-home-{light,dark}.png`,
+  `pinboard-light.png`, `eraser-area.png`.
+- Packaged build: `MacNotes-0.4.4-arm64-mac.zip` (macOS arm64, unsigned).
 
 ## Install
-1. Download and unzip `MacNotes-0.4.3-arm64-mac.zip` → `MacNotes.app`.
+1. Download and unzip `MacNotes-0.4.4-arm64-mac.zip` → `MacNotes.app`.
 2. The app is unsigned, so on first launch **right-click the app → Open**
    (don't double-click), then confirm **Open** in the dialog. If macOS
    still blocks it: System Settings → Privacy & Security → **Open Anyway**.
@@ -155,7 +165,7 @@ features, lecture audio recording.
 - A separate verifier agent reviews each branch (re-runs tests, reads the
   code) and only then merges into `main`. No branch merges without the
   verifier's approval.
-- Automated harness: 56/56 checks passing (syntax, storage API, organizer
+- Automated harness: 66/66 checks passing (syntax, storage API, organizer
   API, draw engine, PDF.js, IPC coverage, packaging, A4, English UI,
   white picture paper). Living report: `docs/TEST-REPORT.md`.
 - Not yet verified on a real Mac: actual pen pressure on macOS, native
@@ -164,7 +174,7 @@ features, lecture audio recording.
   owner's smoke test (draw with the pen, open + annotate a PDF, export).
 
 ## Roadmap
-1. Owner smoke-tests 0.4.3 on a real Mac (pixel room, flip, pen pressure).
+1. Owner smoke-tests 0.4.4 on a real Mac (pixel room, flip, pen pressure).
 2. Two-page spread view (deferred).
 3. Polish: known small issues from the verifier's list (id validation,
    undo/redo init guard, sort order, IPC error surfacing, date checks).
