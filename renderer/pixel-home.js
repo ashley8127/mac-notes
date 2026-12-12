@@ -70,7 +70,8 @@
   /* ---------- state ---------- */
   var canvas = null, ctx = null, cb = {};
   var data = { bookcases: [], notebooksByBc: {}, pinNotes: [], remindCount: 0,
-    musicPlaying: false, flashcardCount: 0, exams: [], timerRunning: false };
+    musicPlaying: false, flashcardCount: 0, exams: [], timerRunning: false,
+    };
   var hover = null;          // hovered hit-zone
   var pop = null;            // {id, start} click bounce
   var sparkles = [];         // click sparkle particles
@@ -811,14 +812,12 @@
 
     var lay = spineLayout(cell);
     if (!lay.notebooks.length) {
-      // Empty shelf: hint + "+" share one centre line, no overlap.
+      // Empty shelf: dashed "+" spine + hint share one centre line.
+      // (owner 13/12: no "An empty shelf" label)
       var cxm = x + Math.floor(w / 2), cym = y + Math.floor(h / 2);
-      pill(cxm, cym - 32, 'An empty shelf', '#FFE9D2',
-        { size: 9, weight: LABEL_WEIGHT, maxW: w - 20, minSize: 6.5, padX: 12, h: 15,
-          bg: 'rgba(46,26,18,0.45)', border: 'rgba(255,233,210,0.4)' });
       var pid = 'plus:' + bc.id;
       var pdy = (hover && hover.id === pid) ? -3 : liftFor(pid, now);
-      var bx = cxm - 7, by = cym - 15 + pdy;
+      var bx = cxm - 7, by = cym - 28 + pdy;
       ctx.globalAlpha = 0.25; R(bx, by, 15, 30, '#FFF3E2'); ctx.globalAlpha = 1;
       for (var i = 0; i < 15; i += 3) { px(bx + i, by, '#FFE9D2'); px(bx + i, by + 29, '#FFE9D2'); }
       for (var j = 0; j < 30; j += 3) { px(bx, by + j, '#FFE9D2'); px(bx + 14, by + j, '#FFE9D2'); }
@@ -903,94 +902,66 @@
     R(x + 4, y - 8, 3, 2, color);
     R(x + 5, y - 6, 2, 2, color);
   }
-  function drawVinylShelf(P, step, now) {
-    // Gramophone drawn from scratch in the room's own pixel style
-    // (owner 0.6.5: the pasted artwork never fit the room). Same
-    // pastel palette + soft-brown outlines as the furniture, brass
-    // horn facing RIGHT into the room, far left; a stack of records
-    // sits immediately to its RIGHT, tight against the machine.
-    // Clicking opens the focus-music player; while playing a marker
-    // spins on the disc and music notes stream out of the horn.
-    var dy = liftFor('vinyl', now);
-    var dark = isDark();
-    var brassA = dark ? '#C98F4E' : '#F7D9A8';   // horn highlight
-    var brassB = dark ? '#B07A3E' : '#F2C879';   // horn body
-    var brassC = dark ? '#8F6130' : '#E3A857';   // horn shade
-    var bellIn = dark ? '#6E2F42' : '#B8546E';   // bell opening
-    var bellDeep = dark ? '#4E2130' : '#8A3A52';
-    var edge = dark ? '#3A2A20' : '#8A5A3B';     // soft furniture outline
-    ellipse(48, 285, 54, 4, 'rgba(90,45,30,0.25)');
-    // ---- horn cone (behind cabinet top): throat -> flared bell ----
-    for (var hx = 42; hx <= 66; hx++) {
-      var t = (hx - 42) / 24;
-      var cy = Math.round(226 - 28 * t * t);
-      var half = Math.round(3 + 19 * Math.pow(t, 1.5));
-      R(hx, cy - half + dy, 1, half * 2, t < 0.35 ? brassA : (t < 0.75 ? brassB : brassC));
-      R(hx, cy + Math.round(half * 0.45) + dy, 1, half - Math.round(half * 0.45), brassC);
-      R(hx, cy - half + dy, 1, 2, brassA);
-      px(hx, cy - half - 1 + dy, edge);
-      px(hx, cy + half + dy, edge);
-    }
-    // bell rim + opening (facing right)
-    ellipse(67, 198 + dy, 10, 23, brassC);
-    ellipse(68, 198 + dy, 9, 22, brassB);
-    ellipse(69, 198 + dy, 7, 20, bellIn);
-    ellipse(70, 198 + dy, 5, 16, bellDeep);
-    ellipse(66, 186 + dy, 2, 5, brassA);
-    // horn support post down to the cabinet
-    R(52, 216 + dy, 3, 20, P.woodDark);
-    circle(53, 215 + dy, 3, brassC);
-    // ---- cabinet ----
-    R(14, 272 + dy, 5, 10, P.woodDark); R(52, 272 + dy, 5, 10, P.woodDark);
-    R(10, 240 + dy, 54, 34, P.wood); outline(10, 240 + dy, 54, 34, P.woodDark);
-    R(15, 246 + dy, 44, 22, shade(P.wood, -0.07)); outline(15, 246 + dy, 44, 22, P.woodDark);
-    // little pink diamond inlay on the cabinet front
-    [[37, 252], [35, 254], [37, 254], [39, 254], [33, 256], [35, 256], [37, 256], [39, 256], [41, 256],
-     [35, 258], [37, 258], [39, 258], [37, 260]].forEach(function (p) {
-      px(p[0], p[1] + dy, dark ? '#E88CA0' : '#C65D7B');
+  /* Gramophone corner, far left; record stack tight to its right.
+     Clicking opens the focus-music player. */
+  function gramoCommon(P, dy, step, dark, bellX, bellY, discX, discY) {
+    if (!data.musicPlaying) return;
+    var ang = (step % 12) * Math.PI / 6;
+    px(Math.round(discX + Math.cos(ang) * 12), Math.round(discY + dy + Math.sin(ang) * 3), '#FFF3E2');
+    px(Math.round(discX + Math.cos(ang + 2.4) * 8), Math.round(discY + dy + Math.sin(ang + 2.4) * 2), '#E8D9B0');
+    [0, 1, 2].forEach(function (i) {
+      var phase = (step + i * 4) % 12;
+      ctx.globalAlpha = Math.max(0, 0.95 - phase * 0.08);
+      musicNote(Math.round(bellX + 8 + phase * 3),
+        Math.round(bellY + dy - 6 - phase * 2 + (i % 2 ? 7 : -3)),
+        dark ? '#F3C6D3' : '#C65D7B');
     });
-    circle(54, 257 + dy, 2, brassC);
-    // crank on the right side
-    line(64, 256 + dy, 69, 256 + dy, P.woodDark, 2);
-    R(69, 250 + dy, 3, 7, P.woodDark);
-    circle(70, 249 + dy, 2, dark ? '#E88CA0' : '#C65D7B');
-    // top slab
-    R(7, 234 + dy, 60, 7, P.woodLight); outline(7, 234 + dy, 60, 7, P.woodDark);
-    R(7, 234 + dy, 60, 2, shade(P.woodLight, 0.25));
-    // turntable disc + tonearm
-    ellipse(32, 233 + dy, 19, 5, '#2B2135');
-    ellipse(32, 232 + dy, 13, 3, dark ? '#453254' : '#3A2E47');
-    ellipse(32, 232 + dy, 5, 2, dark ? '#E88CA0' : '#C65D7B');
-    px(32, 232 + dy, '#FFF3E2');
-    line(57, 229 + dy, 41, 227 + dy, P.woodDark, 2);
-    circle(57, 229 + dy, 3, brassC);
-    px(40, 227 + dy, edge);
-    if (data.musicPlaying) {
-      var ang = (step % 12) * Math.PI / 6;
-      px(Math.round(32 + Math.cos(ang) * 13), Math.round(232 + dy + Math.sin(ang) * 3), '#FFF3E2');
-      px(Math.round(32 + Math.cos(ang + 2.4) * 9), Math.round(232 + dy + Math.sin(ang + 2.4) * 2), '#E8D9B0');
-      // music notes streaming from the bell
-      [0, 1, 2].forEach(function (i) {
-        var phase = (step + i * 4) % 12;
-        ctx.globalAlpha = Math.max(0, 0.95 - phase * 0.08);
-        musicNote(Math.round(80 + phase * 3), Math.round(192 + dy - phase * 2 + (i % 2 ? 6 : -4)),
-          dark ? '#F3C6D3' : '#C65D7B');
-      });
-      ctx.globalAlpha = 1;
-    }
-    // ---- stack of records immediately right of the machine ----
-    var stackCols = ['#2B2135', '#3A2E47', '#2B2135', '#453254', '#2B2135'];
+    ctx.globalAlpha = 1;
+  }
+  function recordStack(dy, cx) {
+    var cols = ['#2B2135', '#3A2E47', '#2B2135', '#453254', '#2B2135'];
+    var labels = ['#C65D7B', '#E8A13C', '#7FC8B5', '#CEB5D4', '#E88CA0'];
     for (var si = 0; si < 5; si++) {
-      var sy2 = 278 - si * 4 + dy;
-      ellipse(86, sy2, 16, 4, stackCols[si]);
-      ellipse(86, sy2 - 1, 16, 4, si % 2 ? '#4A3A5E' : '#3A2E47');
-      ellipse(86, sy2 - 1, 6, 2, ['#C65D7B', '#E8A13C', '#7FC8B5', '#CEB5D4', '#E88CA0'][si]);
+      var sy = 279 - si * 4 + dy;
+      ellipse(cx, sy, 15, 4, cols[si]);
+      ellipse(cx, sy - 1, 15, 4, si % 2 ? '#4A3A5E' : '#3A2E47');
+      ellipse(cx, sy - 1, 5, 2, labels[si]);
     }
-    // one record leaning against the stack, tight to the machine
-    circle(100, 256 + dy, 12, '#2B2135');
-    circle(100, 256 + dy, 8, '#3A2E47');
-    circle(100, 256 + dy, 4, '#E8A13C');
-    circle(100, 256 + dy, 1, '#FFF3E2');
+    circle(cx + 13, 257 + dy, 11, '#2B2135');
+    circle(cx + 13, 257 + dy, 7, '#3A2E47');
+    circle(cx + 13, 257 + dy, 4, '#E8A13C');
+    px(cx + 13, 257 + dy, '#FFF3E2');
+  }
+  function turntable(dy, cx, cy, label) {
+    ellipse(cx, cy + 1 + dy, 18, 5, '#241A30');
+    ellipse(cx, cy + dy, 17, 5, '#2B2135');
+    ellipse(cx, cy - 1 + dy, 12, 3, '#453254');
+    ellipse(cx, cy - 1 + dy, 5, 2, label);
+    px(cx, cy - 1 + dy, '#FFF3E2');
+  }
+
+  /* Owner-approved gramophone artwork (golden horn facing RIGHT),
+     background removed, drawn as a pixel sprite far left; record
+     stack tight to its right. While playing the disc marker spins
+     and music notes stream from the bell. */
+  var gramoImg = null, gramoReady = false;
+  try {
+    gramoImg = new Image();
+    gramoImg.onload = function () { gramoReady = true; if (ctx) drawScene(performance.now(), new Date()); };
+    gramoImg.src = 'assets/gramophone.png';
+  } catch (e) { gramoImg = null; }
+  function drawVinylShelf(P, step, now) {
+    var dy = liftFor('vinyl', now), dark = isDark();
+    ellipse(52, 286, 56, 4, 'rgba(90,45,30,0.25)');
+    if (gramoReady && gramoImg) {
+      ctx.save();
+      ctx.imageSmoothingEnabled = false;
+      if (dark) ctx.filter = 'brightness(0.82) saturate(0.9)';
+      ctx.drawImage(gramoImg, 4 * SS, (188 + dy) * SS, 72 * SS, 96 * SS);
+      ctx.restore();
+    }
+    recordStack(dy, 90);
+    gramoCommon(P, dy, step, dark, 76, 208, 28, 228);
   }
 
   function drawLamp(P, step) {
