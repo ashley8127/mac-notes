@@ -960,7 +960,7 @@
       ctx.drawImage(gramoImg, 4 * SS, (188 + dy) * SS, 72 * SS, 96 * SS);
       ctx.restore();
     }
-    recordStack(dy, 90);
+    recordStack(dy, 74);
     gramoCommon(P, dy, step, dark, 76, 208, 28, 228);
   }
 
