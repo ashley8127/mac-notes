@@ -1,5 +1,5 @@
-/* MacNotes — curated 5-color palettes for bookcase theming.
-   Each palette: {id, name, colors:[5 hex]}. The first color is the deep
+/* MacNotes — curated palettes (mostly 5 colors; Peony Garden keeps all 6 from the owner's reference) for bookcase theming.
+   Each palette: {id, name, colors:[hex]}. The first color is the deep
    anchor (shelf header / spine), the rest run light→mid for covers.
    Cover titles render white, flipping to dark above luminance 0.72
    (see luminance() in app.js), so colors avoid the 0.58–0.72 band
@@ -32,6 +32,15 @@
     { id: 'autumn-leaves', name: 'Autumn Leaves', colors: ['#6B3410', '#EDBE74', '#FBF0DC', '#F0B48C', '#9C4A1F'] },
     { id: 'winter-frost', name: 'Winter Frost', colors: ['#33566E', '#B9D6E8', '#F2F8FB', '#D6E8F2', '#5E8FB0'] },
     { id: 'grape-soda', name: 'Grape Soda', colors: ['#4B2A6B', '#D2B4EE', '#F3EAFB', '#EFA8D0', '#7B4FA6'] },
+    { id: 'sakura-night', name: 'Sakura Night', colors: ['#16131F', '#F0D9E4', '#C1A0AC', '#806C79', '#4A3F4B'] },
+    { id: 'sakura-cafe', name: 'Sakura Cafe', colors: ['#443025', '#F2CFCF', '#EC9C9D', '#AA7F66', '#7F5836'] },
+    { id: 'buttercup-sky', name: 'Buttercup Sky', colors: ['#7FA8D6', '#FFF7D6', '#FFF2B2', '#FFE08A', '#A8C6E7'] },
+    { id: 'peony-garden', name: 'Peony Garden', colors: ['#2D3A47', '#FFF7E6', '#F7C8D3', '#A8B58A', '#A9B7C6', '#B46A72'] },
+    { id: 'pantone-collage', name: 'Pantone Collage', colors: ['#231815', '#F5EFC6', '#A5BCD6', '#4A2E27', '#4D0E12'] },
+    { id: 'burgundy-blossom', name: 'Burgundy Blossom', colors: ['#6C0820', '#F2DCDB', '#F2AEBC', '#5A86CB', '#3D5D91'] },
+    { id: 'berry-coast', name: 'Berry Coast', colors: ['#984343', '#F1E4D9', '#F7D7CD', '#D79B95', '#91BDC2'] },
+    { id: 'coral-sunset', name: 'Coral Sunset', colors: ['#C93638', '#F6FFEA', '#FFDE96', '#FA855A', '#62C4DA'] },
+    { id: 'hot-fuchsia-sky', name: 'Hot Fuchsia Sky', colors: ['#6C6EA0', '#D4E5FB', '#D9D2C4', '#66C7F4', '#FF1053'] },
   ];
   window.MACNOTES_PALETTE_BY_ID = function (id) {
     return window.MACNOTES_PALETTES.find(function (p) { return p.id === id; }) || window.MACNOTES_PALETTES[1];

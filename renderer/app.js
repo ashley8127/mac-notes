@@ -298,7 +298,7 @@
 
   function bookcaseModal(existing) {
     const modal = openModal(existing ? 'Edit bookcase' : 'New bookcase',
-      'Pick a 5-colour palette — the notebook spines on this shelf will follow it.');
+      'Pick a palette — the notebook spines on this shelf will follow it.');
     const name = el('input'); name.type = 'text';
     name.value = existing ? existing.title : ''; name.placeholder = 'Bookcase name…';
     modal.body.appendChild(field('Bookcase name', name));
