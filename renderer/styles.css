@@ -1560,3 +1560,4 @@ html[data-theme="dark"] .mood-prompt{background:rgba(42,46,74,.94)}
 /* page centred in the work area (owner screenshot: page pushed right) */
 #stage{align-items:center}
 #page-row{margin-left:auto;margin-right:auto;justify-content:center}
+.nb-header{flex-wrap:nowrap}
