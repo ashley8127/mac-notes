@@ -72,7 +72,9 @@ with pen-tablet pressure support, PDF annotation, autosave — no account, no cl
   page to insert it.
 - Search across notebooks from the header; autosave; export page PNG /
   notebook PDF (template + stickers composited).
-- Settings: export library zip, auto-backup toggle + folder display,
+- Settings: check for updates (see Updating MacNotes below; a quiet
+  launch check only dots the Settings button when an update is waiting),
+  export library zip, auto-backup toggle + folder display,
   shortcut mapping for the Deco 640's 8 hardware keys (click slot, press
   combo, map to undo/redo/tools/new page/…). Page version history list +
   restore per page.
@@ -166,15 +168,76 @@ features, lecture audio recording.
 4. Pen input is built for a graphics tablet (tested design target:
    XP-Pen Deco 640) — install the tablet driver, then draw with pressure.
 
+## Updating MacNotes
+MacNotes is unsigned, so it cannot use the usual Squirrel auto-updater.
+Instead it updates itself from GitHub Releases:
+
+1. **Check** — Settings → **Check for updates** asks the GitHub Releases
+   API for the latest `ashley8127/mac-notes` release and compares it with
+   the running version. A quiet check also runs a few seconds after
+   launch; if an update is waiting it only puts a dot on the Settings
+   button (no popup), and it stays silent when there is no token or no
+   network.
+2. **The repository is private**, so GitHub hides its releases from
+   unauthenticated requests (the API answers 404). Update checks
+   therefore need a GitHub token, pasted once in Settings (steps below).
+   Without one, the check explains this instead of failing mysteriously.
+3. **Update** — when a newer version exists, Settings shows its version,
+   a release-notes snippet and the download size. **Update to x.y.z**
+   downloads the release zip with a progress bar, verifies the byte
+   count (and the SHA-256 digest when GitHub provides one), unpacks it,
+   and checks the new bundle really is MacNotes at that version
+   (Info.plist version + bundle id + executable) before touching
+   anything.
+4. **Swap with a safety net** — the current app is renamed to a hidden
+   `.MacNotes-backup-<date>.app` next to it, the new bundle takes its
+   place, the quarantine flag is stripped, and MacNotes relaunches.
+   The backup is deleted automatically once the new version has
+   launched successfully, so a build that crashes on launch never
+   strands you. Any failure before or during the swap leaves the old
+   app untouched or restores it, with a plain-language error. Your
+   library data is never part of the update.
+5. Manual fallback always works: download the zip from the release
+   page, unzip, and replace `MacNotes.app` yourself.
+
+### One-time token setup (owner)
+1. On GitHub: **Settings → Developer settings → Personal access tokens
+   → Fine-grained tokens → Generate new token** (the
+   **Create a token on GitHub…** button in MacNotes Settings opens this
+   page).
+2. **Repository access: Only select repositories →
+   `ashley8127/mac-notes`**. No other repository needs access.
+3. **Permissions → Repository permissions → Contents: Read-only.**
+   Nothing else is required; do not grant write access.
+4. Pick an expiration you are comfortable with, generate the token, and
+   copy it (GitHub shows it once).
+5. In MacNotes: **Settings → Check for updates**, paste the token into
+   the token field, and press **Save token**. MacNotes checks for
+   updates right away.
+6. The token is stored only on that Mac — encrypted via the macOS
+   Keychain (Electron `safeStorage`) when available, in
+   `updater-token.json` inside the app data folder with owner-only
+   permissions. It is **never included in library backups**, never
+   shown again in the UI, and is only ever sent to `api.github.com`
+   (it is stripped from the redirect that serves the actual download).
+   **Remove saved token** in Settings deletes it locally; revoke it on
+   GitHub as well if the Mac is lost or the token leaks. When it
+   expires, MacNotes says so and you paste a fresh one.
+
+Screenshots: `docs/shots/updater-settings-light.png` /
+`updater-settings-dark.png` (regenerate with
+`node tools/render-updater-settings.js`).
+
 ## Development workflow & QA
 - Work is split by task, one branch each: `feat/frontend`,
   `feat/backend`, `test/qa`.
 - A separate verifier agent reviews each branch (re-runs tests, reads the
   code) and only then merges into `main`. No branch merges without the
   verifier's approval.
-- Automated harness: 66/66 checks passing (syntax, storage API, organizer
+- Automated harness: 87/87 checks passing (syntax, storage API, organizer
   API, draw engine, PDF.js, IPC coverage, packaging, A4, English UI,
-  white picture paper). Living report: `docs/TEST-REPORT.md`.
+  white picture paper, updater logic with mocked network/filesystem).
+  Living report: `docs/TEST-REPORT.md`.
 - Not yet verified on a real Mac: actual pen pressure on macOS, native
   file dialogs, PDF pixel rendering, and persistence in
   `~/Library/Application Support/MacNotes`. First real-Mac test is the
@@ -209,6 +272,9 @@ whiteboard.json                 ({strokes, texts, images, camera: {x, y, zoom}})
 reminders.json                  ({reminders: [{id, text, due, done, createdAt, notifiedAt}]})
 pinboard.json                   ({notes: [{id, text, color, x, y, strokes, image, createdAt}]})
 settings.json                   ({backupFolder, autoBackup, shortcuts})
+updater-token.json              (GitHub token for update checks, encrypted,
+                                  owner-only; excluded from library backups)
+updater-pending.json            (update backup marker; also excluded)
 ```
 
 A page JSON holds its strokes (pen/highlighter, with pressure per point),
@@ -219,7 +285,8 @@ load with defaults (default palette/cover/paper, no bookmark, blank template,
 whiteboard camera at origin). The notebook password lock stores only a
 salted scrypt hash in `meta.json` and gates the storage API while locked —
 again, a privacy lock, not encryption. Library backup zips this whole
-directory (system `zip`); auto-backup writes
+directory (system `zip`) except the updater token/pending files;
+auto-backup writes
 `macnotes-backup-<yyyy-mm-dd>.zip` to the configured backup folder once a
 day and on quit.
 
@@ -229,8 +296,10 @@ Three layers, no build step (vanilla JS + HTML/CSS):
 - **Main process (`main.js`)** — Electron app lifecycle, creates the
   `BrowserWindow` (1280×860, `preload.js`, `contextIsolation` on,
   `nodeIntegration` off), a minimal native menu (Edit / View / Window), and
-  all `ipcMain.handle` channels. It never touches the filesystem directly for
-  notes: storage channels delegate to `main/storage.js` (bookcases /
+  all `ipcMain.handle` channels, plus the in-app updater
+  (`main/updater.js`: GitHub Releases check, verified download, bundle
+  swap with backup/rollback, quiet launch check). It never touches the
+  filesystem directly for notes: storage channels delegate to `main/storage.js` (bookcases /
   notebooks / pages / assets) and organizer channels to `main/organizer.js`
   (calendar / whiteboard / reminders / pinboard), both with
   `baseDir = <userData>` (the MacNotes folder itself).
@@ -241,7 +310,9 @@ Three layers, no build step (vanilla JS + HTML/CSS):
   `macNotes.organizer.*` (day notes, calendar events, whiteboard, reminders,
   pinboard notes/pictures),
   `macNotes.dialog.*` (open PDF / open image), `macNotes.export.*`
-  (save page PNG, export notebook PDF). The renderer has no Node access.
+  (save page PNG, export notebook PDF), `macNotes.updater.*` (update
+  check/install state and progress; the saved GitHub token itself never
+  crosses into the renderer). The renderer has no Node access.
 - **Renderer (`renderer/`)** — `index.html` (layout + element IDs the app
   code binds to), `styles.css` (pink pastel + evening-dark themes, isometric room), and plain
   scripts loaded in order: `palettes.js` (33 bookcase palettes), `paper.js`
