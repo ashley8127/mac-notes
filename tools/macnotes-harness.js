@@ -22,16 +22,23 @@
  *   (i) area eraser: partial erase splits ink/highlighter/shape strokes
  *       (middle gone, ends remain), undo/redo + JSON persistence
  *   (j) pinboard: pinned pictures have no washi tape (pin only), text
- *       stickies keep theirs (styles.css)
+ *       stickies keep theirs (styles.css); no window.prompt anywhere in
+ *       the renderer (Electron throws "prompt() is not supported." —
+ *       that silently broke "+ Sticky note"), sticky add/edit and
+ *       whiteboard text go through the in-app textPromptModal
  *   (h) round 3 English UI: renderer/index.html + renderer/app.js string
  *       literals must contain no Vietnamese diacritics. EXPECTED TO FAIL
  *       until the round-3 i18n work lands — it lists every offender
  *       (file:line + text) so the translation pass can work from it.
  *       Scope is exactly those two files per the round-3 spec; other
  *       files (paper.js, palettes.js, pdf.js, main/*) are not scanned.
- *   (k) AI (Gemini): ai-config.json status/key handling (0600, key
- *       never returned), mocked-fetch recognize/summarize/chat/
- *       flashcards, 404 model fallback, friendly errors with the key
+ *   (k) AI (Gemini + Claude + OpenAI-compatible): ai-config.json status/key
+ *       handling (0600, key never returned), provisioned-key lookup
+ *       across the mac-notes/MacNotes app-data folders (0.5.0 bug),
+ *       defensive config parsing (alt field names, BOM, smart
+ *       quotes, bare key), provider/endpoint/model settings,
+ *       mocked-fetch recognize/summarize/chat/flashcards for BOTH
+ *       providers, 404 model fallback, friendly errors with the key
  *       redacted, backup zip excludes ai-config.json, renderer text
  *       collection, AI panel/settings wiring. No real API calls and
  *       no real key anywhere in these checks.
@@ -40,6 +47,20 @@
  *       top-bar sizing stay), no decorative fake spines/stacks and
  *       exactly one lily-vase draw site, hanging sign lowered, sofa
  *       group shifted left.
+ *   (l) scratch paper + pages sidebar + two-page spread: spread
+ *       pairing/navigation math (renderer/spread.js), toolbar/panel/
+ *       toggle wiring, scratch strokes never reach the Store.
+ *   (l) room zones + pen settings: reminders board centred on the
+ *       window, desk objects are separate zones (calendar / flashcard
+ *       stack / pen cup; desk body + mug open nothing), pen-settings
+ *       maths (defaults reproduce original widths, pressure curve,
+ *       stabilization), engine capture honours settings + snapshots
+ *       min/max on the stroke, flashcard sets persist/list/delete,
+ *       pen settings persist. localStorage is stubbed; no network.
+ *   (l) coffee cup + exam countdown: exams CRUD/nearest/days-until,
+ *       study-session log + stats aggregation (library scan, streak,
+ *       week, flashcard sets, prefs), pixel-room countdown label +
+ *       coffee/exam-badge zones, panel/timer wiring.
  *   (k) in-app updater (main/updater.js) with mocked fetch/fs only —
  *       no real network: version compare, asset selection, GitHub
  *       error states (private-repo 404, token, rate limit, network),
@@ -47,6 +68,29 @@
  *       bundle verification, swap + rollback, end-to-end install
  *       from a real zip, token store (0600, encrypted, excluded
  *       from library backups), pending-backup cleanup, UI wiring.
+ *   (l) dialog alignment (static): one content column in every modal
+ *       (scrollbar gutter outside it), 36px control heights, checkbox
+ *       margin reset, single scroller per dialog, palette/paper grids
+ *       flush with the content column. Geometry + screenshots for
+ *       every dialog type: tools/render-dialog-audit.js.
+ *   (l) profile (Create Profile): settings.json round-trip
+ *       (create/edit/delete, dismissal remembered, invalid input
+ *       refused, other settings preserved both ways), first-launch
+ *       prompt + Settings entry wiring, and the exported-page
+ *       footer ("This notebook was created by <name>!") requested
+ *       by PDF/PNG export only — never by the AI composite.
+ *   (l) focus music: vinyl crate zone/tooltip in the pixel room,
+ *       player panel + mini bar wiring, source classification
+ *       (direct audio vs YouTube/embed/playlist/invalid), and
+ *       settings persistence (sources/volume/last track sanitized
+ *       round-trip). No real audio or network.
+ *   (l) extras: Google Drive backup (main/drive.js, mocked fetch —
+ *       OAuth loopback+PKCE, token refresh, folder create, resumable
+ *       upload, list/download/restore with safety copy + zip-slip
+ *       rejection, offline errors, debounce/watcher filter),
+ *       presentation mode wiring, handwriting (aiText) search,
+ *       custom paper templates (storage CRUD + snapshots + renderer
+ *       draw in vm).
  */
 'use strict';
 
@@ -436,6 +480,30 @@ function pinboardChecks() {
       'picture tape rule does not remove the tape: ' + m[1]);
     return '.pin-note-picture::after { content:none; display:none }';
   });
+  check('pinboard: no window.prompt in renderer (Electron does not support it)', () => {
+    const rendererDir = path.join(repoRoot, 'renderer');
+    const offenders = [];
+    for (const f of listJsFiles(rendererDir)) {
+      // Strip block comments first: app.js documents the bug by name.
+      const src = fs.readFileSync(f, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+      src.split('\n').forEach((line, i) => {
+        if (/\bwindow\.prompt\s*\(/.test(line) || /[^.\w]prompt\s*\(/.test(line)) {
+          offenders.push(path.relative(repoRoot, f) + ':' + (i + 1) + ' ' + line.trim());
+        }
+      });
+    }
+    assert(!offenders.length, 'window.prompt call(s) would throw in Electron: ' + offenders.join('; '));
+    return 'no prompt() calls in renderer/*.js';
+  });
+  check('pinboard: sticky add/edit + whiteboard text use in-app textPromptModal', () => {
+    const app = fs.readFileSync(path.join(repoRoot, 'renderer', 'app.js'), 'utf8');
+    assert(/function textPromptModal\(/.test(app), 'textPromptModal helper missing');
+    const calls = (app.match(/textPromptModal\(\{/g) || []).length;
+    assert(calls >= 3, 'expected >=3 textPromptModal call sites (add, edit, whiteboard), got ' + calls);
+    const addPin = /\$\('btn-add-pin'\)\.onclick[\s\S]{0,400}?textPromptModal/.test(app);
+    assert(addPin, '"+ Sticky note" handler does not open textPromptModal');
+    return calls + ' textPromptModal call sites; + Sticky note opens the modal';
+  });
   check('pinboard: text sticky keeps its washi tape + pin', () => {
     assert(/\.pin-note::after\{[^}]*--pin-washi/.test(css),
       'text sticky washi rule (.pin-note::after) missing');
@@ -711,14 +779,18 @@ function a4Checks() {
     assert(m, 'paper-canvas with explicit width/height not found in index.html');
     assert(Number(m[1]) === A4_W && Number(m[2]) === A4_H,
       `paper-canvas = ${m[1]}x${m[2]}, expected ${A4_W}x${A4_H}`);
-    for (const sel of ['#page-wrap', '#paper-canvas,#pdf-canvas,#draw-canvas']) {
+    const mr = htmlSrc.match(/<canvas id="paper-canvas-r" width="(\d+)" height="(\d+)"/);
+    assert(mr && Number(mr[1]) === A4_W && Number(mr[2]) === A4_H,
+      'spread right paper-canvas-r missing or not 794x1123 in index.html');
+    for (const sel of ['#page-wrap,#page-wrap-r',
+      '#paper-canvas,#pdf-canvas,#draw-canvas,#paper-canvas-r,#pdf-canvas-r,#draw-canvas-r']) {
       const rule = cssSrc.match(new RegExp(
         sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\{[^}]*width:(\\d+)px;height:(\\d+)px'));
       assert(rule, `no width/height rule for ${sel} in styles.css`);
       assert(Number(rule[1]) === A4_W && Number(rule[2]) === A4_H,
         `${sel} = ${rule[1]}x${rule[2]}px, expected ${A4_W}x${A4_H}px`);
     }
-    return 'paper-canvas, #page-wrap and stacked canvases all 794x1123';
+    return 'both spread sheets + stacked canvases all 794x1123';
   });
 
   check('a4: no page-size choice UI (index.html + app.js)', () => {
@@ -753,12 +825,15 @@ function a4Checks() {
   });
 
   check('a4: PNG export composites at 794x1123 (A4 ratio)', () => {
-    const fn = appSrc.match(/async function compositePageCanvas\(page\) \{([\s\S]*?)\n  \}/);
+    const fn = appSrc.match(/async function compositePageCanvas\(page, opts\) \{([\s\S]*?)\n  \}/);
     assert(fn, 'compositePageCanvas not found in app.js');
-    assert(/out\.width = PAGE_W; out\.height = PAGE_H;/.test(fn[1]),
-      'composite canvas is not sized PAGE_W x PAGE_H');
-    assert(/exportCurrentPagePng[\s\S]*?compositePageCanvas\(currentPage\(\)\)/.test(appSrc),
-      'exportCurrentPagePng does not export the composite canvas');
+    assert(/const k = opts\.scale \|\| 1;/.test(fn[1]) &&
+      /out\.width = PAGE_W \* k; out\.height = PAGE_H \* k;/.test(fn[1]),
+      'composite canvas is not PAGE_W x PAGE_H at scale 1 (export default)');
+    assert(/compositePageCanvas\(page, 2\)/.test(appSrc),
+      'presentation mode does not composite at 2x');
+    assert(/exportCurrentPagePng[\s\S]*?compositePageCanvas\(currentPage\(\), \{ footer: true \}\)/.test(appSrc),
+      'exportCurrentPagePng does not export the composite canvas (with profile footer)');
     // 794x1123 px at 96dpi = 210.0x297.0mm; ratio checked in check 1 above.
     return 'PNG is exactly 794x1123 px (A4 @ 96dpi)';
   });
@@ -896,7 +971,8 @@ function englishUiChecks() {
     const jsFiles = [
       'renderer/app.js', 'renderer/pixel-home.js', 'renderer/paper.js',
       'renderer/palettes.js', 'renderer/draw.js', 'renderer/pdf.js',
-      'renderer/storage.js', 'renderer/ai.js', 'main.js', 'main/storage.js',
+      'renderer/storage.js', 'renderer/ai.js', 'renderer/music.js',
+      'renderer/spread.js', 'main.js', 'main/storage.js',
       'main/organizer.js', 'main/updater.js', 'main/ai.js',
       'tools/render-pixel-demo.js',
     ];
@@ -998,6 +1074,25 @@ async function aiChecks() {
       assert(out.text === 'fallback answer' && out.model === 'gemini-2.5-flash', JSON.stringify(out));
       assert(urls.length === 2, 'expected 2 attempts, got ' + urls.length);
       return 'gemini-3.5-flash 404 -> gemini-2.5-flash answered';
+    });
+    await check('ai: 429/403 on primary model fall back; total failure names the chain (mocked)', async () => {
+      for (const status of [429, 403]) {
+        const fetchImpl = async (url) => url.includes('gemini-3.5-flash')
+          ? { ok: false, status, json: async () => ({ error: { message: 'unavailable on this key' } }) }
+          : okResponse('fallback answer');
+        const out = await ai.summarize(tmp, { scope: 'page', title: 'DSA', text: 'Big-O notes' }, { fetchImpl });
+        assert(out.model === 'gemini-2.5-flash', status + ' should fall back: ' + JSON.stringify(out));
+      }
+      let threw = null;
+      try {
+        await ai.summarize(tmp, { scope: 'page', title: 'DSA', text: 'Big-O notes' }, {
+          fetchImpl: async () => ({ ok: false, status: 404,
+            json: async () => ({ error: { message: 'model not found' } }) }),
+        });
+      } catch (e) { threw = e; }
+      assert(threw && /gemini-3\.5-flash → gemini-2\.5-flash → gemini-2\.0-flash/.test(threw.message),
+        'total failure must name the tried chain: ' + (threw && threw.message));
+      return '429/403 fall back to gemini-2.5-flash; all-fail error names every model tried';
     });
     await check('ai: summarize + chat prompts carry notebook text and history (mocked)', async () => {
       const bodies = [];
@@ -1108,11 +1203,18 @@ async function aiChecks() {
       assert(app.includes('MacNotesAI.init') && app.includes('renderSettingsSection'),
         'app.js does not wire the AI panel/settings section');
       for (const label of ['Recognize handwriting', 'Summarize', 'Ask a question', 'Flashcards & quiz',
-        'Insert as text box', 'ask Mie to set it up']) {
-        assert(panel.includes(label), 'AI panel missing: ' + label);
+        'Insert as text box', 'ask Mie to set it up',
+        'Provider', 'Claude (Anthropic)', 'OpenAI-compatible', 'API endpoint (base URL)', 'Model',
+        'Current model', 'claude-sonnet-4-5', 'claude-haiku-4-5',
+        'Custom model', 'API key', 'Save AI settings', 'Remove key']) {
+        assert(panel.includes(label), 'AI panel/settings missing: ' + label);
       }
-      assert(/sent to Google only when you press an AI button/.test(panel),
+      assert(/sent to your AI provider only when you press an AI button/.test(panel),
         'privacy note missing from AI panel/settings');
+      assert(panel.includes('ai-current-model') && panel.includes('paintCurrentModel'),
+        'prominent current-model card missing from AI settings');
+      assert(/Model: ' \+ \(status\.model/.test(panel),
+        'AI tools dialog header does not name the model');
       assert(readRepo('.gitignore').includes('ai-config.json'), 'ai-config.json not gitignored');
       for (const file of ['main/ai.js', 'renderer/ai.js', 'renderer/app.js', 'renderer/index.html', 'README.md']) {
         assert(!/AIza[0-9A-Za-z_\-]{20,}/.test(readRepo(file)), 'possible real API key in ' + file);
@@ -1125,12 +1227,646 @@ async function aiChecks() {
       assert(!fs.existsSync(path.join(tmp, 'ai-config.json')), 'config file should be removed');
       return 'optional Settings remove path works';
     });
+
+    // ---- 0.5.0 bug regression: provisioned key in the sibling folder.
+    // Electron userData is .../mac-notes (package.json name), but Mie
+    // provisioned .../MacNotes/ai-config.json. Both directions must work.
+    const appData = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-appdata-'));
+    try {
+      const baseDir = path.join(appData, 'mac-notes');
+      const provisionedDir = path.join(appData, 'MacNotes');
+      fs.mkdirSync(baseDir, { recursive: true });
+      fs.mkdirSync(provisionedDir, { recursive: true });
+      const AQ_KEY = 'AQ.' + 'FakeProvisionedKey0123456789'.repeat(2).slice(0, 50);
+      fs.writeFileSync(path.join(provisionedDir, 'ai-config.json'),
+        JSON.stringify({ geminiApiKey: AQ_KEY }) + '\n', { mode: 0o600 });
+      await check('ai: provisioned key in MacNotes sibling folder is recognized (0.5.0 bug)', async () => {
+        const status = ai.getAiStatus(baseDir);
+        assert(status.configured === true, 'provisioned sibling key not recognized: ' + JSON.stringify(status));
+        assert(status.provider === 'gemini' && status.model === 'gemini-3.5-flash',
+          'defaults should be Gemini + gemini-3.5-flash: ' + JSON.stringify(status));
+        assert(!JSON.stringify(status).includes(AQ_KEY), 'status leaked the provisioned key');
+        let seen = null;
+        const out = await ai.recognizeHandwriting(baseDir, 'aGVsbG8=', {
+          fetchImpl: async (url, opts) => { seen = { url, opts }; return okResponse('provisioned works'); },
+        });
+        assert(out.text === 'provisioned works', 'recognize via provisioned key failed');
+        assert(seen.opts.headers['x-goog-api-key'] === AQ_KEY, 'provisioned key not sent as header');
+        return 'MacNotes/ai-config.json found from mac-notes userData, zero setup';
+      });
+      await check('ai: saving settings migrates provisioned key into userData; remove scrubs both', () => {
+        const status = ai.setAiSettings(baseDir, {
+          provider: 'gemini', endpoint: 'https://generativelanguage.googleapis.com/v1beta',
+          model: 'gemini-3.5-flash', apiKey: '',
+        });
+        assert(status.configured === true, 'blank key field must keep provisioned key');
+        const migrated = JSON.parse(fs.readFileSync(path.join(baseDir, 'ai-config.json'), 'utf8'));
+        assert(migrated.geminiApiKey === AQ_KEY, 'key not migrated into userData config');
+        assert((fs.statSync(path.join(baseDir, 'ai-config.json')).mode & 0o777) === 0o600,
+          'migrated config not 0600');
+        const cleared = ai.setAiSettings(baseDir, {
+          provider: 'gemini', endpoint: status.endpoint, model: status.model, clearKey: true,
+        });
+        assert(cleared.configured === false, 'key resurrected after remove: ' + JSON.stringify(cleared));
+        assert(!fs.existsSync(path.join(provisionedDir, 'ai-config.json')) ||
+          !fs.readFileSync(path.join(provisionedDir, 'ai-config.json'), 'utf8').includes(AQ_KEY),
+          'sibling provisioned file still holds the removed key');
+        return 'migration on save; remove key cannot resurrect from sibling';
+      });
+    } finally {
+      fs.rmSync(appData, { recursive: true, force: true });
+    }
+
+    await check('ai: defensive config parsing (alt fields, BOM, smart quotes, nested, bare key)', () => {
+      const variants = [
+        ['apiKey field', JSON.stringify({ apiKey: FAKE_KEY })],
+        ['key field', JSON.stringify({ key: FAKE_KEY })],
+        ['BOM + whitespace', '\uFEFF  ' + JSON.stringify({ geminiApiKey: '  ' + FAKE_KEY + '\n' })],
+        ['smart quotes', '{\u201CgeminiApiKey\u201D: \u201C' + FAKE_KEY + '\u201D}'],
+        ['nested ai wrapper', JSON.stringify({ ai: { geminiApiKey: FAKE_KEY } })],
+        ['bare key file', FAKE_KEY + '\n'],
+        ['trailing comma', '{"geminiApiKey": "' + FAKE_KEY + '",}'],
+      ];
+      for (const [name, content] of variants) {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-cfg-'));
+        try {
+          fs.writeFileSync(path.join(dir, 'ai-config.json'), content);
+          const status = ai.getAiStatus(dir);
+          assert(status.configured === true, name + ' not recognized: ' + JSON.stringify(status));
+        } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+      }
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-cfg-'));
+      try {
+        fs.writeFileSync(path.join(dir, 'ai-config.json'), 'not json, not a key!!');
+        const status = ai.getAiStatus(dir);
+        assert(status.configured === false && status.configProblem === 'unreadable',
+          'unreadable config should be diagnosed, got ' + JSON.stringify(status));
+        fs.writeFileSync(path.join(dir, 'ai-config.json'), JSON.stringify({ provider: 'gemini' }));
+        assert(ai.getAiStatus(dir).configProblem === 'no-key', 'keyless config should say no-key');
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+      return variants.length + ' provisioned shapes recognized; broken file diagnosed';
+    });
+
+    // ---- OpenAI-compatible provider (mocked fetch only)
+    const oaiDir = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-openai-'));
+    const OAI_KEY = 'sk-fake-openai-key-1234567890';
+    const oaiResponse = (text) => ({
+      ok: true, status: 200,
+      json: async () => ({ model: 'meta-llama/llama-3.2-11b-vision-instruct',
+        choices: [{ message: { content: text } }] }),
+    });
+    try {
+      await check('ai: OpenAI-compatible settings persist (endpoint/model/key, 0600, no leak)', () => {
+        const status = ai.setAiSettings(oaiDir, {
+          provider: 'openai',
+          endpoint: 'https://openrouter.ai/api/v1/',
+          model: 'meta-llama/llama-3.2-11b-vision-instruct',
+          apiKey: OAI_KEY,
+        });
+        assert(status.configured === true && status.provider === 'openai', JSON.stringify(status));
+        assert(status.endpoint === 'https://openrouter.ai/api/v1', 'endpoint not normalized: ' + status.endpoint);
+        assert(status.model === 'meta-llama/llama-3.2-11b-vision-instruct', 'custom model not kept');
+        assert(!JSON.stringify(status).includes(OAI_KEY), 'status leaked the OpenAI key');
+        assert(status.saved.openai.hasKey === true && status.saved.gemini.hasKey === false,
+          'per-provider hasKey wrong: ' + JSON.stringify(status.saved));
+        assert((fs.statSync(path.join(oaiDir, 'ai-config.json')).mode & 0o777) === 0o600,
+          'ai-config.json not 0600');
+        return 'custom endpoint + custom model saved owner-only';
+      });
+      await check('ai: OpenAI-compatible recognize sends image_url data URI + Bearer key (mocked)', async () => {
+        let seen = null;
+        const out = await ai.recognizeHandwriting(oaiDir, 'aGVsbG8=', {
+          fetchImpl: async (url, opts) => { seen = { url, opts }; return oaiResponse('transcribed'); },
+        });
+        assert(out.text === 'transcribed' && out.provider === 'openai', JSON.stringify(out));
+        assert(seen.url === 'https://openrouter.ai/api/v1/chat/completions', 'url = ' + seen.url);
+        assert(seen.opts.headers.Authorization === 'Bearer ' + OAI_KEY, 'Bearer header missing');
+        assert(!seen.url.includes(OAI_KEY), 'key must not ride in the URL');
+        const body = JSON.parse(seen.opts.body);
+        assert(body.model === 'meta-llama/llama-3.2-11b-vision-instruct', 'model not sent');
+        const content = body.messages[0].content;
+        assert(Array.isArray(content) && content.some((c) => c.type === 'image_url' &&
+          c.image_url.url === 'data:image/png;base64,aGVsbG8='), 'image_url part missing: ' + JSON.stringify(content));
+        assert(content.some((c) => c.type === 'text' && /Transcribe ALL handwriting/.test(c.text)),
+          'transcription prompt missing');
+        return 'vision chat/completions shape verified against mock';
+      });
+      await check('ai: OpenAI-compatible summarize/chat/flashcards + response_format retry (mocked)', async () => {
+        const bodies = [];
+        let calls = 0;
+        const fetchImpl = async (url, opts) => {
+          calls++;
+          const body = JSON.parse(opts.body);
+          bodies.push(body);
+          if (body.response_format && calls === 3) {
+            return { ok: false, status: 400, json: async () => ({ error: { message: 'response_format unsupported' } }) };
+          }
+          if (body.response_format || (calls === 4 && !body.response_format)) {
+            return oaiResponse(JSON.stringify({
+              cards: [{ front: 'Q', back: 'A' }],
+              quiz: [{ question: 'Q?', choices: ['a', 'b', 'c', 'd'], answerIndex: 1, explanation: 'b' }],
+            }));
+          }
+          return oaiResponse('ok');
+        };
+        await ai.summarize(oaiDir, { scope: 'notebook', title: 'OS', text: 'Paging notes' }, { fetchImpl });
+        await ai.chatAboutNotebook(oaiDir, {
+          title: 'OS', text: 'Paging notes', history: [], question: 'What is paging?',
+        }, { fetchImpl });
+        const cards = await ai.makeFlashcards(oaiDir, { scope: 'page', title: 'OS', text: 'Paging notes' }, { fetchImpl });
+        assert(typeof bodies[0].messages[0].content === 'string' &&
+          bodies[0].messages[0].content.includes('Paging notes'), 'summary content wrong');
+        assert(bodies[1].messages[0].content.includes('What is paging?'), 'chat question missing');
+        assert(bodies[2].response_format && bodies[2].response_format.type === 'json_object',
+          'JSON mode not requested');
+        assert(!bodies[3].response_format, 'retry must drop response_format');
+        assert(cards.cards.length === 1 && cards.quiz.length === 1, 'flashcards not parsed: ' + JSON.stringify(cards));
+        return 'text features work; 400 on response_format retried without it';
+      });
+      await check('ai: OpenAI-compatible errors are clear + key redacted (mocked)', async () => {
+        let threw = null;
+        try {
+          await ai.summarize(oaiDir, { text: 'notes' }, {
+            fetchImpl: async () => ({ ok: false, status: 401,
+              json: async () => ({ error: { message: 'bad key ' + OAI_KEY } }) }),
+          });
+        } catch (err) { threw = err; }
+        assert(threw && /refused the API key for model “[^”]+” \(401\)/.test(threw.message), '401 message: ' + (threw && threw.message));
+        assert(!threw.message.includes(OAI_KEY), 'error leaked the key');
+        threw = null;
+        try {
+          await ai.summarize(oaiDir, { text: 'notes' }, {
+            fetchImpl: async () => ({ ok: false, status: 404,
+              json: async () => ({ error: { message: 'no such model' } }) }),
+          });
+        } catch (err) { threw = err; }
+        assert(threw && /could not find the model/.test(threw.message), '404 message: ' + (threw && threw.message));
+        threw = null;
+        try {
+          await ai.summarize(oaiDir, { text: 'notes' }, {
+            fetchImpl: async () => { throw new Error('ECONNREFUSED'); },
+          });
+        } catch (err) { threw = err; }
+        assert(threw && /Could not reach OpenAI-compatible/.test(threw.message) &&
+          threw.message.includes('openrouter.ai'), 'network message: ' + (threw && threw.message));
+        return '401/404/network messages name provider, model, endpoint; key redacted';
+      });
+      await check('ai: switching providers keeps both keys; blank key field keeps saved key', async () => {
+        ai.setAiKey(oaiDir, FAKE_KEY); // Gemini key alongside the OpenAI one
+        let status = ai.setAiSettings(oaiDir, {
+          provider: 'gemini', endpoint: '', model: 'gemini-2.5-pro', apiKey: '',
+        });
+        assert(status.provider === 'gemini' && status.configured === true, JSON.stringify(status));
+        assert(status.saved.openai.hasKey === true && status.saved.gemini.hasKey === true,
+          'both keys should be remembered: ' + JSON.stringify(status.saved));
+        let seen = null;
+        const out = await ai.summarize(oaiDir, { text: 'notes' }, {
+          fetchImpl: async (url, opts) => { seen = { url, opts }; return okResponse('gemini again'); },
+        });
+        assert(out.model === 'gemini-2.5-pro' && seen.opts.headers['x-goog-api-key'] === FAKE_KEY,
+          'explicit Gemini model/key not used: ' + seen.url);
+        status = ai.setAiSettings(oaiDir, {
+          provider: 'openai', endpoint: status.saved.openai.endpoint,
+          model: status.saved.openai.model, apiKey: '',
+        });
+        assert(status.provider === 'openai' && status.configured === true,
+          'switching back lost the OpenAI key: ' + JSON.stringify(status));
+        return 'per-provider key/endpoint/model remembered across switches';
+      });
+      await check('ai: explicit Gemini model 404 is reported, not silently swapped (mocked)', async () => {
+        ai.setAiSettings(oaiDir, { provider: 'gemini', endpoint: '', model: 'gemini-2.5-pro', apiKey: '' });
+        let calls = 0;
+        let threw = null;
+        try {
+          await ai.summarize(oaiDir, { text: 'notes' }, {
+            fetchImpl: async () => { calls++; return { ok: false, status: 404,
+              json: async () => ({ error: { message: 'model not found' } }) }; },
+          });
+        } catch (err) { threw = err; }
+        assert(calls === 1, 'explicit model must not fall back, calls=' + calls);
+        assert(threw && /gemini-2.5-pro/.test(threw.message), '404 should name the model: ' + (threw && threw.message));
+        return 'one attempt, clear model-not-found error';
+      });
+      await check('ai: settings validation rejects bad provider/endpoint/model/key', () => {
+        const bad = [
+          [{ provider: 'nope', endpoint: '', model: 'x', apiKey: '' }, /provider/],
+          [{ provider: 'openai', endpoint: 'not a url', model: 'gpt-4o', apiKey: '' }, /endpoint/],
+          [{ provider: 'openai', endpoint: 'ftp://example.com/v1', model: 'gpt-4o', apiKey: '' }, /endpoint/],
+          [{ provider: 'openai', endpoint: 'https://user:pass@example.com/v1', model: 'gpt-4o', apiKey: '' }, /endpoint/],
+          [{ provider: 'openai', endpoint: '', model: 'has spaces', apiKey: '' }, /model/],
+          [{ provider: 'openai', endpoint: '', model: 'gpt-4o', apiKey: 'has spaces ok' }, /API key/],
+        ];
+        for (const [patch, re] of bad) {
+          let threw = null;
+          try { ai.setAiSettings(oaiDir, patch); } catch (err) { threw = err; }
+          assert(threw && re.test(threw.message),
+            'patch ' + JSON.stringify(patch) + ' should fail with ' + re + ', got ' + threw);
+        }
+        // Pasted full request URLs reduce to the base endpoint.
+        let status = ai.setAiSettings(oaiDir, {
+          provider: 'openai', endpoint: 'https://api.openai.com/v1/chat/completions',
+          model: 'gpt-4o-mini', apiKey: '',
+        });
+        assert(status.endpoint === 'https://api.openai.com/v1', 'chat/completions not stripped: ' + status.endpoint);
+        status = ai.setAiSettings(oaiDir, {
+          provider: 'gemini',
+          endpoint: 'https://generativelanguage.googleapis.com/v1beta/models',
+          model: 'gemini-3.5-flash', apiKey: '',
+        });
+        assert(status.endpoint === 'https://generativelanguage.googleapis.com/v1beta',
+          'gemini /models not stripped: ' + status.endpoint);
+        return 'invalid settings rejected with clear messages; full URLs normalized';
+      });
+      await check('ai: local OpenAI-compatible endpoint works with no key (mocked)', async () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-ollama-'));
+        try {
+          const status = ai.setAiSettings(dir, {
+            provider: 'openai', endpoint: 'http://localhost:11434/v1',
+            model: 'qwen2.5-vl:7b', apiKey: '',
+          });
+          assert(status.configured === true && status.keyOptional === true,
+            'local endpoint should not need a key: ' + JSON.stringify(status));
+          let seen = null;
+          const out = await ai.recognizeHandwriting(dir, 'aGVsbG8=', {
+            fetchImpl: async (url, opts) => { seen = { url, opts }; return oaiResponse('local transcription'); },
+          });
+          assert(out.text === 'local transcription', 'local recognize failed');
+          assert(!seen.opts.headers.Authorization, 'no Authorization header without a key');
+          assert(seen.url === 'http://localhost:11434/v1/chat/completions', 'url = ' + seen.url);
+          return 'Ollama-style endpoint configured keyless, vision request sent';
+        } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+      });
+    } finally {
+      fs.rmSync(oaiDir, { recursive: true, force: true });
+    }
+
+    // ---- Claude (Anthropic) provider (mocked fetch only)
+    const claudeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-claude-'));
+    const CLAUDE_KEY = 'sk-ant-api03-FAKEfakeFAKEfake0123456789';
+    const claudeResponse = (text, model) => ({
+      ok: true, status: 200,
+      json: async () => ({ id: 'msg_fake', type: 'message', role: 'assistant',
+        model: model || 'claude-sonnet-4-5', stop_reason: 'end_turn',
+        content: [{ type: 'text', text }] }),
+    });
+    try {
+      await check('ai: Claude settings persist; status names provider + model, no leak', () => {
+        const status = ai.setAiSettings(claudeDir, {
+          provider: 'claude',
+          endpoint: 'https://api.anthropic.com/v1/messages',
+          model: 'claude-sonnet-4-5',
+          apiKey: CLAUDE_KEY,
+        });
+        assert(status.configured === true && status.provider === 'claude', JSON.stringify(status));
+        assert(status.providerLabel === 'Claude (Anthropic)', 'label = ' + status.providerLabel);
+        assert(status.model === 'claude-sonnet-4-5', 'model = ' + status.model);
+        assert(status.endpoint === 'https://api.anthropic.com/v1',
+          'pasted /messages URL not reduced to base: ' + status.endpoint);
+        assert(!JSON.stringify(status).includes(CLAUDE_KEY), 'status leaked the Claude key');
+        assert(status.saved.claude.hasKey === true && status.saved.claude.model === 'claude-sonnet-4-5' &&
+          status.saved.gemini.hasKey === false && status.saved.openai.hasKey === false,
+          'per-provider saved wrong: ' + JSON.stringify(status.saved));
+        assert(status.providers.claude.modelOptions.includes('claude-haiku-4-5'),
+          'Claude model dropdown options missing haiku');
+        assert((fs.statSync(path.join(claudeDir, 'ai-config.json')).mode & 0o777) === 0o600,
+          'ai-config.json not 0600');
+        return 'Claude (Anthropic) · claude-sonnet-4-5 saved owner-only, key hidden';
+      });
+      await check('ai: Claude recognize sends base64 image block + x-api-key/anthropic-version (mocked)', async () => {
+        let seen = null;
+        const out = await ai.recognizeHandwriting(claudeDir, 'aGVsbG8=', {
+          fetchImpl: async (url, opts) => { seen = { url, opts }; return claudeResponse('transcribed by claude'); },
+        });
+        assert(out.text === 'transcribed by claude' && out.provider === 'claude' &&
+          out.model === 'claude-sonnet-4-5', JSON.stringify(out));
+        assert(seen.url === 'https://api.anthropic.com/v1/messages', 'url = ' + seen.url);
+        assert(seen.opts.headers['x-api-key'] === CLAUDE_KEY, 'x-api-key header missing');
+        assert(seen.opts.headers['anthropic-version'] === '2023-06-01',
+          'anthropic-version = ' + seen.opts.headers['anthropic-version']);
+        assert(!seen.url.includes(CLAUDE_KEY), 'key must not ride in the URL');
+        const body = JSON.parse(seen.opts.body);
+        assert(body.model === 'claude-sonnet-4-5' && body.max_tokens >= 4096,
+          'model/max_tokens wrong: ' + JSON.stringify({ model: body.model, max_tokens: body.max_tokens }));
+        const content = body.messages[0].content;
+        assert(Array.isArray(content) && content[0].type === 'image' &&
+          content[0].source.type === 'base64' && content[0].source.media_type === 'image/png' &&
+          content[0].source.data === 'aGVsbG8=', 'image block missing: ' + JSON.stringify(content));
+        assert(content.some((c) => c.type === 'text' && /Transcribe ALL handwriting/.test(c.text)),
+          'transcription prompt missing');
+        return 'Messages API vision shape verified against mock';
+      });
+      await check('ai: Claude summarize/chat/flashcards + custom model id (mocked)', async () => {
+        ai.setAiSettings(claudeDir, {
+          provider: 'claude', endpoint: '', model: 'claude-sonnet-4-5-20250929', apiKey: '',
+        });
+        const bodies = [];
+        const fetchImpl = async (url, opts) => {
+          const body = JSON.parse(opts.body);
+          bodies.push(body);
+          const prompt = body.messages[0].content.map((c) => c.text || '').join('');
+          if (/flashcards/.test(prompt)) {
+            return claudeResponse(JSON.stringify({
+              cards: [{ front: 'Q', back: 'A' }],
+              quiz: [{ question: 'Q?', choices: ['a', 'b', 'c', 'd'], answerIndex: 1, explanation: 'b' }],
+            }), 'claude-sonnet-4-5-20250929');
+          }
+          return claudeResponse('ok', 'claude-sonnet-4-5-20250929');
+        };
+        await ai.summarize(claudeDir, { scope: 'notebook', title: 'OS', text: 'Paging notes' }, { fetchImpl });
+        await ai.chatAboutNotebook(claudeDir, {
+          title: 'OS', text: 'Paging notes', history: [], question: 'What is paging?',
+        }, { fetchImpl });
+        const cards = await ai.makeFlashcards(claudeDir,
+          { scope: 'page', title: 'OS', text: 'Paging notes' }, { fetchImpl });
+        assert(bodies.every((b) => b.model === 'claude-sonnet-4-5-20250929'),
+          'custom Claude model not sent: ' + bodies.map((b) => b.model));
+        assert(bodies[0].messages[0].content[0].text.includes('Paging notes'), 'summary prompt wrong');
+        assert(bodies[1].messages[0].content[0].text.includes('What is paging?'), 'chat question missing');
+        assert(/ONLY a JSON object/.test(bodies[2].messages[0].content[0].text),
+          'flashcards JSON instruction missing');
+        assert(cards.cards.length === 1 && cards.quiz.length === 1 && cards.provider === 'claude',
+          'flashcards not parsed: ' + JSON.stringify(cards));
+        return 'text features work through Claude; custom dated model id respected';
+      });
+      await check('ai: Claude errors are clear + key redacted, refusal handled (mocked)', async () => {
+        const cases = [
+          [401, /refused the API key for model “[^”]+” \(401\)/],
+          [404, /could not find the model/],
+          [429, /rate limit/],
+          [529, /overloaded/],
+        ];
+        for (const [status, re] of cases) {
+          let threw = null;
+          try {
+            await ai.summarize(claudeDir, { text: 'notes' }, {
+              fetchImpl: async () => ({ ok: false, status,
+                json: async () => ({ type: 'error',
+                  error: { type: 'api_error', message: 'bad key ' + CLAUDE_KEY } }) }),
+            });
+          } catch (err) { threw = err; }
+          assert(threw && re.test(threw.message), status + ' message: ' + (threw && threw.message));
+          assert(!threw.message.includes(CLAUDE_KEY), status + ' error leaked the key');
+        }
+        let threw = null;
+        try {
+          await ai.summarize(claudeDir, { text: 'notes' }, {
+            fetchImpl: async () => ({ ok: true, status: 200,
+              json: async () => ({ model: 'claude-sonnet-4-5', stop_reason: 'refusal', content: [] }) }),
+          });
+        } catch (err) { threw = err; }
+        assert(threw && /Claude declined/.test(threw.message), 'refusal message: ' + (threw && threw.message));
+        threw = null;
+        try {
+          await ai.summarize(claudeDir, { text: 'notes' }, {
+            fetchImpl: async () => { throw new Error('ECONNREFUSED'); },
+          });
+        } catch (err) { threw = err; }
+        assert(threw && /Could not reach Claude \(Anthropic\)/.test(threw.message) &&
+          threw.message.includes('api.anthropic.com'), 'network message: ' + (threw && threw.message));
+        return '401/404/429/529/refusal/network messages name Claude + model; key redacted';
+      });
+      await check('ai: switching among Gemini/Claude/OpenAI keeps each key+model; removing Claude key only', async () => {
+        ai.setAiKey(claudeDir, FAKE_KEY); // Gemini key alongside Claude
+        let status = ai.setAiSettings(claudeDir, {
+          provider: 'openai', endpoint: '', model: 'gpt-4o-mini', apiKey: 'sk-fake-openai-key-0123456789',
+        });
+        assert(status.saved.gemini.hasKey && status.saved.claude.hasKey && status.saved.openai.hasKey,
+          'all three keys should be remembered: ' + JSON.stringify(status.saved));
+        status = ai.setAiSettings(claudeDir, {
+          provider: 'claude', endpoint: status.saved.claude.endpoint,
+          model: 'claude-haiku-4-5', apiKey: '',
+        });
+        assert(status.provider === 'claude' && status.configured === true &&
+          status.model === 'claude-haiku-4-5',
+          'switching back to Claude lost key/model: ' + JSON.stringify(status));
+        let seen = null;
+        const out = await ai.summarize(claudeDir, { text: 'notes' }, {
+          fetchImpl: async (url, opts) => { seen = { url, opts }; return claudeResponse('haiku answer', 'claude-haiku-4-5'); },
+        });
+        assert(out.model === 'claude-haiku-4-5' && seen.opts.headers['x-api-key'] === CLAUDE_KEY,
+          'saved Claude key/model not used after switches');
+        status = ai.setAiSettings(claudeDir, {
+          provider: 'claude', endpoint: status.endpoint, model: status.model, clearKey: true,
+        });
+        assert(status.configured === false && status.saved.claude.hasKey === false &&
+          status.saved.gemini.hasKey === true && status.saved.openai.hasKey === true,
+          'removing Claude key disturbed other providers: ' + JSON.stringify(status.saved));
+        assert(!fs.readFileSync(path.join(claudeDir, 'ai-config.json'), 'utf8').includes(CLAUDE_KEY),
+          'removed Claude key still on disk');
+        status = ai.setAiSettings(claudeDir, {
+          provider: 'gemini', endpoint: '', model: 'gemini-3.5-flash', apiKey: '',
+        });
+        assert(status.configured === true, 'Gemini should still work after Claude key removal');
+        return 'per-provider settings independent across all three providers';
+      });
+      await check('ai: provisioned anthropicApiKey-only config selects Claude zero-setup', async () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-claude-prov-'));
+        try {
+          fs.writeFileSync(path.join(dir, 'ai-config.json'),
+            JSON.stringify({ anthropicApiKey: CLAUDE_KEY }) + '\n', { mode: 0o600 });
+          const status = ai.getAiStatus(dir);
+          assert(status.configured === true && status.provider === 'claude' &&
+            status.model === 'claude-sonnet-4-5',
+            'anthropic-only provision not recognized: ' + JSON.stringify(status));
+          assert(!JSON.stringify(status).includes(CLAUDE_KEY), 'status leaked provisioned key');
+          let seen = null;
+          const out = await ai.summarize(dir, { text: 'notes' }, {
+            fetchImpl: async (url, opts) => { seen = { url, opts }; return claudeResponse('provisioned claude'); },
+          });
+          assert(out.text === 'provisioned claude' && seen.opts.headers['x-api-key'] === CLAUDE_KEY,
+            'provisioned Claude key not used');
+          fs.writeFileSync(path.join(dir, 'ai-config.json'),
+            JSON.stringify({ provider: 'anthropic', apiKey: CLAUDE_KEY, model: 'claude-haiku-4-5' }));
+          const alias = ai.getAiStatus(dir);
+          assert(alias.provider === 'claude' && alias.model === 'claude-haiku-4-5' && alias.configured,
+            'provider alias "anthropic" not accepted: ' + JSON.stringify(alias));
+          return '{"anthropicApiKey":...} and provider:"anthropic" both work';
+        } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+      });
+      await check('ai: local Anthropic-compatible endpoint works with no key (mocked)', async () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-claude-local-'));
+        try {
+          const status = ai.setAiSettings(dir, {
+            provider: 'claude', endpoint: 'http://localhost:8787/v1',
+            model: 'claude-sonnet-4-5', apiKey: '',
+          });
+          assert(status.configured === true && status.keyOptional === true,
+            'local Claude endpoint should not need a key: ' + JSON.stringify(status));
+          let seen = null;
+          const out = await ai.recognizeHandwriting(dir, 'aGVsbG8=', {
+            fetchImpl: async (url, opts) => { seen = { url, opts }; return claudeResponse('local claude'); },
+          });
+          assert(out.text === 'local claude', 'local Claude recognize failed');
+          assert(!seen.opts.headers['x-api-key'], 'no x-api-key header without a key');
+          assert(seen.url === 'http://localhost:8787/v1/messages', 'url = ' + seen.url);
+          return 'local proxy configured keyless, vision request sent';
+        } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+      });
+    } finally {
+      fs.rmSync(claudeDir, { recursive: true, force: true });
+    }
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 }
 
 // ------------------------------------------- (i) 0.4.4 room polish (static)
+// ------------------------------------------------- (l) focus music
+function musicChecks() {
+  const pixelSrc = readRepo('renderer/pixel-home.js');
+  const htmlSrc = readRepo('renderer/index.html');
+  const appSrc = readRepo('renderer/app.js');
+  const cssSrc = readRepo('renderer/styles.css');
+  const music = require(path.join(repoRoot, 'renderer', 'music.js'));
+
+  check('music: vinyl crate zone + "Focus music" tooltip in the room', () => {
+    assert(pixelSrc.includes("id: 'vinyl'") && pixelSrc.includes("tip: 'Focus music'"),
+      'vinyl zone / Focus music tooltip missing from pixel-home.js');
+    assert(pixelSrc.includes('function drawVinylShelf(') &&
+           pixelSrc.includes('drawVinylShelf(P, step, now)'),
+      'drawVinylShelf not drawn in drawScene');
+    assert(pixelSrc.includes("cb.onZone('vinyl')"), 'vinyl zone does not fire onZone');
+    return 'crate drawn under the whiteboard; hover tooltip "Focus music"';
+  });
+
+  check('music: player panel + mini bar wired (panel, transport, add/remove)', () => {
+    for (const id of ['zone-music', 'music-list', 'music-empty', 'music-play',
+      'music-prev', 'music-next', 'music-stop', 'music-volume', 'music-progress',
+      'music-add-title', 'music-add-url', 'music-add-btn',
+      'music-mini', 'music-mini-play', 'music-mini-next', 'music-mini-stop']) {
+      assert(htmlSrc.includes(`id="${id}"`), 'index.html missing #' + id);
+    }
+    assert(htmlSrc.includes('Add a music source'), 'empty state missing');
+    assert(htmlSrc.indexOf('music.js') < htmlSrc.indexOf('app.js'),
+      'music.js must load before app.js');
+    assert(appSrc.includes("zone === 'vinyl'") && appSrc.includes("openPanel('music')"),
+      'app.js does not route the vinyl zone to the music panel');
+    assert(appSrc.includes('window.MacNotesMusic.init'), 'music player not initialised');
+    assert(cssSrc.includes('.zone-panel.zone-music') && cssSrc.includes('.music-mini{'),
+      'music panel/mini styles missing');
+    return 'panel + body-level mini bar present and routed';
+  });
+
+  check('music: source classification (audio vs youtube/embed/playlist/invalid)', () => {
+    const kind = (u) => music._classifySource(u).kind;
+    assert(kind('https://example.com/lofi.mp3') === 'audio', 'mp3 not audio');
+    assert(kind('https://radio.example.com/stream') === 'audio', 'extensionless radio not audio');
+    assert(kind('http://example.com/a.ogg?x=1') === 'audio', 'ogg not audio');
+    assert(kind('https://www.youtube.com/watch?v=abc') === 'youtube', 'youtube not flagged');
+    assert(kind('https://youtu.be/abc') === 'youtube', 'youtu.be not flagged');
+    assert(kind('https://open.spotify.com/playlist/abc') === 'embed', 'spotify not flagged');
+    assert(kind('https://example.com/list.m3u8') === 'playlist', 'm3u8 not flagged');
+    assert(kind('https://example.com/page.html') === 'embed', 'html page not flagged');
+    assert(kind('music/fountain-of-belleau-disc1.opus') === 'audio', 'bundled track not audio');
+    assert(kind('not a url') === 'invalid', 'garbage not invalid');
+    assert(kind('ftp://example.com/a.mp3') === 'invalid', 'ftp not invalid');
+    assert(/direct audio stream/.test(music._classifySource('https://youtu.be/abc').message),
+      'youtube message should point at direct streams');
+    return 'mp3/ogg/radio play; youtube/embed/playlist/invalid explained';
+  });
+
+  check('music: normalize + formatTime + titleFromUrl helpers', () => {
+    const n = music._normalizeMusic({
+      sources: [
+        { id: 'a', title: ' Lofi ', url: 'https://example.com/lofi-beats.mp3' },
+        { id: 'b', title: '', url: 'https://radio.example.com/jazz' },
+        { id: 'c', title: 'bad', url: 'javascript:alert(1)' },
+        'junk',
+      ],
+      volume: 1.7, lastTrackId: 'missing',
+    });
+    assert(n.sources.length === 2, 'bad sources kept: ' + JSON.stringify(n.sources));
+    assert(n.sources[0].title === 'Lofi', 'title not trimmed');
+    assert(n.sources[1].title === 'jazz', 'derived title = ' + n.sources[1].title);
+    assert(n.volume === 1, 'volume not clamped: ' + n.volume);
+    assert(n.lastTrackId === 'missing', 'lastTrackId should pass through for bundled ids');
+    assert(n.loop === 'off' && n.shuffle === false, 'loop/shuffle defaults wrong');
+    const n2 = music._normalizeMusic({ loop: 'one', shuffle: true });
+    assert(n2.loop === 'one' && n2.shuffle === true, 'loop/shuffle not kept');
+    assert(music._formatTime(65) === '1:05' && music._formatTime(NaN) === '--:--' &&
+           music._formatTime(Infinity) === '--:--', 'formatTime wrong');
+    assert(music._titleFromUrl('https://x.example/my_focus_mix.ogg') === 'my focus mix',
+      'titleFromUrl wrong');
+    return 'sources sanitized, volume clamped, times formatted';
+  });
+
+  check('music: settings persist sources/volume/last track (sanitized)', () => {
+    const storage = require(path.join(repoRoot, 'main', 'storage.js'));
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-music-'));
+    try {
+      const fresh = storage.getSettings(tmp);
+      assert(fresh.music.sources.length === 0 && fresh.music.volume === 0.8 &&
+             fresh.music.lastTrackId === null && fresh.music.loop === 'off' &&
+             fresh.music.shuffle === false,
+        'fresh music defaults wrong: ' + JSON.stringify(fresh.music));
+      storage.saveSettings(tmp, { autoBackup: true });
+      const saved = storage.saveSettings(tmp, { music: {
+        sources: [
+          { id: 's1', title: 'Lofi radio', url: 'https://radio.example.com/lofi' },
+          { id: 's2', title: 'YT', url: 'https://www.youtube.com/watch?v=abc' },
+          { id: 's3', title: 'bad', url: 'file:///etc/passwd' },
+        ],
+        volume: 0.35, lastTrackId: 'bundled-fountain', loop: 'all', shuffle: true,
+      } });
+      assert(saved.autoBackup === true, 'music patch clobbered other settings');
+      assert(saved.music.sources.length === 2, 'non-http source kept');
+      assert(saved.music.volume === 0.35 && saved.music.lastTrackId === 'bundled-fountain' &&
+             saved.music.loop === 'all' && saved.music.shuffle === true,
+        'volume/last track/loop/shuffle not saved: ' + JSON.stringify(saved.music));
+      const back = storage.getSettings(tmp);
+      assert(JSON.stringify(back.music) === JSON.stringify(saved.music),
+        'music settings did not round-trip');
+      let threw = null;
+      try { storage.saveSettings(tmp, { music: 'nope' }); } catch (err) { threw = err; }
+      assert(threw && /Invalid music/.test(threw.message), 'invalid music accepted');
+      return 'sources/volume/lastTrackId round-trip; junk dropped; patch merge safe';
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  check('music: bundled soundtrack on disk, offline, under the 150MB cap', () => {
+    const tracks = music._bundledTracks;
+    assert(Array.isArray(tracks) && tracks.length >= 4, 'bundled track list too small');
+    let total = 0;
+    for (const t of tracks) {
+      const file = path.join(repoRoot, 'renderer', t.url);
+      assert(fs.existsSync(file), 'bundled track missing on disk: ' + t.url);
+      const size = fs.statSync(file).size;
+      assert(size > 100000, 'bundled track suspiciously small: ' + t.url + ' ' + size);
+      total += size;
+      assert(t.duration > 0 && t.title && t.album, 'bundled track metadata incomplete: ' + t.id);
+    }
+    assert(total <= 150 * 1024 * 1024,
+      'bundled audio ' + (total / 1048576).toFixed(1) + 'MB exceeds the 150MB cap');
+    return tracks.length + ' bundled tracks, ' + (total / 1048576).toFixed(1) + 'MB total';
+  });
+
+  check('music: loop/shuffle + spinning vinyl wiring', () => {
+    for (const id of ['music-shuffle', 'music-loop', 'music-now-disc', 'music-mini-disc']) {
+      assert(htmlSrc.includes(`id="${id}"`), 'index.html missing #' + id);
+    }
+    const musicSrc = readRepo('renderer/music.js');
+    assert(musicSrc.includes("settings.loop === 'one'") && musicSrc.includes('settings.shuffle'),
+      'loop/shuffle logic missing');
+    assert(musicSrc.includes("classList.toggle('spinning', playing)"),
+      'spinning disc toggle missing');
+    assert(cssSrc.includes('.music-now-disc.spinning'), 'panel disc spin CSS missing');
+    assert(pixelSrc.includes('data.musicPlaying'), 'room playing indicator missing');
+    return 'shuffle, loop off/all/one, spinning disc in panel/mini/room';
+  });
+
+  check('offline: no web fonts/CDN in the renderer; updater fails silently', () => {
+    assert(!/fonts\.googleapis|fonts\.gstatic|cdn\.|unpkg|jsdelivr/.test(htmlSrc + cssSrc),
+      'external font/CDN reference remains');
+    assert(!/<link[^>]+href="https?:/.test(htmlSrc), 'external stylesheet link remains');
+    const mainSrc = readRepo('main.js');
+    assert(mainSrc.includes('runUpdateCheck(true).catch'),
+      'quiet update check must swallow offline errors');
+    return 'renderer loads zero network resources; quiet update check is silent offline';
+  });
+}
+
 function roomPolishChecks() {
   const pixelSrc = readRepo('renderer/pixel-home.js');
   const htmlSrc = readRepo('renderer/index.html');
@@ -1140,7 +1876,8 @@ function roomPolishChecks() {
   check('room: no zone caption pills, hover tooltips remain', () => {
     assert(!/function tag\(/.test(pixelSrc) && !/\btag\(P,/.test(pixelSrc),
       'zone caption pill (tag) still drawn in pixel-home.js');
-    for (const tip of ["tip: 'Whiteboard'", "tip: 'Reminders", "tip: 'Pinboard", "tip: 'Calendar"]) {
+    for (const tip of ["tip: 'Whiteboard'", "tip: 'Reminders", "tip: 'Pinboard",
+      "'Calendar — desk calendar'", "'Coffee — study stats & timer'"]) {
       assert(pixelSrc.includes(tip), 'hover tooltip missing: ' + tip);
     }
     return 'Calendar/Whiteboard/Pinboard/Reminders pills gone; zone tooltips kept';
@@ -1179,6 +1916,379 @@ function roomPolishChecks() {
     return 'sign top y=24 clear of top bar; sofa+table+rug centre 224';
   });
 }
+
+// ------------------------------------- (l) room zones + pen settings
+function roomZonesChecks() {
+  const PixelHome = require(path.join(repoRoot, 'renderer', 'pixel-home.js'));
+  const draw = require(path.join(repoRoot, 'renderer', 'draw.js'));
+
+  check('room zones: reminders board vertically centred on the window', () => {
+    const g = PixelHome._geometry;
+    const winC = g.WINDOW_RECT.y + g.WINDOW_RECT.h / 2;
+    const remC = g.REMIND_RECT.y + g.REMIND_RECT.h / 2;
+    assert(Math.abs(winC - remC) <= 1,
+      `board centre ${remC} vs window centre ${winC}`);
+    assert(g.REMIND_RECT.x + g.REMIND_RECT.w < g.WINDOW_RECT.x,
+      'reminders board overlaps the window');
+    return `board y=${g.REMIND_RECT.y} centre ${remC} = window centre ${winC}`;
+  });
+
+  check('room zones: desk objects are separate zones, desk body opens nothing', () => {
+    const zones = PixelHome._zones();
+    const at = (x, y) => {
+      const z = zones.find((q) => x >= q.x && x < q.x + q.w && y >= q.y && y < q.y + q.h);
+      return z ? z.id : null;
+    };
+    const g = PixelHome._geometry;
+    const centre = (r) => [r.x + r.w / 2, r.y + r.h / 2];
+    assert(at(...centre(g.DESK_CAL_RECT)) === 'calendar', 'desk calendar centre is not Calendar');
+    assert(at(...centre(g.DESK_STACK_RECT)) === 'flashcards', 'book stack centre is not Flashcard sets');
+    assert(at(...centre(g.DESK_CUP_RECT)) === 'pen-settings', 'pen cup centre is not Pen settings');
+    assert(at(...centre(g.REMIND_RECT)) === 'reminds', 'reminders board centre is not Reminders');
+    // Desk body / drawers must not open Calendar (the old whole-desk
+    // zone); the mug is the Coffee (study stats & timer) zone.
+    assert(at(416, 230) === null, 'desk drawers still hit a zone: ' + at(416, 230));
+    assert(at(452, 194) === 'coffee', 'mug centre is not Coffee: ' + at(452, 194));
+    assert(at(380, 230) === null, 'desk front still hits a zone: ' + at(380, 230));
+    for (const tip of ['Calendar — desk calendar', 'Flashcard sets', 'Pen settings']) {
+      assert(zones.some((z) => z.tip.includes(tip)), 'hover tooltip missing: ' + tip);
+    }
+    return 'calendar/flashcards/pen-settings/coffee/reminds hit their objects only';
+  });
+
+  check('pen settings: defaults reproduce the original widths exactly', () => {
+    assert(draw.penWidth(10, 0) === 4 && draw.penWidth(10, 0.5) === 7 && draw.penWidth(10, 1) === 10,
+      'pen width changed at defaults');
+    assert(Math.abs(draw.pencilWidth(10, 0) - 2.2) < 1e-9 &&
+           Math.abs(draw.pencilWidth(10, 1) - 7.2) < 1e-9,
+      'pencil width changed at defaults');
+    const inkLo = draw.inkTargetWidth(10, 0, 0.3);
+    const inkHi = draw.inkTargetWidth(10, 1, 0.3);
+    assert(Math.abs(inkLo - 10 * 0.18 * (1.3 - 0.38 * 0.3)) < 1e-9 &&
+           Math.abs(inkHi - 10 * 1.53 * (1.3 - 0.38 * 0.3)) < 1e-9,
+      'ink width changed at defaults');
+    return 'pen 0.4-1.0x, pencil 0.22-0.72x, ink 0.18-1.53x at defaults';
+  });
+
+  check('pen settings: pressure curve, min/max width, normalization', () => {
+    assert(draw.adjustPressure(0.25, { pressure: 100 }) === 0.25, '100% must be identity');
+    assert(draw.adjustPressure(0.5, { pressure: 200 }) === 0.5, 'mouse midpoint must not move');
+    assert(draw.adjustPressure(0.75, { pressure: 200 }) === 1, '200% should saturate at 0.75');
+    assert(draw.adjustPressure(0.9, { pressure: 0 }) === 0.5, '0% must pin pressure to 0.5');
+    assert(draw.penWidth(10, 0, { minWidth: 10, maxWidth: 200 }) === 1, 'min width ignored');
+    assert(draw.penWidth(10, 1, { minWidth: 10, maxWidth: 200 }) === 20, 'max width ignored');
+    const n = draw.normalizePenSettings({ smoothness: 999, pressure: -5, minWidth: 90, maxWidth: 20 });
+    assert(n.smoothness === 100 && n.pressure === 0 && n.maxWidth > n.minWidth,
+      'normalization failed: ' + JSON.stringify(n));
+    assert(draw.normalizePenSettings(null).smoothness === draw.DEFAULT_PEN_SETTINGS.smoothness,
+      'null settings must fall back to defaults');
+    return 'curve around 0.5, min/max honoured, junk clamped';
+  });
+
+  check('pen settings: stabilization smooths jitter, keeps up with travel', () => {
+    const prev = { x: 0, y: 0, p: 0.5 };
+    const raw = { x: 2, y: 3, p: 0.9 };
+    const off = draw.stabilizePoint(prev, raw, { smoothness: 0 });
+    assert(off.x === 2 && off.y === 3, 'smoothness 0 must return the raw point');
+    const strong = draw.stabilizePoint(prev, raw, { smoothness: 100 });
+    assert(Math.hypot(strong.x, strong.y) < Math.hypot(raw.x, raw.y) * 0.4,
+      'strong smoothing barely moved the jitter point: ' + JSON.stringify(strong));
+    const far = draw.stabilizePoint(prev, { x: 120, y: 0, p: 0.5 }, { smoothness: 100 });
+    assert(far.x > 110, 'stabilization lags behind fast travel: x=' + far.x);
+    return 'jitter damped, fast stroke keeps up, 0 = raw';
+  });
+
+  check('pen settings: engine capture applies smoothing + pressure, snapshots min/max', () => {
+    const ctx = {
+      beginPath() {}, moveTo() {}, lineTo() {}, quadraticCurveTo() {},
+      stroke() {}, clearRect() {}, setTransform() {}, save() {}, restore() {},
+      closePath() {}, ellipse() {}, arc() {}, fill() {}, fillRect() {},
+    };
+    const handlers = {};
+    const canvas = {
+      style: {}, width: 0, height: 0,
+      getContext: () => ctx,
+      addEventListener(name, fn) { handlers[name] = fn; },
+      setPointerCapture() {},
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: 794, height: 1123 }),
+    };
+    const engine = new draw.DrawEngine(canvas, {
+      penSettings: { smoothness: 100, pressure: 200, minWidth: 10, maxWidth: 200 },
+    });
+    const ev = (x, y, p, t) => ({
+      clientX: x, clientY: y, pressure: p, pointerType: 'pen', button: 0,
+      timeStamp: t, preventDefault() {},
+    });
+    handlers.pointerdown(ev(100, 100, 0.75, 0));
+    handlers.pointermove(ev(102, 104, 0.75, 16)); // jittery small move
+    handlers.pointermove(ev(104, 96, 0.75, 32));
+    handlers.pointerup(ev(104, 96, 0.75, 48));
+    const strokes = engine.getStrokes();
+    assert(strokes.length === 1, 'expected 1 stroke, got ' + strokes.length);
+    const st = strokes[0];
+    assert(st.pen && st.pen.minWidth === 10 && st.pen.maxWidth === 200,
+      'min/max snapshot missing on stroke: ' + JSON.stringify(st.pen));
+    assert(st.points[0].p === 1, 'pressure 200% not applied at capture: p=' + st.points[0].p);
+    const mid = st.points[1];
+    assert(Math.abs(mid.y - 100) < 2,
+      'stabilization did not damp jitter at capture: y=' + mid.y);
+    // Changing settings afterwards must not change this stroke's width.
+    const widthBefore = engine._strokeWidth(st, 1);
+    engine.setPenSettings({ smoothness: 0, pressure: 100, minWidth: 40, maxWidth: 100 });
+    assert(engine._strokeWidth(st, 1) === widthBefore && widthBefore === 6,
+      'old stroke width changed with settings: ' + widthBefore);
+    return 'capture smoothed + pressure-shaped; snapshot immune to later changes';
+  });
+
+  check('flashcard sets: save/list/delete persist, corrupt data tolerated', () => {
+    const store = new Map();
+    const sandbox = {
+      console, setTimeout, clearTimeout,
+      localStorage: {
+        getItem: (k) => (store.has(k) ? store.get(k) : null),
+        setItem: (k, v) => store.set(k, String(v)),
+        removeItem: (k) => store.delete(k),
+      },
+    };
+    sandbox.window = sandbox;
+    vm.createContext(sandbox);
+    vm.runInContext(readRepo('renderer/ai.js'), sandbox, { filename: 'renderer/ai.js' });
+    const ai = sandbox.window.MacNotesAI;
+    assert(ai && ai.listFlashcardSets().length === 0, 'library should start empty');
+    const saved = ai.saveFlashcardSet({
+      title: 'DSA', scope: 'notebook',
+      cards: [{ front: 'Big-O?', back: 'Growth bound' }, { front: '', back: '' }],
+      quiz: [{ question: 'Pick', choices: ['a', 'b'], answerIndex: 9, explanation: 'b' },
+             { question: 'Broken', choices: ['only'], answerIndex: 0 }],
+    });
+    assert(saved && saved.cards.length === 1 && saved.quiz.length === 1 &&
+           saved.quiz[0].answerIndex === 0,
+      'set not normalized on save: ' + JSON.stringify(saved));
+    assert(ai.listFlashcardSets().length === 1 &&
+           ai.listFlashcardSets()[0].title === 'DSA', 'saved set not listed');
+    assert(store.has('macnotes-flashcard-sets'), 'set not persisted to storage');
+    assert(ai.saveFlashcardSet({ title: 'Empty', cards: [], quiz: [] }) === null,
+      'empty set must not be saved');
+    store.set('macnotes-flashcard-sets', '{corrupt json');
+    assert(ai.listFlashcardSets().length === 0, 'corrupt storage must read as empty');
+    store.set('macnotes-flashcard-sets', JSON.stringify([saved]));
+    assert(ai.deleteFlashcardSet(saved.id) === true &&
+           ai.listFlashcardSets().length === 0, 'delete did not remove the set');
+    return 'normalized, persisted, listed, deleted; corrupt reads empty';
+  });
+
+  check('pen settings: persistence round-trip via localStorage', () => {
+    const store = new Map();
+    const sandbox = {
+      console, setTimeout, clearTimeout,
+      localStorage: {
+        getItem: (k) => (store.has(k) ? store.get(k) : null),
+        setItem: (k, v) => store.set(k, String(v)),
+        removeItem: (k) => store.delete(k),
+      },
+    };
+    sandbox.window = sandbox;
+    sandbox.window.devicePixelRatio = 1;
+    vm.createContext(sandbox);
+    vm.runInContext(readRepo('renderer/draw.js'), sandbox, { filename: 'renderer/draw.js' });
+    vm.runInContext(readRepo('renderer/pen-settings.js'), sandbox,
+      { filename: 'renderer/pen-settings.js' });
+    const PS = sandbox.window.PenSettings;
+    assert(PS.load().smoothness === 30, 'defaults expected before first save');
+    PS.save({ smoothness: 80, pressure: 150, minWidth: 20, maxWidth: 160 });
+    const back = PS.load();
+    assert(back.smoothness === 80 && back.pressure === 150 &&
+           back.minWidth === 20 && back.maxWidth === 160,
+      'settings did not round-trip: ' + JSON.stringify(back));
+    assert(store.has('macnotes-pen-settings'), 'settings not persisted');
+    return 'save/load round-trip, defaults before first save';
+  });
+
+  check('room zones: UI wiring (desk zones, library, pen dialog)', () => {
+    const html = readRepo('renderer/index.html');
+    const appJs = readRepo('renderer/app.js');
+    const aiJs = readRepo('renderer/ai.js');
+    assert(html.includes('pen-settings.js'), 'pen-settings.js not loaded by index.html');
+    assert(appJs.includes("zone === 'flashcards'") &&
+           appJs.includes('openFlashcardLibrary'), 'flashcard stack zone not wired in app.js');
+    assert(appJs.includes("zone === 'pen-settings'") &&
+           appJs.includes('PenSettings.open'), 'pen cup zone not wired in app.js');
+    assert(aiJs.includes('saveFlashcardSet({') &&
+           aiJs.includes('No flashcard sets yet'), 'AI save / empty state missing');
+    assert(appJs.includes('flashcardCount: flashcardSetCount()'),
+      'desk stack badge count not fed to the room');
+    return 'stack -> library, cup -> pen dialog, AI saves sets, badge fed';
+  });
+}
+
+// ------------------------------------------- (l) coffee cup + exams
+function coffeeChecks() {
+  const org = require(path.join(repoRoot, 'main', 'organizer.js'));
+  const storage = require(path.join(repoRoot, 'main', 'storage.js'));
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-coffee-'));
+  try {
+    check('exams: add/list/delete round-trip, sorted by date', () => {
+      org.addExam(tmp, { name: 'OOP', date: '2026-12-16' });
+      const esp = org.addExam(tmp, { name: 'ESP', date: '2026-12-13' });
+      const list = org.listExams(tmp);
+      assert(list.length === 2 && list[0].name === 'ESP' && list[1].name === 'OOP',
+        'exams not sorted: ' + JSON.stringify(list));
+      org.deleteExam(tmp, esp.id);
+      assert(org.listExams(tmp).length === 1, 'deleteExam failed');
+      let threw = null;
+      try { org.deleteExam(tmp, esp.id); } catch (err) { threw = err; }
+      assert(threw, 'deleting a missing exam should throw');
+      return 'exams.json round-trip, date-sorted';
+    });
+    check('exams: validation rejects empty name and impossible dates', () => {
+      for (const bad of [{ name: '  ', date: '2026-12-13' },
+        { name: 'ESP', date: '2026-02-30' }, { name: 'ESP', date: '13/12/2026' }]) {
+        let threw = null;
+        try { org.addExam(tmp, bad); } catch (err) { threw = err; }
+        assert(threw, 'accepted bad exam ' + JSON.stringify(bad));
+      }
+      return 'name + real yyyy-mm-dd date enforced';
+    });
+    check('exams: daysUntil + nearestExam (today/tomorrow/past, multiple)', () => {
+      const from = new Date(2026, 11, 13, 23, 30); // Sun Dec 13, late evening
+      assert(org.daysUntil('2026-12-13', from) === 0, 'today should be 0');
+      assert(org.daysUntil('2026-12-14', from) === 1, 'tomorrow should be 1');
+      assert(org.daysUntil('2026-12-25', from) === 12, 'Dec 25 should be 12 days');
+      assert(org.daysUntil('2026-12-10', from) === -3, 'past should be negative');
+      org.addExam(tmp, { name: 'OS', date: '2026-12-20' });
+      org.addExam(tmp, { name: 'DSA', date: '2026-12-10' }); // past: never nearest
+      const nearest = org.nearestExam(tmp, from);
+      assert(nearest && nearest.name === 'OOP' && nearest.daysLeft === 3,
+        'nearest should be OOP in 3 days: ' + JSON.stringify(nearest));
+      return 'nearest upcoming wins; past exams skipped';
+    });
+    check('study: prefs default Pomodoro OFF, save/load + clamping', () => {
+      const prefs = org.getStudyPrefs(tmp);
+      assert(prefs.pomodoro === false && prefs.focusMin === 25 && prefs.breakMin === 5,
+        'defaults wrong: ' + JSON.stringify(prefs));
+      const saved = org.saveStudyPrefs(tmp,
+        { pomodoro: true, plainMode: 'stopwatch', focusMin: 50, breakMin: 0, countdownMin: 9999 });
+      assert(saved.pomodoro === true && saved.plainMode === 'stopwatch' && saved.focusMin === 50,
+        'saved prefs wrong: ' + JSON.stringify(saved));
+      assert(saved.breakMin === 5 && saved.countdownMin === 30,
+        'out-of-range minutes not clamped to defaults: ' + JSON.stringify(saved));
+      assert(org.getStudyPrefs(tmp).focusMin === 50, 'prefs did not persist');
+      return 'Pomodoro optional (off by default); minutes validated';
+    });
+    check('study: session log validation (positive, capped, mode kept)', () => {
+      for (const bad of [{ mode: 'stopwatch', seconds: 0 },
+        { mode: 'stopwatch', seconds: -5 }, { mode: 'stopwatch', seconds: 13 * 3600 }]) {
+        let threw = null;
+        try { org.logStudySession(tmp, bad); } catch (err) { threw = err; }
+        assert(threw, 'accepted bad session ' + JSON.stringify(bad));
+      }
+      const entry = org.logStudySession(tmp,
+        { mode: 'pomodoro-focus', seconds: 1500, completed: true,
+          endedAt: new Date(2026, 11, 13, 10, 0).toISOString() });
+      assert(entry.mode === 'pomodoro-focus' && entry.seconds === 1500 && entry.completed,
+        'bad session entry: ' + JSON.stringify(entry));
+      return 'sessions validated; focus segment logged';
+    });
+    check('study: stats aggregate library + sessions + streak + flashcards', () => {
+      // Library: 1 bookcase, 1 notebook, 2 pages; stamp one page edited
+      // today (Sun Dec 13) and one yesterday via savePage updatedAt.
+      const bc = storage.createBookcase(tmp, 'Study');
+      const nb = storage.createNotebook(tmp, bc.id, 'ESP');
+      const page2 = storage.addPage(tmp, bc.id, nb.id, 'blank', null);
+      const got = storage.getNotebook(tmp, bc.id, nb.id);
+      const p1 = got.pages[0];
+      storage.savePage(tmp, bc.id, nb.id, { ...p1, strokes: [] });
+      const stamped = storage.getNotebook(tmp, bc.id, nb.id).pages
+        .find((pg) => pg.id === p1.id);
+      assert(typeof stamped.updatedAt === 'string' && stamped.updatedAt,
+        'savePage did not stamp page updatedAt');
+      // Pin both pages' edit days on disk (the harness machine's real
+      // clock is not Dec 13): page 1 today, page 2 yesterday. The
+      // stamp itself carries the day; mtime is only the fallback.
+      const p1file = path.join(tmp, 'bookcases', bc.id, 'notebooks', nb.id,
+        'pages', p1.id + '.json');
+      const p1disk = JSON.parse(fs.readFileSync(p1file, 'utf8'));
+      p1disk.updatedAt = new Date(2026, 11, 13, 9, 0).toISOString();
+      fs.writeFileSync(p1file, JSON.stringify(p1disk), 'utf8');
+      const p2file = path.join(tmp, 'bookcases', bc.id, 'notebooks', nb.id,
+        'pages', page2.id + '.json');
+      const p2 = JSON.parse(fs.readFileSync(p2file, 'utf8'));
+      p2.updatedAt = new Date(2026, 11, 12, 9, 0).toISOString();
+      fs.writeFileSync(p2file, JSON.stringify(p2), 'utf8');
+      // Sessions: focus today (25m, above) + yesterday (30m) + break today (5m).
+      org.logStudySession(tmp, { mode: 'countdown', seconds: 1800, completed: true,
+        endedAt: new Date(2026, 11, 12, 11, 0).toISOString() });
+      org.logStudySession(tmp, { mode: 'pomodoro-break', seconds: 300, completed: true,
+        endedAt: new Date(2026, 11, 13, 10, 5).toISOString() });
+      org.recordFlashcardSet(tmp, { title: 'ESP', cards: 12 });
+      org.recordFlashcardSet(tmp, { title: 'OOP', cards: 8 });
+
+      const now = new Date(2026, 11, 13, 12, 0); // Sunday: week = Mon Dec 7..Sun 13
+      const stats = org.getStudyStats(tmp, now);
+      assert(stats.notebooks === 1 && stats.pages === 2,
+        `library counts ${stats.notebooks} notebooks / ${stats.pages} pages`);
+      assert(stats.pagesEditedToday === 1 && stats.pagesEditedWeek === 2,
+        `pages edited today/week = ${stats.pagesEditedToday}/${stats.pagesEditedWeek}`);
+      assert(stats.studySecondsToday === 1500,
+        'break counted as study or focus missed: ' + stats.studySecondsToday);
+      assert(stats.studySecondsWeek === 3300 && stats.studySecondsTotal === 3300,
+        `study week/total = ${stats.studySecondsWeek}/${stats.studySecondsTotal}`);
+      assert(stats.streakDays === 2, 'streak should be 2 days, got ' + stats.streakDays);
+      assert(stats.flashcardSets === 2 && stats.flashcardCards === 20,
+        `flashcards ${stats.flashcardSets} sets / ${stats.flashcardCards} cards`);
+      assert(stats.last7Days.length === 7 &&
+        stats.last7Days[6].studySeconds === 1500 && stats.last7Days[5].studySeconds === 1800,
+        'last7Days wrong: ' + JSON.stringify(stats.last7Days));
+      assert(stats.recentSessions.length === 3 &&
+        stats.recentSessions[0].mode === 'pomodoro-break',
+        'recent sessions wrong: ' + JSON.stringify(stats.recentSessions.map((x) => x.mode)));
+      return 'counts, week, streak, bars data and session log all aggregate';
+    });
+    check('coffee: pixel-room countdown label + zones (coffee before calendar)', () => {
+      const PixelHome = require(path.join(repoRoot, 'renderer', 'pixel-home.js'));
+      const exams = [{ name: 'ESP', date: '2026-12-25' }, { name: 'OOP', date: '2026-12-16' }];
+      const c = PixelHome._countdown(exams, new Date(2026, 11, 13));
+      assert(c && c.label === 'OOP · 3 days', 'countdown label: ' + JSON.stringify(c));
+      assert(PixelHome._countdown([{ name: 'ESP', date: '2026-12-13' }],
+        new Date(2026, 11, 13)).label === 'ESP · today!', 'today label wrong');
+      assert(PixelHome._countdown([{ name: 'ESP', date: '2026-12-14' }],
+        new Date(2026, 11, 13)).label === 'ESP · tomorrow', 'tomorrow label wrong');
+      assert(PixelHome._countdown([{ name: 'Old', date: '2026-12-01' }],
+        new Date(2026, 11, 13)) === null, 'past-only exams should give no badge');
+      PixelHome.setData({ exams });
+      const ids = PixelHome._zones().map((z) => z.id);
+      assert(ids.includes('coffee') && ids.includes('exam-badge'),
+        'coffee/exam-badge zones missing: ' + ids.join(','));
+      assert(ids.indexOf('coffee') < ids.indexOf('calendar') &&
+        ids.indexOf('exam-badge') < ids.indexOf('calendar'),
+        'coffee/badge zones must win over the desk/calendar zone: ' + ids.join(','));
+      const src = readRepo('renderer/pixel-home.js');
+      assert(src.includes('data.timerRunning') && src.includes('steam(mx + 3'),
+        'mug steam boost while timer runs missing');
+      return '"OOP · 3 days" badge; mug + badge clickable inside desk zone';
+    });
+    check('coffee: panel, exam form and timer wiring present', () => {
+      const html = readRepo('renderer/index.html');
+      const appJs = readRepo('renderer/app.js');
+      const css = readRepo('renderer/styles.css');
+      for (const id of ['zone-coffee', 'timer-clock', 'timer-pomodoro', 'btn-timer-toggle',
+        'btn-timer-reset', 'stat-grid', 'stat-bars', 'session-list',
+        'exam-list', 'exam-name', 'exam-date', 'btn-add-exam']) {
+        assert(html.includes('id="' + id + '"'), 'index.html missing #' + id);
+      }
+      assert(appJs.includes("zone === 'coffee'") && appJs.includes('refreshCoffeeStats'),
+        'coffee zone does not open the stats panel');
+      assert(appJs.includes('logStudySession') && appJs.includes('completeTimerPhase') &&
+        appJs.includes('Organizer.notify'), 'timer log/complete/notify wiring missing');
+      assert(css.includes('.zone-panel.zone-coffee{') && css.includes('.stat-bars{') &&
+        css.includes('.exam-box{'), 'coffee/exam CSS missing');
+      return 'coffee panel + exam countdown form + timer fully wired';
+    });
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
 
 // ------------------------------------------------- (k) in-app updater
 // All network is mocked fetch; all filesystem work happens in temp
@@ -1325,7 +2435,7 @@ async function updaterChecks() {
     return 'v0.4.5 and v0.4.4 both up-to-date against 0.4.5';
   });
 
-  await check('updater: private-repo 404 without token explains the token', async () => {
+  await check('updater: public repo — unauthenticated check, 404 needs no token', async () => {
     let sentAuth = 'unset';
     const err = await expectUpdateError(Updater.checkForUpdates({
       fetchImpl: async (url, opts) => {
@@ -1333,25 +2443,25 @@ async function updaterChecks() {
         return mockResponse({ status: 404, json: { message: 'Not Found' } });
       },
       token: null, currentVersion: '0.4.5',
-    }), 'private-repo');
-    assert(/private/i.test(err.message) && /token/i.test(err.message),
-      'message does not explain: ' + err.message);
+    }), 'not-found');
+    assert(!/token/i.test(err.message),
+      '404 message must not ask for a token (public repo): ' + err.message);
     assert(sentAuth === undefined, 'Authorization sent without a token');
-    return '404 + no token -> private-repo, actionable message, no auth header';
+    return 'unauthenticated (no Authorization header); 404 -> not-found, no token ask';
   });
 
-  await check('updater: token/access/rate-limit error states are distinct', async () => {
+  await check('updater: http error states are distinct', async () => {
     const mk = (status, headers) => Updater.checkForUpdates({
       fetchImpl: async () => mockResponse({ status, headers, json: {} }),
       token: 'github_pat_TESTTOKEN1234567890', currentVersion: '0.4.5',
     });
-    await expectUpdateError(mk(404), 'token-access');
-    await expectUpdateError(mk(401), 'token-rejected');
+    await expectUpdateError(mk(404), 'not-found');
+    await expectUpdateError(mk(401), 'unauthorized');
     await expectUpdateError(mk(403, { 'x-ratelimit-remaining': '0' }), 'rate-limited');
     await expectUpdateError(mk(429), 'rate-limited');
     await expectUpdateError(mk(403, { 'x-ratelimit-remaining': '59' }), 'forbidden');
     await expectUpdateError(mk(500), 'http-500');
-    return '404/token, 401, 403+0, 429, 403, 500 mapped';
+    return '404, 401, 403+0, 429, 403, 500 mapped';
   });
 
   await check('updater: network failure and bad release tag are clear errors', async () => {
@@ -1685,8 +2795,11 @@ async function updaterChecks() {
     const css = readRepo('renderer/styles.css');
     assert(html.includes('id="settings-update-dot"'), 'badge dot missing from Settings button');
     assert(css.includes('.settings-update-dot{'), 'badge dot CSS missing');
-    assert(appJs.includes("'Check for updates'") && appJs.includes('updater-token-input') &&
+    assert(appJs.includes("'Check for updates'") &&
       appJs.includes('renderSettingsBadge'), 'Settings updater section missing');
+    assert(!appJs.includes('updater-token-input') && !appJs.includes('Save token'),
+      'token UI must be gone (public repo, unauthenticated updates)');
+    assert(mainJs.includes('token: null'), 'main must check/download unauthenticated');
     assert(mainJs.includes('scheduleQuietUpdateCheck') &&
       mainJs.includes('runUpdateCheck(true)'), 'quiet launch check missing');
     assert(!/lastCheck:\s*lastUpdateCheck\b/.test(mainJs),
@@ -1694,6 +2807,1008 @@ async function updaterChecks() {
     assert(mainJs.includes('publicUpdateCheck(lastUpdateCheck)'),
       'renderer state is not the public projection');
     return 'dot + section + quiet check present; renderer gets public state only';
+  });
+}
+
+
+// ------------------------------------------- (l) dialog alignment
+// Owner report: Settings Export zip / Save key / Save settings, inputs
+// and checkboxes misaligned, scrollbar issues. Root cause was the
+// modal-body content column ending 10px short of the title/footer
+// column (padding + scrollbar gutter inside the column), footer
+// buttons inset a further 2px, and the checkbox carrying its UA
+// margin. These static checks pin the geometry; the measured audit
+// lives in tools/render-dialog-audit.js.
+function dialogAlignmentChecks() {
+  const css = readRepo('renderer/styles.css');
+  const appJs = readRepo('renderer/app.js');
+  const rule = (sel) => {
+    const m = new RegExp(sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') +
+      '\\{([^}]*)\\}').exec(css);
+    assert(m, 'no CSS rule for ' + sel);
+    return m[1];
+  };
+  check('dialog: modal content column shared by title/body/footer', () => {
+    const body = rule('.modal-body');
+    assert(/scrollbar-gutter:\s*stable/.test(body),
+      'modal-body must reserve the scrollbar gutter (stable)');
+    assert(/margin:\s*-6px -17px 0 -6px/.test(body) &&
+      /padding:\s*6px 9px 6px 6px/.test(body),
+      'modal-body bleed changed: gutter+gap must sit in the right padding ' +
+      'so body content right edge = footer right edge: ' + body.trim());
+    const actions = rule('.modal-actions');
+    assert(/padding:\s*14px 0 2px/.test(actions),
+      'modal-actions must have no horizontal padding (footer buttons ' +
+      'flush with the content column): ' + actions.trim());
+    return 'body bleed -17px + padding 9px + 8px gutter; footer padding 0';
+  });
+  check('dialog: 36px control heights (pill/input/select/choice/key)', () => {
+    for (const sel of ['.pill-btn', '.choice', '.shortcut-key']) {
+      assert(/min-height:\s*36px/.test(rule(sel)), sel + ' min-height is not 36px');
+    }
+    assert(/input,textarea,select\{[^}]*min-height:36px/.test(css),
+      'input/textarea/select min-height is not 36px');
+    assert(/height:\s*28px/.test(rule('.bc-nb-row button')),
+      'bookcase row buttons must be a fixed 28px (emoji heights vary)');
+    return 'pill/input/select/choice/shortcut-key 36px; row buttons 28px';
+  });
+  check('dialog: checkbox margin reset + themed native controls', () => {
+    const box = rule('.settings-check');
+    assert(/margin:\s*0/.test(box) && /width:\s*22px/.test(box),
+      'settings checkbox must reset its UA margin: ' + box.trim());
+    assert(appJs.includes("'settings-check'"),
+      'app.js must use the settings-check class (no inline checkbox style)');
+    assert(/color-scheme:\s*dark/.test(css) && /color-scheme:\s*light/.test(css),
+      'color-scheme must follow the theme (dark checkbox/select/time)');
+    assert(!/\*\{scrollbar-width/.test(css),
+      'standard scrollbar-width overrides the webkit thumb (thick bar)');
+    return 'checkbox flush right; color-scheme light/dark; webkit scrollbar';
+  });
+  check('dialog: single scroller per dialog (no nested list scrollbar)', () => {
+    const list = rule('.bc-nb-list');
+    assert(!/overflow/.test(list) && !/max-height/.test(list),
+      'bc-nb-list must not scroll itself (double scrollbar): ' + list.trim());
+    assert(/scrollbar-gutter:\s*stable/.test(rule('.zone-panel')),
+      'zone panels must reserve the gutter so content does not shift');
+    return 'modal body / zone panel is the only scroller';
+  });
+  check('dialog: palette/paper/colour grids flush with content column', () => {
+    assert(/flex:\s*0 0 96px/.test(rule('.palette-option b')),
+      'palette name column must be fixed so swatch strips line up');
+    assert(!/max-width:\s*680px/.test(css),
+      'paper template grid must fill the content column, not centre inset');
+    assert(/padding:\s*3px 0/.test(rule('.color-row')),
+      'colour row must be flush left with the field label');
+    assert(/padding:\s*2px 0/.test(rule('.modal-body .row-gap')),
+      'row-gap buttons must be flush left with the content column');
+    return 'palette strips equal; paper/colour/row-gap flush';
+  });
+}
+
+// ------------------------------------------------------------- (l) profile
+function profileChecks() {
+  const storage = require(path.join(repoRoot, 'main', 'storage.js'));
+  const avatar = 'data:image/jpeg;base64,' + Buffer.from('fake-jpeg-bytes').toString('base64');
+
+  check('profile: defaults are no profile, prompt not dismissed', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-profile-'));
+    try {
+      const s = storage.getSettings(tmp);
+      assert(s.profile === null, 'profile should start null: ' + JSON.stringify(s.profile));
+      assert(s.profilePromptDismissed === false, 'dismissal should start false');
+      return 'fresh settings: profile null, prompt armed';
+    } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+  });
+
+  check('profile: create/edit/delete round-trip in settings.json', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-profile-'));
+    try {
+      storage.saveSettings(tmp, { autoBackup: true });
+      let s = storage.saveSettings(tmp, {
+        profile: { name: '  Ngoc Anh  ', avatarDataUrl: avatar, accent: '#9B5FA6' },
+        profilePromptDismissed: true,
+      });
+      assert(s.profile.name === 'Ngoc Anh', 'name not trimmed: ' + s.profile.name);
+      assert(s.profile.avatarDataUrl === avatar, 'avatar did not round-trip');
+      assert(s.profile.accent === '#9B5FA6', 'accent did not round-trip');
+      assert(s.autoBackup === true, 'profile patch clobbered autoBackup');
+      // Edit: initial avatar (no photo) + new accent.
+      s = storage.saveSettings(tmp, {
+        profile: { name: 'Anh', avatarDataUrl: null, accent: '#1971C2' },
+      });
+      assert(s.profile.name === 'Anh' && s.profile.avatarDataUrl === null &&
+        s.profile.accent === '#1971C2', 'edit failed: ' + JSON.stringify(s.profile));
+      assert(s.profilePromptDismissed === true, 'edit reset the dismissal flag');
+      // Saving unrelated settings must not drop the profile.
+      s = storage.saveSettings(tmp, { autoBackup: false });
+      assert(s.profile && s.profile.name === 'Anh', 'unrelated patch dropped the profile');
+      assert(storage.getSettings(tmp).profile.name === 'Anh', 'profile not persisted to disk');
+      // Delete.
+      s = storage.saveSettings(tmp, { profile: null, profilePromptDismissed: true });
+      assert(s.profile === null && storage.getSettings(tmp).profile === null,
+        'delete did not clear the profile');
+      return 'create (photo) -> edit (initial) -> unrelated patch -> delete, all persisted';
+    } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+  });
+
+  check('profile: "Later" dismissal is remembered', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-profile-'));
+    try {
+      storage.saveSettings(tmp, { profile: null, profilePromptDismissed: true });
+      const s = storage.getSettings(tmp);
+      assert(s.profile === null && s.profilePromptDismissed === true,
+        'dismissal not persisted: ' + JSON.stringify(s));
+      return 'no profile + dismissed survives reload (no nagging)';
+    } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+  });
+
+  check('profile: invalid input refused, junk on disk sanitized', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-profile-'));
+    try {
+      for (const bad of [{ name: '   ' }, { name: 42 }, 'Anh', []]) {
+        let threw = false;
+        try { storage.saveSettings(tmp, { profile: bad }); } catch (e) { threw = true; }
+        assert(threw, 'accepted bad profile ' + JSON.stringify(bad));
+      }
+      for (const badAvatar of ['data:text/html;base64,PHNjcmlwdD4=',
+        'data:image/jpeg;base64,' + 'A'.repeat(700001), 42]) {
+        let threw = false;
+        try {
+          storage.saveSettings(tmp, { profile: { name: 'Anh', avatarDataUrl: badAvatar } });
+        } catch (e) { threw = true; }
+        assert(threw, 'accepted bad avatar ' + String(badAvatar).slice(0, 40));
+      }
+      // A hand-edited settings.json with junk must read back safely.
+      fs.writeFileSync(path.join(tmp, 'settings.json'), JSON.stringify({
+        profile: { name: 'Anh', accent: 'red; } evil', avatarDataUrl: 'javascript:alert(1)' },
+      }));
+      const s = storage.getSettings(tmp);
+      assert(s.profile.name === 'Anh', 'valid name lost during sanitize');
+      assert(/^#[0-9a-f]{6}$/i.test(s.profile.accent), 'junk accent kept: ' + s.profile.accent);
+      assert(s.profile.avatarDataUrl === null, 'junk avatar kept');
+      fs.writeFileSync(path.join(tmp, 'settings.json'),
+        JSON.stringify({ profile: { name: '  ' } }));
+      assert(storage.getSettings(tmp).profile === null, 'blank-name profile kept');
+      return 'blank/non-string names + bad/oversized avatars throw; junk sanitized on read';
+    } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+  });
+
+  check('profile: UI wiring (prompt, Settings entry, chip, footer)', () => {
+    const appJs = readRepo('renderer/app.js');
+    const html = readRepo('renderer/index.html');
+    const css = readRepo('renderer/styles.css');
+    assert(appJs.includes("'Create your profile'") && appJs.includes("'Later'") &&
+      appJs.includes('maybePromptProfile') && appJs.includes('profilePromptDismissed'),
+      'first-launch create-profile prompt missing');
+    assert(appJs.includes('profileSettingsSection') &&
+      appJs.includes("'Edit profile'") && appJs.includes("Delete profile'"),
+      'Settings profile section (create/edit/delete) missing');
+    assert(html.includes('id="profile-chip"') && css.includes('.profile-avatar{'),
+      'profile chip/avatar missing from home header');
+    assert(appJs.includes("'This notebook was created by ' + name + '!'"),
+      'export footer text missing');
+    assert(/exportNotebookPdf[\s\S]*?compositePageCanvas\(pages\[i\], \{ footer: true \}\)/.test(appJs),
+      'PDF export does not request the footer on every page');
+    assert(/if \(opts && opts\.footer\) drawExportFooter\(ctx\);/.test(appJs),
+      'footer is not opt-in per composite (AI recognition would get it too)');
+    assert(/const name = state\.profile && state\.profile\.name/.test(appJs),
+      'footer does not guard on a profile name (no profile must mean no footer)');
+    return 'prompt + Settings CRUD + chip + opt-in export footer wired';
+  });
+}
+
+// ------------------------------------------------- (l) scratch/spread/sidebar
+function pagesChecks() {
+  const SpreadView = require(path.join(repoRoot, 'renderer', 'spread.js'));
+
+  check('spread: pairing is (1,2),(3,4),… with odd last page alone', () => {
+    const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    assert(eq(SpreadView.spreadPages(0, 5), [0, 1]), 'first spread of 5');
+    assert(eq(SpreadView.spreadPages(1, 5), [0, 1]), 'right page maps to its spread');
+    assert(eq(SpreadView.spreadPages(3, 5), [2, 3]), 'second spread of 5');
+    assert(eq(SpreadView.spreadPages(4, 5), [4, null]), 'odd last page has no facing page');
+    assert(eq(SpreadView.spreadPages(0, 1), [0, null]), 'single-page notebook');
+    assert(eq(SpreadView.spreadPages(5, 6), [4, 5]), 'even last spread is full');
+    assert(SpreadView.spreadCount(5) === 3 && SpreadView.spreadCount(6) === 3 &&
+      SpreadView.spreadCount(1) === 1 && SpreadView.spreadCount(0) === 0, 'spreadCount');
+    return 'pairs (0,1)(2,3)(4,–) for 5 pages; 1-page and even counts ok';
+  });
+
+  check('spread: next/prev navigation stops at first/last spread', () => {
+    assert(SpreadView.nextSpreadStart(0, 5) === 2, 'next from first');
+    assert(SpreadView.nextSpreadStart(3, 5) === 4, 'next into odd last spread');
+    assert(SpreadView.nextSpreadStart(4, 5) === null, 'no spread after the last');
+    assert(SpreadView.prevSpreadStart(4, 5) === 2, 'prev from odd last');
+    assert(SpreadView.prevSpreadStart(1, 5) === null, 'no spread before the first');
+    assert(SpreadView.nextSpreadStart(0, 1) === null &&
+      SpreadView.prevSpreadStart(0, 1) === null, 'single page: nowhere to flip');
+    assert(SpreadView.clampIdx(99, 5) === 4 && SpreadView.clampIdx(-3, 5) === 0,
+      'clampIdx bounds');
+    assert(SpreadView.spreadIndex(4, 5) === 2, 'spreadIndex of last spread');
+    return 'next/prev walk whole spreads and stop cleanly at both ends';
+  });
+
+  check('scratch+sidebar+spread: UI wiring present', () => {
+    const html = readRepo('renderer/index.html');
+    const appJs = readRepo('renderer/app.js');
+    const css = readRepo('renderer/styles.css');
+    // Scratch paper sits in the Sticker/Paper/Zoom box/History group.
+    const group = html.slice(html.indexOf('id="btn-sticker"'),
+      html.indexOf('id="tool-zoom-out"'));
+    for (const id of ['btn-sticker', 'btn-page-template', 'btn-zoombox',
+      'btn-versions', 'btn-scratch']) {
+      assert(group.includes(`id="${id}"`), `${id} missing from the toolbar group`);
+    }
+    assert(group.indexOf('btn-scratch') > group.indexOf('btn-versions'),
+      'Scratch paper should sit next to History');
+    assert(html.includes('Scratch paper') && html.includes('id="scratch-panel"') &&
+      html.includes('id="scratch-canvas"') && html.includes('id="btn-scratch-clear"') &&
+      html.includes('id="btn-scratch-close"') && html.includes('not saved'),
+      'scratch panel/canvas/clear/close missing');
+    assert(html.includes('id="btn-toggle-sidebar"') && html.includes('id="page-strip"') &&
+      html.includes('id="btn-spread"') && html.includes('id="page-wrap-r"') &&
+      html.includes('id="draw-canvas-r"') && html.includes('id="overlay-r"') &&
+      html.includes('id="spread-end"'), 'sidebar/spread DOM missing');
+    assert(html.includes('<script src="spread.js"></script>'), 'spread.js not loaded');
+    for (const fn of ['wireScratch', 'setScratch', 'drawScratch', 'setSidebar',
+      'setSpread', 'navPage', 'visiblePages', 'activeEngine']) {
+      assert(appJs.includes(`function ${fn}`), `${fn} missing from app.js`);
+    }
+    assert(appJs.includes("sessionSet('macnotes-pages-sidebar'") &&
+      appJs.includes("sessionGet('macnotes-pages-sidebar')"),
+      'sidebar state must persist per session');
+    assert(appJs.includes("e.key === '\\\\'"), 'Cmd+\\ sidebar shortcut missing');
+    assert(css.includes('.scratch-panel{') && css.includes('#stage.spread #page-wrap-r{'),
+      'scratch/spread CSS missing');
+    return 'toolbar item, panel, toggles, right sheet, session state, shortcut';
+  });
+
+  check('scratch: strokes are session-only, never saved to the notebook', () => {
+    const appJs = readRepo('renderer/app.js');
+    const start = appJs.indexOf('/* ---------------- scratch paper');
+    const end = appJs.indexOf('/* ---------------- page strip', start);
+    assert(start > 0 && end > start, 'scratch section not found');
+    const section = appJs.slice(start, end);
+    assert(!section.includes('Store.'), 'scratch code must not touch the Store');
+    assert(!section.includes('markDirty'), 'scratch drawing must not dirty the page');
+    assert(section.includes('state.scratch.strokes'), 'scratch strokes live in state only');
+    assert(section.includes('eraseFromStrokes'), 'scratch eraser reuses the area eraser');
+    return 'no Store/markDirty in the scratch section; eraser shared with pages';
+  });
+}
+
+// ------------------------------------------- (m) 0.6.0 integration glue
+// Settings shortcuts shape (renderer array vs storage object bug) and
+// cross-branch wiring that only exists after the 0.6.0 merge: spread
+// engines + pen settings, scratch/zoombox pressure, room zones for
+// vinyl + flashcards + pen cup coexisting, AI tabs + providers.
+function integrationChecks() {
+  const storage = require(path.join(repoRoot, 'main', 'storage.js'));
+
+  check('settings: shortcuts array saved by the UI round-trips', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-shortcuts-'));
+    try {
+      assert(Array.isArray(storage.getSettings(tmp).shortcuts),
+        'fresh shortcuts must be an array (renderer shape)');
+      const slots = [{ key: 'ctrl+z', action: 'undo' }, { key: 'ctrl+shift+z', action: 'redo' }];
+      const saved = storage.saveSettings(tmp, { autoBackup: true, shortcuts: slots });
+      assert(JSON.stringify(saved.shortcuts) === JSON.stringify(slots),
+        'saveSettings must keep the array: ' + JSON.stringify(saved.shortcuts));
+      assert(JSON.stringify(storage.getSettings(tmp).shortcuts) === JSON.stringify(slots),
+        'shortcuts must survive reload (getSettings must not drop arrays)');
+      // a later unrelated patch preserves them
+      storage.saveSettings(tmp, { autoBackup: false });
+      assert(storage.getSettings(tmp).shortcuts.length === 2, 'unrelated patch lost shortcuts');
+      return 'array save -> reload -> unrelated patch all preserve slots';
+    } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+  });
+
+  check('settings: legacy/junk shortcuts sanitized, bad type refused', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-shortcuts2-'));
+    try {
+      fs.writeFileSync(path.join(tmp, 'settings.json'),
+        JSON.stringify({ shortcuts: { 'ctrl+z': 'undo', '': 'redo', junk: 42 } }));
+      const migrated = storage.getSettings(tmp).shortcuts;
+      assert(JSON.stringify(migrated) === JSON.stringify([{ key: 'ctrl+z', action: 'undo' }]),
+        'legacy object form must migrate: ' + JSON.stringify(migrated));
+      const saved = storage.saveSettings(tmp, { shortcuts: [
+        { key: ' a ', action: 'pen' }, { key: '', action: 'pen' }, null, 'x',
+        { key: 'b' }, { key: 'c', action: 'eraser', extra: 1 }] });
+      assert(JSON.stringify(saved.shortcuts) === JSON.stringify(
+        [{ key: 'a', action: 'pen' }, { key: 'c', action: 'eraser' }]),
+        'junk entries must be dropped: ' + JSON.stringify(saved.shortcuts));
+      let threw = false;
+      try { storage.saveSettings(tmp, { shortcuts: 'ctrl+z' }); } catch (e) { threw = true; }
+      assert(threw, 'non-object shortcuts must throw');
+      return 'legacy object migrated; junk dropped; string refused';
+    } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+  });
+
+  check('integration: spread engines, scratch/zoombox honour pen settings', () => {
+    const appJs = readRepo('renderer/app.js');
+    assert((appJs.match(/penSettings: currentPenSettings\(\)/g) || []).length >= 2,
+      'both spread engines must be created with pen settings');
+    assert(appJs.includes('state.engineR.setPenSettings(settings)'),
+      'pen-settings change must apply to the right spread engine too');
+    const scratch = appJs.slice(appJs.indexOf('/* ---------------- scratch paper'),
+      appJs.indexOf('/* ---------------- page strip'));
+    assert(scratch.includes('adjustPressure') && scratch.includes('stabilizePoint'),
+      'scratch pen must use the pressure curve + stabilization');
+    const zoom = appJs.slice(appJs.indexOf('/* ---------------- zoom box'),
+      appJs.indexOf('/* ---------------- toolbar'));
+    assert(zoom.includes('adjustPressure') && zoom.includes('stabilizePoint'),
+      'zoombox pen must use the pressure curve + stabilization');
+    return 'engine+engineR, scratch, zoombox all pen-aware';
+  });
+
+  check('integration: room zones + AI tabs/providers coexist', () => {
+    const pixel = readRepo('renderer/pixel-home.js');
+    for (const id of ['vinyl', 'flashcards', 'pen-settings', 'calendar', 'reminds', 'coffee', 'exam-badge']) {
+      assert(pixel.includes("id: '" + id + "'"), 'room zone missing: ' + id);
+    }
+    assert((pixel.match(/id: 'reminds'/g) || []).length === 1, 'duplicate reminds zone');
+    const html = readRepo('renderer/index.html');
+    assert(html.includes('music.js') && html.includes('pen-settings.js') &&
+      html.includes('spread.js'), 'index.html must load music + pen-settings + spread');
+    assert(!html.includes('room-hint') && !html.includes('Click a spine to open it'),
+      'bottom hint bar must stay removed (owner request, 0.6.0)');
+    assert(!readRepo('renderer/styles.css').includes('.room-hint'),
+      'room-hint CSS must stay removed');
+    const ai = readRepo('renderer/ai.js');
+    assert(ai.includes('openFlashcardLibrary'), 'flashcard library missing from ai.js');
+    assert(ai.includes('data-ai-tab') || ai.includes('ai-tabs') || ai.includes('selectTab'),
+      'AI dialog tabs missing');
+    assert(ai.includes('Current model') && ai.includes('ai-banner-model'),
+      'AI provider/model display missing');
+    assert(ai.includes('configured = true') && ai.includes('configured = false'),
+      'AI dialog configured flag (tab actions) missing');
+    return 'vinyl/flashcards/pen zones; tabs + providers + library in ai.js';
+  });
+}
+
+// ------------------------------------------------- (l) extras: Drive,
+// presentation, handwriting search, custom paper. Drive network is
+// fully mocked; the only real HTTP is the OAuth loopback callback on
+// 127.0.0.1, driven exactly like the system browser would.
+function driveMockResponse({ status = 200, json = null, headers = {}, bytes = null } = {}) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    headers: mockHeaders(headers),
+    json: async () => json,
+    arrayBuffer: async () => (bytes
+      ? bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)
+      : new ArrayBuffer(0)),
+  };
+}
+
+async function extrasChecks() {
+  const storage = require(path.join(repoRoot, 'main', 'storage.js'));
+  const Drive = require(path.join(repoRoot, 'main', 'drive.js'));
+
+  // ---- handwriting search ----
+  check('search: recognized handwriting (aiText) found with page + context', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-search-'));
+    try {
+      const bc = storage.createBookcase(tmp, 'Study');
+      const nb = storage.createNotebook(tmp, bc.id, 'DSA');
+      const got = storage.getNotebook(tmp, bc.id, nb.id);
+      const page = got.pages[0];
+      page.texts = [{ id: 't1', x: 1, y: 1, text: 'typed note about sorting' }];
+      page.aiText = 'Today we covered ' + 'recursion and '.repeat(12) +
+        'the QUICKSORT partition step in detail, then heaps.';
+      storage.savePage(tmp, bc.id, nb.id, page);
+      const hits = storage.searchLibrary(tmp, 'quicksort');
+      assert(hits.length === 1 && hits[0].match === 'handwriting',
+        'expected one handwriting hit: ' + JSON.stringify(hits));
+      assert(hits[0].pageId === page.id && hits[0].pageNumber === 1 &&
+        hits[0].nbTitle === 'DSA' && hits[0].bcTitle === 'Study',
+        'hit does not jump to the page: ' + JSON.stringify(hits[0]));
+      assert(/QUICKSORT/.test(hits[0].snippet) && hits[0].snippet.length <= 124 &&
+        hits[0].snippet.startsWith('…'), 'snippet lacks context: ' + hits[0].snippet);
+      const typed = storage.searchLibrary(tmp, 'sorting');
+      assert(typed.some((h) => h.match === 'text' && h.pageNumber === 1),
+        'text-box search regressed: ' + JSON.stringify(typed));
+      return 'aiText hit labelled handwriting, page 1, centred snippet; text search intact';
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  check('search: locked notebook handwriting never leaks', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-search-'));
+    try {
+      const bc = storage.createBookcase(tmp, 'Private');
+      const nb = storage.createNotebook(tmp, bc.id, 'Diary');
+      const page = storage.getNotebook(tmp, bc.id, nb.id).pages[0];
+      page.aiText = 'secretword in handwriting';
+      storage.savePage(tmp, bc.id, nb.id, page);
+      storage.setNotebookPassword(tmp, bc.id, nb.id, 'hunter2');
+      storage.lockNotebook(tmp, bc.id, nb.id);
+      const hits = storage.searchLibrary(tmp, 'secretword');
+      assert(hits.length === 0, 'locked aiText leaked: ' + JSON.stringify(hits));
+      return 'locked notebook contributes no page content to search';
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  // ---- custom paper ----
+  check('custom paper: save/list/update/delete + validation', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-paper-'));
+    try {
+      const saved = storage.saveCustomPaper(tmp, {
+        name: '  Pink lines ', bg: '#fff7fa', style: 'line', spacing: 500,
+        lineColor: '#d696af', marginLeft: 64, marginRight: -5,
+        marginTop: 48, marginBottom: 40,
+      });
+      assert(saved.id && saved.name === 'Pink lines', 'name not trimmed: ' + JSON.stringify(saved));
+      assert(saved.spacing === 80 && saved.marginRight === 0,
+        'spacing/margins not clamped: ' + JSON.stringify(saved));
+      assert(storage.listCustomPapers(tmp).length === 1, 'saved paper not listed');
+      const updated = storage.saveCustomPaper(tmp, { ...saved, style: 'dot', spacing: 28 });
+      assert(updated.style === 'dot' && storage.listCustomPapers(tmp).length === 1,
+        'update duplicated the paper');
+      for (const bad of [{ bg: 'pink' }, { style: 'zigzag' }, { lineColor: '#12' }, null]) {
+        let threw = null;
+        try { storage.saveCustomPaper(tmp, bad); } catch (err) { threw = err; }
+        assert(threw, 'accepted bad custom paper: ' + JSON.stringify(bad));
+      }
+      storage.deleteCustomPaper(tmp, saved.id);
+      assert(storage.listCustomPapers(tmp).length === 0, 'delete did not remove');
+      return 'CRUD round-trip, clamps applied, bad colours/styles rejected';
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  check('custom paper: notebook + page snapshots survive template deletion', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-paper-'));
+    try {
+      const spec = storage.saveCustomPaper(tmp, {
+        name: 'Mint grid', bg: '#f2fbf6', style: 'grid', spacing: 26,
+        lineColor: '#7fb69e', marginLeft: 36, marginRight: 36,
+        marginTop: 36, marginBottom: 36,
+      });
+      const bc = storage.createBookcase(tmp, 'Study');
+      const nb = storage.createNotebook(tmp, bc.id, 'Bio', {
+        paper: { template: 'custom', pattern: null, custom: spec },
+      });
+      let got = storage.getNotebook(tmp, bc.id, nb.id);
+      assert(got.meta.paper.template === 'custom' &&
+        got.meta.paper.custom.name === 'Mint grid',
+        'notebook paper snapshot lost: ' + JSON.stringify(got.meta.paper));
+      assert(got.pages[0].template === 'custom' &&
+        got.pages[0].paperCustom && got.pages[0].paperCustom.bg === '#f2fbf6',
+        'seed page has no custom snapshot: ' + JSON.stringify(got.pages[0]));
+      const page2 = storage.addPage(tmp, bc.id, nb.id, 'blank', null);
+      assert(page2.template === 'custom' && page2.paperCustom.name === 'Mint grid',
+        'new page did not inherit custom paper');
+      storage.setPageTemplate(tmp, bc.id, nb.id, page2.id, 'line');
+      got = storage.getNotebook(tmp, bc.id, nb.id);
+      const back = got.pages.find((x) => x.id === page2.id);
+      assert(back.template === 'line' && back.paperCustom === null,
+        'switching back to a built-in kept a stale snapshot');
+      storage.deleteCustomPaper(tmp, spec.id);
+      got = storage.getNotebook(tmp, bc.id, nb.id);
+      assert(got.meta.paper.custom.name === 'Mint grid' &&
+        got.pages[0].paperCustom.name === 'Mint grid',
+        'deleting the template broke pages using it');
+      // Built-in planner templates are valid notebook paper too.
+      const nb2 = storage.createNotebook(tmp, bc.id, 'Planner', {
+        paper: { template: 'cornell', pattern: null },
+      });
+      assert(storage.getNotebook(tmp, bc.id, nb2.id).meta.paper.template === 'cornell',
+        'cornell notebook paper rejected');
+      return 'snapshots embedded; deletion safe; cornell notebook paper ok';
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  check('custom paper: renderer normalize + draw + preview (vm)', () => {
+    const src = fs.readFileSync(path.join(repoRoot, 'renderer', 'paper.js'), 'utf8');
+    const sandbox = { window: {}, console };
+    sandbox.window.window = sandbox.window;
+    vm.createContext(sandbox);
+    vm.runInContext(src, sandbox, { filename: 'renderer/paper.js' });
+    const Paper = sandbox.window.Paper;
+    const spec = {
+      id: 'x', name: 'Dots', bg: '#fff7fa', style: 'dot', spacing: 30,
+      lineColor: '#c65d7b', marginLeft: 50, marginRight: 40,
+      marginTop: 40, marginBottom: 40,
+    };
+    const norm = Paper.normalize({ template: 'custom', pattern: 'stars', custom: spec });
+    assert(norm.template === 'custom' && norm.custom.bg === '#fff7fa' &&
+      norm.pattern === 'stars', 'normalize dropped custom: ' + JSON.stringify(norm));
+    assert(Paper.normalize({ template: 'custom', custom: null }).template === 'grid',
+      'custom without spec should fall back to grid');
+    const calls = { fillRect: [], arc: 0, scale: [] };
+    const ctx = {
+      save() {}, restore() {}, beginPath() {}, moveTo() {}, lineTo() {},
+      stroke() {}, fill() {}, closePath() {}, bezierCurveTo() {},
+      quadraticCurveTo() {}, fillText() {},
+      fillRect(x, y, w, h) { calls.fillRect.push([this.fillStyle, x, y, w, h]); },
+      arc() { calls.arc += 1; },
+      scale(x, y) { calls.scale.push([x, y]); },
+    };
+    Paper.draw(ctx, 794, 1123, { template: 'custom', pattern: null, custom: spec });
+    assert(calls.fillRect.some((c) => c[0] === '#fff7fa' && c[3] === 794 && c[4] === 1123),
+      'custom background not painted: ' + JSON.stringify(calls.fillRect));
+    assert(calls.arc > 100, 'dot ruling not painted, arcs=' + calls.arc);
+    Paper.drawPreview(ctx, 296, 416, { template: 'custom', pattern: null, custom: spec });
+    assert(calls.scale.length === 1, 'preview did not scale from A4');
+    return 'normalize/draw/preview handle custom paper; junk falls back';
+  });
+
+  // ---- Drive config / status ----
+  check('drive: config + status hide the secret, files are 0600', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-drive-'));
+    try {
+      let status = Drive.getDriveStatus(tmp);
+      assert(status.configured === false && status.connected === false, 'fresh status wrong');
+      status = Drive.setDriveConfig(tmp, {
+        clientId: ' abc.apps.googleusercontent.com ',
+        clientSecret: 'GOCSPX-TESTSECRET',
+        folderName: 'MacNotes Backups',
+        autoBackup: true,
+      });
+      assert(status.configured && status.hasClientSecret &&
+        status.clientId === 'abc.apps.googleusercontent.com' && status.autoBackup,
+        'status wrong: ' + JSON.stringify(status));
+      assert(!JSON.stringify(status).includes('GOCSPX-TESTSECRET'),
+        'client secret leaked into status');
+      // Empty secret on re-save keeps the saved one (renderer never sees it).
+      status = Drive.setDriveConfig(tmp, { clientId: 'abc.apps.googleusercontent.com', clientSecret: '' });
+      assert(status.hasClientSecret, 'empty secret wiped the saved secret');
+      if (process.platform !== 'win32') {
+        const mode = fs.statSync(path.join(tmp, 'drive-config.json')).mode & 0o777;
+        assert(mode === 0o600, 'drive-config.json mode = ' + mode.toString(8) + ', want 600');
+      }
+      let threw = null;
+      try { Drive.setDriveConfig(tmp, { folderName: 'a/b' }); } catch (err) { threw = err; }
+      assert(threw && threw.code === 'bad-config', 'slash folder name accepted');
+      return 'configured without exposing secret; keep-on-empty; 0600';
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  check('drive: auth URL carries drive.file scope, state and PKCE', () => {
+    const url = new URL(Drive.buildAuthUrl({
+      clientId: 'cid', redirectUri: 'http://127.0.0.1:9999/oauth2callback',
+      state: 'STATE', codeChallenge: 'CHALLENGE',
+    }));
+    assert(url.origin + url.pathname === 'https://accounts.google.com/o/oauth2/v2/auth', url.href);
+    assert(url.searchParams.get('scope').includes('auth/drive.file'), 'scope missing drive.file');
+    assert(!url.searchParams.get('scope').includes('auth/drive '), 'scope broader than drive.file');
+    assert(url.searchParams.get('state') === 'STATE' &&
+      url.searchParams.get('code_challenge') === 'CHALLENGE' &&
+      url.searchParams.get('code_challenge_method') === 'S256' &&
+      url.searchParams.get('access_type') === 'offline' &&
+      url.searchParams.get('prompt') === 'consent', 'auth params incomplete');
+    return 'least-privilege scope + PKCE + offline refresh token';
+  });
+
+  await check('drive: OAuth loopback connect stores tokens 0600 (mocked Google)', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-drive-'));
+    try {
+      Drive.setDriveConfig(tmp, {
+        clientId: 'cid.apps.googleusercontent.com', clientSecret: 'GOCSPX-TESTSECRET',
+      });
+      const tokenForms = [];
+      const fetchImpl = async (url, opts) => {
+        if (url === 'https://oauth2.googleapis.com/token') {
+          tokenForms.push(new URLSearchParams(opts.body));
+          return driveMockResponse({
+            json: {
+              access_token: 'ACCESS1', refresh_token: 'REFRESH1',
+              expires_in: 3600, scope: 'drive.file',
+            },
+          });
+        }
+        if (url.includes('userinfo')) {
+          assert(opts.headers.Authorization === 'Bearer ACCESS1', 'userinfo auth missing');
+          return driveMockResponse({ json: { email: 'owner@example.com' } });
+        }
+        throw new Error('unexpected fetch: ' + url);
+      };
+      const status = await Drive.connectDrive(tmp, {
+        fetchImpl,
+        openExternal: async (authUrl) => {
+          const u = new URL(authUrl);
+          const redirect = u.searchParams.get('redirect_uri');
+          const state = u.searchParams.get('state');
+          assert(/^http:\/\/127\.0\.0\.1:\d+\/oauth2callback$/.test(redirect),
+            'redirect is not loopback: ' + redirect);
+          const res = await fetch(redirect + '?code=AUTHCODE&state=' +
+            encodeURIComponent(state));
+          assert(res.ok && (await res.text()).includes('Connected'),
+            'callback page did not confirm');
+        },
+      });
+      assert(status.connected && status.accountEmail === 'owner@example.com',
+        'not connected: ' + JSON.stringify(status));
+      assert(!JSON.stringify(status).includes('ACCESS1') &&
+        !JSON.stringify(status).includes('REFRESH1'), 'tokens leaked into status');
+      const form = tokenForms[0];
+      assert(form.get('code') === 'AUTHCODE' &&
+        form.get('grant_type') === 'authorization_code' &&
+        form.get('code_verifier') && form.get('client_secret') === 'GOCSPX-TESTSECRET',
+        'token exchange form wrong');
+      if (process.platform !== 'win32') {
+        const mode = fs.statSync(path.join(tmp, 'drive-tokens.json')).mode & 0o777;
+        assert(mode === 0o600, 'drive-tokens.json mode = ' + mode.toString(8) + ', want 600');
+      }
+      return 'browser consent -> loopback -> tokens saved, email labelled';
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  await check('drive: connect rejects a forged state and a denied consent', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-drive-'));
+    try {
+      Drive.setDriveConfig(tmp, { clientId: 'cid', clientSecret: 'secret' });
+      const attempt = (query) => Drive.connectDrive(tmp, {
+        fetchImpl: async () => { throw new Error('token endpoint must not be called'); },
+        openExternal: async (authUrl) => {
+          const redirect = new URL(authUrl).searchParams.get('redirect_uri');
+          await fetch(redirect + query);
+        },
+      });
+      let err = null;
+      try { await attempt('?code=X&state=FORGED'); } catch (e) { err = e; }
+      assert(err && err.code === 'bad-state', 'forged state accepted: ' + err);
+      err = null;
+      try { await attempt('?error=access_denied&state=whatever'); } catch (e) { err = e; }
+      assert(err && err.code === 'consent-denied', 'denied consent mishandled: ' + err);
+      assert(!fs.existsSync(path.join(tmp, 'drive-tokens.json')), 'tokens written on failure');
+      return 'state checked before exchange; denial is a clear error';
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  // Helper: a connected tmp library.
+  const connectedTmp = () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-drive-'));
+    Drive.setDriveConfig(tmp, {
+      clientId: 'cid', clientSecret: 'GOCSPX-TESTSECRET', autoBackup: true,
+    });
+    fs.writeFileSync(path.join(tmp, 'drive-tokens.json'), JSON.stringify({
+      accessToken: 'ACCESS1', refreshToken: 'REFRESH1',
+      expiresAt: Date.now() + 3600 * 1000, accountEmail: 'owner@example.com',
+    }), { mode: 0o600 });
+    return tmp;
+  };
+
+  await check('drive: backup creates folder + resumable upload (mocked)', async () => {
+    const tmp = connectedTmp();
+    try {
+      const calls = [];
+      const fetchImpl = async (url, opts) => {
+        calls.push({ url, method: (opts && opts.method) || 'GET', opts });
+        assert(!url.includes('GOCSPX'), 'secret in URL');
+        if (url.includes('/drive/v3/files?q=')) {
+          return driveMockResponse({ json: { files: [] } }); // folder missing
+        }
+        if (url.endsWith('/drive/v3/files?fields=id,name')) {
+          const body = JSON.parse(opts.body);
+          assert(body.name === 'MacNotes Backups' &&
+            body.mimeType === 'application/vnd.google-apps.folder', 'folder create body wrong');
+          assert(opts.headers.Authorization === 'Bearer ACCESS1', 'auth missing');
+          return driveMockResponse({ json: { id: 'FOLDER1', name: body.name } });
+        }
+        if (url.includes('uploadType=resumable')) {
+          const body = JSON.parse(opts.body);
+          assert(/^macnotes-backup-\d{4}-\d{2}-\d{2}-\d{6}\.zip$/.test(body.name),
+            'backup name wrong: ' + body.name);
+          assert(body.parents[0] === 'FOLDER1', 'upload not into the folder');
+          assert(opts.headers['X-Upload-Content-Length'] === '5', 'length header wrong');
+          return driveMockResponse({ headers: { location: 'https://upload.example/session1' } });
+        }
+        if (url === 'https://upload.example/session1') {
+          assert(Buffer.from(opts.body).toString() === 'ZIPBY', 'zip bytes not uploaded');
+          return driveMockResponse({
+            json: { id: 'FILE1', name: 'macnotes-backup-x.zip', size: '5', createdTime: '2026-12-13T00:00:00Z' },
+          });
+        }
+        throw new Error('unexpected fetch: ' + url);
+      };
+      const result = await Drive.backupNow(tmp, {
+        fetchImpl, createZip: async () => Buffer.from('ZIPBY'),
+      });
+      assert(result.id === 'FILE1' && result.folderName === 'MacNotes Backups',
+        'upload result wrong: ' + JSON.stringify(result));
+      const status = Drive.getDriveStatus(tmp);
+      assert(status.lastBackupAt && status.lastError === null, 'last backup not recorded');
+      assert(calls.length === 4, 'expected find+create+session+put, got ' + calls.length);
+      return 'folder auto-created, resumable session, bytes PUT, status recorded';
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  await check('drive: real backup zip excludes Drive credentials', async () => {
+    const tmp = connectedTmp();
+    try {
+      const bc = storage.createBookcase(tmp, 'Study');
+      storage.createNotebook(tmp, bc.id, 'DSA');
+      storage.saveCustomPaper(tmp, { name: 'Pink', bg: '#fff7fa', style: 'line' });
+      let uploaded = null;
+      const fetchImpl = async (url, opts) => {
+        if (url.includes('/drive/v3/files?q=')) {
+          return driveMockResponse({ json: { files: [{ id: 'F1', name: 'MacNotes Backups' }] } });
+        }
+        if (url.includes('uploadType=resumable')) {
+          return driveMockResponse({ headers: { location: 'https://upload.example/s' } });
+        }
+        uploaded = Buffer.from(opts.body);
+        return driveMockResponse({ json: { id: 'F2', name: 'b.zip', size: String(uploaded.length) } });
+      };
+      await Drive.backupNow(tmp, { fetchImpl });
+      const zipPath = path.join(tmp, 'check.zip');
+      fs.writeFileSync(zipPath, uploaded);
+      const listing = execFileSync('unzip', ['-l', zipPath], { encoding: 'utf8' });
+      assert(listing.includes('bookcases/'), 'library missing from Drive backup');
+      assert(listing.includes('custom-papers.json'), 'custom papers missing from backup');
+      assert(!listing.includes('drive-config.json'), 'DRIVE CONFIG LEAKED INTO BACKUP');
+      assert(!listing.includes('drive-tokens.json'), 'DRIVE TOKENS LEAKED INTO BACKUP');
+      return 'uploaded zip has library + custom papers, no credentials';
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  await check('drive: expired access token refreshes; invalid_grant disconnects', async () => {
+    const tmp = connectedTmp();
+    try {
+      const expire = () => {
+        const f = path.join(tmp, 'drive-tokens.json');
+        const t = JSON.parse(fs.readFileSync(f, 'utf8'));
+        t.expiresAt = Date.now() - 1000;
+        fs.writeFileSync(f, JSON.stringify(t));
+      };
+      expire();
+      const token = await Drive.ensureAccessToken(tmp, async (url, opts) => {
+        const form = new URLSearchParams(opts.body);
+        assert(form.get('grant_type') === 'refresh_token' &&
+          form.get('refresh_token') === 'REFRESH1', 'refresh form wrong');
+        return driveMockResponse({ json: { access_token: 'ACCESS2', expires_in: 3600 } });
+      });
+      assert(token === 'ACCESS2', 'refresh did not return the new token');
+      const saved = JSON.parse(fs.readFileSync(path.join(tmp, 'drive-tokens.json'), 'utf8'));
+      assert(saved.accessToken === 'ACCESS2' && saved.refreshToken === 'REFRESH1',
+        'refresh token not preserved');
+      expire();
+      let err = null;
+      try {
+        await Drive.ensureAccessToken(tmp, async () => driveMockResponse({
+          status: 400, json: { error: 'invalid_grant' },
+        }));
+      } catch (e) { err = e; }
+      assert(err && err.code === 'not-connected', 'invalid_grant mishandled: ' + err);
+      assert(!fs.existsSync(path.join(tmp, 'drive-tokens.json')),
+        'dead tokens kept after invalid_grant');
+      return 'refresh persists + keeps refresh token; revoked grant clears tokens';
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  await check('drive: offline backup fails gracefully and records lastError', async () => {
+    const tmp = connectedTmp();
+    try {
+      let err = null;
+      try {
+        await Drive.backupNow(tmp, {
+          fetchImpl: async () => { throw new Error('getaddrinfo ENOTFOUND'); },
+          createZip: async () => Buffer.from('x'),
+        });
+      } catch (e) { err = e; }
+      assert(err && err.code === 'network' && /internet connection/.test(err.message),
+        'offline error unclear: ' + err);
+      assert(/internet connection/.test(Drive.getDriveStatus(tmp).lastError || ''),
+        'lastError not recorded for Settings');
+      return 'network error is friendly + visible in status, nothing crashes';
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  await check('drive: list + restore swaps library, keeps secrets + safety copy', async () => {
+    const src = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-drive-src-'));
+    const tmp = connectedTmp();
+    try {
+      const bc = storage.createBookcase(src, 'Restored Shelf');
+      storage.createNotebook(src, bc.id, 'From Drive');
+      const zipPath = path.join(src, 'backup.zip');
+      storage.exportLibraryZip(src, zipPath);
+      const zipBytes = fs.readFileSync(zipPath);
+
+      const oldBc = storage.createBookcase(tmp, 'Old Shelf');
+      storage.createNotebook(tmp, oldBc.id, 'Will Be Replaced');
+      fs.writeFileSync(path.join(tmp, 'ai-config.json'), '{"geminiApiKey":"KEEPME"}');
+
+      const fetchImpl = async (url) => {
+        if (url.includes('/drive/v3/files?q=') && url.includes('in%20parents')) {
+          return driveMockResponse({
+            json: {
+              files: [
+                { id: 'FILE9', name: 'macnotes-backup-2026-12-13-010203.zip', size: String(zipBytes.length), createdTime: '2026-12-13T01:02:03Z' },
+                { id: 'FILE8', name: 'notes.txt', size: '3', createdTime: '2026-12-12T00:00:00Z' },
+              ],
+            },
+          });
+        }
+        if (url.includes('/drive/v3/files?q=')) {
+          return driveMockResponse({ json: { files: [{ id: 'F1', name: 'MacNotes Backups' }] } });
+        }
+        if (url.includes('/files/FILE9?alt=media')) {
+          return driveMockResponse({ bytes: zipBytes });
+        }
+        throw new Error('unexpected fetch: ' + url);
+      };
+      const list = await Drive.listBackups(tmp, { fetchImpl });
+      assert(list.length === 1 && list[0].id === 'FILE9',
+        'list should show zips only: ' + JSON.stringify(list));
+      const result = await Drive.restoreBackup(tmp, 'FILE9', { fetchImpl });
+      const shelves = storage.listBookcases(tmp).map((b) => b.title);
+      assert(JSON.stringify(shelves) === JSON.stringify(['Restored Shelf']),
+        'library not swapped: ' + shelves);
+      assert(fs.readFileSync(path.join(tmp, 'ai-config.json'), 'utf8').includes('KEEPME'),
+        'restore clobbered the AI key');
+      assert(fs.existsSync(path.join(tmp, 'drive-tokens.json')),
+        'restore clobbered Drive tokens');
+      assert(/^before-restore-.*\.zip$/.test(result.safetyBackup) &&
+        fs.existsSync(path.join(tmp, result.safetyBackup)),
+        'safety copy missing: ' + result.safetyBackup);
+      const nextZip = path.join(tmp, 'next.zip');
+      storage.exportLibraryZip(tmp, nextZip);
+      const listing = execFileSync('unzip', ['-l', nextZip], { encoding: 'utf8' });
+      assert(!listing.includes('before-restore-'), 'safety copy nested into next backup');
+      return 'restore swaps library only; secrets + safety copy preserved';
+    } finally {
+      fs.rmSync(src, { recursive: true, force: true });
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  check('drive: restore rejects zip-slip and non-MacNotes zips', () => {
+    const tmp = connectedTmp();
+    try {
+      const mkZip = (entries) => {
+        const zipPath = path.join(tmp, 'crafted.zip');
+        const script = 'import zipfile,sys\n' +
+          'z=zipfile.ZipFile(sys.argv[1],"w")\n' +
+          'for name in sys.argv[2:]: z.writestr(name,"x")\n' +
+          'z.close()\n';
+        execFileSync('python3', ['-c', script, zipPath, ...entries]);
+        return fs.readFileSync(zipPath);
+      };
+      let err = null;
+      try {
+        Drive.restoreFromZipBytes(tmp, mkZip(['bookcases/a/meta.json', '../evil.txt']));
+      } catch (e) { err = e; }
+      assert(err && err.code === 'bad-zip', 'zip-slip accepted: ' + err);
+      assert(!fs.existsSync(path.join(path.dirname(tmp), 'evil.txt')), 'evil.txt escaped');
+      err = null;
+      try {
+        Drive.restoreFromZipBytes(tmp, mkZip(['random/file.txt']));
+      } catch (e) { err = e; }
+      assert(err && err.code === 'bad-zip' && /does not look like/.test(err.message),
+        'non-MacNotes zip accepted: ' + err);
+      err = null;
+      try {
+        Drive.restoreFromZipBytes(tmp, Buffer.from('not a zip at all'));
+      } catch (e) { err = e; }
+      assert(err && err.code === 'bad-zip', 'garbage accepted: ' + err);
+      return 'traversal, foreign and corrupt zips all refused before touching the library';
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  check('drive: debounce collapses changes; watcher filter stops loops', () => {
+    let scheduled = null;
+    const timers = {
+      setTimeout: (fn, ms) => { scheduled = { fn, ms }; return { unref() {} }; },
+      clearTimeout: () => { scheduled = null; },
+    };
+    let runs = 0;
+    const debouncer = Drive.createDebouncer(() => { runs += 1; }, 45000, timers);
+    debouncer.schedule();
+    const first = scheduled;
+    debouncer.schedule();
+    debouncer.schedule();
+    assert(scheduled !== first && scheduled.ms === 45000, 'debounce did not reset');
+    scheduled.fn();
+    assert(runs === 1, 'burst should collapse to one backup, ran ' + runs);
+    debouncer.schedule();
+    debouncer.cancel();
+    assert(!debouncer.pending(), 'cancel did not clear the timer');
+    for (const rel of ['drive-config.json', 'drive-tokens.json', 'ai-config.json',
+      'updater-token.json', 'before-restore-2026-01-01-000000.zip',
+      'bookcases/x/meta.json.tmp-123']) {
+      assert(Drive.isLibraryChange(rel) === false, rel + ' would retrigger backup');
+    }
+    for (const rel of ['bookcases/x/notebooks/y/pages/z.json', 'settings.json',
+      'custom-papers.json', 'pinboard.json']) {
+      assert(Drive.isLibraryChange(rel) === true, rel + ' should trigger backup');
+    }
+    return 'one upload per burst; credential/status writes never loop';
+  });
+
+  check('drive: needsBackup tracks changes since last upload', () => {
+    const tmp = connectedTmp();
+    try {
+      assert(Drive.needsBackup(tmp) === true, 'never backed up should need backup');
+      Drive.setDriveConfig(tmp, { autoBackup: false });
+      assert(Drive.needsBackup(tmp) === false, 'auto off should not need backup');
+      Drive.setDriveConfig(tmp, { autoBackup: true });
+      const cfgFile = path.join(tmp, 'drive-config.json');
+      const cfg = JSON.parse(fs.readFileSync(cfgFile, 'utf8'));
+      cfg.lastBackupAt = new Date(Date.now() + 60000).toISOString();
+      fs.writeFileSync(cfgFile, JSON.stringify(cfg));
+      assert(Drive.needsBackup(tmp) === false, 'fresh backup should be enough');
+      const pageFile = path.join(tmp, 'pinboard.json');
+      fs.writeFileSync(pageFile, '{}');
+      const future = new Date(Date.now() + 120000);
+      fs.utimesSync(pageFile, future, future);
+      assert(Drive.needsBackup(tmp) === true, 'newer library change missed');
+      return 'launch catch-up only when the library actually changed';
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  await check('drive: disconnect revokes and forgets tokens', async () => {
+    const tmp = connectedTmp();
+    try {
+      let revoked = null;
+      const status = await Drive.disconnectDrive(tmp, {
+        fetchImpl: async (url, opts) => {
+          revoked = { url, body: new URLSearchParams(opts.body).get('token') };
+          return driveMockResponse({ json: {} });
+        },
+      });
+      assert(status.connected === false, 'still connected after disconnect');
+      assert(revoked && revoked.url.includes('/revoke') && revoked.body === 'REFRESH1',
+        'refresh token not revoked');
+      assert(!fs.existsSync(path.join(tmp, 'drive-tokens.json')), 'tokens file kept');
+      return 'revoke called, local tokens removed';
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  // ---- UI wiring (static) ----
+  check('extras: presentation + Drive + custom paper UI wiring', () => {
+    const html = readRepo('renderer/index.html');
+    const appJs = readRepo('renderer/app.js');
+    const mainJs = readRepo('main.js');
+    const css = readRepo('renderer/styles.css');
+    for (const id of ['btn-present', 'present-overlay', 'present-page',
+      'present-prev', 'present-next', 'present-exit', 'present-counter']) {
+      assert(html.includes('id="' + id + '"'), 'presentation element missing: ' + id);
+    }
+    assert(appJs.includes('requestFullscreen') && appJs.includes('stopPresentation') &&
+      appJs.includes("e.key === 'Escape'") && appJs.includes('presentStep'),
+      'presentation navigation/exit missing');
+    assert(css.includes('.present-overlay{'), 'presentation CSS missing');
+    assert(appJs.includes('driveSection') && appJs.includes('drive-connect-btn') &&
+      appJs.includes('Back up now') && appJs.includes('Restore from Drive'),
+      'Drive Settings section missing');
+    assert(mainJs.includes('startDriveWatcher') && mainJs.includes('DRIVE_DEBOUNCE_MS') &&
+      mainJs.includes("shell.openExternal(url)"),
+      'Drive watcher/debounce/browser wiring missing in main');
+    assert(appJs.includes('customPaperEditorModal') &&
+      appJs.includes('New custom paper') && appJs.includes('paper-choice-edit'),
+      'custom paper picker/editor missing');
+    assert(appJs.includes('✍️ Handwriting'),
+      'handwriting search label missing');
+    return 'present button/overlay/keys, Drive section, paper editor, search label';
   });
 }
 
@@ -1712,7 +3827,15 @@ async function main() {
   englishUiChecks();
   await aiChecks();
   roomPolishChecks();
+  dialogAlignmentChecks();
+  musicChecks();
+  pagesChecks();
+  roomZonesChecks();
+  coffeeChecks();
   await updaterChecks();
+  profileChecks();
+  integrationChecks();
+  await extrasChecks();
 
   const passed = results.filter((r) => r.status === 'PASS').length;
   const skipped = results.filter((r) => r.status === 'SKIP').length;

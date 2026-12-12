@@ -8,11 +8,11 @@
 // leaves the installed app untouched; a failure during/after the
 // swap restores the backup.
 //
-// The repository is private: an unauthenticated API request returns
-// 404. The owner can paste a GitHub token in Settings; it is stored
-// only on this Mac (see createTokenStore) and is excluded from
-// library backups. The token is never sent anywhere except
-// api.github.com, and never returned to the renderer.
+// The repository is public (owner order, 0.6.0): update checks and
+// downloads are unauthenticated — no GitHub token is needed, asked
+// for, or sent. The legacy token store below is kept only so an old
+// saved token file stays excluded from library backups; main.js no
+// longer passes any token to the check/download paths.
 //
 // Everything network/filesystem-shaped is injectable so the QA
 // harness can exercise the logic with mocks and no real network.
@@ -192,24 +192,16 @@ function githubHeaders(token, accept, currentVersion) {
 }
 
 // Turn an HTTP failure into a message the owner can act on. The repo
-// is private, so 404 almost always means "no token / token cannot
-// see this repo" rather than "no releases".
+// is public, so checks are unauthenticated and no token is involved.
 function classifyHttpError(status, headers, hasToken) {
-  if (status === 404 && !hasToken) {
-    return new UpdateError('private-repo',
-      'GitHub could not show the MacNotes releases. The repository is private, ' +
-      'so update checks need a GitHub token — paste one below and check again.');
-  }
-  if (status === 404 && hasToken) {
-    return new UpdateError('token-access',
-      'GitHub could not find the MacNotes releases with the saved token. ' +
-      'Check that the token can access the ashley8127/mac-notes repository ' +
-      '(Contents: read-only), or paste a new token below.');
+  if (status === 404) {
+    return new UpdateError('not-found',
+      'GitHub could not find the MacNotes releases (404). ' +
+      'Check your internet connection and try again later.');
   }
   if (status === 401) {
-    return new UpdateError('token-rejected',
-      'GitHub rejected the saved token (it may have expired or been revoked). ' +
-      'Create a new token and paste it below.');
+    return new UpdateError('unauthorized',
+      'GitHub refused the update check (401). Try again later.');
   }
   if (status === 403 || status === 429) {
     const remaining = headerValue(headers, 'x-ratelimit-remaining');
@@ -218,8 +210,7 @@ function classifyHttpError(status, headers, hasToken) {
         'GitHub is rate-limiting update checks right now. Wait a few minutes and try again.');
     }
     return new UpdateError('forbidden',
-      'GitHub refused the update check (403). The saved token may not have ' +
-      'permission to read this repository’s releases.');
+      'GitHub refused the update check (403). Wait a few minutes and try again.');
   }
   return new UpdateError('http-' + status,
     'GitHub answered the update check with an error (HTTP ' + status + '). Try again later.');

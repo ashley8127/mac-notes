@@ -4,8 +4,8 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>MacNotes — Library</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,500;0,700;1,500&display=swap" rel="stylesheet">
+<!-- No web fonts / CDN: the app must work fully offline (except AI).
+     Headings use the local serif stack in styles.css. -->
 <link rel="stylesheet" href="styles.css">
 <script>
   // Apply saved theme before first paint (persisted in localStorage).
@@ -18,13 +18,14 @@
 <div id="view-home" class="view">
   <div class="room-stage" id="room-stage">
     <canvas id="pixel-canvas" width="1920" height="1200" tabindex="0" role="img"
-         aria-label="A cozy pixel-art library room. Click the bookshelves, desk calendar, standing whiteboard, pinboard or clock to explore. Tab through the room objects and press Enter to open one."></canvas>
+         aria-label="A cozy pixel-art library room. Click the bookshelves, desk calendar, book stack, pen cup, coffee cup, standing whiteboard, pinboard, clock or vinyl record crate to explore. Tab through the room objects and press Enter to open one."></canvas>
 
     <!-- floating controls -->
     <header class="room-header">
       <div class="brand-pill">
         <h1>MacNotes</h1>
         <span>your cozy workspace</span>
+        <button id="profile-chip" class="profile-chip hidden" title="Your profile — click to edit"></button>
       </div>
       <div class="header-actions">
         <div class="search-box">
@@ -37,7 +38,6 @@
       </div>
     </header>
 
-    <p class="room-hint">Click a spine to open it · nameplate for options · drop a PDF on a shelf</p>
     <div id="room-tooltip" class="room-tooltip hidden" role="tooltip"></div>
   </div>
 
@@ -73,6 +73,18 @@
         <button id="btn-add-reminder-from-cal" class="pill-btn">🔔 Remind me that day</button>
       </div>
     </div>
+    <div class="exam-box">
+      <h3>🎓 Exam countdown</h3>
+      <p class="muted small">The nearest exam shows on the desk calendar in the room, counting down every day.</p>
+      <ul id="exam-list" class="exam-list"></ul>
+      <div class="event-form">
+        <input id="exam-name" type="text" placeholder="Exam name (e.g. ESP)" maxlength="60">
+        <input id="exam-date" type="date">
+      </div>
+      <div class="row-gap">
+        <button id="btn-add-exam" class="pill-btn solid">＋ Add exam</button>
+      </div>
+    </div>
   </section>
 
   <section class="card card-pink-soft zone-panel zone-reminds hidden" id="zone-reminds" aria-label="Reminders panel">
@@ -100,6 +112,109 @@
     <div id="pinboard" class="pinboard"></div>
     <p class="muted small">Drag to move · ✎ to draw on a note · double-click to edit its text</p>
   </section>
+
+  <section class="card card-pink-soft zone-panel zone-music hidden" id="zone-music" aria-label="Focus music panel">
+    <div class="card-head">
+      <h2>🎵 Focus music</h2>
+      <button class="pill-btn panel-close" data-close-panel>← Back to room</button>
+    </div>
+    <div class="music-now">
+      <span class="music-now-disc" id="music-now-disc" aria-hidden="true">◉</span>
+      <div class="grow">
+        <b id="music-now-title">Nothing selected yet</b>
+        <div class="muted small" id="music-now-sub">Add a music source to get started</div>
+      </div>
+    </div>
+    <div class="music-transport">
+      <button id="music-shuffle" class="music-btn music-toggle" title="Shuffle off">🔀</button>
+      <button id="music-prev" class="music-btn" title="Previous track">⏮</button>
+      <button id="music-play" class="music-btn music-btn-play" title="Play">▶</button>
+      <button id="music-next" class="music-btn" title="Next track">⏭</button>
+      <button id="music-stop" class="music-btn" title="Stop">⏹</button>
+      <button id="music-loop" class="music-btn music-toggle" title="Loop off">🔁</button>
+    </div>
+    <div class="music-progress-row">
+      <span id="music-time-current" class="music-time">0:00</span>
+      <input id="music-progress" type="range" min="0" max="1000" value="0" step="1" disabled aria-label="Track progress">
+      <span id="music-time-total" class="music-time">--:--</span>
+    </div>
+    <div class="music-volume-row">
+      <label for="music-volume">🔊 Volume</label>
+      <input id="music-volume" type="range" min="0" max="100" value="80" step="1">
+      <span id="music-volume-label" class="music-time">80%</span>
+    </div>
+    <p id="music-status" class="music-status hidden" role="status"></p>
+    <h3 class="music-list-head">Soundtrack</h3>
+    <div id="music-empty" class="music-empty hidden">
+      <b>Add a music source</b>
+      <p class="muted small">Paste a direct audio stream URL below — an mp3/ogg file
+        or a radio stream. YouTube and other embed pages cannot play inside the app.</p>
+    </div>
+    <div id="music-list" class="music-list"></div>
+    <div class="music-add">
+      <input id="music-add-title" type="text" placeholder="Title (optional)" aria-label="Source title">
+      <input id="music-add-url" type="url" placeholder="https://…/stream.mp3" aria-label="Source URL">
+      <button id="music-add-btn" class="pill-btn solid">＋ Add source</button>
+    </div>
+    <p class="muted small">The bundled soundtrack plays fully offline. You can also add
+      your own direct stream URL above. Music keeps playing while you write — use the
+      mini player at the bottom of the screen to pause or stop it.</p>
+  </section>
+
+  <section class="card zone-panel zone-coffee hidden" id="zone-coffee" aria-label="Study stats and timer panel">
+    <div class="card-head">
+      <h2>☕ Study corner</h2>
+      <button class="pill-btn panel-close" data-close-panel>← Back to room</button>
+    </div>
+
+    <div class="timer-box">
+      <div class="timer-phase" id="timer-phase">Ready when you are</div>
+      <div class="timer-clock" id="timer-clock">30:00</div>
+      <div class="timer-cycle muted small" id="timer-cycle"></div>
+      <div class="row-gap timer-controls">
+        <button id="btn-timer-toggle" class="pill-btn solid big">▶ Start</button>
+        <button id="btn-timer-reset" class="pill-btn big">↺ Reset</button>
+      </div>
+      <label class="timer-pomodoro">
+        <input id="timer-pomodoro" type="checkbox">
+        <span><b>Pomodoro</b> <span class="muted small">focus / break cycles (optional)</span></span>
+      </label>
+      <div class="timer-settings" id="timer-settings-pomodoro">
+        <label>Focus <input id="timer-focus-min" type="number" min="1" max="240" value="25"> min</label>
+        <label>Break <input id="timer-break-min" type="number" min="1" max="120" value="5"> min</label>
+      </div>
+      <div class="timer-settings" id="timer-settings-plain">
+        <label>Mode
+          <select id="timer-plain-mode">
+            <option value="countdown">Countdown</option>
+            <option value="stopwatch">Stopwatch</option>
+          </select>
+        </label>
+        <label id="timer-countdown-wrap">For <input id="timer-countdown-min" type="number" min="1" max="480" value="30"> min</label>
+      </div>
+      <p class="muted small">The mug steams while the timer runs — close this panel and keep studying.</p>
+    </div>
+
+    <h3 class="coffee-subhead">📊 Your study stats</h3>
+    <div class="stat-grid" id="stat-grid"></div>
+    <h4 class="coffee-subhead small">Last 7 days · study minutes</h4>
+    <div class="stat-bars" id="stat-bars"></div>
+    <h4 class="coffee-subhead small">Recent sessions</h4>
+    <ul class="session-list" id="session-list"></ul>
+  </section>
+</div>
+
+<!-- focus-music mini player: body level so playback UI survives view changes -->
+<div id="music-mini" class="music-mini hidden" aria-label="Focus music mini player">
+  <span class="music-disc" id="music-mini-disc" aria-hidden="true">◉</span>
+  <div class="grow">
+    <b id="music-mini-title"></b>
+    <div class="muted small" id="music-mini-sub">Focus music</div>
+  </div>
+  <button id="music-mini-play" class="music-btn" title="Play">▶</button>
+  <button id="music-mini-next" class="music-btn" title="Next track">⏭</button>
+  <button id="music-mini-stop" class="music-btn" title="Stop">⏹</button>
+  <button id="music-mini-open" class="pill-btn" title="Open the focus music player">Open</button>
 </div>
 
 <!-- ================= NOTEBOOK / BOOK ================= -->
@@ -113,6 +228,9 @@
     <button id="btn-page-prev" class="pill-btn" title="Previous page">‹ Prev</button>
     <button id="btn-page-next" class="pill-btn" title="Next page">Next ›</button>
     <button id="btn-overview" class="pill-btn" title="View all pages">▦ Overview</button>
+    <button id="btn-toggle-sidebar" class="pill-btn" title="Show or hide the pages sidebar (⌘\)" aria-pressed="true">☰ Pages</button>
+    <button id="btn-spread" class="pill-btn" title="Two-page spread view, like an open book" aria-pressed="false">📖 Spread</button>
+    <button id="btn-present" class="pill-btn" title="Present this notebook fullscreen, page by page">▶ Present</button>
     <span id="nb-status" class="status">Saved</span>
     <button id="btn-lock-notebook" class="pill-btn hidden" title="Lock this notebook again">🔒 Lock</button>
     <button id="btn-ai" class="pill-btn" title="AI tools: recognize handwriting, summarize, ask, flashcards">✨ AI</button>
@@ -150,6 +268,7 @@
       <button id="btn-page-template" class="tool-btn" title="This page's paper">▤<span>Paper</span></button>
       <button id="btn-zoombox" class="tool-btn" title="Zoom box for writing small">🔍<span>Zoom box</span></button>
       <button id="btn-versions" class="tool-btn" title="Page version history">🕘<span>History</span></button>
+      <button id="btn-scratch" class="tool-btn" title="Scratch paper for rough work — not saved" aria-pressed="false">📝<span>Scratch paper</span></button>
     </div>
     <div class="tool-group">
       <button id="tool-zoom-out" class="tool-btn" title="Zoom out">−</button>
@@ -159,7 +278,7 @@
   </div>
 
   <div class="nb-body">
-    <aside class="page-strip">
+    <aside class="page-strip" id="page-strip">
       <div class="card-head"><h3>Pages</h3><button id="btn-add-page" class="icon-btn" title="Add page">＋</button></div>
       <div id="page-list" class="page-list"></div>
       <button id="btn-add-page-pdf" class="pill-btn">＋ Page from PDF</button>
@@ -170,13 +289,33 @@
         <div class="zoombox-head"><span>🔍 Write in this box — it appears enlarged on the page</span><button id="btn-zoombox-close" class="icon-btn">×</button></div>
         <canvas id="zoombox-canvas" width="640" height="190"></canvas>
       </div>
-      <div id="page-scaler">
-        <div id="page-wrap">
-          <canvas id="paper-canvas" width="794" height="1123"></canvas>
-          <canvas id="pdf-canvas"></canvas>
-          <canvas id="draw-canvas"></canvas>
-          <div id="overlay"></div>
+      <div id="page-row">
+        <div id="page-scaler">
+          <div id="page-wrap">
+            <canvas id="paper-canvas" width="794" height="1123"></canvas>
+            <canvas id="pdf-canvas"></canvas>
+            <canvas id="draw-canvas"></canvas>
+            <div id="overlay"></div>
+          </div>
         </div>
+        <div id="page-scaler-r" class="hidden">
+          <div id="page-wrap-r">
+            <canvas id="paper-canvas-r" width="794" height="1123"></canvas>
+            <canvas id="pdf-canvas-r"></canvas>
+            <canvas id="draw-canvas-r"></canvas>
+            <div id="overlay-r"></div>
+            <div id="spread-end" class="spread-end hidden">🌸<span>End of notebook</span></div>
+          </div>
+        </div>
+        <section id="scratch-panel" class="scratch-panel hidden" aria-label="Scratch paper">
+          <div class="scratch-head">
+            <span>📝 Scratch paper</span>
+            <span class="scratch-note">rough work · not saved</span>
+            <button id="btn-scratch-clear" class="pill-btn" title="Clear the scratch paper">Clear</button>
+            <button id="btn-scratch-close" class="icon-btn" title="Close scratch paper">×</button>
+          </div>
+          <canvas id="scratch-canvas" width="440" height="660"></canvas>
+        </section>
       </div>
     </div>
   </div>
@@ -218,6 +357,18 @@
   <div id="wb-stage"><canvas id="wb-canvas"></canvas></div>
 </div>
 
+<!-- ================= PRESENTATION MODE ================= -->
+<div id="present-overlay" class="present-overlay hidden" aria-label="Presentation mode">
+  <div id="present-page" class="present-page"></div>
+  <div class="present-hud">
+    <button id="present-prev" class="pill-btn" title="Previous page (←)">‹ Prev</button>
+    <span id="present-counter" class="present-counter"></span>
+    <button id="present-next" class="pill-btn" title="Next page (→ or Space)">Next ›</button>
+    <button id="present-exit" class="pill-btn" title="Exit presentation (Esc)">✕ Exit</button>
+  </div>
+  <p class="present-hint">Click the right or left side to turn pages · Esc to exit</p>
+</div>
+
 <div id="modal-root"></div>
 <div id="toast" class="toast hidden"></div>
 
@@ -229,9 +380,12 @@
 <script src="palettes.js"></script>
 <script src="paper.js"></script>
 <script src="draw.js"></script>
+<script src="spread.js"></script>
 <script src="pdf.js"></script>
 <script src="storage.js"></script>
 <script src="pixel-home.js"></script>
+<script src="music.js"></script>
+<script src="pen-settings.js"></script>
 <script src="ai.js"></script>
 <script src="app.js"></script>
 </body>

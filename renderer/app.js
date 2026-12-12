@@ -1,7 +1,7 @@
 /* MacNotes renderer controller — round 4 UI.
    Home = pixel-art library room (pixel-home.js): bookcase shelves with
-   notebook spines, calendar desk, standing whiteboard, cork pinboard and
-   clock reminders. Dialogs/panels/notebook keep the round 3 style. Notebook view: A4 pages, paper templates +
+   notebook spines, desk objects (calendar / flashcard stack / pen cup),
+   standing whiteboard, cork pinboard and clock reminders. Dialogs/panels/notebook keep the round 3 style. Notebook view: A4 pages, paper templates +
    patterns, all draw tools, stickers/washi, page flip, overview, zoom box.
    Depends on: DrawEngine (draw.js), PDF (pdf.js), Store/Organizer
    (storage.js), MACNOTES_PALETTES (palettes.js), Paper (paper.js). */
@@ -30,6 +30,8 @@
     { color: '#CEB5D4', pattern: 'stars' }, { color: '#F5E2AC', pattern: 'grid' },
     { color: '#B7D4EE', pattern: 'hearts' }, { color: '#F8CBA8', pattern: 'plain' },
   ];
+  const PROFILE_ACCENTS = ['#C65D7B', '#E88CA0', '#9B5FA6', '#7048E8', '#4E7AB1',
+    '#1971C2', '#2F9E44', '#E9A13B', '#F08C00', '#8A6D4B'];
   const SHORTCUT_ACTIONS = [
     ['undo', 'Undo'], ['redo', 'Redo'], ['pen', 'Pen'], ['pencil', 'Pencil'],
     ['inkpen', 'Ink pen'], ['highlighter', 'Highlighter'], ['eraser', 'Eraser'],
@@ -41,11 +43,23 @@
     view: 'home', bookcases: [], notebooksByBc: {},
     currentBc: null, currentNb: null, currentNbListItem: null, currentPageIdx: 0,
     tool: 'pen', color: INK_COLORS[0], size: 3, zoom: 0.82,
-    engine: null, pdfDoc: null, saveTimer: null, flipping: false,
-    calCursor: null, calSelected: null, calNotes: {}, calEvents: [],
+    engine: null, engineR: null, pdfDoc: null, pdfDocR: null,
+    saveTimer: null, flipping: false,
+    spread: false, sidebar: true,
+    scratch: { on: false, strokes: [], drawing: null, erasing: null },
+    calCursor: null, calSelected: null, calNotes: {}, calEvents: [], exams: [],
+    studyPrefs: { pomodoro: false, plainMode: 'countdown', focusMin: 25, breakMin: 5, countdownMin: 30 },
+    timer: { running: false, phase: 'focus', elapsedSec: 0, unloggedSec: 0,
+      segmentStartMs: null, cycle: 0, interval: null, done: false },
     pinNotes: [], settings: { autoBackup: false, backupFolder: '', shortcuts: [] },
-    updater: { currentVersion: '', hasToken: false, lastCheck: null, busy: false, installing: false },
-    modalLocked: false,
+    profile: null, profilePromptDismissed: false, settingsLoaded: false,
+    updater: { currentVersion: '', lastCheck: null, busy: false, installing: false },
+    customPapers: [],
+    drive: { configured: false, clientId: '', hasClientSecret: false, folderName: 'MacNotes Backups',
+      autoBackup: false, connected: false, accountEmail: null, lastBackupAt: null,
+      lastBackupName: null, lastError: null, busy: false },
+    presenting: null, // {idx, cache:Map} while presentation mode is on
+    modalLocked: false, penSettings: null,
     zoombox: { on: false, region: { x: 90, y: 320, w: 320, h: 95 }, drawing: null },
   };
 
@@ -80,10 +94,26 @@
   }
   function pad(n) { return String(n).padStart(2, '0'); }
   function dateKey(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+  function currentPenSettings() {
+    if (!state.penSettings) {
+      state.penSettings = window.PenSettings ? window.PenSettings.load()
+        : { smoothness: 30, pressure: 100, minWidth: 40, maxWidth: 100 };
+    }
+    return state.penSettings;
+  }
+  function flashcardSetCount() {
+    try {
+      return window.MacNotesAI ? window.MacNotesAI.listFlashcardSets().length : 0;
+    } catch (e) { return 0; }
+  }
 
   /* ---------------- modal ---------------- */
-  function openModal(title, sub, wide) {
-    closeModal();
+  function openModal(title, sub, wide, opts) {
+    // Default replaces any open dialog; {stack:true} layers a second
+    // dialog on top (custom-paper editor over the paper picker), and
+    // closeModal() then pops just the top one.
+    if (state.modalLocked && !(opts && opts.stack)) return { body: el('div'), actions: el('div'), box: el('div'), close: closeModal };
+    if (!(opts && opts.stack)) $('modal-root').innerHTML = '';
     const back = el('div', 'modal-backdrop');
     const box = el('div', 'modal' + (wide ? ' wide' : ''));
     box.appendChild(el('h2', null, title));
@@ -97,7 +127,8 @@
   }
   function closeModal() {
     if (state.modalLocked) return; // an update install is in progress
-    $('modal-root').innerHTML = '';
+    const root = $('modal-root');
+    if (root.lastChild) root.removeChild(root.lastChild);
   }
   function modalButtons(modal, okLabel, onOk) {
     const cancel = el('button', 'pill-btn', 'Cancel'); cancel.onclick = closeModal;
@@ -108,6 +139,67 @@
   }
   function field(label, input) {
     const f = el('div', 'field'); f.appendChild(el('label', null, label)); f.appendChild(input); return f;
+  }
+  /* In-app replacement for window.prompt(), which Electron does not
+     support — it throws "prompt() is not supported." inside the click
+     handler, so the button silently did nothing (the "+ Sticky note"
+     bug). Resolves the entered text, or null when cancelled (Cancel,
+     backdrop click or Escape). Empty text is refused with a toast
+     unless allowEmpty is set. */
+  function textPromptModal(opts) {
+    return new Promise((resolve) => {
+      const modal = openModal(opts.title, opts.sub || '');
+      const input = opts.multiline ? el('textarea', 'text-prompt-input') : el('input', 'text-prompt-input');
+      if (!opts.multiline) input.type = 'text';
+      else input.rows = 4;
+      input.value = opts.initial || '';
+      input.placeholder = opts.placeholder || '';
+      input.setAttribute('aria-label', opts.label || opts.title);
+      modal.body.appendChild(field(opts.label || 'Text', input));
+      if (opts.multiline) {
+        modal.body.appendChild(el('p', 'muted small', 'Tip: ⌘/Ctrl + Enter to save.'));
+      }
+      let settled = false;
+      const settle = (value) => {
+        if (settled) return;
+        settled = true;
+        document.removeEventListener('keydown', onKey, true);
+        closeModal();
+        resolve(value);
+      };
+      const submit = () => {
+        const text = input.value;
+        if (!opts.allowEmpty && !text.trim()) {
+          toast('Write something first 📌');
+          input.focus();
+          return;
+        }
+        settle(text);
+      };
+      const onKey = (e) => {
+        /* stopPropagation: the home Escape handler would otherwise see
+           the just-closed modal and close the panel underneath too. */
+        if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); settle(null); }
+        else if (e.key === 'Enter' && (!opts.multiline || e.metaKey || e.ctrlKey)) {
+          e.preventDefault(); e.stopPropagation(); submit();
+        }
+      };
+      document.addEventListener('keydown', onKey, true);
+      /* Backdrop click: openModal's own handler closes the dialog;
+         settle(null) here too so the promise never dangles. */
+      modal.box.parentElement.addEventListener('pointerdown', (e) => {
+        if (e.target === modal.box.parentElement) settle(null);
+      });
+      const cancel = el('button', 'pill-btn', 'Cancel');
+      cancel.type = 'button';
+      cancel.onclick = () => settle(null);
+      const ok = el('button', 'pill-btn solid', opts.okLabel || 'Save');
+      ok.type = 'button';
+      ok.onclick = submit;
+      modal.actions.append(cancel, ok);
+      input.focus();
+      input.select();
+    });
   }
 
   /* ---------------- theme ---------------- */
@@ -151,9 +243,24 @@
         if (!results.length) box.appendChild(el('div', 'search-item', 'No matches for “' + q + '”'));
         results.slice(0, 30).forEach((r) => {
           const item = el('div', 'search-item');
-          item.appendChild(el('b', null, (r.nbTitle || 'Notebook') + (r.bcTitle ? ' · ' + r.bcTitle : '')));
-          item.appendChild(el('span', null, r.snippet || r.match || ''));
-          item.onclick = () => { box.classList.add('hidden'); openNotebook(r.bcId, r.nbId, r.pageId); };
+          const where = r.match === 'handwriting'
+            ? '✍️ Handwriting' + (r.pageNumber ? ' · Page ' + r.pageNumber : '')
+            : r.match === 'text'
+              ? '📝 Text' + (r.pageNumber ? ' · Page ' + r.pageNumber : '')
+              : r.match === 'bookcase' ? '📚 Bookcase' : '📓 Notebook';
+          item.appendChild(el('b', null,
+            (r.nbTitle || r.bcTitle || 'Notebook') +
+            (r.nbTitle && r.bcTitle ? ' · ' + r.bcTitle : '')));
+          item.appendChild(el('small', 'search-where', where));
+          item.appendChild(el('span', null, r.snippet || ''));
+          item.onclick = () => {
+            box.classList.add('hidden');
+            if (r.nbId) openNotebook(r.bcId, r.nbId, r.pageId);
+            else {
+              const bc = state.bookcases.find((x) => x.id === r.bcId);
+              if (bc) bookcaseActionsModal(bc);
+            }
+          };
           box.appendChild(item);
         });
         box.classList.remove('hidden');
@@ -183,7 +290,10 @@
       try { state.notebooksByBc[bc.id] = await Store.listNotebooks(bc.id); }
       catch (e) { state.notebooksByBc[bc.id] = []; }
     }
-    if (window.PixelHome) window.PixelHome.setData({ bookcases: state.bookcases, notebooksByBc: state.notebooksByBc });
+    if (window.PixelHome) window.PixelHome.setData({
+      bookcases: state.bookcases, notebooksByBc: state.notebooksByBc,
+      flashcardCount: flashcardSetCount(),
+    });
   }
 
   /* Notebook cover preview (used by the cover picker in notebookModal). */
@@ -325,24 +435,168 @@
     name.focus();
   }
 
+  async function loadCustomPapers() {
+    try {
+      const list = await Store.listCustomPapers();
+      state.customPapers = Array.isArray(list) ? list : [];
+    } catch (e) { state.customPapers = []; }
+    return state.customPapers;
+  }
+
+  /* Paper picker row. For kind 'template' the tiles are the built-in
+     templates plus the owner's saved custom papers (value
+     'custom:<id>', onPick also receives the spec) and a
+     "＋ New custom paper" tile that opens the editor stacked on top;
+     saving there selects the new paper in this row. Custom tiles get
+     a ✎ to edit/delete that template (pages already using it keep
+     their embedded snapshot either way). */
   function paperChoiceRow(kind, selected, onPick) {
-    // kind: 'template' | 'pattern'
-    const items = kind === 'template' ? window.Paper.TEMPLATES : window.Paper.PATTERNS;
     const wrap = el('div', 'paper-preview-row paper-preview-' + kind);
-    items.forEach((item) => {
-      const btn = el('button', 'paper-choice' + (item.id === selected ? ' selected' : ''));
+    const tile = (value, name, paper, customSpec) => {
+      const btn = el('button', 'paper-choice' + (value === selected ? ' selected' : ''));
       btn.type = 'button';
       const cv = document.createElement('canvas'); cv.width = 296; cv.height = 416;
-      window.Paper.drawPreview(cv.getContext('2d'), cv.width, cv.height, kind === 'template'
-        ? { template: item.id, pattern: null } : { template: 'blank', pattern: item.id });
-      btn.append(cv, el('span', null, item.name));
+      window.Paper.drawPreview(cv.getContext('2d'), cv.width, cv.height, paper);
+      btn.append(cv, el('span', null, name));
       btn.onclick = () => {
         wrap.querySelectorAll('.paper-choice').forEach((x) => x.classList.toggle('selected', x === btn));
-        onPick(item.id);
+        onPick(value, customSpec || null);
       };
+      if (customSpec) {
+        const edit = el('span', 'paper-choice-edit', '✎');
+        edit.title = 'Edit or delete “' + name + '”';
+        edit.onclick = (e) => {
+          e.stopPropagation();
+          customPaperEditorModal(customSpec, async (saved) => {
+            await loadCustomPapers();
+            const fresh = paperChoiceRow(kind,
+              saved ? 'custom:' + saved.id : selected, onPick);
+            wrap.replaceWith(fresh);
+            if (saved) onPick('custom:' + saved.id, saved);
+          });
+        };
+        btn.appendChild(edit);
+      }
       wrap.appendChild(btn);
-    });
+      return btn;
+    };
+    if (kind === 'pattern') {
+      window.Paper.PATTERNS.forEach((item) =>
+        tile(item.id, item.name, { template: 'blank', pattern: item.id }));
+      return wrap;
+    }
+    window.Paper.TEMPLATES.forEach((item) =>
+      tile(item.id, item.name, { template: item.id, pattern: null }));
+    state.customPapers.forEach((spec) =>
+      tile('custom:' + spec.id, spec.name,
+        { template: 'custom', pattern: null, custom: spec }, spec));
+    const add = el('button', 'paper-choice paper-choice-new');
+    add.type = 'button';
+    add.append(el('span', 'paper-choice-plus', '＋'), el('span', null, 'New custom paper'));
+    add.onclick = () => {
+      customPaperEditorModal(null, async (saved) => {
+        if (!saved) return;
+        await loadCustomPapers();
+        wrap.replaceWith(paperChoiceRow(kind, 'custom:' + saved.id, onPick));
+        onPick('custom:' + saved.id, saved);
+      });
+    };
+    wrap.appendChild(add);
     return wrap;
+  }
+
+  /* Custom paper editor: name, background, ruling style, spacing,
+     line colour and margins, with a live preview. Saved templates
+     appear in every paper picker. onDone(savedSpec|null) fires after
+     save/delete (null = deleted or cancelled). */
+  function customPaperEditorModal(existing, onDone) {
+    const spec = window.Paper.normalizeCustom(existing) || {
+      id: null, name: 'My paper', bg: '#fff7fa', style: 'line', spacing: 34,
+      lineColor: '#d696af', marginLeft: 64, marginRight: 40,
+      marginTop: 48, marginBottom: 40,
+    };
+    const modal = openModal(existing ? 'Edit custom paper' : 'New custom paper',
+      'Design your own paper — it will appear in every paper picker. ' +
+      'Pages already using a template keep their copy if you edit or delete it.',
+      false, { stack: true });
+    const layout = el('div', 'custom-paper-layout');
+    const form = el('div', 'custom-paper-form');
+    const previewWrap = el('div', 'custom-paper-preview');
+    const preview = document.createElement('canvas');
+    preview.width = 296; preview.height = 416;
+    previewWrap.appendChild(preview);
+    const redraw = () => window.Paper.drawPreview(
+      preview.getContext('2d'), preview.width, preview.height,
+      { template: 'custom', pattern: null, custom: spec });
+    const name = el('input'); name.type = 'text'; name.value = spec.name;
+    name.maxLength = 40; name.placeholder = 'Paper name…';
+    name.oninput = () => { spec.name = name.value; };
+    form.appendChild(field('Name', name));
+    const colorField = (label, key) => {
+      const row = el('div', 'row-gap');
+      const input = el('input', 'swatch-input'); input.type = 'color';
+      input.value = spec[key]; input.title = label;
+      const hex = el('span', 'muted small', spec[key]);
+      input.oninput = () => { spec[key] = input.value; hex.textContent = input.value; redraw(); };
+      row.append(input, hex);
+      return field(label, row);
+    };
+    form.appendChild(colorField('Background colour', 'bg'));
+    const style = el('select');
+    [['line', 'Lined'], ['grid', 'Grid'], ['dot', 'Dotted'], ['blank', 'Blank']]
+      .forEach(([value, label]) => {
+        const opt = el('option', null, label); opt.value = value; style.appendChild(opt);
+      });
+    style.value = spec.style;
+    style.onchange = () => { spec.style = style.value; redraw(); };
+    form.appendChild(field('Ruling', style));
+    const spacing = el('input'); spacing.type = 'range';
+    spacing.min = '14'; spacing.max = '72'; spacing.step = '2'; spacing.value = spec.spacing;
+    const spacingLabel = el('span', 'muted small', spec.spacing + ' px');
+    spacing.oninput = () => {
+      spec.spacing = parseInt(spacing.value, 10);
+      spacingLabel.textContent = spec.spacing + ' px'; redraw();
+    };
+    const spacingRow = el('div', 'row-gap'); spacingRow.append(spacing, spacingLabel);
+    form.appendChild(field('Line / grid / dot spacing', spacingRow));
+    form.appendChild(colorField('Line colour', 'lineColor'));
+    const marginGrid = el('div', 'margin-grid');
+    [['marginLeft', 'Left'], ['marginRight', 'Right'],
+     ['marginTop', 'Top'], ['marginBottom', 'Bottom']].forEach(([key, label]) => {
+      const input = el('input'); input.type = 'number';
+      input.min = '0'; input.max = '240'; input.step = '4'; input.value = spec[key];
+      input.oninput = () => {
+        spec[key] = Math.max(0, Math.min(240, parseInt(input.value, 10) || 0));
+        redraw();
+      };
+      marginGrid.appendChild(field(label + ' margin', input));
+    });
+    form.appendChild(marginGrid);
+    layout.append(form, previewWrap);
+    modal.body.appendChild(layout);
+    redraw();
+    if (existing && existing.id) {
+      const del = el('button', 'pill-btn danger', '🗑 Delete template');
+      del.onclick = async () => {
+        if (!window.confirm('Delete the custom paper “' + spec.name +
+          '”? Pages already using it keep their copy.')) return;
+        try {
+          await Store.deleteCustomPaper(existing.id);
+          closeModal(); toast('Custom paper deleted');
+          if (onDone) onDone(null);
+        } catch (e) { toast(e.message); }
+      };
+      modal.actions.appendChild(del);
+    }
+    modalButtons(modal, existing ? 'Save paper' : 'Create paper', async () => {
+      spec.name = name.value.trim() || 'Custom paper';
+      const saved = await Store.saveCustomPaper({ ...spec, id: existing ? existing.id : null });
+      closeModal();
+      toast('Custom paper saved 🌸');
+      if (onDone) onDone(saved);
+    });
+    name.focus();
+    name.select();
   }
 
   function notebookModal(bc, existing) {
@@ -390,15 +644,20 @@
     modal.body.appendChild(field('Cover colour (from the shelf palette)', colorRow));
     renderColors();
 
-    let template = (existing && existing.paper && existing.paper.template) || 'grid';
+    let customSpec = (existing && existing.paper && existing.paper.custom) || null;
+    let template = customSpec ? 'custom:' + (customSpec.id || '')
+      : (existing && existing.paper && existing.paper.template) || 'grid';
     let pattern = (existing && existing.paper && existing.paper.pattern) || null;
-    modal.body.appendChild(field('Paper type', paperChoiceRow('template', template, (id) => { template = id; })));
+    modal.body.appendChild(field('Paper type', paperChoiceRow('template', template,
+      (id, spec) => { template = id; customSpec = spec; })));
     modal.body.appendChild(field('Page pattern (subtle, keeps handwriting clear)', paperChoiceRow('pattern', pattern, (id) => { pattern = id; })));
 
     modalButtons(modal, existing ? 'Save' : 'Create notebook', async () => {
       const title = name.value.trim() || 'New notebook';
       const cover = { style: coverStyle, color: coverColor };
-      const paper = { template, pattern };
+      const paper = customSpec
+        ? { template: 'custom', pattern, custom: customSpec }
+        : { template, pattern };
       if (existing) {
         if (title !== existing.title) await Store.renameNotebook(bc.id, existing.id, title);
         let warned = false;
@@ -486,7 +745,8 @@
         (d.getMonth() !== cursor.getMonth() ? ' other' : '') +
         (key === todayKey ? ' today' : '') +
         (key === state.calSelected ? ' selected' : ''), String(d.getDate()));
-      const has = state.calNotes[key] || state.calEvents.some((ev) => ev.date === key);
+      const has = state.calNotes[key] || state.calEvents.some((ev) => ev.date === key) ||
+        state.exams.some((ex) => ex.date === key);
       if (has) btn.appendChild(el('span', 'dot'));
       btn.onclick = async () => { state.calSelected = key; renderCalendarGrid(); await renderCalDetail(); };
       grid.appendChild(btn);
@@ -541,6 +801,290 @@
     };
   }
 
+  /* ---------------- exam countdown ---------------- */
+  function examDaysLeft(dateKeyStr) {
+    const now = new Date();
+    const a = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+    const parts = String(dateKeyStr).split('-').map(Number);
+    return Math.round((Date.UTC(parts[0], parts[1] - 1, parts[2]) - a) / 86400000);
+  }
+  function examDaysLabel(days) {
+    if (days === 0) return 'today!';
+    if (days === 1) return 'tomorrow';
+    if (days > 1) return days + ' days left';
+    return days === -1 ? 'yesterday' : (-days) + ' days ago';
+  }
+  async function refreshExams() {
+    try { state.exams = await Organizer.listExams(); }
+    catch (e) { state.exams = []; /* older backend: no countdown */ }
+    if (window.PixelHome) window.PixelHome.setData({ exams: state.exams });
+    renderExams();
+  }
+  function renderExams() {
+    const list = $('exam-list'); if (!list) return;
+    list.innerHTML = '';
+    if (!state.exams.length) {
+      list.appendChild(el('li', null, 'No exams yet — add one and it counts down on the desk 🎓'));
+      return;
+    }
+    state.exams.forEach((ex) => {
+      const days = examDaysLeft(ex.date);
+      const li = el('li', days < 0 ? 'past' : null);
+      li.appendChild(el('b', null, ex.name));
+      li.appendChild(el('span', 'muted', ex.date));
+      li.appendChild(el('span', 'exam-days', examDaysLabel(days)));
+      const del = el('button', null, '×'); del.title = 'Delete exam';
+      del.onclick = async () => {
+        try { await Organizer.deleteExam(ex.id); await refreshExams(); renderCalendarGrid(); }
+        catch (e) { toast(e.message); }
+      };
+      li.appendChild(del); list.appendChild(li);
+    });
+  }
+  function wireExams() {
+    $('btn-add-exam').onclick = async () => {
+      const name = $('exam-name').value.trim();
+      const date = $('exam-date').value || state.calSelected;
+      if (!name) { toast('Type the exam name first'); return; }
+      if (!date) { toast('Pick the exam date first'); return; }
+      try {
+        await Organizer.addExam({ name, date });
+        $('exam-name').value = '';
+        await refreshExams(); renderCalendarGrid();
+        toast('Exam added — watch the desk calendar 🎓');
+      } catch (e) { toast(e.message); }
+    };
+    $('exam-name').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') $('btn-add-exam').click();
+    });
+  }
+
+  /* ---------------- coffee cup: study stats + timer ----------------
+     Pomodoro is an optional toggle: on = focus/break cycles, off =
+     a plain stopwatch or countdown. Finished/paused/reset segments
+     of 10s+ are logged and feed the stats; breaks never count as
+     study time. The timer keeps running with the panel closed (the
+     desk mug steams harder), and completion sends a gentle toast +
+     system notification. */
+  function fmtDuration(sec) {
+    sec = Math.round(sec || 0);
+    if (sec < 60) return sec + ' sec';
+    const min = Math.round(sec / 60);
+    if (min < 60) return min + ' min';
+    return Math.floor(min / 60) + ' h ' + pad(min % 60);
+  }
+  function fmtClock(sec) {
+    sec = Math.max(0, Math.ceil(sec));
+    const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s2 = sec % 60;
+    return (h ? h + ':' + pad(m) : pad(m)) + ':' + pad(s2);
+  }
+  function timerTargetSec() {
+    const p = state.studyPrefs;
+    if (p.pomodoro) return (state.timer.phase === 'break' ? p.breakMin : p.focusMin) * 60;
+    return p.plainMode === 'countdown' ? p.countdownMin * 60 : null; // stopwatch
+  }
+  function timerMode() {
+    if (state.studyPrefs.pomodoro) {
+      return state.timer.phase === 'break' ? 'pomodoro-break' : 'pomodoro-focus';
+    }
+    return state.studyPrefs.plainMode;
+  }
+  function timerElapsedSec() {
+    const t = state.timer;
+    return t.elapsedSec + (t.running && t.segmentStartMs
+      ? (Date.now() - t.segmentStartMs) / 1000 : 0);
+  }
+  function foldTimerSegment() {
+    const t = state.timer;
+    if (t.running && t.segmentStartMs) {
+      const seg = (Date.now() - t.segmentStartMs) / 1000;
+      t.elapsedSec += seg; t.unloggedSec += seg; t.segmentStartMs = null;
+    }
+  }
+  async function logTimerSegment(completed) {
+    const t = state.timer;
+    const sec = Math.round(t.unloggedSec);
+    t.unloggedSec = 0;
+    if (sec < 10) return;
+    try {
+      await Organizer.logStudySession({ mode: timerMode(), seconds: sec, completed: !!completed });
+    } catch (e) { /* older backend: timer still works, stats just miss it */ }
+  }
+  function renderTimer() {
+    const t = state.timer, p = state.studyPrefs;
+    const target = timerTargetSec();
+    const elapsed = timerElapsedSec();
+    $('timer-clock').textContent = fmtClock(target == null ? elapsed : target - elapsed);
+    $('timer-phase').textContent = t.done ? 'Done — nice work 🌸'
+      : p.pomodoro ? (t.phase === 'break' ? '☕ Break time' : '🎯 Focus time')
+      : p.plainMode === 'stopwatch' ? '⏱️ Stopwatch' : '⏳ Countdown';
+    $('timer-cycle').textContent = p.pomodoro
+      ? 'Cycle ' + (t.cycle + 1) + ' · ' + p.focusMin + ' min focus / ' + p.breakMin + ' min break'
+      : '';
+    $('btn-timer-toggle').textContent = t.running ? '⏸ Pause' : (elapsed > 0 && !t.done ? '▶ Resume' : '▶ Start');
+    $('timer-settings-pomodoro').classList.toggle('hidden', !p.pomodoro);
+    $('timer-settings-plain').classList.toggle('hidden', p.pomodoro);
+    $('timer-countdown-wrap').classList.toggle('hidden', p.plainMode !== 'countdown');
+  }
+  function setTimerRunning(running) {
+    const t = state.timer;
+    t.running = running;
+    if (window.PixelHome) window.PixelHome.setData({ timerRunning: running });
+    clearInterval(t.interval); t.interval = null;
+    if (running) t.interval = setInterval(tickTimer, 250);
+    renderTimer();
+  }
+  function tickTimer() {
+    const target = timerTargetSec();
+    if (target != null && timerElapsedSec() >= target) { completeTimerPhase(); return; }
+    renderTimer();
+  }
+  async function completeTimerPhase() {
+    const t = state.timer, p = state.studyPrefs;
+    if (t.completing) return; // tick keeps firing while the log writes
+    t.completing = true;
+    foldTimerSegment();
+    const wasBreak = p.pomodoro && t.phase === 'break';
+    await logTimerSegment(true);
+    t.elapsedSec = 0;
+    if (p.pomodoro) {
+      if (!wasBreak) t.cycle++;
+      t.phase = wasBreak ? 'focus' : 'break';
+      t.segmentStartMs = Date.now(); // next phase starts right away
+      const msg = wasBreak ? 'Break over — back to focus 🎯' : 'Focus done — take a break ☕';
+      toast(msg);
+      try { await Organizer.notify('MacNotes study timer', msg); } catch (e) { /* toast already shown */ }
+      renderTimer();
+    } else {
+      t.done = true;
+      setTimerRunning(false);
+      toast('Time is up — nice work 🌸');
+      try { await Organizer.notify('MacNotes study timer', 'Time is up — nice work!'); }
+      catch (e) { /* toast already shown */ }
+    }
+    t.completing = false;
+    if (!$('zone-coffee').classList.contains('hidden')) refreshCoffeeStats();
+  }
+  async function toggleTimer() {
+    const t = state.timer;
+    if (t.running) {
+      foldTimerSegment();
+      setTimerRunning(false);
+      await logTimerSegment(false);
+      if (!$('zone-coffee').classList.contains('hidden')) refreshCoffeeStats();
+      return;
+    }
+    if (t.done) { t.done = false; t.elapsedSec = 0; t.cycle = 0; t.phase = 'focus'; }
+    t.segmentStartMs = Date.now();
+    setTimerRunning(true);
+  }
+  async function resetTimer() {
+    const t = state.timer;
+    foldTimerSegment();
+    setTimerRunning(false);
+    await logTimerSegment(false);
+    t.elapsedSec = 0; t.cycle = 0; t.phase = 'focus'; t.done = false;
+    renderTimer();
+    if (!$('zone-coffee').classList.contains('hidden')) refreshCoffeeStats();
+  }
+  function applyStudyPrefsToInputs() {
+    const p = state.studyPrefs;
+    $('timer-pomodoro').checked = !!p.pomodoro;
+    $('timer-focus-min').value = p.focusMin;
+    $('timer-break-min').value = p.breakMin;
+    $('timer-plain-mode').value = p.plainMode;
+    $('timer-countdown-min').value = p.countdownMin;
+  }
+  async function saveStudyPrefsFromInputs() {
+    const num = (id, fallback) => {
+      const n = Math.round(Number($(id).value));
+      return isFinite(n) && n >= 1 ? n : fallback;
+    };
+    state.studyPrefs = {
+      pomodoro: $('timer-pomodoro').checked,
+      plainMode: $('timer-plain-mode').value === 'stopwatch' ? 'stopwatch' : 'countdown',
+      focusMin: num('timer-focus-min', 25),
+      breakMin: num('timer-break-min', 5),
+      countdownMin: num('timer-countdown-min', 30),
+    };
+    /* New settings apply to the next phase; an idle timer re-reads
+       its target right away. */
+    if (!state.timer.running && state.timer.elapsedSec === 0) {
+      state.timer.phase = 'focus'; state.timer.done = false;
+    }
+    renderTimer();
+    try { state.studyPrefs = await Organizer.saveStudyPrefs(state.studyPrefs); }
+    catch (e) { /* older backend: prefs apply for this session */ }
+    applyStudyPrefsToInputs(); renderTimer();
+  }
+  function wireCoffee() {
+    $('btn-timer-toggle').onclick = toggleTimer;
+    $('btn-timer-reset').onclick = resetTimer;
+    ['timer-pomodoro', 'timer-focus-min', 'timer-break-min',
+      'timer-plain-mode', 'timer-countdown-min'].forEach((id) => {
+      $(id).addEventListener('change', saveStudyPrefsFromInputs);
+    });
+    renderTimer();
+  }
+  async function refreshCoffeeStats() {
+    let stats = null;
+    try { stats = await Organizer.getStudyStats(); } catch (e) { /* older backend */ }
+    const grid = $('stat-grid'), bars = $('stat-bars'), list = $('session-list');
+    grid.innerHTML = ''; bars.innerHTML = ''; list.innerHTML = '';
+    if (!stats) {
+      grid.appendChild(el('div', 'stat-card', 'Stats need a newer backend'));
+      return;
+    }
+    if (stats.prefs) { state.studyPrefs = stats.prefs; applyStudyPrefsToInputs(); renderTimer(); }
+    const cards = [
+      [stats.notebooks, 'Notebooks'], [stats.pages, 'Pages'],
+      ['🔥 ' + stats.streakDays, stats.streakDays === 1 ? 'Day streak' : 'Days streak'],
+      [stats.pagesEditedToday, 'Pages edited today'],
+      [stats.pagesEditedWeek, 'Pages edited this week'],
+      [stats.flashcardSets, 'Flashcard sets made'],
+      [fmtDuration(stats.studySecondsToday), 'Study today'],
+      [fmtDuration(stats.studySecondsWeek), 'Study this week'],
+      [fmtDuration(stats.studySecondsTotal), 'Study all time'],
+    ];
+    cards.forEach(([value, label]) => {
+      const card = el('div', 'stat-card');
+      card.appendChild(el('b', null, String(value)));
+      card.appendChild(el('span', null, label));
+      grid.appendChild(card);
+    });
+    const maxMin = Math.max(1, ...stats.last7Days.map((d) => d.studySeconds / 60));
+    const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    stats.last7Days.forEach((d, i) => {
+      const wrap = el('div', 'stat-bar' + (i === 6 ? ' today' : ''));
+      const mins = Math.round(d.studySeconds / 60);
+      wrap.appendChild(el('span', 'bar-val', mins ? String(mins) : ''));
+      const bar = el('div', 'bar');
+      bar.style.height = Math.max(4, Math.round((d.studySeconds / 60) / maxMin * 62)) + 'px';
+      bar.title = d.date + ' · ' + fmtDuration(d.studySeconds) + ' · ' +
+        d.pagesEdited + (d.pagesEdited === 1 ? ' page edited' : ' pages edited');
+      wrap.appendChild(bar);
+      wrap.appendChild(el('span', 'bar-day', i === 6 ? 'Today' : dayNames[d.weekday]));
+      bars.appendChild(wrap);
+    });
+    if (!stats.recentSessions.length) {
+      list.appendChild(el('li', null, 'No sessions yet — start the timer above ☕'));
+    }
+    const modeLabels = {
+      'pomodoro-focus': '🎯 Focus', 'pomodoro-break': '☕ Break',
+      stopwatch: '⏱️ Stopwatch', countdown: '⏳ Countdown',
+    };
+    stats.recentSessions.forEach((sess) => {
+      const li = el('li');
+      li.appendChild(el('b', null, modeLabels[sess.mode] || sess.mode));
+      li.appendChild(el('span', null, fmtDuration(sess.seconds) + (sess.completed ? ' ✓' : '')));
+      li.appendChild(el('span', 's-when',
+        new Date(sess.endedAt).toLocaleString('en-GB',
+          { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })));
+      list.appendChild(li);
+    });
+  }
+
+
   /* ---------------- reminds ---------------- */
   async function refreshReminders() {
     const list = $('remind-list'); list.innerHTML = '';
@@ -583,6 +1127,31 @@
     ctx.save();
     ctx.strokeStyle = s.color || '#2B2135';
     ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    // Pen strokes drawn with pen settings carry a min/max snapshot:
+    // render their pressure-shaped width segment by segment. Older
+    // strokes (no snapshot) keep the original constant width.
+    if (s.pen && window.DrawEngine && s.tool !== 'highlighter') {
+      for (let i = 1; i < s.points.length; i++) {
+        const a = s.points[i - 1], b = s.points[i];
+        ctx.lineWidth = Math.max(0.6,
+          window.DrawEngine.penWidth(s.size || 3, b.p != null ? b.p : 0.5, s.pen) * scale);
+        ctx.beginPath();
+        ctx.moveTo(a.x * scale, a.y * scale);
+        ctx.lineTo(b.x * scale, b.y * scale);
+        ctx.stroke();
+      }
+      if (s.points.length === 1) {
+        const q = s.points[0];
+        ctx.lineWidth = Math.max(0.6,
+          window.DrawEngine.penWidth(s.size || 3, q.p != null ? q.p : 0.5, s.pen) * scale);
+        ctx.beginPath();
+        ctx.moveTo(q.x * scale, q.y * scale);
+        ctx.lineTo(q.x * scale + 0.1, q.y * scale);
+        ctx.stroke();
+      }
+      ctx.restore();
+      return;
+    }
     ctx.lineWidth = Math.max(0.6, (s.size || 3) * scale * (s.tool === 'highlighter' ? 3 : 1));
     ctx.beginPath();
     s.points.forEach((p, i) => {
@@ -668,9 +1237,13 @@
       del.onclick = async (e) => { e.stopPropagation(); await Organizer.deletePinNote(note.id); await refreshPinboard(); };
       actions.append(drawBtn, del); n.appendChild(actions);
       n.addEventListener('dblclick', async () => {
-        const text = window.prompt('Edit the note text:', note.text || '');
+        const text = await textPromptModal({
+          title: 'Edit the note text', label: 'Note text', multiline: true,
+          initial: note.text || '', okLabel: 'Save note', allowEmpty: true,
+          placeholder: 'Write on the sticky note…',
+        });
         if (text == null) return;
-        await Organizer.updatePinNote(note.id, { text }); await refreshPinboard();
+        await Organizer.updatePinNote(note.id, { text: text.trim() }); await refreshPinboard();
       });
       makePinDraggable(n, note);
       board.appendChild(n);
@@ -715,6 +1288,7 @@
     root.appendChild(wrap);
     const engine = new DrawEngine(cv, { onChange: () => {} });
     engine.resize(480, 360); engine.setTool('pen'); engine.setColor(state.color); engine.setSize(3);
+    if (window.PenSettings) window.PenSettings.applyToEngine(engine, currentPenSettings());
     engine.loadStrokes(note.strokes || []);
     /* Row 1: drawing tools + undo. Row 2: the 8 ink colours, labelled.
        (One shared flex row used to spill 2 dots + undo onto a second
@@ -762,7 +1336,11 @@
   }
   function wirePinboard() {
     $('btn-add-pin').onclick = async () => {
-      const text = window.prompt('Text for the sticky note:', '');
+      const text = await textPromptModal({
+        title: 'New sticky note', label: 'Note text', multiline: true,
+        okLabel: 'Pin it 📌', placeholder: 'Write on the sticky note…',
+        sub: 'It lands on the corkboard — drag it anywhere, ✎ to draw on it.',
+      });
       if (text == null || !text.trim()) return;
       const i = state.pinNotes.length;
       await Organizer.addPinNote(text.trim(), PIN_COLORS[i % PIN_COLORS.length],
@@ -939,15 +1517,28 @@
         return;
       }
       if (wb.tool === 'text') {
-        const text = window.prompt('Text for the whiteboard:', '');
-        if (text && text.trim()) {
-          wb.data.texts.push({ id: crypto.randomUUID(), x: pos.x, y: pos.y, text: text.trim(), color: wb.color, fontSize: 24 });
-          wbSnapshot(); drawWhiteboard(); wbMarkDirty();
-        }
+        const at = { x: pos.x, y: pos.y };
+        textPromptModal({
+          title: 'Text for the whiteboard', label: 'Text', okLabel: 'Add text',
+          placeholder: 'Type something…',
+        }).then((text) => {
+          if (text && text.trim()) {
+            wb.data.texts.push({ id: crypto.randomUUID(), x: at.x, y: at.y, text: text.trim(), color: wb.color, fontSize: 24 });
+            wbSnapshot(); drawWhiteboard(); wbMarkDirty();
+          }
+        });
         return;
       }
       if (wb.tool === 'eraser') { wb.erasing = true; wb.eraseLast = null; wbEraseAt(pos); return; }
-      wb.drawing = { tool: wb.tool, color: wb.color, size: wb.size, points: [{ x: pos.x, y: pos.y, p: e.pressure > 0 ? e.pressure : 0.5 }] };
+      const pen = currentPenSettings();
+      wb.drawing = { tool: wb.tool, color: wb.color, size: wb.size,
+        points: [{ x: pos.x, y: pos.y,
+          p: wb.tool === 'pen' && window.DrawEngine
+            ? window.DrawEngine.adjustPressure(e.pressure > 0 ? e.pressure : 0.5, pen)
+            : (e.pressure > 0 ? e.pressure : 0.5) }] };
+      if (wb.tool === 'pen') {
+        wb.drawing.pen = { minWidth: pen.minWidth, maxWidth: pen.maxWidth };
+      }
       drawWhiteboard();
     });
     cv.addEventListener('pointermove', (e) => {
@@ -959,7 +1550,15 @@
       const pos = wbToWorld(e);
       if (wb.erasing) { wbEraseAt(pos); return; }
       if (!wb.drawing) return;
-      wb.drawing.points.push({ x: pos.x, y: pos.y, p: e.pressure > 0 ? e.pressure : 0.5 });
+      if (wb.drawing.tool === 'pen' && window.DrawEngine) {
+        const pen = currentPenSettings();
+        const raw = { x: pos.x, y: pos.y,
+          p: window.DrawEngine.adjustPressure(e.pressure > 0 ? e.pressure : 0.5, pen) };
+        const prev = wb.drawing.points[wb.drawing.points.length - 1];
+        wb.drawing.points.push(window.DrawEngine.stabilizePoint(prev, raw, pen));
+      } else {
+        wb.drawing.points.push({ x: pos.x, y: pos.y, p: e.pressure > 0 ? e.pressure : 0.5 });
+      }
       drawWhiteboard();
     });
     const finish = () => {
@@ -986,8 +1585,20 @@
   }
   function pagePaper(page) {
     const base = notebookPaper();
+    if (page && page.template === 'custom') {
+      return { template: 'custom', pattern: base.pattern,
+        custom: page.paperCustom || base.custom };
+    }
     if (page && page.template) return { template: page.template, pattern: base.pattern };
     return base;
+  }
+  /* Options for a new page in the current notebook (custom snapshot
+     included so the page keeps its paper on its own). */
+  function newPageOpts() {
+    const paper = notebookPaper();
+    return paper.template === 'custom'
+      ? { template: 'custom', custom: paper.custom }
+      : { template: paper.template };
   }
   function markDirty() {
     if (!state.currentNb) return;
@@ -995,15 +1606,82 @@
     clearTimeout(state.saveTimer);
     state.saveTimer = setTimeout(saveCurrentPage, 800);
   }
+  /* ---- spread slots: 'l' is the classic single page, 'r' the facing
+     page shown only in spread view. state.currentPageIdx is always the
+     ACTIVE page (paper/sticker/history/export/AI act on it); clicking
+     or drawing on either sheet makes it active. ---- */
+  function slotEls(slot) {
+    return slot === 'r'
+      ? { scaler: $('page-scaler-r'), wrap: $('page-wrap-r'), paper: $('paper-canvas-r'),
+          pdf: $('pdf-canvas-r'), draw: $('draw-canvas-r'), overlay: $('overlay-r') }
+      : { scaler: $('page-scaler'), wrap: $('page-wrap'), paper: $('paper-canvas'),
+          pdf: $('pdf-canvas'), draw: $('draw-canvas'), overlay: $('overlay') };
+  }
+  function engineForSlot(slot) { return slot === 'r' ? state.engineR : state.engine; }
+  function visibleLeftIdx() {
+    if (!state.currentNb) return state.currentPageIdx;
+    return state.spread
+      ? window.SpreadView.spreadStart(state.currentPageIdx, state.currentNb.pages.length)
+      : state.currentPageIdx;
+  }
+  function slotIdx(slot) { return slot === 'r' ? visibleLeftIdx() + 1 : visibleLeftIdx(); }
+  function slotOfIdx(idx) {
+    if (!state.spread || !state.currentNb) return 'l';
+    return idx === visibleLeftIdx() + 1 ? 'r' : 'l';
+  }
+  function visiblePages() {
+    if (!state.currentNb) return [];
+    const out = [{ idx: visibleLeftIdx(), slot: 'l' }];
+    if (state.spread && visibleLeftIdx() + 1 < state.currentNb.pages.length) {
+      out.push({ idx: visibleLeftIdx() + 1, slot: 'r' });
+    }
+    return out;
+  }
+  function activeEngine() { return engineForSlot(slotOfIdx(state.currentPageIdx)); }
+  function syncVisibleIntoPages() {
+    visiblePages().forEach(({ idx, slot }) => {
+      const page = state.currentNb.pages[idx]; if (!page) return;
+      const eng = engineForSlot(slot);
+      if (eng) page.strokes = eng.getStrokes();
+      collectOverlayIntoPage(page, slot);
+    });
+  }
   async function saveCurrentPage() {
     if (!state.currentNb || state.view !== 'notebook') return;
-    const page = currentPage(); if (!page) return;
-    if (state.engine) page.strokes = state.engine.getStrokes();
-    collectOverlayIntoPage(page);
+    if (!currentPage()) return;
+    syncVisibleIntoPages();
     try {
-      await Store.savePage(state.currentBc, state.currentNb.meta.id, page);
+      for (const { idx } of visiblePages()) {
+        await Store.savePage(state.currentBc, state.currentNb.meta.id, state.currentNb.pages[idx]);
+      }
       setStatus('Saved ✓ ' + new Date().toLocaleTimeString('en-US'));
     } catch (e) { setStatus('Save failed: ' + e.message); }
+  }
+  function pageTitleText() {
+    const page = currentPage(); if (!page) return '';
+    const total = state.currentNb.pages.length;
+    const icon = page.kind === 'pdf' ? '📄 ' : '';
+    if (state.spread) {
+      const [l, r] = window.SpreadView.spreadPages(state.currentPageIdx, total);
+      return icon + (r == null
+        ? 'Page ' + (l + 1) + ' / ' + total
+        : 'Pages ' + (l + 1) + '–' + (r + 1) + ' / ' + total);
+    }
+    return icon + (page.title || ('Page ' + (state.currentPageIdx + 1))) + ' / ' + total;
+  }
+  function setActivePage(idx) {
+    if (!state.currentNb || idx === state.currentPageIdx) return;
+    if (idx < 0 || idx >= state.currentNb.pages.length) return;
+    syncVisibleIntoPages();
+    state.currentPageIdx = idx;
+    $('page-title').textContent = pageTitleText();
+    renderPageList();
+    // Only the zoom-box region lives on the active sheet; re-rendering
+    // overlays otherwise would replace the element being clicked/dragged.
+    if (state.zoombox.on) {
+      visiblePages().forEach(({ idx: i, slot }) => renderOverlay(state.currentNb.pages[i], slot));
+    }
+    drawZoombox();
   }
   function unlockModal(bcId, nbId, title, onUnlocked) {
     const modal = openModal('🔒 Notebook is locked', '“' + (title || 'Notebook') + '” needs a password to open. This is a private in-app lock.');
@@ -1031,6 +1709,7 @@
       toast('Couldn’t open notebook: ' + e.message); return;
     }
     state.currentBc = bcId; state.currentNb = nb; state.currentNbListItem = listItem;
+    pdfDocCache.clear();
     // Book (PDF) with no pages yet: materialise one annotated page per PDF page.
     const kind = (nb.meta && nb.meta.kind) || (listItem && listItem.kind);
     if (kind === 'book' && (!nb.pages || !nb.pages.length)) {
@@ -1042,7 +1721,7 @@
       } catch (e) { toast('Couldn’t read PDF book: ' + e.message); }
     }
     if (!state.currentNb.pages.length) {
-      await Store.addPage(bcId, nbId, 'blank', null, { template: notebookPaper().template });
+      await Store.addPage(bcId, nbId, 'blank', null, newPageOpts());
       state.currentNb = await Store.getNotebook(bcId, nbId);
     }
     $('nb-title').textContent = state.currentNb.meta.title;
@@ -1062,45 +1741,79 @@
     await selectPage(state.currentPageIdx, true);
   }
   function ensureEngine() {
-    if (state.engine) return;
-    state.engine = new DrawEngine($('draw-canvas'), { onChange: () => { markDirty(); drawZoombox(); } });
-    state.engine.resize(PAGE_W, PAGE_H);
-    state.engine.setColor(state.color); state.engine.setSize(state.size);
+    if (!state.engine) {
+      state.engine = new DrawEngine($('draw-canvas'), {
+        onChange: () => { markDirty(); drawZoombox(); },
+        penSettings: currentPenSettings(),
+      });
+      state.engine.resize(PAGE_W, PAGE_H);
+    }
+    if (!state.engineR) {
+      state.engineR = new DrawEngine($('draw-canvas-r'), {
+        onChange: () => { markDirty(); drawZoombox(); },
+        penSettings: currentPenSettings(),
+      });
+      state.engineR.resize(PAGE_W, PAGE_H);
+    }
+    [state.engine, state.engineR].forEach((eng) => {
+      eng.setColor(state.color); eng.setSize(state.size); eng.setZoom(state.zoom);
+      eng.setPenSettings(currentPenSettings());
+    });
   }
   async function selectPage(idx, skipSave) {
     if (!skipSave) await saveCurrentPage();
-    if (!state.currentNb || !state.currentNb.pages[idx]) return;
-    state.currentPageIdx = idx;
-    const page = currentPage();
-    $('page-title').textContent = (page.kind === 'pdf' ? '📄 ' : '') + (page.title || ('Page ' + (idx + 1))) +
-      ' / ' + state.currentNb.pages.length;
+    if (!state.currentNb || !state.currentNb.pages.length) return;
+    state.currentPageIdx = window.SpreadView.clampIdx(idx, state.currentNb.pages.length);
+    $('page-title').textContent = pageTitleText();
     renderPageList();
     ensureEngine();
-    state.engine.loadStrokes(page.strokes || []);
+    $('stage').classList.toggle('spread', state.spread);
+    $('page-scaler-r').classList.toggle('hidden', !state.spread);
+    const vis = visiblePages();
+    for (const slot of ['l', 'r']) {
+      const hit = vis.find((v) => v.slot === slot);
+      const els = slotEls(slot);
+      if (!hit) {
+        // Empty right slot: odd page count, last spread. Show the
+        // end-of-notebook sheet; nothing there is editable.
+        if (state.engineR) state.engineR.loadStrokes([]);
+        els.paper.getContext('2d').clearRect(0, 0, PAGE_W, PAGE_H);
+        els.pdf.style.display = 'none';
+        els.overlay.innerHTML = '';
+        if (slot === 'r') $('spread-end').classList.toggle('hidden', !state.spread);
+        continue;
+      }
+      if (slot === 'r') $('spread-end').classList.add('hidden');
+      const page = state.currentNb.pages[hit.idx];
+      engineForSlot(slot).loadStrokes(page.strokes || []);
+      renderPaper(slot);
+      renderOverlay(page, slot);
+      await renderPdfBackground(page, slot);
+    }
     setTool(state.tool);
-    renderPaper();
-    renderOverlay(page);
-    await renderPdfBackground(page);
     applyZoom();
     drawZoombox();
   }
-  function renderPaper() {
-    const page = currentPage(); if (!page) return;
-    const cv = $('paper-canvas');
+  function renderPaper(slot) {
+    slot = slot || slotOfIdx(state.currentPageIdx);
+    const page = state.currentNb && state.currentNb.pages[slotIdx(slot)];
+    if (!page) return;
+    const cv = slotEls(slot).paper;
     if (page.kind === 'pdf') { cv.getContext('2d').clearRect(0, 0, PAGE_W, PAGE_H); return; }
     window.Paper.draw(cv.getContext('2d'), PAGE_W, PAGE_H, pagePaper(page));
   }
-  async function renderPdfBackground(page) {
-    const cv = $('pdf-canvas');
+  async function renderPdfBackground(page, slot) {
+    slot = slot || slotOfIdx(state.currentPageIdx);
+    const cv = slotEls(slot).pdf;
     const ctx = cv.getContext('2d');
     ctx.clearRect(0, 0, cv.width, cv.height);
     cv.style.display = page.kind === 'pdf' ? 'block' : 'none';
-    state.pdfDoc = null;
+    if (slot === 'r') state.pdfDocR = null; else state.pdfDoc = null;
     if (page.kind !== 'pdf' || !page.pdf) return;
     try {
       const b64 = await Store.readAsset(state.currentBc, state.currentNb.meta.id, page.pdf.file);
       const doc = await window.PDF.load(b64ToBytes(b64));
-      state.pdfDoc = doc;
+      if (slot === 'r') state.pdfDocR = doc; else state.pdfDoc = doc;
       const size = await window.PDF.getPageSize(doc, page.pdf.pageIndex || 0);
       await window.PDF.renderPage(doc, page.pdf.pageIndex || 0, cv, PAGE_W / size.width);
       cv.style.width = PAGE_W + 'px'; cv.style.height = PAGE_H + 'px';
@@ -1108,43 +1821,238 @@
   }
   function applyZoom() {
     const z = state.zoom;
-    $('page-scaler').style.width = PAGE_W * z + 'px';
-    $('page-scaler').style.height = PAGE_H * z + 'px';
-    const wrap = $('page-wrap');
-    if (!state.flipping) wrap.style.transform = 'scale(' + z + ')';
+    ['l', 'r'].forEach((slot) => {
+      const els = slotEls(slot);
+      els.scaler.style.width = PAGE_W * z + 'px';
+      els.scaler.style.height = PAGE_H * z + 'px';
+      if (!state.flipping) els.wrap.style.transform = 'scale(' + z + ')';
+    });
     $('zoom-label').textContent = Math.round(z * 100) + '%';
-    if (state.engine) state.engine.setZoom(z);
+    [state.engine, state.engineR].forEach((eng) => { if (eng) eng.setZoom(z); });
   }
-  /* Page flip: rotate the sheet in 3D, swap the page mid-flip. */
+  /* Shrink-only fit so spread / scratch opening never pushes the page
+     off-screen; the user can zoom back in afterwards. */
+  function fitZoomToRow() {
+    const stage = $('stage'); if (!stage || !stage.clientWidth) return;
+    const sheets = state.spread ? 2 : 1;
+    const scratchW = state.scratch.on ? 500 : 0;
+    const fit = (stage.clientWidth - 70 - scratchW) / (sheets * PAGE_W);
+    if (fit < state.zoom) { state.zoom = Math.max(0.35, fit); applyZoom(); }
+  }
+  /* Page flip: rotate the sheet in 3D, swap the page mid-flip. In
+     spread view both sheets fold toward the centre spine (book
+     closing) and the next spread unfolds the same way. Jumping to
+     the facing page of the current spread just makes it active. */
   async function flipTo(idx) {
     if (state.flipping || !state.currentNb) return;
-    if (idx < 0 || idx >= state.currentNb.pages.length || idx === state.currentPageIdx) return;
+    const count = state.currentNb.pages.length;
+    if (idx < 0 || idx >= count) return;
+    if (state.spread &&
+        window.SpreadView.spreadStart(idx, count) === visibleLeftIdx()) {
+      setActivePage(idx); return;
+    }
+    if (idx === state.currentPageIdx) return;
     const dir = idx > state.currentPageIdx ? 1 : -1;
     state.flipping = true;
     await saveCurrentPage();
-    const wrap = $('page-wrap'), z = state.zoom;
-    const dx = dir > 0 ? 0 : -(PAGE_W - PAGE_W * z);
-    const tf = (deg) => 'translateX(' + dx + 'px) scale(' + z + ') rotateY(' + deg + 'deg)';
-    wrap.style.transition = 'transform 270ms ease-in';
-    wrap.style.transformOrigin = dir > 0 ? 'left top' : 'right top';
-    wrap.style.transform = tf(dir > 0 ? -72 : 72);
-    await new Promise((r) => setTimeout(r, 280));
+    const z = state.zoom;
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    if (!state.spread) {
+      const wrap = $('page-wrap');
+      const dx = dir > 0 ? 0 : -(PAGE_W - PAGE_W * z);
+      const tf = (deg) => 'translateX(' + dx + 'px) scale(' + z + ') rotateY(' + deg + 'deg)';
+      wrap.style.transition = 'transform 270ms ease-in';
+      wrap.style.transformOrigin = dir > 0 ? 'left top' : 'right top';
+      wrap.style.transform = tf(dir > 0 ? -72 : 72);
+      await sleep(280);
+      await selectPage(idx, true);
+      wrap.style.transition = 'none';
+      wrap.style.transform = tf(dir > 0 ? 72 : -72);
+      requestAnimationFrame(() => {
+        wrap.style.transition = 'transform 300ms ease-out';
+        wrap.style.transform = tf(0);
+        setTimeout(() => {
+          wrap.style.transition = ''; wrap.style.transformOrigin = 'top left';
+          state.flipping = false; applyZoom();
+        }, 320);
+      });
+      return;
+    }
+    const scalers = [$('page-scaler'), $('page-scaler-r')];
+    const fold = (deg, ms, ease) => {
+      scalers.forEach((sc, i) => {
+        sc.style.transition = ms ? 'transform ' + ms + 'ms ' + ease : 'none';
+        sc.style.transformOrigin = i === 0 ? 'right center' : 'left center';
+        sc.style.transform = 'rotateY(' + (i === 0 ? deg : -deg) + 'deg)';
+      });
+    };
+    fold(dir > 0 ? 62 : -62, 270, 'ease-in');
+    await sleep(280);
     await selectPage(idx, true);
-    wrap.style.transition = 'none';
-    wrap.style.transform = tf(dir > 0 ? 72 : -72);
+    fold(dir > 0 ? -62 : 62, 0, '');
     requestAnimationFrame(() => {
-      wrap.style.transition = 'transform 300ms ease-out';
-      wrap.style.transform = tf(0);
+      fold(0, 300, 'ease-out');
       setTimeout(() => {
-        wrap.style.transition = ''; wrap.style.transformOrigin = 'top left';
+        scalers.forEach((sc) => {
+          sc.style.transition = ''; sc.style.transform = ''; sc.style.transformOrigin = '';
+        });
         state.flipping = false; applyZoom();
       }, 320);
     });
   }
+  /* Prev/Next: one page in single view, one whole spread in spread. */
+  function navPage(dir) {
+    if (!state.currentNb) return;
+    if (!state.spread) { flipTo(state.currentPageIdx + dir); return; }
+    const count = state.currentNb.pages.length;
+    const target = dir > 0
+      ? window.SpreadView.nextSpreadStart(state.currentPageIdx, count)
+      : window.SpreadView.prevSpreadStart(state.currentPageIdx, count);
+    if (target != null) flipTo(target);
+  }
+
+  /* ---------------- spread / sidebar toggles ---------------- */
+  function sessionGet(key) {
+    try { return window.sessionStorage.getItem(key); } catch (e) { return null; }
+  }
+  function sessionSet(key, value) {
+    try { window.sessionStorage.setItem(key, value); } catch (e) { /* private mode */ }
+  }
+  async function setSpread(on) {
+    if (state.spread === on) return;
+    await saveCurrentPage();
+    state.spread = on;
+    sessionSet('macnotes-spread', on ? '1' : '0');
+    const btn = $('btn-spread');
+    btn.classList.toggle('active', on);
+    btn.setAttribute('aria-pressed', String(on));
+    btn.title = on ? 'Back to single-page view' : 'Two-page spread view, like an open book';
+    if (on) fitZoomToRow();
+    if (state.currentNb) await selectPage(state.currentPageIdx, true);
+  }
+  function setSidebar(on) {
+    state.sidebar = on;
+    sessionSet('macnotes-pages-sidebar', on ? '1' : '0');
+    $('page-strip').classList.toggle('hidden', !on);
+    const btn = $('btn-toggle-sidebar');
+    btn.classList.toggle('active', on);
+    btn.setAttribute('aria-pressed', String(on));
+    btn.title = (on ? 'Hide' : 'Show') + ' the pages sidebar (⌘\\)';
+  }
+  function wireSpreadSidebar() {
+    state.spread = sessionGet('macnotes-spread') === '1';
+    const spreadBtn = $('btn-spread');
+    spreadBtn.classList.toggle('active', state.spread);
+    spreadBtn.setAttribute('aria-pressed', String(state.spread));
+    spreadBtn.onclick = () => setSpread(!state.spread);
+    setSidebar(sessionGet('macnotes-pages-sidebar') !== '0');
+    $('btn-toggle-sidebar').onclick = () => setSidebar(!state.sidebar);
+    // Clicking/drawing on a sheet makes it the active page.
+    ['l', 'r'].forEach((slot) => {
+      slotEls(slot).wrap.addEventListener('pointerdown', () => {
+        if (state.spread) setActivePage(slotIdx(slot));
+      }, true);
+    });
+  }
+
+  /* ---------------- scratch paper (session-only) ----------------
+     Rough-work sheet right of the page. Strokes live only in
+     state.scratch: never written to the notebook, gone on reload. */
+  function drawScratch() {
+    const cv = $('scratch-canvas'); if (!cv) return;
+    const ctx = cv.getContext('2d');
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    const strokes = state.scratch.drawing
+      ? state.scratch.strokes.concat([state.scratch.drawing])
+      : state.scratch.strokes;
+    renderStrokesTo(ctx, strokes, 1);
+  }
+  function setScratch(on) {
+    state.scratch.on = on;
+    $('scratch-panel').classList.toggle('hidden', !on);
+    const btn = $('btn-scratch');
+    btn.classList.toggle('active', on);
+    btn.setAttribute('aria-pressed', String(on));
+    if (on) { fitZoomToRow(); drawScratch(); }
+  }
+  function wireScratch() {
+    $('btn-scratch').onclick = () => setScratch(!state.scratch.on);
+    $('btn-scratch-close').onclick = () => setScratch(false);
+    $('btn-scratch-clear').onclick = () => {
+      state.scratch.strokes = []; state.scratch.drawing = null; drawScratch();
+    };
+    const cv = $('scratch-canvas');
+    const pos = (e) => {
+      const r = cv.getBoundingClientRect();
+      return {
+        x: (e.clientX - r.left) / r.width * cv.width,
+        y: (e.clientY - r.top) / r.height * cv.height,
+        p: e.pressure > 0 ? e.pressure : 0.5,
+      };
+    };
+    cv.addEventListener('pointerdown', (e) => {
+      cv.setPointerCapture(e.pointerId);
+      const at = pos(e);
+      if (state.tool === 'eraser') {
+        state.scratch.erasing = at;
+        eraseScratchSegment(at, at);
+        return;
+      }
+      const tool = ['pen', 'pencil', 'inkpen', 'highlighter'].includes(state.tool)
+        ? state.tool : 'pen';
+      const pen = currentPenSettings();
+      if (tool === 'pen' && window.DrawEngine) at.p = window.DrawEngine.adjustPressure(at.p, pen);
+      state.scratch.drawing = { tool, color: state.color, size: state.size, points: [at] };
+      if (tool === 'pen') state.scratch.drawing.pen = { minWidth: pen.minWidth, maxWidth: pen.maxWidth };
+      drawScratch();
+    });
+    cv.addEventListener('pointermove', (e) => {
+      const at = pos(e);
+      if (state.scratch.erasing) {
+        eraseScratchSegment(state.scratch.erasing, at);
+        state.scratch.erasing = at;
+        return;
+      }
+      if (!state.scratch.drawing) return;
+      if (state.scratch.drawing.tool === 'pen' && window.DrawEngine) {
+        const pen = currentPenSettings();
+        at.p = window.DrawEngine.adjustPressure(at.p, pen);
+        const pts = state.scratch.drawing.points;
+        state.scratch.drawing.points.push(window.DrawEngine.stabilizePoint(pts[pts.length - 1], at, pen));
+      } else {
+        state.scratch.drawing.points.push(at);
+      }
+      drawScratch();
+    });
+    const finish = () => {
+      state.scratch.erasing = null;
+      if (state.scratch.drawing) {
+        state.scratch.strokes.push(state.scratch.drawing);
+        state.scratch.drawing = null;
+        drawScratch();
+      }
+    };
+    cv.addEventListener('pointerup', finish);
+    cv.addEventListener('pointercancel', finish);
+  }
+  function eraseScratchSegment(a, b) {
+    const radius = state.size / 2 + 4;
+    if (window.DrawEngine && window.DrawEngine.eraseFromStrokes) {
+      state.scratch.strokes = window.DrawEngine
+        .eraseFromStrokes(state.scratch.strokes, a.x, a.y, b.x, b.y, radius).strokes;
+    } else {
+      state.scratch.strokes = state.scratch.strokes.filter((s) =>
+        !(s.points || []).some((pt) => Math.hypot(pt.x - b.x, pt.y - b.y) < radius));
+    }
+    drawScratch();
+  }
 
   /* ---------------- page strip / overview / insert ---------------- */
   function pageThumb(page, idx, big) {
-    const wrap = el('div', 'page-thumb' + (idx === state.currentPageIdx ? ' active' : ''));
+    const inSpread = state.spread && idx !== state.currentPageIdx &&
+      visiblePages().some((v) => v.idx === idx);
+    const wrap = el('div', 'page-thumb' + (idx === state.currentPageIdx ? ' active' : '') +
+      (inSpread ? ' in-spread' : ''));
     const cv = document.createElement('canvas');
     cv.width = big ? 236 : 208; cv.height = big ? 334 : 294;
     const ctx = cv.getContext('2d');
@@ -1169,9 +2077,9 @@
     const nbId = state.currentNb.meta.id;
     let page = null;
     try {
-      page = await Store.insertPage(state.currentBc, nbId, index, 'blank', null, { template: notebookPaper().template });
+      page = await Store.insertPage(state.currentBc, nbId, index, 'blank', null, newPageOpts());
     } catch (e) {
-      page = await Store.addPage(state.currentBc, nbId, 'blank', null, { template: notebookPaper().template });
+      page = await Store.addPage(state.currentBc, nbId, 'blank', null, newPageOpts());
       if (page && page.id) await Store.movePage(state.currentBc, nbId, page.id, index);
     }
     state.currentNb = await Store.getNotebook(state.currentBc, nbId);
@@ -1262,12 +2170,20 @@
   function pageTemplateModal() {
     const page = currentPage(); if (!page) return;
     const modal = openModal('This page’s paper', 'Only this page changes — other pages stay the same.');
-    let picked = page.template || notebookPaper().template;
-    modal.body.appendChild(field('Paper type', paperChoiceRow('template', picked, (id) => { picked = id; })));
+    let pickedSpec = page.template === 'custom'
+      ? (page.paperCustom || notebookPaper().custom) : null;
+    let picked = pickedSpec ? 'custom:' + (pickedSpec.id || '')
+      : page.template || notebookPaper().template;
+    modal.body.appendChild(field('Paper type', paperChoiceRow('template', picked,
+      (id, spec) => { picked = id; pickedSpec = spec; })));
     modalButtons(modal, 'Apply', async () => {
-      try { await Store.setPageTemplate(state.currentBc, state.currentNb.meta.id, page.id, picked); }
-      catch (e) { /* older backend */ }
-      page.template = picked;
+      const template = pickedSpec ? 'custom' : picked;
+      try {
+        await Store.setPageTemplate(state.currentBc, state.currentNb.meta.id,
+          page.id, template, pickedSpec);
+      } catch (e) { toast(e.message); return; }
+      page.template = template;
+      page.paperCustom = pickedSpec;
       closeModal(); renderPaper(); renderPageList(); markDirty();
       toast('Page paper updated');
     });
@@ -1303,21 +2219,26 @@
   }
 
   /* ---------------- overlay: text / images / stickers ---------------- */
-  function renderOverlay(page) {
-    const ov = $('overlay'); ov.innerHTML = '';
-    (page.texts || []).forEach((t) => ov.appendChild(makeTextBox(t)));
-    (page.images || []).forEach((img) => ov.appendChild(makeImageBox(page, img)));
-    (page.stickers || []).forEach((st) => ov.appendChild(makeStickerBox(page, st)));
-    if (state.zoombox.on) ov.appendChild(makeZoomRegion());
+  function renderOverlay(page, slot) {
+    if (!page) return;
+    slot = slot || slotOfIdx(state.currentNb ? state.currentNb.pages.indexOf(page) : 0);
+    const ov = slotEls(slot).overlay; ov.innerHTML = '';
+    (page.texts || []).forEach((t) => ov.appendChild(makeTextBox(t, page, slot)));
+    (page.images || []).forEach((img) => ov.appendChild(makeImageBox(page, img, slot)));
+    (page.stickers || []).forEach((st) => ov.appendChild(makeStickerBox(page, st, slot)));
+    if (state.zoombox.on && slot === slotOfIdx(state.currentPageIdx)) {
+      ov.appendChild(makeZoomRegion());
+    }
   }
-  function collectOverlayIntoPage(page) {
-    const ov = $('overlay');
+  function collectOverlayIntoPage(page, slot) {
+    slot = slot || slotOfIdx(state.currentNb ? state.currentNb.pages.indexOf(page) : 0);
+    const ov = slotEls(slot).overlay;
     (page.texts || []).forEach((t) => {
       const box = ov.querySelector('[data-id="' + t.id + '"] .text-content');
       if (box) t.text = box.innerText;
     });
   }
-  function makeTextBox(t) {
+  function makeTextBox(t, page, slot) {
     const box = el('div', 'text-box');
     box.style.left = t.x + 'px'; box.style.top = t.y + 'px'; box.style.width = (t.w || 300) + 'px';
     box.dataset.id = t.id;
@@ -1331,16 +2252,15 @@
     const del = el('button', 'box-del', '×');
     del.onclick = (e) => {
       e.stopPropagation();
-      const page = currentPage();
       page.texts = page.texts.filter((x) => x.id !== t.id);
-      renderOverlay(page); markDirty();
+      renderOverlay(page, slot); markDirty();
     };
     box.appendChild(del);
     makeDraggable(box, t, (e) => e.target.classList.contains('text-content'));
     box.addEventListener('dblclick', () => content.focus());
     return box;
   }
-  function makeImageBox(page, img) {
+  function makeImageBox(page, img, slot) {
     const box = el('div', 'img-box');
     box.style.left = img.x + 'px'; box.style.top = img.y + 'px';
     box.style.width = img.w + 'px'; box.style.height = img.h + 'px';
@@ -1358,7 +2278,7 @@
     del.onclick = (e) => {
       e.stopPropagation();
       page.images = page.images.filter((x) => x.id !== img.id);
-      renderOverlay(page); markDirty();
+      renderOverlay(page, slot); markDirty();
     };
     box.appendChild(del);
     makeDraggable(box, img, () => false);
@@ -1375,7 +2295,7 @@
       default: return c;
     }
   }
-  function makeStickerBox(page, st) {
+  function makeStickerBox(page, st, slot) {
     const box = el('div', 'sticker-box');
     box.dataset.id = st.id;
     const place = () => {
@@ -1396,7 +2316,7 @@
     del.onclick = (e) => {
       e.stopPropagation();
       page.stickers = (page.stickers || []).filter((x) => x.id !== st.id);
-      renderOverlay(page); markDirty();
+      renderOverlay(page, slot); markDirty();
     };
     box.appendChild(del);
     const rotate = el('span', 'handle rotate', '↻'); rotate.title = 'Drag to rotate';
@@ -1405,7 +2325,7 @@
     makeDraggable(box, st, (e) => e.target.closest('.handle,.box-del'), place);
     rotate.addEventListener('pointerdown', (e) => {
       e.preventDefault(); e.stopPropagation();
-      const r = $('page-wrap').getBoundingClientRect();
+      const r = slotEls(slot || 'l').wrap.getBoundingClientRect();
       const cx = r.left + (st.x + st.w / 2) * state.zoom;
       const cy = r.top + (st.y + st.h / 2) * state.zoom;
       const move = (ev) => {
@@ -1513,7 +2433,8 @@
     const page = currentPage();
     if (page && page.kind !== 'pdf') window.Paper.draw(ctx, PAGE_W, PAGE_H, pagePaper(page));
     else { ctx.fillStyle = '#fff'; ctx.fillRect(r.x, r.y, r.w, r.h); }
-    const strokes = state.engine ? state.engine.getStrokes() : (page && page.strokes) || [];
+    const eng = activeEngine();
+    const strokes = eng ? eng.getStrokes() : (page && page.strokes) || [];
     renderStrokesTo(ctx, state.zoombox.drawing ? strokes.concat([state.zoombox.drawing]) : strokes, 1);
     ctx.restore();
   }
@@ -1522,7 +2443,8 @@
       state.zoombox.on = on;
       $('zoombox-panel').classList.toggle('hidden', !on);
       $('btn-zoombox').classList.toggle('active', on);
-      const page = currentPage(); if (page) renderOverlay(page);
+      visiblePages().forEach(({ idx, slot }) =>
+        renderOverlay(state.currentNb.pages[idx], slot));
       drawZoombox();
     };
     $('btn-zoombox').onclick = () => toggle(!state.zoombox.on);
@@ -1537,43 +2459,56 @@
       };
     };
     cv.addEventListener('pointerdown', (e) => {
-      if (!state.engine) return;
+      const eng = activeEngine(); if (!eng) return;
       cv.setPointerCapture(e.pointerId);
       const pos = toPage(e);
       if (state.tool === 'eraser') {
         // Area eraser, same disc as the page (Size control + 8px ring);
         // the drag is one undo step, finished in finish() below.
         state.zoombox.erasing = true;
-        state.engine.beginEraseGesture(pos.x, pos.y, state.size / 2 + 4);
+        eng.beginEraseGesture(pos.x, pos.y, state.size / 2 + 4);
         drawZoombox(); return;
       }
       const tool = ['pen', 'pencil', 'inkpen', 'highlighter'].includes(state.tool) ? state.tool : 'pen';
+      const pen = currentPenSettings();
+      const p0 = e.pressure > 0 ? e.pressure : 0.5;
       state.zoombox.drawing = { tool, color: state.color, size: state.size,
-        points: [{ x: pos.x, y: pos.y, p: e.pressure > 0 ? e.pressure : 0.5 }] };
+        points: [{ x: pos.x, y: pos.y,
+          p: tool === 'pen' && window.DrawEngine ? window.DrawEngine.adjustPressure(p0, pen) : p0 }] };
+      if (tool === 'pen') state.zoombox.drawing.pen = { minWidth: pen.minWidth, maxWidth: pen.maxWidth };
       drawZoombox();
     });
     cv.addEventListener('pointermove', (e) => {
-      if (state.zoombox.erasing && state.engine) {
+      if (state.zoombox.erasing && activeEngine()) {
         const pos = toPage(e);
-        state.engine.eraseGestureTo(pos.x, pos.y);
+        activeEngine().eraseGestureTo(pos.x, pos.y);
         drawZoombox(); return;
       }
       if (!state.zoombox.drawing) return;
       const pos = toPage(e);
-      state.zoombox.drawing.points.push({ x: pos.x, y: pos.y, p: e.pressure > 0 ? e.pressure : 0.5 });
+      const raw = { x: pos.x, y: pos.y, p: e.pressure > 0 ? e.pressure : 0.5 };
+      if (state.zoombox.drawing.tool === 'pen' && window.DrawEngine) {
+        const pen = currentPenSettings();
+        raw.p = window.DrawEngine.adjustPressure(raw.p, pen);
+        const pts = state.zoombox.drawing.points;
+        state.zoombox.drawing.points.push(window.DrawEngine.stabilizePoint(pts[pts.length - 1], raw, pen));
+      } else {
+        state.zoombox.drawing.points.push(raw);
+      }
       drawZoombox();
     });
     const finish = () => {
-      if (state.zoombox.erasing && state.engine) {
+      if (state.zoombox.erasing && activeEngine()) {
         state.zoombox.erasing = false;
-        if (state.engine.endEraseGesture()) markDirty();
+        if (activeEngine().endEraseGesture()) markDirty();
         drawZoombox(); return;
       }
-      if (!state.zoombox.drawing || !state.engine) return;
-      const strokes = state.engine.getStrokes();
+      const eng2 = activeEngine();
+      if (!state.zoombox.drawing || !eng2) return;
+      const strokes = eng2.getStrokes();
       strokes.push(state.zoombox.drawing);
       state.zoombox.drawing = null;
-      state.engine.loadStrokes(strokes);
+      eng2.loadStrokes(strokes);
       markDirty(); drawZoombox();
     };
     cv.addEventListener('pointerup', finish);
@@ -1585,9 +2520,14 @@
     state.tool = tool;
     document.querySelectorAll('#tool-buttons [data-tool]').forEach((b) =>
       b.classList.toggle('active', b.dataset.tool === tool));
-    if (state.engine) state.engine.setTool(tool === 'text' || tool === 'image' ? 'pen' : tool);
-    $('draw-canvas').style.pointerEvents = (tool === 'text' || tool === 'image') ? 'none' : 'auto';
-    $('overlay').style.pointerEvents = (tool === 'text' || tool === 'image') ? 'auto' : 'none';
+    [state.engine, state.engineR].forEach((eng) => {
+      if (eng) eng.setTool(tool === 'text' || tool === 'image' ? 'pen' : tool);
+    });
+    ['l', 'r'].forEach((slot) => {
+      const els = slotEls(slot);
+      els.draw.style.pointerEvents = (tool === 'text' || tool === 'image') ? 'none' : 'auto';
+      els.overlay.style.pointerEvents = (tool === 'text' || tool === 'image') ? 'auto' : 'none';
+    });
   }
   async function insertImageOnPage(name, dataBase64) {
     const page = currentPage(); if (!page) return;
@@ -1621,22 +2561,22 @@
       b.style.setProperty('--sw', hex); b.title = hex;
       b.onclick = () => {
         state.color = hex;
-        if (state.engine) state.engine.setColor(hex);
+        [state.engine, state.engineR].forEach((eng) => { if (eng) eng.setColor(hex); });
         colors.querySelectorAll('.swatch').forEach((x) => x.classList.toggle('active', x === b));
       };
       colors.appendChild(b);
     });
     const custom = el('input', 'swatch-input'); custom.type = 'color'; custom.value = '#C65D7B';
     custom.title = 'Custom colour';
-    custom.oninput = () => { state.color = custom.value; if (state.engine) state.engine.setColor(custom.value); };
+    custom.oninput = () => { state.color = custom.value; [state.engine, state.engineR].forEach((eng) => { if (eng) eng.setColor(custom.value); }); };
     colors.appendChild(custom);
 
-    $('btn-undo').onclick = () => { if (state.engine) { state.engine.undo(); markDirty(); } };
-    $('btn-redo').onclick = () => { if (state.engine) { state.engine.redo(); markDirty(); } };
+    $('btn-undo').onclick = () => { const eng = activeEngine(); if (eng) { eng.undo(); markDirty(); } };
+    $('btn-redo').onclick = () => { const eng = activeEngine(); if (eng) { eng.redo(); markDirty(); } };
     $('size-range').oninput = (e) => {
       state.size = parseInt(e.target.value, 10);
       $('size-label').textContent = state.size;
-      if (state.engine) state.engine.setSize(state.size);
+      [state.engine, state.engineR].forEach((eng) => { if (eng) eng.setSize(state.size); });
     };
     $('tool-zoom-in').onclick = () => { state.zoom = Math.min(2.2, state.zoom + 0.15); applyZoom(); };
     $('tool-zoom-out').onclick = () => { state.zoom = Math.max(0.35, state.zoom - 0.15); applyZoom(); };
@@ -1646,28 +2586,33 @@
       state.zoom = Math.max(0.35, Math.min(2.2, state.zoom + (e.deltaY < 0 ? 0.08 : -0.08)));
       applyZoom();
     }, { passive: false });
-    $('page-wrap').addEventListener('dblclick', (e) => {
-      if (state.tool !== 'text') return;
-      const r = $('page-wrap').getBoundingClientRect();
-      const page = currentPage(); if (!page) return;
-      page.texts = page.texts || [];
-      const t = { id: crypto.randomUUID(), x: (e.clientX - r.left) / state.zoom,
-        y: (e.clientY - r.top) / state.zoom, w: 300, text: '', fontSize: 17, color: state.color };
-      page.texts.push(t);
-      renderOverlay(page);
-      const box = $('overlay').querySelector('[data-id="' + t.id + '"] .text-content');
-      if (box) box.focus();
-      markDirty();
+    ['l', 'r'].forEach((slot) => {
+      const els = slotEls(slot);
+      els.wrap.addEventListener('dblclick', (e) => {
+        if (state.tool !== 'text' || !state.currentNb) return;
+        const idx = slotIdx(slot);
+        const page = state.currentNb.pages[idx]; if (!page) return;
+        setActivePage(idx);
+        const r = els.wrap.getBoundingClientRect();
+        page.texts = page.texts || [];
+        const t = { id: crypto.randomUUID(), x: (e.clientX - r.left) / state.zoom,
+          y: (e.clientY - r.top) / state.zoom, w: 300, text: '', fontSize: 17, color: state.color };
+        page.texts.push(t);
+        renderOverlay(page, slot);
+        const box = els.overlay.querySelector('[data-id="' + t.id + '"] .text-content');
+        if (box) box.focus();
+        markDirty();
+      });
     });
     // Click page edges to flip (only with pen-like tools, near the very edge).
     $('stage').addEventListener('pointerdown', (e) => {
       if (state.view !== 'notebook' || !e.altKey) return;
-      const r = $('page-wrap').getBoundingClientRect();
-      if (e.clientX < r.left + 26) flipTo(state.currentPageIdx - 1);
-      else if (e.clientX > r.right - 26) flipTo(state.currentPageIdx + 1);
+      const r = $('page-row').getBoundingClientRect();
+      if (e.clientX < r.left + 26) navPage(-1);
+      else if (e.clientX > r.right - 26) navPage(1);
     });
-    $('btn-page-prev').onclick = () => flipTo(state.currentPageIdx - 1);
-    $('btn-page-next').onclick = () => flipTo(state.currentPageIdx + 1);
+    $('btn-page-prev').onclick = () => navPage(-1);
+    $('btn-page-next').onclick = () => navPage(1);
     $('btn-overview').onclick = overviewModal;
     $('btn-sticker').onclick = stickerModal;
     $('btn-page-template').onclick = pageTemplateModal;
@@ -1724,20 +2669,79 @@
   }
 
   /* ---------------- export ---------------- */
-  async function compositePageCanvas(page) {
-    const out = document.createElement('canvas');
-    out.width = PAGE_W; out.height = PAGE_H;
-    const ctx = out.getContext('2d');
-    if (page.kind === 'pdf' && state.pdfDoc) {
-      ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, PAGE_W, PAGE_H);
-      const tmp = document.createElement('canvas');
-      const psize = await window.PDF.getPageSize(state.pdfDoc, page.pdf.pageIndex || 0);
-      await window.PDF.renderPage(state.pdfDoc, page.pdf.pageIndex || 0, tmp, PAGE_W / psize.width);
-      ctx.drawImage(tmp, 0, 0, PAGE_W, PAGE_H);
-    } else {
-      window.Paper.draw(ctx, PAGE_W, PAGE_H, pagePaper(page));
+  /* Subtle credit line for exported pages, from the local profile.
+     Drawn last (over paper/ink) on a soft white pill at the very
+     bottom so it stays readable without hiding handwriting. No
+     profile / no name -> no footer at all. Only exports ask for it;
+     the AI tools composite without it so recognition stays clean. */
+  function drawExportFooter(ctx) {
+    const name = state.profile && state.profile.name && state.profile.name.trim();
+    if (!name) return;
+    let text = 'This notebook was created by ' + name + '!';
+    ctx.save();
+    ctx.font = 'italic 500 13px Georgia, "Times New Roman", serif';
+    const maxW = PAGE_W - 96;
+    while (ctx.measureText(text).width > maxW && text.length > 24) {
+      text = text.slice(0, -2).trimEnd() + '…!';
     }
-    ctx.drawImage($('draw-canvas'), 0, 0, PAGE_W, PAGE_H);
+    const w = ctx.measureText(text).width;
+    const padX = 12, h = 22, x = (PAGE_W - w) / 2 - padX, y = PAGE_H - h - 10;
+    ctx.fillStyle = 'rgba(255, 251, 252, 0.78)';
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(x, y, w + padX * 2, h, h / 2);
+    else ctx.rect(x, y, w + padX * 2, h);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(122, 74, 94, 0.92)';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(text, PAGE_W / 2, y + h / 2 + 0.5);
+    ctx.restore();
+  }
+  /* PDF docs by asset path, so presentation/export can render a PDF
+     page that is not the one on screen. Cleared per notebook open. */
+  const pdfDocCache = new Map();
+  async function pdfDocFor(page) {
+    if (!page.pdf || !page.pdf.file) return null;
+    const idx = state.currentNb ? state.currentNb.pages.indexOf(page) : -1;
+    if (idx >= 0 && slotOfIdx(idx) === 'r' && state.pdfDocR) return state.pdfDocR;
+    if (page === currentPage() && state.pdfDoc) return state.pdfDoc;
+    if (!pdfDocCache.has(page.pdf.file)) {
+      const b64 = await Store.readAsset(state.currentBc, state.currentNb.meta.id, page.pdf.file);
+      pdfDocCache.set(page.pdf.file, await window.PDF.load(b64ToBytes(b64)));
+    }
+    return pdfDocCache.get(page.pdf.file);
+  }
+
+  /* Composite one page (paper/PDF + strokes + images + stickers +
+     texts) onto a fresh canvas. opts: {footer, scale} or a bare
+     scale number; scale 1 = 794x1123 (PNG/PDF export), presentation
+     renders at 2. Visible spread sheets are synced from their
+     engines first, so any page can be composited. The profile
+     footer is opt-in (exports only, never AI/presentation). */
+  async function compositePageCanvas(page, opts) {
+    if (typeof opts === 'number') opts = { scale: opts };
+    opts = opts || {};
+    const k = opts.scale || 1;
+    if (state.currentNb && state.view === 'notebook') syncVisibleIntoPages();
+    const out = document.createElement('canvas');
+    out.width = PAGE_W * k; out.height = PAGE_H * k;
+    const ctx = out.getContext('2d');
+    ctx.scale(k, k);
+    let drewPdf = false;
+    if (page.kind === 'pdf') {
+      try {
+        const doc = await pdfDocFor(page);
+        if (doc) {
+          ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, PAGE_W, PAGE_H);
+          const tmp = document.createElement('canvas');
+          const psize = await window.PDF.getPageSize(doc, page.pdf.pageIndex || 0);
+          await window.PDF.renderPage(doc, page.pdf.pageIndex || 0, tmp, PAGE_W * k / psize.width);
+          ctx.drawImage(tmp, 0, 0, PAGE_W, PAGE_H);
+          drewPdf = true;
+        }
+      } catch (e) { /* fall through to paper */ }
+    }
+    if (!drewPdf) window.Paper.draw(ctx, PAGE_W, PAGE_H, pagePaper(page));
+    renderStrokesTo(ctx, page.strokes || [], 1);
     for (const img of page.images || []) {
       try {
         const src = img.dataUrl || ('data:' + mimeFromName(img.src) + ';base64,' +
@@ -1766,11 +2770,90 @@
       let y = t.y + (t.fontSize || 17);
       for (const line of (t.text || '').split('\n')) { ctx.fillText(line, t.x, y); y += (t.fontSize || 17) * 1.45; }
     }
+    if (opts && opts.footer) drawExportFooter(ctx);
     return out;
   }
+
+  /* ---------------- presentation mode ----------------
+     Fullscreen, one page at a time. Click the right/left side (or
+     use →/Space and ←) to move; Esc exits and lands back on the
+     last page shown. Pages are composited at 2x and cached, with
+     the next page pre-rendered. */
+  async function presentRender(idx) {
+    const pres = state.presenting;
+    if (!pres || !state.currentNb) return;
+    pres.idx = Math.max(0, Math.min(idx, state.currentNb.pages.length - 1));
+    const page = state.currentNb.pages[pres.idx];
+    if (!pres.cache.has(pres.idx)) {
+      pres.cache.set(pres.idx, await compositePageCanvas(page, 2));
+    }
+    if (!state.presenting) return; // exited while rendering
+    const holder = $('present-page');
+    holder.innerHTML = '';
+    holder.appendChild(pres.cache.get(pres.idx));
+    $('present-counter').textContent =
+      state.currentNb.meta.title + ' · Page ' + (pres.idx + 1) +
+      ' / ' + state.currentNb.pages.length;
+    $('present-prev').disabled = pres.idx === 0;
+    $('present-next').disabled = pres.idx === state.currentNb.pages.length - 1;
+    const next = pres.idx + 1;
+    if (next < state.currentNb.pages.length && !pres.cache.has(next)) {
+      compositePageCanvas(state.currentNb.pages[next], 2)
+        .then((cv) => { if (state.presenting) pres.cache.set(next, cv); })
+        .catch(() => {});
+    }
+  }
+  async function startPresentation() {
+    if (!state.currentNb || state.presenting) return;
+    await saveCurrentPage();
+    state.presenting = { idx: state.currentPageIdx, cache: new Map() };
+    $('present-overlay').classList.remove('hidden');
+    await presentRender(state.currentPageIdx);
+    const overlay = $('present-overlay');
+    if (overlay.requestFullscreen) {
+      try { await overlay.requestFullscreen(); } catch (e) { /* overlay alone still presents */ }
+    }
+  }
+  async function stopPresentation() {
+    const pres = state.presenting;
+    if (!pres) return;
+    state.presenting = null;
+    $('present-overlay').classList.add('hidden');
+    if (document.fullscreenElement) {
+      try { await document.exitFullscreen(); } catch (e) { /* noop */ }
+    }
+    if (pres.idx !== state.currentPageIdx) await selectPage(pres.idx);
+  }
+  function presentStep(dir) {
+    if (!state.presenting) return;
+    presentRender(state.presenting.idx + dir);
+  }
+  function wirePresentation() {
+    $('btn-present').onclick = startPresentation;
+    $('present-prev').onclick = (e) => { e.stopPropagation(); presentStep(-1); };
+    $('present-next').onclick = (e) => { e.stopPropagation(); presentStep(1); };
+    $('present-exit').onclick = (e) => { e.stopPropagation(); stopPresentation(); };
+    $('present-overlay').addEventListener('click', (e) => {
+      if (e.target.closest('.present-hud')) return;
+      presentStep(e.clientX > window.innerWidth / 2 ? 1 : -1);
+    });
+    // Esc in fullscreen leaves fullscreen natively; treat that as
+    // leaving the presentation too.
+    document.addEventListener('fullscreenchange', () => {
+      if (state.presenting && !document.fullscreenElement &&
+          !$('present-overlay').classList.contains('hidden') &&
+          state.presenting.wasFullscreen) {
+        stopPresentation();
+      }
+      if (state.presenting && document.fullscreenElement) {
+        state.presenting.wasFullscreen = true;
+      }
+    });
+  }
+
   async function exportCurrentPagePng() {
     await saveCurrentPage();
-    const canvas = await compositePageCanvas(currentPage());
+    const canvas = await compositePageCanvas(currentPage(), { footer: true });
     const name = (state.currentNb.meta.title + '-page-' + (state.currentPageIdx + 1) + '.png').replace(/[\\/:*?"<>|]/g, '_');
     await window.macNotes.export.savePng(canvas.toDataURL('image/png'), name);
     toast('PNG exported');
@@ -1779,12 +2862,15 @@
     await saveCurrentPage();
     const pages = state.currentNb.pages;
     const keepIdx = state.currentPageIdx;
+    const wasSpread = state.spread;
+    if (wasSpread) await setSpread(false);
     const imgs = [];
     for (let i = 0; i < pages.length; i++) {
       await selectPage(i, true);
-      imgs.push((await compositePageCanvas(pages[i])).toDataURL('image/png'));
+      imgs.push((await compositePageCanvas(pages[i], { footer: true })).toDataURL('image/png'));
     }
     await selectPage(keepIdx, true);
+    if (wasSpread) await setSpread(true);
     const printRoot = el('div'); printRoot.id = 'print-root';
     imgs.forEach((src, i) => {
       const im = document.createElement('img');
@@ -1816,8 +2902,226 @@
           backupFolder: s.backupFolder || '',
           shortcuts: Array.isArray(s.shortcuts) ? s.shortcuts : [],
         };
+        state.profile = (s.profile && s.profile.name) ? s.profile : null;
+        state.profilePromptDismissed = !!s.profilePromptDismissed;
+        state.settingsLoaded = true;
       }
-    } catch (e) { /* older backend: defaults */ }
+    } catch (e) { /* older backend: defaults, and no profile prompt */ }
+    applyProfileAccent();
+    renderProfileChip();
+  }
+
+  /* ---------------- profile (Create Profile) ----------------
+     Local only, stored in settings.json via saveSettings patches
+     ({profile, profilePromptDismissed}); other settings keys are
+     untouched by those patches. First launch with no profile shows
+     a friendly, skippable prompt; "Later" is remembered so it never
+     nags, and Settings always keeps a Create/Edit entry. */
+  function profileInitial(name) {
+    const clean = String(name || '').trim();
+    return clean ? clean[0].toUpperCase() : '?';
+  }
+  function avatarElement(profile, cls) {
+    const a = el('span', 'profile-avatar' + (cls ? ' ' + cls : ''));
+    const accent = (profile && profile.accent) || PROFILE_ACCENTS[0];
+    a.style.backgroundColor = accent;
+    if (profile && profile.avatarDataUrl) {
+      const img = document.createElement('img');
+      img.src = profile.avatarDataUrl; img.alt = '';
+      a.appendChild(img);
+    } else {
+      a.textContent = profileInitial(profile && profile.name);
+      a.style.color = luminance(accent) > 0.62 ? '#5A3A4A' : '#FFFFFF';
+    }
+    return a;
+  }
+  function applyProfileAccent() {
+    const root = document.documentElement;
+    if (state.profile && /^#[0-9a-f]{6}$/i.test(state.profile.accent || '')) {
+      root.style.setProperty('--accent', state.profile.accent);
+    } else {
+      root.style.removeProperty('--accent');
+    }
+  }
+  function renderProfileChip() {
+    const chip = $('profile-chip');
+    if (!chip) return;
+    chip.innerHTML = '';
+    if (!state.profile) { chip.classList.add('hidden'); return; }
+    chip.appendChild(avatarElement(state.profile, 'small'));
+    chip.appendChild(el('span', 'profile-chip-name', state.profile.name));
+    chip.title = 'Your profile — click to edit';
+    chip.classList.remove('hidden');
+  }
+  async function persistProfile(profile, dismissed) {
+    const saved = await Store.saveSettings({
+      profile: profile || null,
+      profilePromptDismissed: !!dismissed,
+    });
+    state.profile = (saved && saved.profile && saved.profile.name)
+      ? saved.profile : (profile || null);
+    state.profilePromptDismissed = saved && 'profilePromptDismissed' in saved
+      ? !!saved.profilePromptDismissed : !!dismissed;
+    applyProfileAccent();
+    renderProfileChip();
+  }
+  /* Downscale a picked photo to a 256px centre-cropped square so
+     settings.json stays small; returns a JPEG data URL. */
+  function avatarDataUrlFromImage(name, dataBase64) {
+    const src = 'data:' + mimeFromName(name) + ';base64,' + dataBase64;
+    return new Promise((resolve, reject) => {
+      const im = new Image();
+      im.onload = () => {
+        const side = Math.min(im.naturalWidth, im.naturalHeight);
+        if (!side) { reject(new Error('That image could not be read')); return; }
+        const cv = document.createElement('canvas');
+        cv.width = 256; cv.height = 256;
+        const ctx = cv.getContext('2d');
+        ctx.fillStyle = '#FFFFFF'; ctx.fillRect(0, 0, 256, 256);
+        ctx.drawImage(im, (im.naturalWidth - side) / 2, (im.naturalHeight - side) / 2,
+          side, side, 0, 0, 256, 256);
+        resolve(cv.toDataURL('image/jpeg', 0.85));
+      };
+      im.onerror = () => reject(new Error('That image could not be read'));
+      im.src = src;
+    });
+  }
+  function profileModal(opts) {
+    const firstRun = !!(opts && opts.firstRun);
+    const onDone = (opts && opts.onDone) || null;
+    const existing = state.profile;
+    const modal = openModal(
+      existing ? 'Your profile' : 'Create your profile',
+      firstRun
+        ? 'Welcome to your library 🌸 Add your name and it will sign your exported notebooks — “This notebook was created by you!” You can skip this and set it up later in Settings.'
+        : 'Your name signs exported notebooks — “This notebook was created by you!” — and your accent colour tints the app. Stored only on this Mac.',
+      false);
+    modal.box.classList.add('profile-modal');
+    let name = existing ? existing.name : '';
+    let accent = (existing && existing.accent) || PROFILE_ACCENTS[0];
+    let avatarDataUrl = (existing && existing.avatarDataUrl) || null;
+
+    const preview = el('div', 'profile-preview');
+    const renderPreview = () => {
+      preview.innerHTML = '';
+      preview.appendChild(avatarElement({ name, accent, avatarDataUrl }, 'large'));
+      const text = el('div', 'grow');
+      text.appendChild(el('b', null, name.trim() || 'Your name'));
+      text.appendChild(el('div', 'muted small',
+        avatarDataUrl ? 'Photo avatar' : 'Initial avatar — or pick a photo'));
+      preview.appendChild(text);
+    };
+    modal.body.appendChild(preview);
+    renderPreview();
+
+    const nameInput = el('input'); nameInput.type = 'text';
+    nameInput.value = name; nameInput.maxLength = 60;
+    nameInput.placeholder = 'Your name…';
+    nameInput.setAttribute('aria-label', 'Profile name');
+    nameInput.addEventListener('input', () => { name = nameInput.value; renderPreview(); });
+    modal.body.appendChild(field('Name', nameInput));
+
+    const photoRow = el('div', 'row-gap');
+    const pickBtn = el('button', 'pill-btn', '🖼️ Choose photo…');
+    pickBtn.type = 'button';
+    pickBtn.onclick = async () => {
+      try {
+        const res = await window.macNotes.dialog.openImage();
+        if (!res || res.canceled) return;
+        avatarDataUrl = await avatarDataUrlFromImage(res.name, res.dataBase64);
+        renderPreview(); syncPhotoButtons();
+      } catch (e) { toast(e.message); }
+    };
+    const removeBtn = el('button', 'pill-btn', 'Remove photo');
+    removeBtn.type = 'button';
+    removeBtn.onclick = () => { avatarDataUrl = null; renderPreview(); syncPhotoButtons(); };
+    const syncPhotoButtons = () => removeBtn.classList.toggle('hidden', !avatarDataUrl);
+    syncPhotoButtons();
+    photoRow.append(pickBtn, removeBtn);
+    modal.body.appendChild(field('Avatar (optional)', photoRow));
+
+    const colorRow = el('div', 'color-row');
+    const renderColors = () => {
+      colorRow.innerHTML = '';
+      PROFILE_ACCENTS.forEach((hex) => {
+        const b = el('button', 'swatch' + (hex.toLowerCase() === accent.toLowerCase() ? ' active' : ''));
+        b.type = 'button'; b.style.setProperty('--sw', hex); b.title = hex;
+        b.setAttribute('aria-label', 'Accent colour ' + hex);
+        b.onclick = () => { accent = hex; renderColors(); renderPreview(); };
+        colorRow.appendChild(b);
+      });
+      const custom = el('input', 'swatch-input'); custom.type = 'color'; custom.value = accent;
+      custom.title = 'Custom accent colour';
+      custom.oninput = () => { accent = custom.value; renderPreview(); };
+      colorRow.appendChild(custom);
+    };
+    modal.body.appendChild(field('Accent colour', colorRow));
+    renderColors();
+
+    if (existing) {
+      const del = el('button', 'pill-btn danger', '🗑 Delete profile');
+      del.type = 'button';
+      del.onclick = async () => {
+        if (!window.confirm('Delete your profile? Exported notebooks will no longer carry your name.')) return;
+        try {
+          // Remember the choice: deleting is not a reason to nag.
+          await persistProfile(null, true);
+          closeModal(); toast('Profile deleted');
+          if (onDone) onDone();
+        } catch (e) { toast(e.message); }
+      };
+      modal.actions.appendChild(del);
+    }
+    const later = el('button', 'pill-btn', firstRun ? 'Later' : 'Cancel');
+    later.type = 'button';
+    later.onclick = async () => {
+      if (firstRun) {
+        try { await persistProfile(null, true); } catch (e) { /* still close */ }
+      }
+      closeModal();
+      if (onDone) onDone();
+    };
+    const save = el('button', 'pill-btn solid', existing ? 'Save profile' : 'Create profile');
+    save.type = 'button';
+    save.onclick = async () => {
+      if (!name.trim()) { toast('Type your name first 🌸'); nameInput.focus(); return; }
+      try {
+        await persistProfile({ name: name.trim(), avatarDataUrl, accent }, true);
+        closeModal();
+        toast(existing ? 'Profile saved 🌸' : 'Welcome, ' + state.profile.name + ' 🌸');
+        if (onDone) onDone();
+      } catch (e) { toast(e.message); }
+    };
+    modal.actions.append(later, save);
+    if (firstRun && modal.box.parentElement) {
+      // Clicking outside the welcome dialog is also "Later": remember
+      // it so the prompt does not come back next launch.
+      modal.box.parentElement.addEventListener('pointerdown', (e) => {
+        if (e.target === modal.box.parentElement) {
+          persistProfile(null, true).catch(() => { /* closing anyway */ });
+        }
+      });
+    }
+    nameInput.focus();
+  }
+  function profileSettingsSection() {
+    const row = el('div', 'settings-row profile-settings-row');
+    row.appendChild(avatarElement(state.profile, 'medium'));
+    const text = el('div', 'grow');
+    text.appendChild(el('b', null, state.profile ? state.profile.name : 'No profile yet'));
+    text.appendChild(el('div', 'muted small', state.profile
+      ? 'Your profile signs exported notebooks: “This notebook was created by ' + state.profile.name + '!”'
+      : 'Create a profile and exported notebooks will be signed “This notebook was created by you!”'));
+    const btn = el('button', 'pill-btn' + (state.profile ? '' : ' solid'),
+      state.profile ? 'Edit profile' : 'Create profile');
+    btn.id = 'profile-settings-btn';
+    btn.onclick = () => profileModal({ onDone: settingsModal });
+    row.append(text, btn);
+    return row;
+  }
+  function maybePromptProfile() {
+    if (!state.settingsLoaded || state.profile || state.profilePromptDismissed) return;
+    profileModal({ firstRun: true });
   }
   function comboOf(e) {
     const parts = [];
@@ -1832,22 +3136,37 @@
   function runShortcutAction(action) {
     if (TOOLS.includes(action)) { if (state.view === 'notebook') setTool(action); return; }
     switch (action) {
-      case 'undo': if (state.view === 'notebook' && state.engine) { state.engine.undo(); markDirty(); } break;
-      case 'redo': if (state.view === 'notebook' && state.engine) { state.engine.redo(); markDirty(); } break;
+      case 'undo': if (state.view === 'notebook' && activeEngine()) { activeEngine().undo(); markDirty(); } break;
+      case 'redo': if (state.view === 'notebook' && activeEngine()) { activeEngine().redo(); markDirty(); } break;
       case 'new-page': if (state.view === 'notebook') insertPageAt(state.currentNb.pages.length); break;
-      case 'prev-page': flipTo(state.currentPageIdx - 1); break;
-      case 'next-page': flipTo(state.currentPageIdx + 1); break;
+      case 'prev-page': navPage(-1); break;
+      case 'next-page': navPage(1); break;
       case 'overview': if (state.view === 'notebook') overviewModal(); break;
     }
   }
   function wireKeyboard() {
     document.addEventListener('keydown', (e) => {
+      if (state.presenting) {
+        if (e.key === 'Escape') { e.preventDefault(); stopPresentation(); }
+        else if (['ArrowRight', 'ArrowDown', 'PageDown', ' '].includes(e.key)) {
+          e.preventDefault(); presentStep(1);
+        } else if (['ArrowLeft', 'ArrowUp', 'PageUp'].includes(e.key)) {
+          e.preventDefault(); presentStep(-1);
+        } else if (e.key === 'Home') { e.preventDefault(); presentRender(0); }
+        else if (e.key === 'End') {
+          e.preventDefault(); presentRender(state.currentNb.pages.length - 1);
+        }
+        return;
+      }
       const typing = e.target.closest('input,textarea,select,[contenteditable="true"]');
       const mod = e.ctrlKey || e.metaKey;
-      if (mod && e.key.toLowerCase() === 'z' && state.view === 'notebook' && state.engine) {
+      if (mod && e.key.toLowerCase() === 'z' && state.view === 'notebook' && activeEngine()) {
         e.preventDefault();
-        if (e.shiftKey) state.engine.redo(); else state.engine.undo();
+        if (e.shiftKey) activeEngine().redo(); else activeEngine().undo();
         markDirty(); return;
+      }
+      if (mod && e.key === '\\' && state.view === 'notebook') {
+        e.preventDefault(); setSidebar(!state.sidebar); return;
       }
       if (typing) return;
       const combo = comboOf(e);
@@ -1856,16 +3175,16 @@
       if (state.view !== 'notebook') return;
       const keyMap = { p: 'pen', h: 'highlighter', e: 'eraser', t: 'text', l: 'lasso', r: 'ruler' };
       if (!mod && keyMap[e.key.toLowerCase()]) setTool(keyMap[e.key.toLowerCase()]);
-      if (e.key === 'ArrowLeft') flipTo(state.currentPageIdx - 1);
-      if (e.key === 'ArrowRight') flipTo(state.currentPageIdx + 1);
+      if (e.key === 'ArrowLeft') navPage(-1);
+      if (e.key === 'ArrowRight') navPage(1);
     });
   }
   /* ---------------- settings: in-app updater ----------------
      The check/download/swap all happen in the main process
-     (main/updater.js); this section only renders state. The saved
-     GitHub token never comes back to the renderer — only whether
-     one exists. A quiet launch check in main puts a dot on the
-     Settings button when an update is waiting; no popup. */
+     (main/updater.js); this section only renders state. The repo
+     is public, so no GitHub token is needed. A quiet launch check
+     in main puts a dot on the Settings button when an update is
+     waiting; no popup. */
   function updaterBridge() {
     return (window.macNotes && window.macNotes.updater) || null;
   }
@@ -1889,7 +3208,6 @@
   function applyUpdaterState(s) {
     if (!s || typeof s !== 'object') return;
     if (s.currentVersion) state.updater.currentVersion = s.currentVersion;
-    if (typeof s.hasToken === 'boolean') state.updater.hasToken = s.hasToken;
     if ('lastCheck' in s) state.updater.lastCheck = s.lastCheck;
     renderSettingsBadge();
     renderUpdaterSection();
@@ -1942,10 +3260,8 @@
     } else if (u.busy) {
       statusBox.textContent = 'Checking GitHub for a newer version…';
     } else if (!check) {
-      statusBox.textContent = u.hasToken
-        ? 'Press “Check for updates” to see whether a newer MacNotes is out.'
-        : 'MacNotes releases live in a private GitHub repository, so checking ' +
-          'needs a GitHub token (below). Without one, GitHub hides the releases.';
+      statusBox.textContent =
+        'Press “Check for updates” to see whether a newer MacNotes is out.';
     } else if (check.status === 'up-to-date') {
       statusBox.appendChild(el('b', null, 'You are up to date.'));
       statusBox.appendChild(el('div', null,
@@ -1970,22 +3286,6 @@
       updateBtn.disabled = u.busy || u.installing;
       updateBtn.textContent = check && check.latestVersion
         ? '⬆ Update to ' + check.latestVersion : '⬆ Update';
-    }
-    const tokenInput = $('updater-token-input');
-    const clearBtn = $('updater-token-clear');
-    if (tokenInput) {
-      tokenInput.placeholder = u.hasToken
-        ? 'A token is saved on this Mac — paste a new one to replace it'
-        : 'Paste a GitHub token (Contents: read-only)';
-      tokenInput.disabled = u.busy || u.installing;
-    }
-    if (clearBtn) {
-      clearBtn.classList.toggle('hidden', !u.hasToken);
-      clearBtn.disabled = u.busy || u.installing;
-    }
-    for (const id of ['updater-token-save', 'updater-token-page']) {
-      const btn = $(id);
-      if (btn) btn.disabled = u.busy || u.installing;
     }
     // While installing, the dialog footer is inert too (the modal
     // itself is locked open so progress stays on screen).
@@ -2082,67 +3382,239 @@
     progress.append(track, label);
     section.appendChild(progress);
 
-    const tokenRow = el('div', 'updater-token-row');
-    const tokenInput = el('input');
-    tokenInput.id = 'updater-token-input';
-    tokenInput.type = 'password';
-    tokenInput.autocomplete = 'off';
-    tokenInput.spellcheck = false;
-    tokenInput.setAttribute('aria-label', 'GitHub token for update checks');
-    const saveBtn = el('button', 'pill-btn', 'Save token');
-    saveBtn.id = 'updater-token-save';
-    saveBtn.onclick = async () => {
-      const bridge = updaterBridge();
-      if (!bridge) return;
-      try {
-        const res = await bridge.setToken(tokenInput.value);
-        if (res && res.error) throw new Error(res.error);
-        applyUpdaterState(res);
-        tokenInput.value = '';
-        toast('Token saved on this Mac 🔑');
-        await runUpdaterCheck();
-      } catch (e) {
-        state.updater.lastCheck = { status: 'error', message: e.message || String(e) };
-        renderUpdaterSection();
+    return section;
+  }
+
+
+  /* ---------------- settings: Google Drive backup ----------------
+     OAuth + uploads happen in the main process (main/drive.js); the
+     client secret and tokens never come back here — only status. */
+  function driveBridge() {
+    return (window.macNotes && window.macNotes.drive) || null;
+  }
+  function applyDriveState(s) {
+    if (!s || typeof s !== 'object' || s.error) return;
+    Object.assign(state.drive, s);
+    renderDriveSection();
+  }
+  async function loadDrive() {
+    const bridge = driveBridge();
+    if (!bridge) return;
+    try { applyDriveState(await bridge.getStatus()); } catch (e) { /* older backend */ }
+    if (typeof bridge.onState === 'function') bridge.onState(applyDriveState);
+  }
+  function renderDriveSection() {
+    const statusBox = $('drive-status');
+    if (!statusBox) return; // Settings dialog not open
+    const d = state.drive;
+    statusBox.classList.toggle('is-error', !!d.lastError && !d.busy);
+    statusBox.innerHTML = '';
+    if (d.busy) {
+      statusBox.textContent = d.busyMessage || 'Working…';
+    } else if (!d.configured) {
+      statusBox.textContent = 'Not set up yet. Create a Google OAuth client (Desktop app) ' +
+        'and paste its ID and secret below — the README has the step-by-step. ' +
+        'MacNotes only ever sees the backup folder it creates (drive.file scope).';
+    } else if (!d.connected) {
+      statusBox.textContent = 'Ready to connect. “Connect Google Drive” opens your browser ' +
+        'for Google sign-in; you only do this once.';
+    } else {
+      const head = el('b', null, 'Connected' + (d.accountEmail ? ' as ' + d.accountEmail : '') + ' ✓');
+      statusBox.appendChild(head);
+      const detail = d.lastBackupAt
+        ? ' Last backup: ' + (d.lastBackupName || 'library zip') + ' · ' +
+          new Date(d.lastBackupAt).toLocaleString('en-US') + ' → Drive folder “' + d.folderName + '”.'
+        : ' No backup uploaded yet — press “Back up now”, or turn on auto-backup.';
+      statusBox.appendChild(el('span', null, detail));
+      if (d.lastError) {
+        statusBox.appendChild(el('div', null, 'Last attempt failed: ' + d.lastError));
       }
+    }
+    const show = (id, on) => { const b = $(id); if (b) b.classList.toggle('hidden', !on); };
+    show('drive-connect-btn', !d.connected);
+    show('drive-disconnect-btn', d.connected);
+    show('drive-backup-btn', d.connected);
+    show('drive-list-btn', d.connected);
+    for (const id of ['drive-save-btn', 'drive-connect-btn', 'drive-disconnect-btn',
+      'drive-backup-btn', 'drive-list-btn']) {
+      const b = $(id); if (b) b.disabled = !!d.busy;
+    }
+    const secret = $('drive-client-secret');
+    if (secret) {
+      secret.placeholder = d.hasClientSecret
+        ? 'A secret is saved on this Mac — paste a new one to replace it'
+        : 'Google OAuth client secret';
+    }
+  }
+  async function refreshAfterRestore() {
+    state.currentNb = null; state.currentBc = null; state.currentNbListItem = null;
+    state.currentPageIdx = 0;
+    await loadSettings();
+    await loadCustomPapers();
+    await refreshLibrary();
+    await refreshCalendar();
+    await refreshReminders();
+    await refreshPinboard();
+    await loadWhiteboard();
+    showView('home');
+  }
+  function driveSection() {
+    const section = el('div', 'drive-section');
+    const head = el('div', 'settings-row');
+    const headText = el('div', 'grow');
+    headText.appendChild(el('b', null, '☁️ Google Drive backup'));
+    headText.appendChild(el('div', 'muted small',
+      'Auto-upload your library zip to a Drive folder, and restore from it. ' +
+      'Credentials stay on this Mac and are never included in backups.'));
+    head.appendChild(headText);
+    section.appendChild(head);
+    const statusBox = el('div', 'drive-status');
+    statusBox.id = 'drive-status';
+    statusBox.setAttribute('aria-live', 'polite');
+    section.appendChild(statusBox);
+
+    const grid = el('div', 'drive-grid');
+    const clientId = el('input'); clientId.id = 'drive-client-id'; clientId.type = 'text';
+    clientId.value = state.drive.clientId || '';
+    clientId.placeholder = '…apps.googleusercontent.com';
+    clientId.autocomplete = 'off'; clientId.spellcheck = false;
+    grid.appendChild(field('Google OAuth client ID', clientId));
+    const secret = el('input'); secret.id = 'drive-client-secret'; secret.type = 'password';
+    secret.autocomplete = 'off'; secret.spellcheck = false;
+    grid.appendChild(field('Client secret', secret));
+    const folder = el('input'); folder.id = 'drive-folder'; folder.type = 'text';
+    folder.value = state.drive.folderName || 'MacNotes Backups';
+    grid.appendChild(field('Drive folder name', folder));
+    const autoRow = el('div', 'row-gap');
+    const autoCheck = el('input'); autoCheck.id = 'drive-auto'; autoCheck.type = 'checkbox';
+    autoCheck.checked = !!state.drive.autoBackup;
+    autoCheck.style.cssText = 'width:20px;height:20px;accent-color:var(--accent)';
+    autoRow.append(autoCheck, el('span', 'muted small',
+      'Auto-backup to Drive shortly after changes'));
+    grid.appendChild(field('Automatic Drive backup', autoRow));
+    section.appendChild(grid);
+
+    const listBox = el('div', 'drive-backup-list hidden');
+    listBox.id = 'drive-backup-list';
+    const setBusy = (busy, message) => {
+      state.drive.busy = busy;
+      state.drive.busyMessage = message || '';
+      renderDriveSection();
     };
-    const clearBtn = el('button', 'pill-btn danger hidden', 'Remove saved token');
-    clearBtn.id = 'updater-token-clear';
-    clearBtn.onclick = async () => {
-      const bridge = updaterBridge();
-      if (!bridge) return;
+    const saveConfig = async () => {
+      const bridge = driveBridge();
+      const res = await bridge.setConfig({
+        clientId: clientId.value,
+        clientSecret: secret.value,
+        folderName: folder.value,
+        autoBackup: autoCheck.checked,
+      });
+      if (res && res.error) throw new Error(res.error);
+      secret.value = '';
+      applyDriveState(res);
+      return res;
+    };
+    const actions = el('div', 'row-gap');
+    const mkBtn = (id, label, solid, fn) => {
+      const b = el('button', 'pill-btn' + (solid ? ' solid' : ''), label);
+      b.id = id; b.onclick = fn; actions.appendChild(b); return b;
+    };
+    mkBtn('drive-save-btn', 'Save Drive settings', false, async () => {
+      try { await saveConfig(); toast('Drive settings saved ⚙️'); }
+      catch (e) { toast(e.message); }
+    });
+    mkBtn('drive-connect-btn', 'Connect Google Drive', true, async () => {
+      const bridge = driveBridge(); if (!bridge) return;
       try {
-        const res = await bridge.clearToken();
+        await saveConfig();
+        setBusy(true, 'Waiting for Google sign-in in your browser…');
+        const res = await bridge.connect();
         if (res && res.error) throw new Error(res.error);
-        applyUpdaterState(res);
-        toast('Saved token removed');
+        applyDriveState(res);
+        toast('Google Drive connected 🌸');
+      } catch (e) { toast(e.message); }
+      finally { setBusy(false); }
+    });
+    mkBtn('drive-backup-btn', '⬆ Back up now', true, async () => {
+      const bridge = driveBridge(); if (!bridge) return;
+      try {
+        setBusy(true, 'Uploading your library backup to Google Drive…');
+        const res = await bridge.backupNow();
+        if (res && res.error) throw new Error(res.error);
+        toast('Backed up to Drive ✓ ' + (res.name || ''));
+        try { applyDriveState(await bridge.getStatus()); } catch (e) { /* noop */ }
+      } catch (e) { toast(e.message); }
+      finally { setBusy(false); }
+    });
+    mkBtn('drive-list-btn', 'Restore from Drive…', false, async () => {
+      const bridge = driveBridge(); if (!bridge) return;
+      try {
+        setBusy(true, 'Loading your Drive backups…');
+        const backups = await bridge.listBackups();
+        if (backups && backups.error) throw new Error(backups.error);
+        listBox.innerHTML = '';
+        listBox.classList.remove('hidden');
+        if (!backups.length) {
+          listBox.appendChild(el('p', 'muted small',
+            'No backups in the Drive folder yet. Press “Back up now” first.'));
+        }
+        backups.forEach((b) => {
+          const row = el('div', 'drive-backup-row');
+          const grow = el('div', 'grow');
+          grow.appendChild(el('b', null, b.name));
+          grow.appendChild(el('small', null,
+            (b.createdTime ? new Date(b.createdTime).toLocaleString('en-US') : '') +
+            (b.size ? ' · ' + formatBytes(b.size) : '')));
+          const restore = el('button', 'pill-btn', 'Restore');
+          restore.onclick = async () => {
+            if (!window.confirm('Restore “' + b.name + '”? Your current library will be ' +
+              'replaced, and a safety copy (before-restore-….zip) is kept on this Mac.')) return;
+            try {
+              setBusy(true, 'Downloading and restoring your library…');
+              const res = await bridge.restore(b.id);
+              if (res && res.error) throw new Error(res.error);
+              closeModal();
+              await refreshAfterRestore();
+              toast('Library restored from Drive ✓ Safety copy: ' + res.safetyBackup);
+            } catch (e) { toast(e.message); }
+            finally { setBusy(false); }
+          };
+          row.append(grow, restore);
+          listBox.appendChild(row);
+        });
+      } catch (e) { toast(e.message); }
+      finally { setBusy(false); }
+    });
+    mkBtn('drive-disconnect-btn', 'Disconnect', false, async () => {
+      const bridge = driveBridge(); if (!bridge) return;
+      if (!window.confirm('Disconnect Google Drive? Backups already in Drive stay there; ' +
+        'MacNotes just forgets the sign-in on this Mac.')) return;
+      try {
+        const res = await bridge.disconnect();
+        if (res && res.error) throw new Error(res.error);
+        listBox.classList.add('hidden');
+        applyDriveState(res);
+        toast('Google Drive disconnected');
+      } catch (e) { toast(e.message); }
+    });
+    // The auto-backup toggle saves right away, so it works even if
+    // the dialog is closed with the main "Save settings" button.
+    autoCheck.onchange = async () => {
+      try {
+        await saveConfig();
+        toast(autoCheck.checked ? 'Drive auto-backup on ☁️' : 'Drive auto-backup off');
       } catch (e) { toast(e.message); }
     };
-    tokenRow.append(tokenInput, saveBtn, clearBtn);
-    section.appendChild(tokenRow);
-
-    const help = el('div', 'muted small updater-help',
-      'The token is stored only on this Mac (in the macOS Keychain when available), ' +
-      'is never included in library backups, and is only sent to GitHub to read releases. ' +
-      'A fine-grained token limited to the ashley8127/mac-notes repository with ' +
-      'Contents: read-only is enough.');
-    const tokenPageBtn = el('button', 'pill-btn', 'Create a token on GitHub…');
-    tokenPageBtn.id = 'updater-token-page';
-    tokenPageBtn.onclick = async () => {
-      const bridge = updaterBridge();
-      if (bridge) { try { await bridge.openTokenPage(); } catch (e) { toast(e.message); } }
-    };
-    const helpRow = el('div', 'row-gap');
-    helpRow.appendChild(tokenPageBtn);
-    section.append(help, helpRow);
+    section.append(actions, listBox);
     return section;
   }
 
   function settingsModal() {
-    const modal = openModal('Settings & backup', 'Check for updates, export your whole library, set up automatic backups, and map shortcuts for the Deco 640’s 8 hardware keys.', true);
+    const modal = openModal('Settings & backup', 'Your profile, updates, library export, automatic backups, and shortcuts for the Deco 640’s 8 hardware keys.', true);
+    modal.body.appendChild(profileSettingsSection());
     modal.body.appendChild(updaterSection());
     renderUpdaterSection();
-    // Refresh version/token/last-check in case the quiet launch
+    // Refresh version/last-check in case the quiet launch
     // check finished after this dialog was opened earlier.
     const bridge = updaterBridge();
     if (bridge) bridge.getState().then(applyUpdaterState).catch(() => {});
@@ -2165,16 +3637,41 @@
     autoText.appendChild(el('b', null, 'Automatic backup'));
     autoText.appendChild(el('div', 'muted small',
       'Backup folder: ' + (state.settings.backupFolder || '(app default)')));
-    const autoCheck = el('input'); autoCheck.type = 'checkbox'; autoCheck.checked = !!state.settings.autoBackup;
-    autoCheck.style.cssText = 'width:20px;height:20px;accent-color:var(--accent)';
+    const autoCheck = el('input', 'settings-check'); autoCheck.type = 'checkbox';
+    autoCheck.checked = !!state.settings.autoBackup;
+    autoCheck.setAttribute('aria-label', 'Automatic backup');
     autoRow.append(autoText, autoCheck);
     modal.body.appendChild(autoRow);
+
+    modal.body.appendChild(driveSection());
+    renderDriveSection();
+    const driveBridgeNow = driveBridge();
+    if (driveBridgeNow) driveBridgeNow.getStatus().then(applyDriveState).catch(() => {});
+
+    const paperRow = el('div', 'settings-row');
+    const paperText = el('div', 'grow');
+    paperText.appendChild(el('b', null, 'Custom paper templates'));
+    paperText.appendChild(el('div', 'muted small',
+      state.customPapers.length
+        ? state.customPapers.length + ' saved (' +
+          state.customPapers.map((x) => x.name).join(', ') +
+          ') — they appear in every paper picker.'
+        : 'Design your own paper (background, ruling, spacing, margins); ' +
+          'it appears in every paper picker.'));
+    const paperBtn = el('button', 'pill-btn', '＋ New custom paper');
+    paperBtn.onclick = () => customPaperEditorModal(null, async () => {
+      await loadCustomPapers();
+    });
+    paperRow.append(paperText, paperBtn);
+    modal.body.appendChild(paperRow);
 
     // AI status (zero setup for the owner; Mie provisions the key file)
     if (window.MacNotesAI) window.MacNotesAI.renderSettingsSection(modal.body);
 
-    modal.body.appendChild(field('Deco 640 shortcuts (8 hardware keys) — click a key box, then press a key combo',
-      el('div', 'muted small', 'Choose an action for each key; combos apply right away while you draw.')));
+    const shortcutsHead = field('Deco 640 shortcuts (8 hardware keys) — click a key box, then press a key combo',
+      el('div', 'muted small', 'Choose an action for each key; combos apply right away while you draw.'));
+    shortcutsHead.classList.add('settings-shortcuts-head');
+    modal.body.appendChild(shortcutsHead);
     const slots = [];
     const existing = state.settings.shortcuts || [];
     for (let i = 0; i < 8; i++) {
@@ -2210,7 +3707,7 @@
         shortcuts: slots.map((s) => ({ key: s.key, action: s.select.value })).filter((s) => s.key),
       };
       try { await Store.saveSettings(state.settings); toast('Settings saved ⚙️'); }
-      catch (e) { toast('Shortcuts apply for this session; saving them needs a newer backend'); }
+      catch (e) { toast('Could not save settings — shortcuts apply for this session only'); }
       closeModal();
     });
   }
@@ -2218,7 +3715,7 @@
   /* ---------------- init ---------------- */
   /* Zone panels float over the room; room objects open them. */
   function openPanel(name) {
-    ['calendar', 'reminds', 'pinboard'].forEach((zone) => {
+    ['calendar', 'reminds', 'pinboard', 'music', 'coffee'].forEach((zone) => {
       $('zone-' + zone).classList.toggle('hidden', zone !== name);
     });
     $('panel-backdrop').classList.toggle('hidden', !name);
@@ -2227,6 +3724,8 @@
 
   function wireHome() {
     $('btn-settings').onclick = settingsModal;
+    const chip = $('profile-chip');
+    if (chip) chip.onclick = () => profileModal({});
     window.PixelHome.init($('pixel-canvas'), {
       paletteOf,
       onNotebook: (bc, nb) => openNotebook(bc.id, nb.id),
@@ -2236,7 +3735,29 @@
       onOverflow: () => allBookcasesModal(),
       onZone: (zone) => {
         if (zone === 'whiteboard') { closePanels(); showView('whiteboard'); return; }
+        if (zone === 'vinyl') { openPanel('music'); return; }
+        if (zone === 'flashcards') {
+          closePanels();
+          if (window.MacNotesAI) window.MacNotesAI.openFlashcardLibrary();
+          return;
+        }
+        if (zone === 'pen-settings') {
+          closePanels();
+          if (window.PenSettings) {
+            window.PenSettings.open({
+              el, openModal, closeModal, toast,
+              onChange: (settings) => {
+                state.penSettings = settings;
+                if (state.engine) state.engine.setPenSettings(settings);
+                if (state.engineR) state.engineR.setPenSettings(settings);
+              },
+            });
+          }
+          return;
+        }
         openPanel(zone);
+        if (zone === 'coffee') refreshCoffeeStats();
+        if (zone === 'calendar') { renderExams(); $('exam-date').value = state.calSelected || ''; }
       },
       onDropPdf: async (bc, file) => {
         await importPdfBookData(bc, file.name.replace(/\.pdf$/i, ''), await fileToBase64(file));
@@ -2261,17 +3782,15 @@
         getCurrentPage: currentPage,
         getPageIndex: () => state.currentPageIdx,
         compositePageCanvas,
-        syncCurrentPage: () => {
-          const page = currentPage();
-          if (!page) return;
-          if (state.engine) page.strokes = state.engine.getStrokes();
-          collectOverlayIntoPage(page);
-        },
+        syncCurrentPage: () => { if (state.currentNb) syncVisibleIntoPages(); },
         onRecognized: (text) => {
           const page = currentPage();
           if (!page) return;
           page.aiText = text;
           markDirty();
+        },
+        onFlashcardSetsChanged: (count) => {
+          if (window.PixelHome) window.PixelHome.setData({ flashcardCount: count });
         },
         insertTextBox: (text) => {
           const page = currentPage();
@@ -2284,26 +3803,51 @@
         },
       });
     }
+    if (window.MacNotesMusic) {
+      window.MacNotesMusic.init({
+        toast,
+        onPlayingChange: (playing) => {
+          if (window.PixelHome) window.PixelHome.setData({ musicPlaying: playing });
+        },
+        onOpenPanel: () => { showView('home'); openPanel('music'); },
+      });
+    }
     wireTheme();
     wireSearch();
     wireHome();
     wireCalendar();
+    wireExams();
+    wireCoffee();
     wireReminders();
     wirePinboard();
     wireWhiteboard();
     wireToolbar();
+    wirePresentation();
     wireZoombox();
+    wireSpreadSidebar();
+    wireScratch();
     wireKeyboard();
     setTool('pen');
     await loadSettings();
+    await loadCustomPapers();
+    await loadDrive();
     await loadUpdater();
     await refreshLibrary();
+    await refreshExams();
     await refreshCalendar();
     await refreshReminders();
     await refreshPinboard();
     await loadWhiteboard();
+    try {
+      const stats = await Organizer.getStudyStats();
+      if (stats && stats.prefs) {
+        state.studyPrefs = stats.prefs;
+        applyStudyPrefsToInputs(); renderTimer();
+      }
+    } catch (e) { /* older backend: default timer settings */ }
     showView('home');
     setStatus('Ready 🌸');
+    maybePromptProfile();
   }
   document.addEventListener('DOMContentLoaded', () => {
     init().catch((e) => { setStatus('Startup error: ' + e.message); toast(e.message); });

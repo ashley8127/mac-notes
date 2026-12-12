@@ -1,86 +1,420 @@
-/* MacNotes AI layer (main process, Node) — Gemini features.
+/* MacNotes AI layer (main process, Node) — Gemini, Claude
+ * (Anthropic) and OpenAI-compatible providers.
  *
- * The API key is provisioned OUTSIDE the repo: it lives in
- * <userData>/ai-config.json  (~/Library/Application Support/MacNotes/
- * ai-config.json on macOS) as {"geminiApiKey": "..."} and is written
- * there by Mie over SSH after install, so the owner never has to type
- * a key. Settings shows the status and offers an OPTIONAL field to
- * change it (setAiKey below). The key is never committed, never logged,
- * never returned to the renderer, and is excluded from library backup
- * zips (see exportLibraryZip in main/storage.js).
+ * Zero-setup path (the owner's normal case): Mie provisions the key
+ * OUTSIDE the repo in ai-config.json inside the app-data folder as
+ * {"geminiApiKey": "..."}, so the owner never has to type a key and
+ * the defaults (Gemini, gemini-3.5-flash) just work.
  *
- * Privacy: note content is sent to Google only when the owner presses
- * an AI button in the UI; nothing is sent in the background.
+ * BUG FIXED HERE (0.5.0 "AI isn't set up yet" despite provisioning):
+ * Electron derives app.getPath('userData') from the package.json
+ * top-level "name"/"productName". This repo's package.json has
+ * name "mac-notes" and only build.productName "MacNotes" (which
+ * electron-builder uses for the .app bundle, NOT for userData), so
+ * the real userData dir is ~/Library/Application Support/mac-notes
+ * — while the key was provisioned under .../MacNotes/, a different
+ * folder the app never looked in. Renaming the app now would move
+ * userData and orphan the owner's library, so instead the config
+ * lookup checks the real userData dir first and then the sibling
+ * app-data folders a provisioner would plausibly write to
+ * (MacNotes / mac-notes / ...). Saving AI settings migrates the
+ * merged config into the real userData dir.
+ *
+ * Settings (provider, endpoint, model, key) persist in that same
+ * ai-config.json (0600), never committed, never logged, never
+ * returned to the renderer (status carries hasKey booleans only),
+ * and excluded from library backup zips (see main/storage.js).
+ * Every provider's key/endpoint/model is remembered separately
+ * so switching provider back and forth loses nothing.
+ *
+ * Privacy: note content is sent to the chosen provider only when
+ * the owner presses an AI button; nothing is sent in the background.
  *
  * All network calls go through generate(), which takes an injectable
- * fetch implementation so the QA harness can mock Gemini responses —
+ * fetch implementation so the QA harness can mock both providers —
  * tests never make a real API call and never use a real key. */
 const fs = require('fs');
 const path = require('path');
 
-/* Primary model + fallback chain, tried in order when a model 404s
-   (model retired / not available for the key's project). */
+/* Gemini is the primary provider; default model gemini-3.5-flash.
+   Fallback chain, tried in order when the DEFAULT model is
+   unavailable on the owner's key — 404 (retired / not in the key's
+   plan), 403 (model not allowed for the key) or 429 (per-model
+   quota) — so an out-of-plan default never just errors. A model
+   the owner explicitly picks is respected: its failure is
+   reported (naming the model), not silently swapped. */
 const MODELS = ['gemini-3.5-flash', 'gemini-2.5-flash', 'gemini-2.0-flash'];
-const API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
-const NOT_SET_UP_MESSAGE = 'AI isn’t set up yet — ask Mie to set it up for you 🌸';
+const PROVIDERS = {
+  gemini: {
+    label: 'Gemini',
+    defaultEndpoint: 'https://generativelanguage.googleapis.com/v1beta',
+    defaultModel: 'gemini-3.5-flash',
+    modelOptions: ['gemini-3.5-flash', 'gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.0-flash'],
+  },
+  claude: {
+    label: 'Claude (Anthropic)',
+    defaultEndpoint: 'https://api.anthropic.com/v1',
+    defaultModel: 'claude-sonnet-4-5',
+    // Anthropic model aliases (vision-capable); custom ids allowed too.
+    modelOptions: ['claude-sonnet-4-5', 'claude-haiku-4-5', 'claude-opus-4-5', 'claude-sonnet-4-6'],
+  },
+  openai: {
+    label: 'OpenAI-compatible',
+    defaultEndpoint: 'https://api.openai.com/v1',
+    defaultModel: 'gpt-4o-mini',
+    modelOptions: ['gpt-4o-mini', 'gpt-4o', 'gpt-4.1-mini', 'gpt-4.1', 'o4-mini'],
+  },
+};
+const NOT_SET_UP_MESSAGE = 'AI isn’t set up yet — ask Mie to set it up for you, or add an API key in Settings 🌸';
 const MAX_TEXT_CHARS = 60000; // notebook text sent per request
 const REQUEST_TIMEOUT_MS = 60000;
+/* Sibling app-data folder names checked for a provisioned
+   ai-config.json when the real userData dir has none (see header).
+   Only consulted when userData's own folder name is one of these,
+   so tests in arbitrary temp dirs stay hermetic. */
+const APP_DIR_NAMES = ['mac-notes', 'MacNotes', 'Mac Notes', 'macnotes', 'com.ashley8127.macnotes'];
 
 function configFile(baseDir) { return path.join(baseDir, 'ai-config.json'); }
 
-function readConfig(baseDir) {
-  try {
-    const data = JSON.parse(fs.readFileSync(configFile(baseDir), 'utf8'));
-    return data && typeof data === 'object' ? data : {};
-  } catch { return {}; }
-}
-
-function readKey(baseDir) {
-  const key = readConfig(baseDir).geminiApiKey;
-  return typeof key === 'string' && key.trim() ? key.trim() : null;
-}
-
-/* Optional per-install model override in ai-config.json
-   ({"geminiApiKey": "...", "model": "gemini-..."}); it becomes the
-   head of the fallback chain. */
-function modelChain(baseDir) {
-  const override = readConfig(baseDir).model;
-  if (typeof override === 'string' && /^[a-z0-9][a-z0-9.\-]*$/i.test(override.trim())) {
-    return [override.trim(), ...MODELS.filter((m) => m !== override.trim())];
+function candidateConfigFiles(baseDir) {
+  const files = [configFile(baseDir)];
+  const baseName = path.basename(path.resolve(baseDir));
+  if (APP_DIR_NAMES.includes(baseName)) {
+    for (const name of APP_DIR_NAMES) {
+      if (name === baseName) continue;
+      files.push(path.join(path.dirname(path.resolve(baseDir)), name, 'ai-config.json'));
+    }
   }
-  return MODELS.slice();
+  return files;
 }
 
-/* Status for the renderer. Deliberately never includes the key. */
-function getAiStatus(baseDir) {
+/* ---------- defensive config parsing ----------
+   Provisioned files are written by hand/SSH, so tolerate: BOM,
+   smart quotes, trailing commas, a bare key as the whole file,
+   alternative field names (apiKey / key / token / baseUrl / ...),
+   case variations, and a nested {"ai": {...}} wrapper. */
+function parseConfigText(raw) {
+  let text = String(raw == null ? '' : raw).replace(/^﻿/, '').trim();
+  if (!text) return { config: {}, problem: 'empty' };
+  if (!text.startsWith('{')) {
+    // Bare key file: one whitespace-free token and nothing else.
+    const token = text.replace(/\s+/g, '');
+    if (/^[A-Za-z0-9._\-]{10,}$/.test(token)) return { config: { apiKey: token }, problem: null };
+    return { config: {}, problem: 'unreadable' };
+  }
+  try { return { config: asObject(JSON.parse(text)), problem: null }; } catch { /* try repairs */ }
+  const repaired = text
+    .replace(/[“”]/g, '"').replace(/[‘’]/g, "'")
+    .replace(/,\s*([}\]])/g, '$1');
+  try { return { config: asObject(JSON.parse(repaired)), problem: null }; } catch { /* give up */ }
+  return { config: {}, problem: 'unreadable' };
+}
+function asObject(v) { return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; }
+
+/* Case-insensitive field lookup across alias lists. */
+function pick(obj, aliases) {
+  if (!obj || typeof obj !== 'object') return undefined;
+  const byLower = {};
+  for (const k of Object.keys(obj)) byLower[k.toLowerCase()] = obj[k];
+  for (const alias of aliases) {
+    const v = byLower[alias.toLowerCase()];
+    if (v !== undefined && v !== null && v !== '') return v;
+  }
+  return undefined;
+}
+
+function cleanKey(value) {
+  if (typeof value !== 'string') return null;
+  // Strip wrapping quotes and any paste-wrapped whitespace/newlines.
+  const key = value.trim().replace(/^["']|["']$/g, '').replace(/\s+/g, '');
+  return key.length >= 8 ? key : null;
+}
+
+function normalizeProvider(value) {
+  const v = String(value || '').trim().toLowerCase();
+  if (['gemini', 'google', 'google-gemini', 'googleai', 'google-ai'].includes(v)) return 'gemini';
+  if (['claude', 'anthropic', 'claude-anthropic', 'anthropic-claude'].includes(v)) return 'claude';
+  if (['openai', 'openai-compatible', 'openai_compatible', 'compatible', 'custom'].includes(v)) return 'openai';
+  return null;
+}
+
+function normalizeModel(value) {
+  if (typeof value !== 'string') return null;
+  const model = value.trim();
+  // Allows provider-prefixed ids like meta-llama/llama-3.1-8b or qwen2.5-vl:7b.
+  return /^[A-Za-z0-9][A-Za-z0-9._\-/:]{0,199}$/.test(model) ? model : null;
+}
+
+/* Validate + normalize a base URL. http is allowed so local
+   OpenAI-compatible servers (Ollama, LM Studio) work. Credentials
+   in the URL are refused (the key belongs in the key field). */
+function normalizeEndpoint(value, provider) {
+  const fallback = PROVIDERS[provider].defaultEndpoint;
+  if (typeof value !== 'string' || !value.trim()) return { endpoint: fallback, valid: true, isDefault: true };
+  let url;
+  try { url = new URL(value.trim()); } catch { return { endpoint: null, valid: false, isDefault: false }; }
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) {
+    return { endpoint: null, valid: false, isDefault: false };
+  }
+  let endpoint = (url.origin + url.pathname).replace(/\/+$/, '');
+  // Accept a pasted full request URL and reduce it to the base.
+  endpoint = endpoint.replace(/\/chat\/completions$/i, '');
+  endpoint = endpoint.replace(/\/messages$/i, '');
+  endpoint = endpoint.replace(/\/models\/[^/]+:generateContent$/i, '');
+  if (provider === 'gemini') endpoint = endpoint.replace(/\/models$/i, '');
+  return { endpoint, valid: true, isDefault: endpoint === fallback };
+}
+
+function isLocalEndpoint(endpoint) {
+  try {
+    const host = new URL(endpoint).hostname.toLowerCase();
+    return host === 'localhost' || host === '127.0.0.1' || host === '::1' ||
+      host.endsWith('.local') || /^192\.168\./.test(host) || /^10\./.test(host) ||
+      /^172\.(1[6-9]|2\d|3[01])\./.test(host);
+  } catch { return false; }
+}
+
+/* Read + merge every candidate config file. The real userData file
+   wins field-by-field; sibling (provisioned) files fill the gaps,
+   which is what makes the MacNotes-folder key work with zero setup.
+   Returns the raw merged object plus diagnostics for Settings. */
+function readMergedConfig(baseDir) {
+  const merged = {};
+  let foundFile = false;
+  let problem = null;
+  // Lowest priority first so higher-priority fields overwrite.
+  const files = candidateConfigFiles(baseDir).slice().reverse();
+  for (const file of files) {
+    let raw;
+    try { raw = fs.readFileSync(file, 'utf8'); } catch { continue; }
+    foundFile = true;
+    const parsed = parseConfigText(raw);
+    if (parsed.problem && !problem) problem = parsed.problem;
+    const nested = asObject(pick(parsed.config, ['ai', 'settings', 'config']));
+    Object.assign(merged, nested, parsed.config);
+    delete merged.ai; delete merged.settings; delete merged.config;
+  }
+  return { config: merged, foundFile, problem: foundFile ? problem : null };
+}
+
+function readConfig(baseDir) { return readMergedConfig(baseDir).config; }
+
+/* Per-provider saved settings extracted from a raw config object.
+   Legacy shapes: {"geminiApiKey": "..."} (provisioned), optional
+   "model" override, generic apiKey/key belonging to the selected
+   provider. New shape keeps a providers:{gemini:{...},openai:{...}}
+   block plus top-level provider/endpoint/model mirrors.
+   Provisioned Claude keys may arrive as anthropicApiKey/claudeApiKey. */
+/* Which provider a config selects. Explicit provider field wins;
+   a provisioned file carrying only an Anthropic (or OpenAI) key and
+   no Gemini key selects that provider, so {"anthropicApiKey": ...}
+   works zero-setup just like {"geminiApiKey": ...}. */
+function selectedProvider(config) {
+  const explicit = normalizeProvider(pick(config, ['provider', 'providerType', 'type']));
+  if (explicit) return explicit;
+  const hasGemini = !!cleanKey(pick(config, ['geminiApiKey', 'gemini_api_key', 'googleApiKey']));
+  if (!hasGemini && cleanKey(pick(config, ['anthropicApiKey', 'anthropic_api_key', 'claudeApiKey', 'claude_api_key']))) return 'claude';
+  if (!hasGemini && cleanKey(pick(config, ['openaiApiKey', 'openai_api_key']))) return 'openai';
+  return 'gemini';
+}
+
+function providerSettings(config, provider) {
+  const block = asObject(asObject(config.providers)[provider]);
+  const selected = selectedProvider(config);
+  const isSelected = provider === selected;
+  let key = cleanKey(pick(block, ['apiKey', 'key', 'token', 'accessToken']));
+  if (!key && provider === 'gemini') key = cleanKey(pick(config, ['geminiApiKey', 'gemini_api_key', 'googleApiKey']));
+  if (!key && provider === 'claude') key = cleanKey(pick(config, ['anthropicApiKey', 'anthropic_api_key', 'claudeApiKey', 'claude_api_key']));
+  if (!key && provider === 'openai') key = cleanKey(pick(config, ['openaiApiKey', 'openai_api_key']));
+  if (!key && isSelected) key = cleanKey(pick(config, ['apiKey', 'api_key', 'key', 'token', 'accessToken']));
+  const endpointRaw = pick(block, ['endpoint', 'baseUrl', 'baseURL', 'apiBase', 'api_base', 'url']) ||
+    (isSelected ? pick(config, ['endpoint', 'baseUrl', 'baseURL', 'apiBase', 'api_base', 'url']) : undefined);
+  const endpoint = normalizeEndpoint(endpointRaw, provider);
+  const modelRaw = pick(block, ['model', 'modelName']) ||
+    (isSelected ? pick(config, ['model', 'modelName']) : undefined);
+  const model = normalizeModel(modelRaw);
   return {
-    configured: !!readKey(baseDir),
-    model: modelChain(baseDir)[0],
-    configFile: 'ai-config.json',
+    provider,
+    apiKey: key,
+    hasKey: !!key,
+    endpoint: endpoint.valid ? endpoint.endpoint : PROVIDERS[provider].defaultEndpoint,
+    endpointInvalid: !endpoint.valid,
+    model: model || PROVIDERS[provider].defaultModel,
+    modelExplicit: !!model,
   };
 }
 
-/* Optional Settings field: save a replacement key (or clear it with an
-   empty string). Written with owner-only permissions (0600). The key
-   value is never logged or echoed back. */
-function setAiKey(baseDir, key) {
-  if (typeof key !== 'string') throw new Error('Invalid API key (needs a string)');
-  const trimmed = key.trim();
+/* The effective settings generate() will use. Local endpoints
+   (Ollama etc., or a local Anthropic-compatible proxy) usually need
+   no key, so they count as configured without one; everywhere else
+   a key is required. */
+function resolveAiSettings(baseDir) {
+  const { config, foundFile, problem } = readMergedConfig(baseDir);
+  const provider = selectedProvider(config);
+  const current = providerSettings(config, provider);
+  const keyOptional = provider !== 'gemini' && isLocalEndpoint(current.endpoint);
+  return {
+    ...current,
+    label: PROVIDERS[provider].label,
+    configured: current.hasKey || keyOptional,
+    keyOptional,
+    configFound: foundFile,
+    configProblem: !current.hasKey && foundFile ? (problem || 'no-key') : null,
+    saved: Object.fromEntries(Object.keys(PROVIDERS).map((name) =>
+      [name, publicProviderSettings(providerSettings(config, name))])),
+  };
+}
+function publicProviderSettings(s) {
+  return { endpoint: s.endpoint, model: s.model, hasKey: s.hasKey };
+}
+
+function readKey(baseDir) { return resolveAiSettings(baseDir).apiKey; }
+
+/* Status for the renderer. Deliberately never includes any key. */
+function getAiStatus(baseDir) {
+  const s = resolveAiSettings(baseDir);
+  return {
+    configured: s.configured,
+    provider: s.provider,
+    providerLabel: s.label,
+    model: s.model,
+    endpoint: s.endpoint,
+    hasKey: s.hasKey,
+    keyOptional: s.keyOptional,
+    configFound: s.configFound,
+    configProblem: s.configProblem,
+    configFile: 'ai-config.json',
+    saved: s.saved,
+    providers: Object.fromEntries(Object.entries(PROVIDERS).map(([name, meta]) => [name, {
+      label: meta.label, defaultEndpoint: meta.defaultEndpoint,
+      defaultModel: meta.defaultModel, modelOptions: meta.modelOptions.slice(),
+    }])),
+  };
+}
+
+function writeConfig(baseDir, config) {
   const file = configFile(baseDir);
-  if (!trimmed) {
-    fs.rmSync(file, { force: true });
-    return getAiStatus(baseDir);
-  }
-  if (trimmed.length < 10 || /\s/.test(trimmed)) {
-    throw new Error('That does not look like a Gemini API key — check for spaces or missing characters.');
-  }
-  const config = readConfig(baseDir);
-  config.geminiApiKey = trimmed;
   fs.mkdirSync(baseDir, { recursive: true });
   const tmp = file + '.tmp-' + process.pid;
   fs.writeFileSync(tmp, JSON.stringify(config, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 });
   fs.renameSync(tmp, file);
   try { fs.chmodSync(file, 0o600); } catch { /* best effort */ }
+}
+
+/* Build the canonical on-disk shape from effective per-provider
+   settings, preserving the legacy geminiApiKey mirror so older
+   builds still find the provisioned key. */
+function canonicalConfig(provider, perProvider) {
+  const config = { provider };
+  const current = perProvider[provider];
+  config.endpoint = current.endpoint;
+  config.model = current.model;
+  config.providers = {};
+  for (const name of Object.keys(PROVIDERS)) {
+    const s = perProvider[name];
+    config.providers[name] = { endpoint: s.endpoint, model: s.model };
+    if (s.apiKey) config.providers[name].apiKey = s.apiKey;
+  }
+  if (perProvider.gemini.apiKey) config.geminiApiKey = perProvider.gemini.apiKey;
+  if (perProvider.claude.apiKey) config.anthropicApiKey = perProvider.claude.apiKey;
+  if (current.apiKey) config.apiKey = current.apiKey;
+  return config;
+}
+
+function currentPerProvider(baseDir) {
+  const { config } = readMergedConfig(baseDir);
+  return Object.fromEntries(Object.keys(PROVIDERS).map((name) =>
+    [name, providerSettings(config, name)]));
+}
+
+/* Remove one provider's key from every candidate file, so a key
+   provisioned in a sibling folder cannot resurrect after the owner
+   presses "Remove key". Files left with nothing useful are deleted. */
+function scrubKeyFromCandidates(baseDir, provider) {
+  for (const file of candidateConfigFiles(baseDir)) {
+    let raw;
+    try { raw = fs.readFileSync(file, 'utf8'); } catch { continue; }
+    const { config } = parseConfigText(raw);
+    const selected = selectedProvider(config);
+    if (provider === 'gemini') { delete config.geminiApiKey; delete config.gemini_api_key; delete config.googleApiKey; }
+    if (provider === 'claude') {
+      delete config.anthropicApiKey; delete config.anthropic_api_key;
+      delete config.claudeApiKey; delete config.claude_api_key;
+    }
+    if (provider === 'openai') { delete config.openaiApiKey; delete config.openai_api_key; }
+    if (selected === provider) {
+      delete config.apiKey; delete config.api_key; delete config.key; delete config.token;
+    }
+    if (config.providers && config.providers[provider]) {
+      delete config.providers[provider].apiKey;
+      delete config.providers[provider].key;
+    }
+    const remaining = JSON.stringify(config);
+    if (remaining === '{}' || !/[A-Za-z0-9]{8,}/.test(remaining.replace(/"[^"]*":/g, ''))) {
+      fs.rmSync(file, { force: true });
+    } else if (file !== configFile(baseDir)) {
+      try {
+        fs.writeFileSync(file, JSON.stringify(config, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 });
+      } catch { /* sibling may be read-only; primary scrub still applies */ }
+    }
+  }
+}
+
+/* Settings save: {provider, endpoint, model, apiKey?, clearKey?}.
+   An empty/absent apiKey keeps the saved key for that provider.
+   Writes the merged config into the real userData dir (migrating a
+   provisioned sibling-folder key along the way). */
+function setAiSettings(baseDir, patch) {
+  patch = asObject(patch);
+  const provider = normalizeProvider(patch.provider);
+  if (!provider) throw new Error('Choose an AI provider first (Gemini, Claude or OpenAI-compatible).');
+  const endpoint = normalizeEndpoint(patch.endpoint, provider);
+  if (!endpoint.valid) {
+    throw new Error('That endpoint does not look like a valid URL. Use something like ' +
+      PROVIDERS[provider].defaultEndpoint + ' (no key or password inside the URL).');
+  }
+  const model = normalizeModel(patch.model);
+  if (!model) {
+    throw new Error('That model name does not look right — pick one from the list or type a model id without spaces.');
+  }
+  const perProvider = currentPerProvider(baseDir);
+  const target = perProvider[provider];
+  target.endpoint = endpoint.endpoint;
+  target.model = model;
+  target.modelExplicit = true;
+  if (patch.clearKey) {
+    target.apiKey = null;
+    target.hasKey = false;
+    scrubKeyFromCandidates(baseDir, provider);
+  } else if (typeof patch.apiKey === 'string' && patch.apiKey.trim()) {
+    const key = patch.apiKey.trim();
+    if (key.length < 8 || /\s/.test(key)) {
+      throw new Error('That does not look like an API key — check for spaces or missing characters.');
+    }
+    target.apiKey = key;
+    target.hasKey = true;
+  }
+  writeConfig(baseDir, canonicalConfig(provider, perProvider));
+  return getAiStatus(baseDir);
+}
+
+/* Legacy optional Settings field / provisioning helper: save a
+   replacement Gemini key, or clear ALL AI config with ''. */
+function setAiKey(baseDir, key) {
+  if (typeof key !== 'string') throw new Error('Invalid API key (needs a string)');
+  const trimmed = key.trim();
+  if (!trimmed) {
+    for (const file of candidateConfigFiles(baseDir)) fs.rmSync(file, { force: true });
+    return getAiStatus(baseDir);
+  }
+  if (trimmed.length < 10 || /\s/.test(trimmed)) {
+    throw new Error('That does not look like a Gemini API key — check for spaces or missing characters.');
+  }
+  const perProvider = currentPerProvider(baseDir);
+  perProvider.gemini.apiKey = trimmed;
+  perProvider.gemini.hasKey = true;
+  const provider = resolveAiSettings(baseDir).provider;
+  writeConfig(baseDir, canonicalConfig(provider, perProvider));
   return getAiStatus(baseDir);
 }
 
@@ -90,40 +424,70 @@ function notSetUpError() {
   return err;
 }
 
-/* Strip anything that looks like the key out of an error message
+/* Strip anything that looks like a key out of an error message
    before it can reach the UI or a log. */
 function redact(text, key) {
   let out = String(text == null ? '' : text);
   if (key) out = out.split(key).join('[redacted]');
-  return out.replace(/AIza[0-9A-Za-z_\-]{10,}/g, '[redacted]');
+  return out
+    .replace(/AIza[0-9A-Za-z_\-]{10,}/g, '[redacted]')
+    .replace(/AQ\.[0-9A-Za-z._\-]{10,}/g, '[redacted]')
+    .replace(/sk-ant-[0-9A-Za-z_\-]{10,}/g, '[redacted]')
+    .replace(/sk-[0-9A-Za-z_\-]{10,}/g, '[redacted]')
+    .replace(/x-api-key\s*[:=]\s*[0-9A-Za-z._\-]+/gi, 'x-api-key: [redacted]')
+    .replace(/Bearer\s+[0-9A-Za-z._\-]+/gi, 'Bearer [redacted]');
 }
 
-function friendlyHttpError(status, detail, key) {
-  const clean = redact(detail, key).slice(0, 300);
+function friendlyHttpError(settings, status, detail) {
+  const label = settings.label;
+  const clean = redact(detail, settings.apiKey).slice(0, 300);
   let message;
-  if (status === 400) message = 'Gemini rejected the request (400). The page or text may be too large, or the API key is malformed.';
-  else if (status === 401 || status === 403) message = 'Gemini refused the API key (' + status + '). The key in ai-config.json may be wrong or disabled — ask Mie to check it.';
-  else if (status === 429) message = 'Gemini rate limit reached (429) — the free tier is busy. Wait a minute and try again.';
-  else if (status >= 500) message = 'Gemini is having trouble right now (' + status + '). Try again in a bit.';
-  else message = 'Gemini request failed (' + status + ').';
+  if (status === 400) message = label + ' rejected the request for model “' + settings.model + '” (400). The page or text may be too large, or the model/endpoint settings may not match this provider.';
+  else if (status === 401 || status === 403) message = label + ' refused the API key for model “' + settings.model + '” (' + status + '). The key saved in Settings may be wrong, disabled, not allowed this model, or for a different provider — check Settings → AI.';
+  else if (status === 404) message = label + ' could not find the model “' + settings.model + '” at this endpoint (404). Pick another model or check the endpoint in Settings → AI.';
+  else if (status === 429) message = label + ' rate limit reached for model “' + settings.model + '” (429) — the provider is busy or the quota for this model is used up. Wait a minute and try again.';
+  else if (status === 529) message = label + ' model “' + settings.model + '” is overloaded right now (529). Wait a minute and try again.';
+  else if (status >= 500) message = label + ' is having trouble with model “' + settings.model + '” right now (' + status + '). Try again in a bit.';
+  else message = label + ' request for model “' + settings.model + '” failed (' + status + ').';
   if (clean) message += ' Details: ' + clean;
   const err = new Error(message);
   err.status = status;
   return err;
 }
 
-/* One generateContent call with the model fallback chain.
-   opts: {prompt, imageBase64, mimeType, json, fetchImpl, timeoutMs}
-   Returns {text, model}. Throws friendly Errors; a 404 (unknown /
-   retired model) moves on to the next model in the chain. */
-async function generate(baseDir, opts) {
-  opts = opts || {};
-  const key = readKey(baseDir);
-  if (!key) throw notSetUpError();
-  const fetchImpl = opts.fetchImpl || globalThis.fetch;
-  if (typeof fetchImpl !== 'function') {
-    throw new Error('This build of MacNotes has no network fetch available for AI.');
+async function fetchJson(settings, fetchImpl, url, init, timeoutMs) {
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  const timer = controller
+    ? setTimeout(() => controller.abort(), timeoutMs || REQUEST_TIMEOUT_MS) : null;
+  let res;
+  try {
+    res = await fetchImpl(url, { ...init, signal: controller ? controller.signal : undefined });
+  } catch (err) {
+    if (err && err.name === 'AbortError') {
+      throw new Error(settings.label + ' took too long to answer — check your connection and try again.');
+    }
+    throw new Error('Could not reach ' + settings.label + ' (' + settings.endpoint +
+      ') — check your internet connection and the endpoint in Settings → AI. (' +
+      redact(err && err.message ? err.message : err, settings.apiKey).slice(0, 200) + ')');
+  } finally {
+    if (timer) clearTimeout(timer);
   }
+  let data = null;
+  try { data = await res.json(); } catch { data = null; }
+  return { res, data };
+}
+
+function errorDetail(data) {
+  if (!data || typeof data !== 'object') return '';
+  if (data.error && typeof data.error === 'object' && data.error.message) return String(data.error.message);
+  if (typeof data.error === 'string') return data.error;
+  if (data.message) return String(data.message);
+  return '';
+}
+
+/* Gemini native generateContent, with the default-model fallback
+   chain on 404 (see MODELS note). */
+async function generateGemini(settings, opts, fetchImpl) {
   const parts = [];
   if (opts.prompt) parts.push({ text: String(opts.prompt) });
   if (opts.imageBase64) {
@@ -133,35 +497,22 @@ async function generate(baseDir, opts) {
   const body = { contents: [{ role: 'user', parts }] };
   if (opts.json) body.generationConfig = { responseMimeType: 'application/json' };
 
+  const chain = settings.model === MODELS[0] ? MODELS.slice() : [settings.model];
   let lastError = null;
-  for (const model of modelChain(baseDir)) {
-    let res;
-    const controller = typeof AbortController === 'function' ? new AbortController() : null;
-    const timer = controller
-      ? setTimeout(() => controller.abort(), opts.timeoutMs || REQUEST_TIMEOUT_MS) : null;
-    try {
-      res = await fetchImpl(API_BASE + '/' + encodeURIComponent(model) + ':generateContent', {
+  for (const model of chain) {
+    const { res, data } = await fetchJson(settings, fetchImpl,
+      settings.endpoint + '/models/' + encodeURIComponent(model) + ':generateContent', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': settings.apiKey },
         body: JSON.stringify(body),
-        signal: controller ? controller.signal : undefined,
-      });
-    } catch (err) {
-      if (timer) clearTimeout(timer);
-      if (err && err.name === 'AbortError') {
-        throw new Error('Gemini took too long to answer — check your connection and try again.');
-      }
-      throw new Error('Could not reach Gemini — check your internet connection and try again. (' +
-        redact(err && err.message ? err.message : err, key).slice(0, 200) + ')');
-    }
-    if (timer) clearTimeout(timer);
-
-    let data = null;
-    try { data = await res.json(); } catch { data = null; }
+      }, opts.timeoutMs);
     if (!res.ok) {
-      const detail = data && data.error && data.error.message ? data.error.message : '';
-      lastError = friendlyHttpError(res.status, detail, key);
-      if (res.status === 404) continue; // retired/unknown model: next in chain
+      lastError = friendlyHttpError({ ...settings, model }, res.status, errorDetail(data));
+      const unavailable = res.status === 404 || res.status === 403 || res.status === 429;
+      if (unavailable && chain.length > 1 && model !== chain[chain.length - 1]) continue;
+      if (chain.length > 1) {
+        lastError.message += ' (tried ' + chain.join(' → ') + ')';
+      }
       throw lastError;
     }
     const candidate = data && Array.isArray(data.candidates) ? data.candidates[0] : null;
@@ -175,9 +526,119 @@ async function generate(baseDir, opts) {
         ? 'Gemini declined to answer this one (' + blocked + '). Try a different page or question.'
         : 'Gemini returned an empty answer. Try again.');
     }
-    return { text, model };
+    return { text, model, provider: 'gemini' };
   }
   throw lastError || new Error('No Gemini model in the fallback chain answered.');
+}
+
+/* OpenAI-compatible /chat/completions (OpenAI, OpenRouter, Ollama,
+   LM Studio, ...). Vision via image_url data URI. Some compatible
+   servers reject response_format, so a 400 on a JSON request is
+   retried once without it (the prompt already demands JSON). */
+async function generateOpenAi(settings, opts, fetchImpl) {
+  let content;
+  if (opts.imageBase64) {
+    content = [];
+    if (opts.prompt) content.push({ type: 'text', text: String(opts.prompt) });
+    content.push({
+      type: 'image_url',
+      image_url: { url: 'data:' + (opts.mimeType || 'image/png') + ';base64,' + String(opts.imageBase64) },
+    });
+  } else if (opts.prompt) {
+    content = String(opts.prompt);
+  } else {
+    throw new Error('Nothing to send to the AI provider (empty prompt).');
+  }
+  const headers = { 'Content-Type': 'application/json' };
+  if (settings.apiKey) headers.Authorization = 'Bearer ' + settings.apiKey;
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const body = { model: settings.model, messages: [{ role: 'user', content }] };
+    if (opts.json && attempt === 0) body.response_format = { type: 'json_object' };
+    const { res, data } = await fetchJson(settings, fetchImpl,
+      settings.endpoint + '/chat/completions', {
+        method: 'POST', headers, body: JSON.stringify(body),
+      }, opts.timeoutMs);
+    if (!res.ok) {
+      if (opts.json && attempt === 0 && (res.status === 400 || res.status === 422)) continue;
+      throw friendlyHttpError(settings, res.status, errorDetail(data));
+    }
+    const choice = data && Array.isArray(data.choices) ? data.choices[0] : null;
+    const message = choice && choice.message ? choice.message : {};
+    let text = '';
+    if (typeof message.content === 'string') text = message.content;
+    else if (Array.isArray(message.content)) {
+      text = message.content.map((p) => (p && typeof p.text === 'string' ? p.text : '')).join('');
+    }
+    text = text.trim();
+    if (!text) {
+      throw new Error(settings.label + ' returned an empty answer. ' +
+        (opts.imageBase64
+          ? 'The chosen model may not support images — pick a vision-capable model in Settings → AI.'
+          : 'Try again.'));
+    }
+    return { text, model: (data && data.model) || settings.model, provider: 'openai' };
+  }
+  throw new Error(settings.label + ' request failed.');
+}
+
+/* Claude (Anthropic) Messages API: POST {endpoint}/messages with
+   x-api-key + anthropic-version headers. Vision via a base64 image
+   content block (image first, then the text prompt, as Anthropic
+   recommends). max_tokens is required by the API; 8192 leaves room
+   for a full-page transcription / summary / flashcard set. JSON
+   output is prompt-driven (the flashcards prompt demands bare JSON
+   and parseFlashcards tolerates fences), like the other providers. */
+const ANTHROPIC_VERSION = '2023-06-01';
+const CLAUDE_MAX_TOKENS = 8192;
+async function generateClaude(settings, opts, fetchImpl) {
+  const content = [];
+  if (opts.imageBase64) {
+    content.push({
+      type: 'image',
+      source: { type: 'base64', media_type: opts.mimeType || 'image/png', data: String(opts.imageBase64) },
+    });
+  }
+  if (opts.prompt) content.push({ type: 'text', text: String(opts.prompt) });
+  if (!content.length) throw new Error('Nothing to send to Claude (empty prompt).');
+  const headers = { 'Content-Type': 'application/json', 'anthropic-version': ANTHROPIC_VERSION };
+  if (settings.apiKey) headers['x-api-key'] = settings.apiKey;
+  const body = { model: settings.model, max_tokens: CLAUDE_MAX_TOKENS, messages: [{ role: 'user', content }] };
+  const { res, data } = await fetchJson(settings, fetchImpl,
+    settings.endpoint + '/messages', {
+      method: 'POST', headers, body: JSON.stringify(body),
+    }, opts.timeoutMs);
+  if (!res.ok) throw friendlyHttpError(settings, res.status, errorDetail(data));
+  if (data && data.stop_reason === 'refusal') {
+    throw new Error('Claude declined to answer this one. Try a different page or question.');
+  }
+  const blocks = data && Array.isArray(data.content) ? data.content : [];
+  const text = blocks
+    .map((b) => (b && b.type === 'text' && typeof b.text === 'string' ? b.text : ''))
+    .join('').trim();
+  if (!text) {
+    throw new Error('Claude returned an empty answer. ' +
+      (opts.imageBase64
+        ? 'The chosen model may not support images — pick a vision-capable Claude model in Settings → AI.'
+        : 'Try again.'));
+  }
+  return { text, model: (data && data.model) || settings.model, provider: 'claude' };
+}
+
+/* One AI call through the configured provider.
+   opts: {prompt, imageBase64, mimeType, json, fetchImpl, timeoutMs}
+   Returns {text, model, provider}. */
+async function generate(baseDir, opts) {
+  opts = opts || {};
+  const settings = resolveAiSettings(baseDir);
+  if (!settings.configured) throw notSetUpError();
+  const fetchImpl = opts.fetchImpl || globalThis.fetch;
+  if (typeof fetchImpl !== 'function') {
+    throw new Error('This build of MacNotes has no network fetch available for AI.');
+  }
+  if (settings.provider === 'claude') return generateClaude(settings, opts, fetchImpl);
+  if (settings.provider === 'openai') return generateOpenAi(settings, opts, fetchImpl);
+  return generateGemini(settings, opts, fetchImpl);
 }
 
 function clipText(text) {
@@ -210,7 +671,7 @@ async function recognizeHandwriting(baseDir, imageBase64, opts) {
     'Return only the transcription.',
   ].join('\n');
   const out = await generate(baseDir, { ...opts, prompt, imageBase64, mimeType: 'image/png' });
-  return { text: out.text, model: out.model };
+  return { text: out.text, model: out.model, provider: out.provider };
 }
 
 /* b1. Summary of a page or a whole notebook (text supplied by renderer:
@@ -230,7 +691,7 @@ async function summarize(baseDir, input, opts) {
     text,
   ].join('\n');
   const out = await generate(baseDir, { ...opts, prompt });
-  return { text: out.text, model: out.model };
+  return { text: out.text, model: out.model, provider: out.provider };
 }
 
 /* b2. Q&A chat about the notebook. history: [{role:'user'|'model', text}] */
@@ -258,7 +719,7 @@ async function chatAboutNotebook(baseDir, input, opts) {
     'Assistant:',
   ].join('\n');
   const out = await generate(baseDir, { ...opts, prompt });
-  return { text: out.text, model: out.model };
+  return { text: out.text, model: out.model, provider: out.provider };
 }
 
 /* c. Flashcards + short quiz as structured JSON. */
@@ -274,7 +735,7 @@ function parseFlashcards(raw) {
     }
   }
   if (!data || typeof data !== 'object') {
-    throw new Error('Gemini returned flashcards in an unexpected format. Try generating again.');
+    throw new Error('The AI returned flashcards in an unexpected format. Try generating again.');
   }
   const cards = (Array.isArray(data.cards) ? data.cards : [])
     .filter((c) => c && String(c.front || '').trim() && String(c.back || '').trim())
@@ -292,7 +753,7 @@ function parseFlashcards(raw) {
       explanation: String(q.explanation || '').trim(),
     }));
   if (!cards.length && !quiz.length) {
-    throw new Error('Gemini could not make flashcards from this text. Try a page with more content.');
+    throw new Error('The AI could not make flashcards from this text. Try a page with more content.');
   }
   return { cards, quiz };
 }
@@ -315,12 +776,13 @@ async function makeFlashcards(baseDir, input, opts) {
   ].join('\n');
   const out = await generate(baseDir, { ...opts, prompt, json: true });
   const parsed = parseFlashcards(out.text);
-  return { cards: parsed.cards, quiz: parsed.quiz, model: out.model };
+  return { cards: parsed.cards, quiz: parsed.quiz, model: out.model, provider: out.provider };
 }
 
 module.exports = {
-  MODELS, NOT_SET_UP_MESSAGE,
-  getAiStatus, setAiKey,
+  MODELS, PROVIDERS, NOT_SET_UP_MESSAGE, ANTHROPIC_VERSION,
+  getAiStatus, setAiKey, setAiSettings, resolveAiSettings,
   generate, recognizeHandwriting, summarize, chatAboutNotebook, makeFlashcards,
   parseFlashcards,
+  _internals: { parseConfigText, candidateConfigFiles, normalizeEndpoint, normalizeModel, redact },
 };

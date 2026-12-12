@@ -506,3 +506,190 @@ tools/render-ai-demo.js (headless Electron, mocked bridge),
 inspected as images. Not yet verified: a real Gemini call with a
 provisioned key on the owner's Mac (needs Mie to provision + smoke
 test after merge/release).
+
+## Scratch paper + sidebar + spread QA (2026-12-12, feat/scratch-spread)
+
+- **📝 Scratch paper** toolbar item (next to Sticker/Paper/Zoom box/History)
+  opens a rough-work sheet right of the page: pen/pencil/ink/highlighter/
+  area-eraser with current colour+size, Clear + close. Strokes live only in
+  renderer state — never saved into the notebook, gone on reload.
+- **☰ Pages** header button (or ⌘\) hides/shows the pages sidebar; the
+  choice persists for the session (sessionStorage).
+- **📖 Spread** shows two facing A4 pages like an open book, pairs
+  (1,2),(3,4),…; an odd last page sits alone next to an "End of notebook"
+  sheet. Both sheets are fully editable (second DrawEngine + overlay);
+  clicking/drawing on a sheet makes it the active page for
+  paper/sticker/history/export/AI. Prev/next + arrow keys flip a whole
+  spread with a fold-to-spine animation; thumbnail/overview jumps land on
+  the right spread. PDF export temporarily drops to single-page and
+  restores spread afterwards.
+- Harness: 4 new checks (spread pairing/navigation math in
+  `renderer/spread.js`, UI wiring, scratch never touches the Store) —
+  **106/106 checks passed**. The A4 check now covers both spread sheets.
+- `tools/render-pages-demo.js` drives the real UI in headless Electron
+  (stubbed bridge, 5-page seed): scratch scribble with zero notebook
+  saves, drawing on the right sheet autosaving page 2, spread flips
+  1–2 → 3–4 → 5 (end sheet) → back, sidebar hide/show + session flag.
+  Screenshots: `docs/shots/scratch-paper.png`, `spread-view.png`,
+  `sidebar-hidden.png`.
+- Not verified: real tablet pressure on the right sheet / scratch canvas,
+  PDF-backed pages in spread (code path shared with single view).
+## AI settings + provisioned-key bug fix (2026-12-13, feat/ai-settings)
+
+Root cause of 0.5.0 "AI isn't set up yet" despite provisioning:
+Electron derives userData from the package.json top-level name
+("mac-notes"; build.productName "MacNotes" only names the .app
+bundle), so the app reads ~/Library/Application Support/mac-notes/
+while the key was provisioned under .../MacNotes/. Verified locally:
+Electron with this package.json reports name=mac-notes and a
+mac-notes userData dir. Fix in main/ai.js: config lookup checks the
+real userData dir first, then sibling app-data folders (MacNotes,
+mac-notes, ...), merging field-by-field; saving AI settings migrates
+the merged config into userData; "Remove key" scrubs every candidate
+file so a sibling copy cannot resurrect. No app rename (that would
+move userData and orphan the library). Defensive parsing also
+accepts apiKey/key/token field names, BOM, smart quotes, trailing
+commas, nested {"ai": {...}} and a bare-key file; an unreadable or
+keyless config file is now diagnosed in Settings instead of the
+generic not-set-up message.
+
+Settings -> AI upgrade: provider choice (Gemini /
+OpenAI-compatible), API endpoint/base URL, model dropdown +
+"Custom model..." free text, API key (blank keeps saved; never
+echoed back). Per-provider endpoint/model/key remembered separately
+in ai-config.json (0600, backup-excluded). All four AI features run
+through the chosen provider: Gemini native generateContent
+(x-goog-api-key header, inline_data image) and OpenAI-compatible
+/chat/completions (Bearer key, image_url data URI, JSON
+response_format with one retry without it for servers that reject
+it). Local endpoints (Ollama/LM Studio) work keyless. Explicitly
+chosen models are respected (404 reported); the default
+gemini-3.5-flash keeps its 404 fallback chain. Provisioned Gemini
+key keeps working zero-setup (Gemini + gemini-3.5-flash defaults).
+
+Harness extended with 11 checks (mocked fetch only, fake keys):
+provisioned sibling-folder key recognized + used, migration on save
++ remove-scrubs-both, 7 defensive config shapes + broken-file
+diagnosis, OpenAI-compatible settings persistence, vision
+image_url/Bearer request shape, summarize/chat/flashcards +
+response_format retry, 401/404/network errors with key redaction,
+provider switching keeps both keys, explicit-model 404 not swapped,
+settings validation + full-URL normalization, local keyless
+endpoint. Harness 112/112. Screenshots
+docs/shots/ai-settings-{light,dark,openai}.png via
+tools/render-ai-settings.js (headless Electron, mocked bridge,
+DOM assertions on status/provider/endpoint/model/key field),
+inspected as images. Not yet verified: a real call with the
+provisioned key on the owner's Mac, and a real OpenAI-compatible
+endpoint (both mocked here).
+
+## Claude provider + current-model display (2026-12-13, feat/ai-claude)
+
+Based on feat/ai-settings @ 3c67821. Claude (Anthropic) added as a
+third provider alongside Gemini and OpenAI-compatible: Anthropic
+Messages API (POST {endpoint}/messages, default
+https://api.anthropic.com/v1, x-api-key + anthropic-version:
+2023-06-01 headers, max_tokens 8192), vision via base64 image
+content block (image first, then prompt), model dropdown
+(claude-sonnet-4-5 default, claude-haiku-4-5, claude-opus-4-5,
+claude-sonnet-4-6) + "Custom model..." free text (dated ids like
+claude-sonnet-4-5-20250929 work). All four AI features
+(recognize/summarize/chat/flashcards+quiz) run through Claude;
+flashcard JSON is prompt-driven and parsed by the existing tolerant
+parser. Per-provider endpoint/model/key remembered separately in
+ai-config.json (0600, backup-excluded, never echoed/logged, redacted
+from errors incl. sk-ant- keys); pasted .../v1/messages URLs reduce
+to the base; a provisioned {"anthropicApiKey": "..."}-only file (or
+provider:"anthropic") selects Claude zero-setup; local
+Anthropic-compatible endpoints work keyless; 401/404/429/529
+(overloaded)/refusal/network errors are friendly and name the model.
+
+Model-name display: Settings -> AI now opens with a prominent
+"Current model" card naming provider + exact model (e.g. "Claude
+(Anthropic) - claude-sonnet-4-5", "This is the model AI tools use -
+API key saved"). It updates live as provider/model/custom-model/key
+are edited: an unsaved selection says "Not saved yet ... Currently
+in use: <saved model>", and typing a key says which model that key
+will run once saved. The AI tools dialog header banner also names
+the model ("Model: claude-sonnet-4-5 (Claude (Anthropic)) - AI is
+ready").
+
+Harness extended with 7 mocked-fetch Anthropic checks (fake key, no
+real API call): settings persistence + status model display + 0600 +
+no leak, recognize vision request shape (headers, image block,
+max_tokens), summarize/chat/flashcards + custom dated model,
+401/404/429/529/refusal/network errors with key redaction,
+three-provider switching keeps each key/model and removing the
+Claude key leaves Gemini/OpenAI intact, anthropicApiKey-only
+provisioning + provider alias, local keyless endpoint. Wiring check
+now also asserts the Claude provider button, Current model card and
+dialog model banner. Harness 119/119. Screenshots
+docs/shots/ai-settings-{light,dark,openai,claude}.png via
+tools/render-ai-settings.js (headless Electron, mocked bridge; the
+Claude shot selects Claude, checks the unsaved-selection note, saves,
+and asserts the card names claude-sonnet-4-5 as the model in use
+with the key field blank), inspected as images. Not yet verified: a
+real Anthropic API call with a real key (mocked here; needs
+owner/Mie smoke test).
+
+## 0.6.0 integration (2026-12-13, independent verifier + integrator)
+
+Merged into `main` (0.5.0 @ 22ac30e) in this order, each branch
+harness-green on its own first: fix/pinboard-sticky, fix/settings-align,
+fix/buttons-icon, feat/profile, feat/vinyl-player, feat/scratch-spread,
+feat/room-zones, feat/ai-claude (incl. feat/ai-settings), fix/ai-dialog,
+feat/coffee-stats (109/109 on its own) and feat/extras (121/121 on
+its own; Drive backup / presentation / handwriting search / custom
+paper) — both pushed during integration and included. The repo went
+public during integration, so the updater now checks/downloads
+unauthenticated: token UI/text removed, main passes no token, and a
+live unauthenticated check against GitHub returned up-to-date
+(latest v0.5.0 at check time).
+
+Conflicts resolved keeping all features: pill-button CSS union with the
+dialog-alignment column; harness check sections unioned (no check
+dropped); profile + music settings sanitizers coexisting in
+main/storage.js; spread engines (left + right) created with pen
+settings and updated on pen-settings change; room zones for vinyl,
+flashcards, pen cup, coffee mug and exam badge coexisting (coffee zone
+stops before the pen cup; small desk-calendar zone kept so the stack /
+cup / mug are not swallowed; exam pill on the desk front); flashcard
+library + AI provider settings + AI dialog tabs in one renderer/ai.js
+(model banner + configured flag both kept); music + coffee panels both
+in index.html; owner-requested removal of the home-room bottom hint
+bar (coffee branch's re-added hint dropped).
+
+Integration fixes: Settings shortcuts save — the modal saves
+`shortcuts` as an array of {key, action} but main/storage.js required
+an object, so every UI save threw into the session-only toast and
+getSettings dropped arrays on read. Canonical form is now the
+sanitized array; legacy object form migrates. Scratch paper and
+zoom-box pen now use the pen-settings pressure curve + stabilization
+like the whiteboard. Demo seeds dismiss the first-launch profile
+prompt so spread/coffee/settings screenshots are not obscured; the
+dialog audit follows the new AI tab flow (tab -> Make flashcards ->
+Quiz).
+
+Verification on the merged tree:
+- QA harness **188/188 checks passed** (baseline main 101/101; +4 new
+  integration checks: shortcuts round-trip, legacy/junk sanitization,
+  spread/scratch/zoombox pen glue, room zones + AI tabs/providers
+  coexistence + hint bar stays removed).
+- Dialog geometry audit (`tools/render-dialog-audit.js`): **AUDIT
+  CLEAN** across light/dark/narrow, incl. Settings with profile +
+  updater + AI Current model sections.
+- AI dialog tab click test (`tools/test-ai-dialog-tabs.js`): **ALL AI
+  DIALOG TAB CHECKS PASSED** (configured + not-configured).
+- Pages demo assertions passed (scratch saves nothing, right-sheet
+  drawing autosaves, spread flips, sidebar toggle); vinyl, room-zones,
+  coffee, AI settings and AI panel demos rendered and inspected as
+  images (room light/dark with vinyl crate, centred reminders,
+  flashcard badge, exam pill; spread view; AI tabs with model banner;
+  Settings alignment; study corner timer/stats).
+- Offline: no CDN/web fonts in renderer; bundled soundtrack
+  (6 opus tracks, 145.7 MB) plays offline; only AI buttons and the
+  updater touch the network.
+
+Not verified: real AI calls with real keys (mocked), real tablet
+pressure on the right spread sheet / scratch canvas, packaged-app
+launch on the owner's Mac (unsigned; right-click -> Open first launch).

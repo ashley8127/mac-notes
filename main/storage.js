@@ -1,6 +1,7 @@
 /* MacNotes storage layer (main process, Node).
    Home = library. Layout under baseDir (app.getPath('userData'),
-   i.e. ~/Library/Application Support/MacNotes on macOS):
+   i.e. ~/Library/Application Support/mac-notes on macOS —
+   Electron userData follows the package.json name):
      bookcases/<bcId>/meta.json                         {id, title, createdAt, updatedAt, paletteId, palette[5 hex]}
      bookcases/<bcId>/notebooks/<nbId>/meta.json        {id, title, createdAt, updatedAt, pageOrder,
                                                           cover:{style,color}, paper:{template,pattern},
@@ -40,7 +41,7 @@ function touchMeta(metaFile, meta) {
   return meta;
 }
 
-const PAGE_TEMPLATES = ['blank', 'grid', 'line', 'dot', 'cornell', 'timetable', 'todo', 'weekly'];
+const PAGE_TEMPLATES = ['blank', 'grid', 'line', 'dot', 'cornell', 'timetable', 'todo', 'weekly', 'custom'];
 
 function validatePageTemplate(template) {
   if (!PAGE_TEMPLATES.includes(template)) {
@@ -65,6 +66,81 @@ function newPage(id, kind, pdfRef, template) {
   };
 }
 
+/* ---- Custom paper templates ----
+   A custom paper spec is a plain object the owner designs in the paper
+   picker: {id, name, bg, style:'line'|'grid'|'dot'|'blank', spacing,
+   lineColor, marginLeft, marginRight, marginTop, marginBottom}.
+   The library of saved specs lives in custom-papers.json; a snapshot of
+   the spec is also embedded in notebook paper / page.paperCustom so a
+   page keeps its paper even if the saved template is later edited or
+   deleted, and so backups restore exactly. */
+const CUSTOM_PAPER_STYLES = ['line', 'grid', 'dot', 'blank'];
+function clampNum(v, lo, hi, fallback) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(lo, Math.min(hi, Math.round(n)));
+}
+function validateCustomPaper(spec) {
+  if (!spec || typeof spec !== 'object' || Array.isArray(spec)) {
+    throw new Error('Invalid custom paper (needs an object)');
+  }
+  const hex = (v, fallback, label) => {
+    if (v == null) return fallback;
+    if (typeof v !== 'string' || !/^#(?:[0-9a-fA-F]{6})$/.test(v)) {
+      throw new Error('Invalid custom paper ' + label + ' (needs a #rrggbb color): ' + v);
+    }
+    return v;
+  };
+  const style = spec.style == null ? 'line' : spec.style;
+  if (!CUSTOM_PAPER_STYLES.includes(style)) {
+    throw new Error('Invalid custom paper style (needs line|grid|dot|blank): ' + style);
+  }
+  return {
+    id: typeof spec.id === 'string' && spec.id ? spec.id : null,
+    name: (typeof spec.name === 'string' && spec.name.trim() ? spec.name.trim() : 'Custom paper').slice(0, 40),
+    bg: hex(spec.bg, '#fffdfb', 'background color'),
+    style,
+    spacing: clampNum(spec.spacing, 12, 80, 32),
+    lineColor: hex(spec.lineColor, '#d696af', 'line color'),
+    marginLeft: clampNum(spec.marginLeft, 0, 240, 56),
+    marginRight: clampNum(spec.marginRight, 0, 240, 40),
+    marginTop: clampNum(spec.marginTop, 0, 240, 48),
+    marginBottom: clampNum(spec.marginBottom, 0, 240, 40),
+  };
+}
+/* Read-path version: never throws, returns null for junk. */
+function sanitizeCustomPaper(spec) {
+  try { return spec ? validateCustomPaper(spec) : null; } catch { return null; }
+}
+
+function customPapersFile(baseDir) { return path.join(baseDir, 'custom-papers.json'); }
+function listCustomPapers(baseDir) {
+  const data = readJson(customPapersFile(baseDir), null);
+  const list = data && Array.isArray(data.papers) ? data.papers : [];
+  return list.map(sanitizeCustomPaper).filter((x) => x && x.id);
+}
+function saveCustomPaper(baseDir, spec) {
+  const clean = validateCustomPaper(spec);
+  const papers = listCustomPapers(baseDir);
+  if (clean.id) {
+    const i = papers.findIndex((x) => x.id === clean.id);
+    if (i === -1) throw new Error('Custom paper not found: ' + clean.id);
+    papers[i] = clean;
+  } else {
+    clean.id = crypto.randomUUID();
+    papers.push(clean);
+  }
+  writeJsonAtomic(customPapersFile(baseDir), { papers });
+  return clean;
+}
+function deleteCustomPaper(baseDir, id) {
+  const papers = listCustomPapers(baseDir);
+  const next = papers.filter((x) => x.id !== id);
+  if (next.length === papers.length) throw new Error('Custom paper not found: ' + id);
+  writeJsonAtomic(customPapersFile(baseDir), { papers: next });
+  return { ok: true };
+}
+
 /* Fill round-2 page fields on read (old page JSON lacks them) without
    stripping any unknown fields the frontend stored. Width/height are
    forced to A4: pages have no size choice, so a legacy/corrupt page (or
@@ -77,6 +153,7 @@ function normalizePage(page, notebookMeta) {
     stickers: Array.isArray(page.stickers) ? page.stickers : [],
     bookmark: typeof page.bookmark === 'string' ? page.bookmark : null,
     template: PAGE_TEMPLATES.includes(page.template) ? page.template : fallbackTemplate,
+    paperCustom: sanitizeCustomPaper(page.paperCustom),
   };
 }
 
@@ -87,7 +164,7 @@ function normalizePage(page, notebookMeta) {
 const DEFAULT_PALETTE_ID = 'space-cadet';
 const DEFAULT_PALETTE = ['#102B53', '#50698D', '#CEB5D4', '#4E7AB1', '#7D9FC0'];
 const DEFAULT_COVER = { style: 'classic', color: '#CEB5D4' };
-const PAPER_TEMPLATES = ['grid', 'line', 'dot', 'blank'];
+const PAPER_TEMPLATES = ['grid', 'line', 'dot', 'blank', 'cornell', 'timetable', 'todo', 'weekly', 'custom'];
 const DEFAULT_PAPER = { template: 'blank', pattern: null };
 const HEX_RE = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
 
@@ -130,10 +207,17 @@ function validatePaper(paper, base) {
   const out = { ...(base || DEFAULT_PAPER) };
   if (paper.template != null) {
     if (!PAPER_TEMPLATES.includes(paper.template)) {
-      throw new Error('Invalid paper template (needs grid|line|dot|blank): ' + paper.template);
+      throw new Error('Invalid paper template (needs ' + PAPER_TEMPLATES.join('|') + '): ' + paper.template);
     }
     out.template = paper.template;
   }
+  if ('custom' in paper) {
+    out.custom = paper.custom == null ? null : validateCustomPaper(paper.custom);
+  }
+  if (out.template === 'custom' && !out.custom) {
+    throw new Error('Invalid paper (template "custom" needs a custom paper spec)');
+  }
+  if (out.template !== 'custom') out.custom = null;
   if ('pattern' in paper) {
     if (paper.pattern !== null && typeof paper.pattern !== 'string') {
       throw new Error('Invalid paper pattern (needs a string or null): ' + paper.pattern);
@@ -161,8 +245,11 @@ function normalizeNotebookMeta(meta) {
       color: typeof cover.color === 'string' && HEX_RE.test(cover.color) ? cover.color : DEFAULT_COVER.color,
     },
     paper: {
-      template: PAPER_TEMPLATES.includes(paper.template) ? paper.template : DEFAULT_PAPER.template,
+      template: PAPER_TEMPLATES.includes(paper.template) &&
+        (paper.template !== 'custom' || sanitizeCustomPaper(paper.custom))
+        ? paper.template : DEFAULT_PAPER.template,
       pattern: typeof paper.pattern === 'string' ? paper.pattern : null,
+      custom: paper.template === 'custom' ? sanitizeCustomPaper(paper.custom) : null,
     },
     kind: meta.kind === 'book' ? 'book' : 'notebook',
     lock: meta.lock && typeof meta.lock.salt === 'string' && typeof meta.lock.hash === 'string'
@@ -457,10 +544,12 @@ function savePage(baseDir, bcId, notebookId, page) {
     throw new Error('Invalid bookmark color (needs a hex color or null): ' + page.bookmark);
   }
   if (page.stickers != null && !Array.isArray(page.stickers)) throw new Error('Invalid stickers (needs an array)');
+  if (page.paperCustom != null) validateCustomPaper(page.paperCustom);
   /* Whole page object is written as-is (no field whitelist): stickers,
      bookmark, template and any unknown fields round-trip. Missing
      round-2 fields get defaults. */
   const clean = normalizePage(page, meta);
+  clean.updatedAt = new Date().toISOString(); // page-edit day for study stats
   snapshotPage(baseDir, bcId, notebookId, page.id); // version history, before overwrite
   writeJsonAtomic(pagePath(baseDir, bcId, notebookId, page.id), clean);
   if (!(meta.pageOrder || []).includes(page.id)) {
@@ -478,6 +567,10 @@ function createPageAt(baseDir, bcId, notebookId, index, kind, pdfRef, opts) {
     ? validatePageTemplate(opts.template)
     : (meta.paper ? meta.paper.template : 'blank');
   const page = newPage(crypto.randomUUID(), kind, pdfRef, template);
+  if (template === 'custom') {
+    page.paperCustom = sanitizeCustomPaper(
+      opts.custom || (meta.paper && meta.paper.custom));
+  }
   writeJsonAtomic(pagePath(baseDir, bcId, notebookId, page.id), page);
   const order = [...(meta.pageOrder || [])];
   const idx = index == null ? order.length
@@ -515,10 +608,13 @@ function setPageBookmark(baseDir, bcId, nbId, pageId, color) {
   return page;
 }
 
-function setPageTemplate(baseDir, bcId, nbId, pageId, template) {
+function setPageTemplate(baseDir, bcId, nbId, pageId, template, custom) {
   validatePageTemplate(template);
   const { meta, page } = requirePage(baseDir, bcId, nbId, pageId);
   page.template = template;
+  page.paperCustom = template === 'custom'
+    ? validateCustomPaper(custom || page.paperCustom || (meta.paper && meta.paper.custom))
+    : null;
   writeJsonAtomic(pagePath(baseDir, bcId, nbId, pageId), page);
   touchMeta(nbMetaPath(baseDir, bcId, nbId), meta);
   return page;
@@ -551,9 +647,23 @@ function movePage(baseDir, bcId, notebookId, pageId, newIndex) {
 
 /* ---------------- Search ---------------- */
 
+/* Snippet with match context: whitespace collapsed, ~120 chars centred
+   on the first hit, ellipses where trimmed. */
+function searchSnippet(text, q) {
+  const flat = String(text || '').replace(/\s+/g, ' ').trim();
+  if (flat.length <= 120) return flat;
+  const at = flat.toLowerCase().indexOf(q);
+  const from = Math.max(0, (at === -1 ? 0 : at) - 40);
+  return (from > 0 ? '…' : '') + flat.slice(from, from + 120) +
+    (from + 120 < flat.length ? '…' : '');
+}
+
 /* Case-insensitive substring search over bookcase titles, notebook
-   titles, and page text-box contents. One result per matching title and
-   per page with a matching text box; capped at 100. */
+   titles, page text-box contents, and recognized handwriting
+   (page.aiText, saved by the AI recognize tool). One result per
+   matching title, per page with a matching text box, and per page
+   with matching handwriting; capped at 100. Locked notebooks only
+   contribute their title, never page content. */
 function searchLibrary(baseDir, query) {
   const q = String(query == null ? '' : query).trim().toLowerCase();
   if (!q) return [];
@@ -574,23 +684,31 @@ function searchLibrary(baseDir, query) {
       const rawMeta = readJson(nbMetaPath(baseDir, bc.id, nb.id), null);
       const meta = rawMeta ? normalizeNotebookMeta(rawMeta) : null;
       if (meta && !isUnlocked(bc.id, nb.id, meta)) continue; // locked: no text leaks
-      for (const pid of (meta && meta.pageOrder) || []) {
+      const order = (meta && meta.pageOrder) || [];
+      for (let pageIdx = 0; pageIdx < order.length; pageIdx++) {
         if (out.length >= 100) break;
+        const pid = order[pageIdx];
         const page = readJson(pagePath(baseDir, bc.id, nb.id, pid), null);
-        if (!page || !Array.isArray(page.texts)) continue;
-        for (const t of page.texts) {
-          const text = String((t && t.text) || '');
-          const idx = text.toLowerCase().indexOf(q);
-          if (idx === -1) continue;
-          let snippet = text.replace(/\s+/g, ' ').trim();
-          if (snippet.length > 120) {
-            const at = snippet.toLowerCase().indexOf(q);
-            const from = Math.max(0, at - 40);
-            snippet = (from > 0 ? '…' : '') + snippet.slice(from, from + 120) +
-              (from + 120 < snippet.length ? '…' : '');
+        if (!page) continue;
+        if (Array.isArray(page.texts)) {
+          for (const t of page.texts) {
+            const text = String((t && t.text) || '');
+            if (!text.toLowerCase().includes(q)) continue;
+            out.push({
+              bcId: bc.id, bcTitle: bc.title, nbId: nb.id, nbTitle: nb.title,
+              pageId: pid, pageNumber: pageIdx + 1, match: 'text',
+              snippet: searchSnippet(text, q),
+            });
+            break; // one text result per page
           }
-          out.push({ bcId: bc.id, bcTitle: bc.title, nbId: nb.id, nbTitle: nb.title, pageId: pid, match: 'text', snippet });
-          break; // one result per page
+        }
+        const aiText = typeof page.aiText === 'string' ? page.aiText : '';
+        if (aiText && aiText.toLowerCase().includes(q) && out.length < 100) {
+          out.push({
+            bcId: bc.id, bcTitle: bc.title, nbId: nb.id, nbTitle: nb.title,
+            pageId: pid, pageNumber: pageIdx + 1, match: 'handwriting',
+            snippet: searchSnippet(aiText, q),
+          });
         }
       }
     }
@@ -630,13 +748,93 @@ function readAsset(baseDir, bcId, notebookId, relPath) {
 
 function settingsFile(baseDir) { return path.join(baseDir, 'settings.json'); }
 
+/* Local profile (Create Profile): { name, avatarDataUrl|null, accent }
+   kept in settings.json, so it travels with library backups and needs
+   no new IPC. The renderer downscales avatars to 256px before saving;
+   the size cap here keeps settings.json small even if a caller skips
+   that step. sanitizeProfile returns null for anything unusable
+   (no/blank name); saveSettings is stricter and throws on bad input
+   so the UI can show why a save was refused. */
+const PROFILE_DEFAULT_ACCENT = '#C65D7B';
+const PROFILE_AVATAR_MAX_CHARS = 700000; // ~512KB of base64
+const PROFILE_AVATAR_RE = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
+
+function sanitizeProfile(profile) {
+  if (!profile || typeof profile !== 'object' || Array.isArray(profile)) return null;
+  const name = typeof profile.name === 'string' ? profile.name.trim().slice(0, 60) : '';
+  if (!name) return null;
+  const accent = typeof profile.accent === 'string' && /^#[0-9a-f]{6}$/i.test(profile.accent)
+    ? profile.accent : PROFILE_DEFAULT_ACCENT;
+  const avatarDataUrl = typeof profile.avatarDataUrl === 'string' &&
+    profile.avatarDataUrl.length <= PROFILE_AVATAR_MAX_CHARS &&
+    PROFILE_AVATAR_RE.test(profile.avatarDataUrl)
+    ? profile.avatarDataUrl : null;
+  return { name, avatarDataUrl, accent };
+}
+
+/* Focus-music player settings: a configurable list of stream/URL
+   sources (the owner supplies the real links later), the volume and
+   the last selected track. Sanitized on every read/write so a hand-
+   edited settings.json can never break the player: at most 100
+   sources, http(s) URLs only, volume clamped to 0..1. */
+function sanitizeMusic(raw) {
+  const music = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const sources = [];
+  if (Array.isArray(music.sources)) {
+    for (const s of music.sources.slice(0, 100)) {
+      if (!s || typeof s !== 'object') continue;
+      const url = typeof s.url === 'string' ? s.url.trim().slice(0, 2048) : '';
+      if (!/^https?:\/\//i.test(url)) continue;
+      sources.push({
+        id: typeof s.id === 'string' && s.id ? s.id.slice(0, 80) : 'src-' + (sources.length + 1),
+        title: typeof s.title === 'string' ? s.title.trim().slice(0, 200) : '',
+        url,
+      });
+    }
+  }
+  const volume = typeof music.volume === 'number' && Number.isFinite(music.volume)
+    ? Math.min(1, Math.max(0, music.volume)) : 0.8;
+  // lastTrackId may name a bundled track (not in `sources`); the
+  // renderer validates it against bundled + user tracks.
+  const lastTrackId = typeof music.lastTrackId === 'string' && music.lastTrackId
+    ? music.lastTrackId.slice(0, 80) : null;
+  const loop = ['off', 'all', 'one'].includes(music.loop) ? music.loop : 'off';
+  return { sources, volume, lastTrackId, loop, shuffle: !!music.shuffle };
+}
+
+/* Deco 640 shortcuts: the renderer owns an ordered array of
+   {key, action} slots (8 hardware keys) and saves that array.
+   Storage used to require an object here, so every Settings save
+   from the UI threw and fell into the "session only" toast, and
+   getSettings dropped arrays on read. Canonical form is now the
+   renderer's array, sanitized; a legacy object form ({combo:
+   action} or {0: {key, action}}) is migrated on read/write. */
+function sanitizeShortcuts(raw) {
+  let entries = [];
+  if (Array.isArray(raw)) entries = raw;
+  else if (raw && typeof raw === 'object') {
+    entries = Object.entries(raw).map(([k, v]) =>
+      v && typeof v === 'object' ? v : { key: k, action: v });
+  }
+  const out = [];
+  for (const e of entries.slice(0, 32)) {
+    if (!e || typeof e !== 'object') continue;
+    const key = typeof e.key === 'string' ? e.key.trim().slice(0, 80) : '';
+    const action = typeof e.action === 'string' ? e.action.trim().slice(0, 80) : '';
+    if (key && action) out.push({ key, action });
+  }
+  return out;
+}
+
 function getSettings(baseDir) {
   const data = readJson(settingsFile(baseDir), null) || {};
   return {
     backupFolder: typeof data.backupFolder === 'string' && data.backupFolder ? data.backupFolder : null,
     autoBackup: !!data.autoBackup,
-    shortcuts: data.shortcuts && typeof data.shortcuts === 'object' && !Array.isArray(data.shortcuts)
-      ? data.shortcuts : {},
+    shortcuts: sanitizeShortcuts(data.shortcuts),
+    profile: sanitizeProfile(data.profile),
+    profilePromptDismissed: !!data.profilePromptDismissed,
+    music: sanitizeMusic(data.music),
   };
 }
 
@@ -651,10 +849,37 @@ function saveSettings(baseDir, patch) {
   }
   if ('autoBackup' in patch) settings.autoBackup = !!patch.autoBackup;
   if ('shortcuts' in patch) {
-    if (!patch.shortcuts || typeof patch.shortcuts !== 'object' || Array.isArray(patch.shortcuts)) {
-      throw new Error('Invalid shortcuts (needs an object)');
+    if (!patch.shortcuts || typeof patch.shortcuts !== 'object') {
+      throw new Error('Invalid shortcuts (needs an array of {key, action})');
     }
-    settings.shortcuts = patch.shortcuts;
+    settings.shortcuts = sanitizeShortcuts(patch.shortcuts);
+  }
+  if ('profile' in patch) {
+    if (patch.profile === null) {
+      settings.profile = null; // delete profile
+    } else {
+      const raw = patch.profile;
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw) ||
+          typeof raw.name !== 'string' || !raw.name.trim()) {
+        throw new Error('Invalid profile (needs a name)');
+      }
+      if (raw.avatarDataUrl != null &&
+          (typeof raw.avatarDataUrl !== 'string' ||
+           raw.avatarDataUrl.length > PROFILE_AVATAR_MAX_CHARS ||
+           !PROFILE_AVATAR_RE.test(raw.avatarDataUrl))) {
+        throw new Error('Invalid profile avatar (needs a small PNG/JPEG/WebP image)');
+      }
+      settings.profile = sanitizeProfile(raw);
+    }
+  }
+  if ('profilePromptDismissed' in patch) {
+    settings.profilePromptDismissed = !!patch.profilePromptDismissed;
+  }
+  if ('music' in patch) {
+    if (!patch.music || typeof patch.music !== 'object' || Array.isArray(patch.music)) {
+      throw new Error('Invalid music settings (needs an object)');
+    }
+    settings.music = sanitizeMusic(patch.music);
   }
   writeJsonAtomic(settingsFile(baseDir), settings);
   return settings;
@@ -669,10 +894,14 @@ function exportLibraryZip(baseDir, destPath) {
   fs.mkdirSync(baseDir, { recursive: true });
   fs.mkdirSync(path.dirname(path.resolve(destPath)), { recursive: true });
   fs.rmSync(destPath, { force: true });
-  // The updater's GitHub token, pending-update marker, and the Gemini
-  // API key config are local machine state / secrets, never library
-  // data: keep them out of every backup.
-  const excludes = ['*.tmp-*', 'updater-token.json', 'updater-pending.json', 'ai-config.json'];
+  // The updater's GitHub token, pending-update marker, the Gemini API
+  // key config, and the Google Drive client secret + OAuth tokens are
+  // local machine state / secrets, never library data: keep them out
+  // of every backup (a backup uploaded to Drive must not carry the
+  // credentials that unlock Drive). Restore safety copies stay local
+  // too, or every backup would nest the previous one.
+  const excludes = ['*.tmp-*', 'updater-token.json', 'updater-pending.json', 'ai-config.json',
+    'drive-config.json', 'drive-tokens.json', 'before-restore-*.zip'];
   const rel = path.relative(path.resolve(baseDir), path.resolve(destPath));
   if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) excludes.push(rel);
   const args = ['-r', '-q', path.resolve(destPath), '.', '-x', ...excludes];
@@ -693,6 +922,7 @@ module.exports = {
   savePage, addPage, insertPage, deletePage, movePage, saveAsset, readAsset,
   setPageBookmark, setPageTemplate, listPageVersions, restorePageVersion,
   setNotebookPassword, unlockNotebook, lockNotebook,
-  getSettings, saveSettings, exportLibraryZip,
-  searchLibrary,
+  getSettings, saveSettings, sanitizeProfile, exportLibraryZip,
+  searchLibrary, listCustomPapers, saveCustomPaper, deleteCustomPaper,
+  validateCustomPaper,
 };

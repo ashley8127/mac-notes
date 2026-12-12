@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /* Render the Settings dialog with the in-app updater section (real
    renderer/index.html + app.js + styles.css, mocked preload bridge
-   reporting "MacNotes 0.5.0 is available" with a saved token), in
+   reporting "MacNotes 0.6.0 is available"; public repo, no token), in
    light and dark. Headless Electron, like render-pixel-demo.js.
    Usage: node tools/render-updater-settings.js [outDir] */
 'use strict';
@@ -44,23 +44,22 @@ const notebooks = {
   bc2: [{ id: 'n4', title: 'Sketches', pageCount: 9 }, { id: 'n5', title: 'Poems', pageCount: 5 }],
 };
 const updaterState = {
-  currentVersion: '0.4.5', hasToken: true, packaged: true,
+  currentVersion: '0.5.0', packaged: true,
   platform: 'darwin', installing: false,
   lastCheck: {
-    status: 'update-available', currentVersion: '0.4.5', latestVersion: '0.5.0',
-    releaseName: 'MacNotes 0.5.0',
-    notes: 'In-app updates from Settings, with a private-repo token, ' +
-      'verified downloads and a backup of the previous version. ' +
-      'Plus small pinboard and room polish.',
+    status: 'update-available', currentVersion: '0.5.0', latestVersion: '0.6.0',
+    releaseName: 'MacNotes 0.6.0',
+    notes: 'Pixel room zones, vinyl focus music, AI tools, Drive ' +
+      'backup, presentation mode and more. Updates need no GitHub token.',
     publishedAt: '2026-12-12T00:00:00Z', checkedAt: '2026-12-12T00:00:00Z',
-    asset: { name: 'MacNotes-0.5.0-arm64-mac.zip', size: 117849600 },
+    asset: { name: 'MacNotes-0.6.0-arm64-mac.zip', size: 264241152 },
   },
 };
 contextBridge.exposeInMainWorld('macNotes', {
   storage: {
     listBookcases: async () => bookcases,
     listNotebooks: async (bcId) => notebooks[bcId] || [],
-    getSettings: async () => ({ autoBackup: false, backupFolder: null, shortcuts: {} }),
+    getSettings: async () => ({ autoBackup: false, backupFolder: null, shortcuts: [], profilePromptDismissed: true }),
     saveSettings: async (s) => s,
     search: async () => [],
   },
@@ -77,9 +76,6 @@ contextBridge.exposeInMainWorld('macNotes', {
     getState: async () => updaterState,
     check: async () => updaterState.lastCheck,
     install: async () => ({ status: 'error', message: 'Demo only' }),
-    setToken: async () => updaterState,
-    clearToken: async () => updaterState,
-    openTokenPage: async () => ({ ok: true }),
     onProgress: () => () => {},
     onState: () => () => {},
   },
@@ -110,7 +106,7 @@ app.whenReady().then(async () => {
       "document.getElementById('updater-status').textContent");
     const dot = await win.webContents.executeJavaScript(
       "!document.getElementById('settings-update-dot').classList.contains('hidden')");
-    if (!/0\\.5\\.0 is available/.test(status)) {
+    if (!/0\\.6\\.0 is available/.test(status)) {
       throw new Error(theme + ': updater section did not render update state: ' + status);
     }
     if (!dot) throw new Error(theme + ': settings badge dot not shown');

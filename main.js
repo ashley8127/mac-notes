@@ -1,18 +1,21 @@
 // MacNotes — Electron main process.
 // Window + native menu + IPC bridge. Storage logic lives in ./main/storage.js
 // (written by a teammate); this file only delegates to it.
-const { app, BrowserWindow, Menu, ipcMain, dialog, Notification, safeStorage, shell } = require('electron');
+const { app, BrowserWindow, Menu, ipcMain, dialog, Notification, shell } = require('electron');
 const path = require('path');
 const fs = require('fs/promises');
 const fsSync = require('fs');
 const Store = require('./main/storage.js');
 const Updater = require('./main/updater.js');
 const Ai = require('./main/ai.js');
+const Drive = require('./main/drive.js');
 
 let mainWindow = null;
 
 function getBaseDir() {
-  // Home = library root: ~/Library/Application Support/MacNotes on macOS.
+  // Home = library root: ~/Library/Application Support/mac-notes on
+  // macOS (Electron userData follows the package.json name, not
+  // build.productName — see the AI note at the ai:* handlers).
   return app.getPath('userData');
 }
 
@@ -73,6 +76,10 @@ function checkDueReminders() {
 }
 
 function scheduleReminders() {
+  driveDebouncer.cancel();
+  if (driveWatcher) { try { driveWatcher.close(); } catch (e) { /* noop */ } driveWatcher = null; }
+  if (driveRetryTimer) clearTimeout(driveRetryTimer);
+  driveRetryTimer = null;
   clearReminderTimers();
   try {
     if (!Notification.isSupported()) return;
@@ -134,33 +141,93 @@ function scheduleAutoBackup() {
   }
 }
 
+/* ---- Google Drive auto-backup ----
+   main/drive.js owns OAuth + the Drive API. Here: watch the library
+   for changes, debounce (45s after the last change) into one upload,
+   retry a few times on failure (offline, etc.), and broadcast status
+   to the renderer. A change made just before quitting is caught on
+   next launch by Drive.needsBackup (library newer than last upload).
+   Nothing uploads unless the owner connected Drive AND turned on
+   Drive auto-backup in Settings. */
+const DRIVE_DEBOUNCE_MS = 45 * 1000;
+const DRIVE_RETRY_MS = 5 * 60 * 1000;
+let driveWatcher = null;
+let driveRetryTimer = null;
+let driveRetryCount = 0;
+let driveBackupPromise = null;
+
+function broadcastDriveState() {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('drive:state', Drive.getDriveStatus(getBaseDir()));
+  }
+}
+
+function runDriveBackup(reason) {
+  if (driveBackupPromise) return driveBackupPromise;
+  driveBackupPromise = (async () => {
+    try {
+      const result = await Drive.backupNow(getBaseDir(), {});
+      driveRetryCount = 0;
+      console.log('Drive backup (' + reason + '):', result.name, result.size, 'bytes');
+      return result;
+    } catch (err) {
+      console.error('Drive backup (' + reason + ') failed:', err.message);
+      if (reason !== 'manual' && driveRetryCount < 3) {
+        driveRetryCount += 1;
+        clearTimeout(driveRetryTimer);
+        driveRetryTimer = setTimeout(() => {
+          if (Drive.needsBackup(getBaseDir())) runDriveBackup('retry');
+        }, DRIVE_RETRY_MS);
+        if (driveRetryTimer.unref) driveRetryTimer.unref();
+      }
+      throw err;
+    } finally {
+      driveBackupPromise = null;
+      broadcastDriveState();
+    }
+  })();
+  return driveBackupPromise;
+}
+
+const driveDebouncer = Drive.createDebouncer(() => {
+  driveRetryCount = 0;
+  if (Drive.needsBackup(getBaseDir())) {
+    runDriveBackup('auto').catch(() => { /* status carries lastError */ });
+  }
+}, DRIVE_DEBOUNCE_MS);
+
+function scheduleDriveAutoBackup() {
+  const status = Drive.getDriveStatus(getBaseDir());
+  if (status.autoBackup && status.connected) driveDebouncer.schedule();
+}
+
+function startDriveWatcher() {
+  const baseDir = getBaseDir();
+  try { fsSync.mkdirSync(baseDir, { recursive: true }); } catch (e) { /* watcher will fail soft */ }
+  try {
+    driveWatcher = fsSync.watch(baseDir, { recursive: true }, (event, filename) => {
+      if (Drive.isLibraryChange(filename)) scheduleDriveAutoBackup();
+    });
+    driveWatcher.on('error', (err) => console.error('Drive watcher error:', err.message));
+  } catch (err) {
+    // Recursive watch unsupported: launch-time needsBackup still
+    // catches changes, and "Back up now" always works.
+    console.error('Drive watcher unavailable:', err.message);
+  }
+  if (Drive.needsBackup(baseDir)) driveDebouncer.schedule();
+}
+
 /* ---- In-app updater ----
    Unsigned app, so no Squirrel: main/updater.js checks GitHub
    Releases, downloads + verifies the zip, swaps the .app bundle
    with a backup, strips quarantine and relaunches. The repo is
-   private; the owner's optional GitHub token is stored only on
-   this Mac (safeStorage-encrypted when available), is excluded
-   from library backups, and is never sent to the renderer.
-   A quiet check runs shortly after launch: an available update
-   only puts a dot on the Settings button — no popup, and any
-   failure (no token, no network) stays silent. */
-let tokenStore = null;
+   public, so checks/downloads are unauthenticated — no GitHub
+   token is needed or sent. A quiet check runs shortly after
+   launch: an available update only puts a dot on the Settings
+   button — no popup, and any failure (no network) stays silent. */
 let lastUpdateCheck = null; // full result incl. asset URL (main only)
 let updateCheckPromise = null;
 let updateInstalling = false;
-
-function getTokenStore() {
-  if (!tokenStore) {
-    const canEncrypt = safeStorage && typeof safeStorage.isEncryptionAvailable === 'function' &&
-      safeStorage.isEncryptionAvailable();
-    tokenStore = Updater.createTokenStore({
-      dir: getBaseDir(),
-      encrypt: canEncrypt ? (plain) => safeStorage.encryptString(plain) : null,
-      decrypt: canEncrypt ? (buf) => safeStorage.decryptString(buf) : null,
-    });
-  }
-  return tokenStore;
-}
 
 function publicUpdateCheck(check) {
   if (!check) return null;
@@ -181,7 +248,6 @@ function publicUpdateCheck(check) {
 function updaterState() {
   return {
     currentVersion: app.getVersion(),
-    hasToken: getTokenStore().hasToken(),
     packaged: app.isPackaged,
     platform: process.platform,
     installing: updateInstalling,
@@ -214,26 +280,13 @@ function runUpdateCheck(quiet) {
   }
   updateCheckQuiet = !!quiet;
   updateCheckPromise = (async () => {
-    const store = getTokenStore();
-    const token = store.load();
-    if (store.hasToken() && !token && store.lastError) {
-      const err = new Updater.UpdateError('token-unreadable',
-        'The saved GitHub token could not be read on this Mac. Paste the token again below.');
-      if (quiet) return null;
-      lastUpdateCheck = {
-        status: 'error', code: err.code, message: err.message,
-        currentVersion: app.getVersion(), checkedAt: new Date().toISOString(),
-      };
-      broadcastUpdaterState();
-      return publicUpdateCheck(lastUpdateCheck);
-    }
     try {
       const check = await Updater.checkForUpdates({
-        token, currentVersion: app.getVersion(), arch: process.arch,
+        token: null, currentVersion: app.getVersion(), arch: process.arch,
       });
       lastUpdateCheck = check;
     } catch (err) {
-      if (quiet) return null; // no token / no network: stay silent
+      if (quiet) return null; // no network: stay silent
       lastUpdateCheck = {
         status: 'error',
         code: err.code || 'error',
@@ -339,10 +392,9 @@ async function installUpdateInner() {
   }
 
   try {
-    const store = getTokenStore();
     const result = await Updater.performUpdate({
       check: lastUpdateCheck,
-      token: store.load(),
+      token: null, // public repo: unauthenticated download
       currentAppPath,
       tmpRoot: app.getPath('temp'),
       onProgress: sendUpdateProgress,
@@ -480,7 +532,10 @@ function registerIpc() {
   ipcMain.handle('storage:read-asset', safe((e, bcId, notebookId, relPath) => Store.readAsset(baseDir, bcId, notebookId, relPath)));
   ipcMain.handle('storage:insert-page', safe((e, bcId, nbId, index, kind, pdfRef, opts) => Store.insertPage(baseDir, bcId, nbId, index, kind, pdfRef, opts)));
   ipcMain.handle('storage:set-page-bookmark', safe((e, bcId, nbId, pageId, color) => Store.setPageBookmark(baseDir, bcId, nbId, pageId, color)));
-  ipcMain.handle('storage:set-page-template', safe((e, bcId, nbId, pageId, template) => Store.setPageTemplate(baseDir, bcId, nbId, pageId, template)));
+  ipcMain.handle('storage:set-page-template', safe((e, bcId, nbId, pageId, template, custom) => Store.setPageTemplate(baseDir, bcId, nbId, pageId, template, custom)));
+  ipcMain.handle('storage:list-custom-papers', safe(() => Store.listCustomPapers(baseDir)));
+  ipcMain.handle('storage:save-custom-paper', safe((e, spec) => Store.saveCustomPaper(baseDir, spec)));
+  ipcMain.handle('storage:delete-custom-paper', safe((e, id) => Store.deleteCustomPaper(baseDir, id)));
   ipcMain.handle('storage:list-page-versions', safe((e, bcId, nbId, pageId) => Store.listPageVersions(baseDir, bcId, nbId, pageId)));
   ipcMain.handle('storage:restore-page-version', safe((e, bcId, nbId, pageId, date) => Store.restorePageVersion(baseDir, bcId, nbId, pageId, date)));
   ipcMain.handle('storage:set-notebook-password', safe((e, bcId, nbId, password) => Store.setNotebookPassword(baseDir, bcId, nbId, password)));
@@ -496,6 +551,37 @@ function registerIpc() {
     if (canceled || !filePath) return { canceled: true };
     const result = Store.exportLibraryZip(baseDir, filePath);
     return { canceled: false, path: result.path, bytes: result.bytes };
+  }));
+
+  /* Google Drive backup: credentials/tokens stay in main; the
+     renderer only sees Drive.getDriveStatus (no secret material). */
+  ipcMain.handle('drive:get-status', safe(() => Drive.getDriveStatus(baseDir)));
+  ipcMain.handle('drive:set-config', safe((e, patch) => {
+    const status = Drive.setDriveConfig(baseDir, patch);
+    broadcastDriveState();
+    if (Drive.needsBackup(baseDir)) driveDebouncer.schedule();
+    return status;
+  }));
+  ipcMain.handle('drive:connect', safe(async () => {
+    const status = await Drive.connectDrive(baseDir, {
+      openExternal: (url) => shell.openExternal(url),
+    });
+    broadcastDriveState();
+    if (Drive.needsBackup(baseDir)) driveDebouncer.schedule();
+    return status;
+  }));
+  ipcMain.handle('drive:disconnect', safe(async () => {
+    driveDebouncer.cancel();
+    const status = await Drive.disconnectDrive(baseDir, {});
+    broadcastDriveState();
+    return status;
+  }));
+  ipcMain.handle('drive:backup-now', safe(() => runDriveBackup('manual')));
+  ipcMain.handle('drive:list-backups', safe(() => Drive.listBackups(baseDir, {})));
+  ipcMain.handle('drive:restore', safe(async (e, fileId) => {
+    const result = await Drive.restoreBackup(baseDir, fileId, {});
+    broadcastDriveState();
+    return result;
   }));
 
   ipcMain.handle('organizer:get-day-note', safe((e, date) => org().getDayNote(baseDir, date)));
@@ -529,36 +615,46 @@ function registerIpc() {
   ipcMain.handle('organizer:add-pin-picture', safe((e, dataUrl, x, y) => org().addPinPicture(baseDir, dataUrl, x, y)));
   ipcMain.handle('organizer:update-pin-note', safe((e, id, patch) => org().updatePinNote(baseDir, id, patch)));
   ipcMain.handle('organizer:delete-pin-note', safe((e, id) => org().deletePinNote(baseDir, id)));
-
-  ipcMain.handle('updater:get-state', safe(() => updaterState()));
-  ipcMain.handle('updater:set-token', safe((e, token) => {
-    getTokenStore().save(token); // validates; throws a clear message
-    lastUpdateCheck = null;
-    broadcastUpdaterState();
-    return updaterState();
-  }));
-  ipcMain.handle('updater:clear-token', safe(() => {
-    getTokenStore().clear();
-    lastUpdateCheck = null;
-    broadcastUpdaterState();
-    return updaterState();
-  }));
-  ipcMain.handle('updater:check', safe(() => runUpdateCheck(false)));
-  ipcMain.handle('updater:install', safe(() => installUpdate()));
-  ipcMain.handle('updater:open-token-page', safe(async () => {
-    // Hardcoded destination only; the renderer cannot choose the URL.
-    await shell.openExternal('https://github.com/settings/personal-access-tokens/new');
+  ipcMain.handle('organizer:list-exams', safe(() => org().listExams(baseDir)));
+  ipcMain.handle('organizer:add-exam', safe((e, exam) => org().addExam(baseDir, exam)));
+  ipcMain.handle('organizer:delete-exam', safe((e, id) => org().deleteExam(baseDir, id)));
+  ipcMain.handle('organizer:get-study-stats', safe(() => org().getStudyStats(baseDir)));
+  ipcMain.handle('organizer:log-study-session', safe((e, session) => org().logStudySession(baseDir, session)));
+  ipcMain.handle('organizer:save-study-prefs', safe((e, prefs) => org().saveStudyPrefs(baseDir, prefs)));
+  ipcMain.handle('organizer:notify', safe((e, title, body) => {
+    if (Notification.isSupported()) {
+      new Notification({ title: String(title || 'MacNotes'), body: String(body || '') }).show();
+    }
     return { ok: true };
   }));
-  /* AI (Gemini): the key lives in <userData>/ai-config.json, provisioned
-     by Mie — it is never sent to the renderer. Content goes to Google
-     only when the owner presses an AI button. */
+
+  ipcMain.handle('updater:get-state', safe(() => updaterState()));
+  ipcMain.handle('updater:check', safe(() => runUpdateCheck(false)));
+  ipcMain.handle('updater:install', safe(() => installUpdate()));
+  /* AI (Gemini / Claude / OpenAI-compatible): provider, endpoint, model and key
+     live in ai-config.json (real userData dir, with a sibling-folder
+     fallback for the provisioned key — see main/ai.js header). The key
+     is never sent to the renderer. Content goes to the chosen provider
+     only when the owner presses an AI button. NOTE: userData is
+     ~/Library/Application Support/mac-notes (package.json name), not
+     MacNotes — do not "fix" that by adding productName, it would move
+     userData and orphan the library. */
   ipcMain.handle('ai:status', safe(() => Ai.getAiStatus(baseDir)));
   ipcMain.handle('ai:set-key', safe((e, key) => Ai.setAiKey(baseDir, key)));
+  ipcMain.handle('ai:set-settings', safe((e, settings) => Ai.setAiSettings(baseDir, settings)));
   ipcMain.handle('ai:recognize', safe((e, imageBase64) => Ai.recognizeHandwriting(baseDir, imageBase64)));
   ipcMain.handle('ai:summarize', safe((e, input) => Ai.summarize(baseDir, input)));
   ipcMain.handle('ai:chat', safe((e, input) => Ai.chatAboutNotebook(baseDir, input)));
-  ipcMain.handle('ai:flashcards', safe((e, input) => Ai.makeFlashcards(baseDir, input)));
+  ipcMain.handle('ai:flashcards', safe(async (e, input) => {
+    const out = await Ai.makeFlashcards(baseDir, input);
+    // Coffee-cup stats count flashcard sets made (decks are not stored).
+    try {
+      org().recordFlashcardSet(baseDir, {
+        title: input && input.title, cards: out && out.cards ? out.cards.length : 0,
+      });
+    } catch (err) { /* stats must never break the AI result */ }
+    return out;
+  }));
 
   ipcMain.handle('dialog:open-pdf', safe(async () => {
     const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
@@ -615,6 +711,7 @@ app.whenReady().then(() => {
   registerIpc();
   scheduleReminders();
   scheduleAutoBackup();
+  startDriveWatcher();
   cleanupPendingUpdate();
   createWindow();
   scheduleQuietUpdateCheck();

@@ -7,7 +7,10 @@
    All furniture is placed like a real room: shelves on the back wall, a
    standing office whiteboard (metal frame, legs, caster wheels, marker
    tray, clean blank surface) on the left, clock/reminders board on clear
-   wall, window + pinboard + calendar desk on the right, purple sofa with
+   wall (vertically centred on the window beside it), window + pinboard +
+   desk on the right — the desk objects are separate zones: desk calendar
+   = Calendar, book/card stack = Flashcard sets, pen cup = Pen settings —
+   purple sofa with
    a sleeping cat in front. Zone caption pills were removed (owner
    0.4.4): zones identify themselves by hover tooltip only.
    Ambient animation is stepped (quantised time) for a pixel-faithful feel:
@@ -66,7 +69,8 @@
 
   /* ---------- state ---------- */
   var canvas = null, ctx = null, cb = {};
-  var data = { bookcases: [], notebooksByBc: {}, pinNotes: [], remindCount: 0 };
+  var data = { bookcases: [], notebooksByBc: {}, pinNotes: [], remindCount: 0,
+    musicPlaying: false, flashcardCount: 0, exams: [], timerRunning: false };
   var hover = null;          // hovered hit-zone
   var pop = null;            // {id, start} click bounce
   var sparkles = [];         // click sparkle particles
@@ -76,6 +80,15 @@
   var zones = [];            // hit zones, rebuilt each layout (priority order)
   var vaseSpot = null;       // the ONE lily vase spot, picked per frame
   var SOFA_DX = -16;         // sofa + coffee table + rug shifted left (owner 0.4.4); centre 224 = bookcase wall centre
+  /* Wall geometry shared by drawing + hit zones. The reminders board
+     (50x70 at y=34, centre 69) is vertically centred on the window
+     beside it (78 tall at y=30, centre 69) — owner: it sat too low. */
+  var WINDOW_RECT = { x: 396, y: 30, w: 74, h: 78 };
+  var REMIND_RECT = { x: 340, y: 34, w: 50, h: 70 };
+  /* Desk objects (desk top y=200, desk x=358): each is its OWN zone. */
+  var DESK_CAL_RECT = { x: 366, y: 166, w: 30, h: 34 };   // desk calendar
+  var DESK_STACK_RECT = { x: 406, y: 180, w: 30, h: 20 }; // books + card stack
+  var DESK_CUP_RECT = { x: 462, y: 179, w: 10, h: 21 };   // pen cup + pens
 
   function theme() {
     try { return document.documentElement.dataset.theme === 'dark' ? EVE : DAY; }
@@ -351,12 +364,40 @@
     });
     zones.push({ id: 'whiteboard', x: 34, y: 52, w: 76, h: 168, tip: 'Whiteboard',
       action: function () { cb.onZone && cb.onZone('whiteboard'); } });
-    zones.push({ id: 'reminds', x: 338, y: 40, w: 54, h: 74, tip: 'Reminders — tap the clock',
+    zones.push({ id: 'vinyl', x: 38, y: 222, w: 94, h: 60, tip: 'Focus music',
+      action: function () { cb.onZone && cb.onZone('vinyl'); } });
+    zones.push({ id: 'reminds', x: REMIND_RECT.x - 2, y: REMIND_RECT.y - 2,
+      w: REMIND_RECT.w + 4, h: REMIND_RECT.h + 4, tip: 'Reminders — tap the clock',
       action: function () { cb.onZone && cb.onZone('reminds'); } });
     zones.push({ id: 'pinboard', x: 394, y: 114, w: 78, h: 62, tip: 'Pinboard — sticky notes & pictures',
       action: function () { cb.onZone && cb.onZone('pinboard'); } });
-    zones.push({ id: 'calendar', x: 356, y: 162, w: 120, h: 96, tip: 'Calendar — on the desk',
+    /* Desk objects are separate zones (owner): desk calendar opens
+       Calendar, the stack Flashcard sets, the pen cup Pen settings,
+       the coffee mug Study stats & timer; the desk body/drawers open
+       nothing. Coffee + exam-badge zones come before Calendar so
+       they win any overlap; coffee zone stops before the pen cup. */
+    zones.push({ id: 'coffee', x: 441, y: 180, w: 20, h: 27,
+      tip: data.timerRunning ? 'Coffee — study timer running' : 'Coffee — study stats & timer',
+      action: function () { cb.onZone && cb.onZone('coffee'); } });
+    var exam = nearestExam(new Date());
+    if (exam) {
+      zones.push({ id: 'exam-badge', x: 366, y: 220, w: 100, h: 22,
+        tip: countdownLabel(exam) + ' — exam countdown',
+        action: function () { cb.onZone && cb.onZone('calendar'); } });
+    }
+    zones.push({ id: 'calendar', x: DESK_CAL_RECT.x - 2, y: DESK_CAL_RECT.y - 2,
+      w: DESK_CAL_RECT.w + 4, h: DESK_CAL_RECT.h + 4,
+      tip: exam ? 'Calendar — desk calendar · ' + countdownLabel(exam) : 'Calendar — desk calendar',
       action: function () { cb.onZone && cb.onZone('calendar'); } });
+    zones.push({ id: 'flashcards', x: DESK_STACK_RECT.x - 2, y: DESK_STACK_RECT.y - 2,
+      w: DESK_STACK_RECT.w + 4, h: DESK_STACK_RECT.h + 4,
+      tip: 'Flashcard sets — saved cards & quizzes' +
+        (data.flashcardCount > 0 ? ' (' + data.flashcardCount + ')' : ''),
+      action: function () { cb.onZone && cb.onZone('flashcards'); } });
+    zones.push({ id: 'pen-settings', x: DESK_CUP_RECT.x - 1, y: DESK_CUP_RECT.y - 3,
+      w: DESK_CUP_RECT.w + 3, h: DESK_CUP_RECT.h + 5,
+      tip: 'Pen settings — smoothness & pressure',
+      action: function () { cb.onZone && cb.onZone('pen-settings'); } });
     zones.push({ id: 'new-bookcase', x: 32, y: 24, w: 80, h: 21, tip: 'Add a new bookcase',
       action: function () { cb.onNewBookcase && cb.onNewBookcase(); } });
     return zones;
@@ -377,6 +418,35 @@
       dy -= Math.round(4 * Math.sin(Math.PI * ph));
     }
     return dy;
+  }
+
+  /* ---------- exam countdown (desk calendar badge) ---------- */
+  function daysUntilExam(dateKey, from) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dateKey || ''));
+    if (!m) return null;
+    var f = from || new Date();
+    var a = Date.UTC(f.getFullYear(), f.getMonth(), f.getDate());
+    var b = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    return Math.round((b - a) / 86400000);
+  }
+  /* Nearest exam today-or-later, with daysLeft; null when none. The
+     badge text is computed from the frame's date, so it rolls over
+     at midnight with the room's normal redraw. */
+  function nearestExam(from) {
+    var best = null;
+    (data.exams || []).forEach(function (e) {
+      if (!e || !e.name) return;
+      var days = daysUntilExam(e.date, from);
+      if (days == null || days < 0) return;
+      if (!best || days < best.daysLeft) best = { name: e.name, date: e.date, daysLeft: days };
+    });
+    return best;
+  }
+  function countdownLabel(exam) {
+    if (!exam) return '';
+    if (exam.daysLeft === 0) return exam.name + ' · today!';
+    if (exam.daysLeft === 1) return exam.name + ' · tomorrow';
+    return exam.name + ' · ' + exam.daysLeft + ' days';
   }
 
   /* ---------- room shell ---------- */
@@ -428,7 +498,7 @@
   }
 
   function drawWindow(P, step, now) {
-    var x = 396, y = 30, w = 74, h = 78;
+    var x = WINDOW_RECT.x, y = WINDOW_RECT.y, w = WINDOW_RECT.w, h = WINDOW_RECT.h;
     R(x - 3, y - 3, w + 6, h + 6, P.woodDark);
     R(x, y, w, h, P.wood);
     // sky in bands
@@ -571,7 +641,7 @@
      between the shelves and the window — never overlapping either. */
   function drawReminders(P, now, date) {
     var dy = liftFor('reminds', now);
-    var x = 340, y = 42 + dy, w = 50, h = 70;
+    var x = REMIND_RECT.x, y = REMIND_RECT.y + dy, w = REMIND_RECT.w, h = REMIND_RECT.h;
     R(x, y, w, h, P.wood); outline(x, y, w, h, P.woodDark);
     R(x + 3, y + 3, w - 6, h - 6, isDark() ? '#8A6544' : '#D9A86C');
     dither(x + 3, y + 3, w - 6, h - 6, 'rgba(120,80,40,0.35)', 3);
@@ -823,6 +893,95 @@
         bg: '#C65D7B', border: '#8A3A52' });
   }
 
+  /* Vinyl record crate on the floor under the whiteboard, beside the
+     tulip pot: colourful sleeves leaning in a low wooden crate, one
+     black disc peeking out. Clicking it opens the focus-music player
+     (renderer/music.js); while music plays, notes float up and the
+     disc label marker spins. */
+  function musicNote(x, y, color) {
+    ellipse(x, y, 3, 2, color);
+    R(x + 3, y - 8, 1, 8, color);
+    R(x + 4, y - 8, 3, 2, color);
+    R(x + 5, y - 6, 2, 2, color);
+  }
+  function drawVinylShelf(P, step, now) {
+    var dy = liftFor('vinyl', now);
+    var x = 40, w = 88;              // crate body x..x+w (40..128)
+    var top = 226 + dy;              // sleeve tops, below the whiteboard casters
+    ellipse(x + w / 2, 282, 48, 4, 'rgba(90,45,30,0.25)');
+    // crate back board + side posts (records sit inside)
+    R(x, 246 + dy, w, 30, P.woodDark);
+    R(x, 246 + dy, w, 2, P.wood);
+    // leaning sleeves (parallelogram rows: tops shifted right)
+    var sleeves = [
+      { x: 44, color: '#E88CA0', dark: '#C65D7B', motif: 'sun' },
+      { x: 60, color: '#7FC8B5', dark: '#4FA98F', motif: 'stripes' },
+      { x: 76, color: '#CEB5D4', dark: '#A98BC0', motif: 'moon' },
+      { x: 92, color: '#F6CBD8', dark: '#E39DB4', motif: 'heart' }
+    ];
+    var sh = 34; // sleeve height; bottoms hide behind the crate front
+    sleeves.forEach(function (s) {
+      for (var r = 0; r < sh; r++) {
+        var lean = Math.round((sh - r) / sh * 5);
+        R(s.x + lean, top + r, 28, 1, s.color);
+      }
+      // outline: top + leaning sides
+      R(s.x + 5, top, 28, 1, s.dark);
+      for (var e = 0; e < sh; e++) {
+        var el = Math.round((sh - e) / sh * 5);
+        px(s.x + el, top + e, s.dark);
+        px(s.x + el + 27, top + e, s.dark);
+      }
+      var mx = s.x + 17, my = top + 13; // motif centre (lean-compensated)
+      if (s.motif === 'sun') {
+        circle(mx, my, 5, '#F5C86B'); circle(mx, my, 3, '#FFE9BE');
+      } else if (s.motif === 'stripes') {
+        R(mx - 8, my - 5, 17, 2, '#FFF9F2'); R(mx - 8, my, 17, 2, '#FFF9F2');
+        R(mx - 8, my + 5, 17, 2, '#FFF9F2');
+      } else if (s.motif === 'moon') {
+        circle(mx, my, 6, '#F7E7C8'); circle(mx + 3, my - 2, 5, s.color);
+        star4(mx + 8, my + 5, '#FFF3E2');
+      } else {
+        px(mx - 3, my - 3, '#C65D7B'); px(mx + 3, my - 3, '#C65D7B');
+        R(mx - 4, my - 2, 9, 4, '#C65D7B'); R(mx - 3, my + 2, 7, 2, '#C65D7B');
+        R(mx - 1, my + 4, 3, 2, '#C65D7B'); px(mx, my + 6, '#C65D7B');
+      }
+    });
+    // black disc leaning out of the crate's right end, in front of
+    // the last sleeve; its label marker spins while music plays
+    var dcx = 116, dcy = 242 + dy;
+    circle(dcx, dcy, 14, '#2B2135');
+    circle(dcx, dcy, 10, '#3A2E47');
+    circle(dcx, dcy, 6, '#C65D7B');
+    circle(dcx, dcy, 2, '#FFF3E2');
+    if (data.musicPlaying) {
+      var a = (step % 8) * Math.PI / 4;
+      px(dcx + Math.round(Math.cos(a) * 4), dcy + Math.round(Math.sin(a) * 4), '#FFF3E2');
+    } else {
+      px(dcx + 4, dcy, '#FFF3E2');
+    }
+    // crate front: slatted wood, top rail, handle slot, feet
+    R(x, 254 + dy, w, 22, P.wood); outline(x, 254 + dy, w, 22, P.woodDark);
+    R(x, 254 + dy, w, 3, P.woodLight);
+    R(x + 3, 262 + dy, w - 6, 1, P.woodDark);
+    R(x + 3, 269 + dy, w - 6, 1, P.woodDark);
+    [x + 14, x + 44, x + 74].forEach(function (vx) { R(vx, 257 + dy, 1, 19, 'rgba(90,45,30,0.35)'); });
+    roundedRect(x + w / 2 - 11, 259 + dy, 22, 6, 3, P.woodDark);
+    R(x - 2, 276 + dy, w + 4, 4, P.woodDark);
+    R(x - 2, 276 + dy, w + 4, 1, P.woodLight);
+    R(x + 4, 280 + dy, 6, 3, P.woodDark); R(x + w - 10, 280 + dy, 6, 3, P.woodDark);
+    // floating notes while the player is playing
+    if (data.musicPlaying) {
+      [56, 82, 108].forEach(function (nx, i) {
+        var phase = (step + i * 3) % 9;
+        ctx.globalAlpha = 0.95 - phase * 0.09;
+        musicNote(nx + (phase % 2 ? 1 : -1), 220 - phase * 2,
+          isDark() ? '#F3C6D3' : '#C65D7B');
+      });
+      ctx.globalAlpha = 1;
+    }
+  }
+
   function drawLamp(P, step) {
     var cx = 346;
     // stepped flicker glow (stronger in the evening)
@@ -846,20 +1005,22 @@
     circle(cx, 177, 3, '#FFD98A');
   }
 
-  function steam(x, y, step, phase) {
-    for (var i = 0; i < 3; i++) {
-      var t = (step + phase + i * 2) % 6;
+  function steam(x, y, step, phase, boost) {
+    var wisps = boost ? 5 : 3; // timer running: fuller, taller steam
+    for (var i = 0; i < wisps; i++) {
+      var t = (step + phase + i * 2) % (boost ? 8 : 6);
       var yy = y - t * 3;
-      var xx = x + ((t % 2) ? 1 : -1) + i * 4;
-      ctx.globalAlpha = 0.75 - t * 0.11;
+      var xx = x + ((t % 2) ? 1 : -1) + (i % 3) * 4;
+      ctx.globalAlpha = Math.max(0.12, (boost ? 0.95 : 0.75) - t * 0.11);
       R(xx, yy, 2, 2, isDark() ? '#D8CBE8' : '#B98A9E');
     }
     ctx.globalAlpha = 1;
   }
 
   function drawDesk(P, now, date, step) {
-    var dy = liftFor('calendar', now);
-    var x = 358, top = 200 + dy;
+    /* The desk itself is furniture (no zone); its three objects lift
+       independently on hover/click, matching their own hit zones. */
+    var x = 358, top = 200;
     ellipse(416, 262, 62, 4, 'rgba(90,45,30,0.25)');
     // legs + front + drawers
     R(x + 6, top + 44, 5, 14, P.woodDark); R(x + 105, top + 44, 5, 14, P.woodDark);
@@ -871,8 +1032,9 @@
     // desktop slab
     R(x - 2, top, 120, 7, P.woodLight); outline(x - 2, top, 120, 7, P.woodDark);
     R(x - 2, top, 120, 2, shade(P.woodLight, 0.25));
-    // desk calendar: month abbrev + big day number, crisp pixel text
-    var calX = x + 8, calY = top - 34;
+    // desk calendar (Calendar zone): month abbrev + big day number
+    var calDy = liftFor('calendar', now);
+    var calX = DESK_CAL_RECT.x, calY = DESK_CAL_RECT.y + calDy;
     R(calX + 2, top - 2, 30, 3, 'rgba(90,45,30,0.3)');
     R(calX, calY, 30, 34, '#FFFDF8'); outline(calX, calY, 30, 34, '#D9B98F');
     R(calX, calY, 30, 11, '#C65D7B');
@@ -882,23 +1044,46 @@
     drawText(String(date.getDate()), calX + 15, calY + 22.5, '#4A2B3A',
       { size: 16, weight: 800 });
     circle(calX + 7, calY - 1, 2, P.woodDark); circle(calX + 23, calY - 1, 2, P.woodDark);
-    // book stack
-    var bx = x + 48;
-    R(bx, top - 6, 30, 6, '#CEB5D4'); outline(bx, top - 6, 30, 6, 'rgba(70,35,45,0.4)');
-    R(bx + 3, top - 12, 26, 6, '#EFA8BE'); outline(bx + 3, top - 12, 26, 6, 'rgba(70,35,45,0.4)');
-    R(bx + 6, top - 17, 21, 5, '#A8DFCF'); outline(bx + 6, top - 17, 21, 5, 'rgba(70,35,45,0.4)');
-    // mug with steam
+    // book + flashcard stack (Flashcard sets zone)
+    var stackDy = liftFor('flashcards', now);
+    var bx = DESK_STACK_RECT.x, by = top + stackDy;
+    R(bx, by - 6, 30, 6, '#CEB5D4'); outline(bx, by - 6, 30, 6, 'rgba(70,35,45,0.4)');
+    R(bx + 3, by - 12, 26, 6, '#EFA8BE'); outline(bx + 3, by - 12, 26, 6, 'rgba(70,35,45,0.4)');
+    R(bx + 6, by - 17, 21, 5, '#A8DFCF'); outline(bx + 6, by - 17, 21, 5, 'rgba(70,35,45,0.4)');
+    // a white index card on top, with ruled lines — the flashcard cue
+    R(bx + 8, by - 20, 17, 4, '#FFFDF8'); outline(bx + 8, by - 20, 17, 4, '#D9B98F');
+    R(bx + 10, by - 18, 9, 1, 'rgba(198,93,123,0.75)');
+    R(bx + 21, by - 18, 2, 1, 'rgba(78,122,177,0.8)');
+    if (data.flashcardCount > 0) {
+      circle(bx + 29, by - 19, 6, '#FFFFFF');
+      circle(bx + 29, by - 19, 5, '#C65D7B');
+      drawText(data.flashcardCount > 9 ? '9+' : String(data.flashcardCount),
+        bx + 29, by - 19, '#FFFFFF', { size: 7, weight: 800 });
+    }
+    // exam countdown badge: a pill label on the desk front, nearest
+    // exam only ("ESP · 12 days"); clicking it opens the calendar
+    var exam = nearestExam(date);
+    if (exam) {
+      var bdy = liftFor('exam-badge', now);
+      pill(x + 58, top + 31 + bdy, '🎓 ' + countdownLabel(exam), '#FFFFFF',
+        { size: 8.5, weight: 800, maxW: 96, minSize: 6.5, padX: 12, h: 16,
+          bg: exam.daysLeft <= 1 ? '#D6455B' : '#C65D7B', border: '#8A3A52' });
+    }
+    // mug with steam (Coffee zone; fuller steam while the study timer runs)
     var mx = x + 88;
-    steam(mx + 3, top - 14, step, 0);
+    steam(mx + 3, top - 14, step, 0, !!data.timerRunning);
     R(mx, top - 12, 12, 12, '#F3C6D3'); outline(mx, top - 12, 12, 12, '#C98CA3');
     R(mx, top - 12, 12, 3, '#8A5A3B');
     R(mx + 12, top - 9, 3, 2, '#C98CA3'); R(mx + 12, top - 4, 3, 2, '#C98CA3'); R(mx + 14, top - 9, 2, 7, '#C98CA3');
     px(mx + 6, top - 8, '#C65D7B'); R(mx + 5, top - 7, 3, 3, '#C65D7B'); px(mx + 6, top - 4, '#C65D7B');
-    // pencil cup
-    var pxp = x + 104;
-    line(pxp + 3, top - 8, pxp, top - 20, '#E9C46A', 2);
-    line(pxp + 6, top - 8, pxp + 8, top - 21, '#4E7AB1', 2);
-    R(pxp, top - 9, 10, 9, '#B7D4EE'); outline(pxp, top - 9, 10, 9, '#7FA8C9');
+    // pen cup (Pen settings zone)
+    var cupDy = liftFor('pen-settings', now);
+    var pxp = DESK_CUP_RECT.x, py = top + cupDy;
+    line(pxp + 3, py - 8, pxp, py - 20, '#E9C46A', 2);
+    line(pxp + 5, py - 8, pxp + 5, py - 21, '#C65D7B', 2);
+    line(pxp + 7, py - 8, pxp + 9, py - 20, '#4E7AB1', 2);
+    R(pxp, py - 9, 10, 9, '#B7D4EE'); outline(pxp, py - 9, 10, 9, '#7FA8C9');
+    R(pxp, py - 9, 10, 2, '#8FB8DC');
   }
 
   function drawCat(step) {
@@ -1012,6 +1197,7 @@
     });
     drawWhiteboard(P, now);
     drawPlant(P, step);
+    drawVinylShelf(P, step, now);
     drawLamp(P, step);
     drawDesk(P, now, date, step);
     // sofa + coffee table (incl. cat) shifted left as one group;
@@ -1164,6 +1350,10 @@
       if (d.notebooksByBc) data.notebooksByBc = d.notebooksByBc;
       if (d.pinNotes) data.pinNotes = d.pinNotes;
       if (typeof d.remindCount === 'number') data.remindCount = d.remindCount;
+      if (typeof d.musicPlaying === 'boolean') data.musicPlaying = d.musicPlaying;
+      if (typeof d.flashcardCount === 'number') data.flashcardCount = d.flashcardCount;
+      if (d.exams) data.exams = d.exams;
+      if (typeof d.timerRunning === 'boolean') data.timerRunning = d.timerRunning;
       buildZones();
       if (ctx) drawScene(performance.now(), new Date());
     },
@@ -1184,6 +1374,17 @@
       ctx = prevCtx; data = prevData; hover = prevHover;
     },
     _zones: function () { return buildZones(); },
+    _geometry: { WINDOW_RECT: WINDOW_RECT, REMIND_RECT: REMIND_RECT,
+      DESK_CAL_RECT: DESK_CAL_RECT, DESK_STACK_RECT: DESK_STACK_RECT,
+      DESK_CUP_RECT: DESK_CUP_RECT },
+    _countdown: function (exams, date) {
+      var prev = data;
+      data = { exams: exams || [] };
+      var exam = nearestExam(date || new Date());
+      data = prev;
+      return exam ? { name: exam.name, date: exam.date, daysLeft: exam.daysLeft,
+                      label: countdownLabel(exam) } : null;
+    },
     W: W, H: H, SS: SS
   };
   if (typeof window !== 'undefined') window.PixelHome = api;
