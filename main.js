@@ -529,6 +529,18 @@ function registerIpc() {
   ipcMain.handle('organizer:add-pin-picture', safe((e, dataUrl, x, y) => org().addPinPicture(baseDir, dataUrl, x, y)));
   ipcMain.handle('organizer:update-pin-note', safe((e, id, patch) => org().updatePinNote(baseDir, id, patch)));
   ipcMain.handle('organizer:delete-pin-note', safe((e, id) => org().deletePinNote(baseDir, id)));
+  ipcMain.handle('organizer:list-exams', safe(() => org().listExams(baseDir)));
+  ipcMain.handle('organizer:add-exam', safe((e, exam) => org().addExam(baseDir, exam)));
+  ipcMain.handle('organizer:delete-exam', safe((e, id) => org().deleteExam(baseDir, id)));
+  ipcMain.handle('organizer:get-study-stats', safe(() => org().getStudyStats(baseDir)));
+  ipcMain.handle('organizer:log-study-session', safe((e, session) => org().logStudySession(baseDir, session)));
+  ipcMain.handle('organizer:save-study-prefs', safe((e, prefs) => org().saveStudyPrefs(baseDir, prefs)));
+  ipcMain.handle('organizer:notify', safe((e, title, body) => {
+    if (Notification.isSupported()) {
+      new Notification({ title: String(title || 'MacNotes'), body: String(body || '') }).show();
+    }
+    return { ok: true };
+  }));
 
   ipcMain.handle('updater:get-state', safe(() => updaterState()));
   ipcMain.handle('updater:set-token', safe((e, token) => {
@@ -558,7 +570,16 @@ function registerIpc() {
   ipcMain.handle('ai:recognize', safe((e, imageBase64) => Ai.recognizeHandwriting(baseDir, imageBase64)));
   ipcMain.handle('ai:summarize', safe((e, input) => Ai.summarize(baseDir, input)));
   ipcMain.handle('ai:chat', safe((e, input) => Ai.chatAboutNotebook(baseDir, input)));
-  ipcMain.handle('ai:flashcards', safe((e, input) => Ai.makeFlashcards(baseDir, input)));
+  ipcMain.handle('ai:flashcards', safe(async (e, input) => {
+    const out = await Ai.makeFlashcards(baseDir, input);
+    // Coffee-cup stats count flashcard sets made (decks are not stored).
+    try {
+      org().recordFlashcardSet(baseDir, {
+        title: input && input.title, cards: out && out.cards ? out.cards.length : 0,
+      });
+    } catch (err) { /* stats must never break the AI result */ }
+    return out;
+  }));
 
   ipcMain.handle('dialog:open-pdf', safe(async () => {
     const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {

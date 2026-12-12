@@ -461,6 +461,7 @@ function savePage(baseDir, bcId, notebookId, page) {
      bookmark, template and any unknown fields round-trip. Missing
      round-2 fields get defaults. */
   const clean = normalizePage(page, meta);
+  clean.updatedAt = new Date().toISOString(); // page-edit day for study stats
   snapshotPage(baseDir, bcId, notebookId, page.id); // version history, before overwrite
   writeJsonAtomic(pagePath(baseDir, bcId, notebookId, page.id), clean);
   if (!(meta.pageOrder || []).includes(page.id)) {

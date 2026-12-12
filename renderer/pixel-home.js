@@ -66,7 +66,7 @@
 
   /* ---------- state ---------- */
   var canvas = null, ctx = null, cb = {};
-  var data = { bookcases: [], notebooksByBc: {}, pinNotes: [], remindCount: 0 };
+  var data = { bookcases: [], notebooksByBc: {}, pinNotes: [], remindCount: 0, exams: [], timerRunning: false };
   var hover = null;          // hovered hit-zone
   var pop = null;            // {id, start} click bounce
   var sparkles = [];         // click sparkle particles
@@ -355,7 +355,20 @@
       action: function () { cb.onZone && cb.onZone('reminds'); } });
     zones.push({ id: 'pinboard', x: 394, y: 114, w: 78, h: 62, tip: 'Pinboard — sticky notes & pictures',
       action: function () { cb.onZone && cb.onZone('pinboard'); } });
-    zones.push({ id: 'calendar', x: 356, y: 162, w: 120, h: 96, tip: 'Calendar — on the desk',
+    /* Coffee mug on the desk (drawn at x 446..462, y 188..200): its
+       zone sits inside the calendar/desk zone, so it must come first.
+       The exam badge pill on the desk front is likewise first. */
+    zones.push({ id: 'coffee', x: 441, y: 180, w: 26, h: 27,
+      tip: data.timerRunning ? 'Coffee — study timer running' : 'Coffee — study stats & timer',
+      action: function () { cb.onZone && cb.onZone('coffee'); } });
+    var exam = nearestExam(new Date());
+    if (exam) {
+      zones.push({ id: 'exam-badge', x: 366, y: 220, w: 100, h: 22,
+        tip: countdownLabel(exam) + ' — exam countdown',
+        action: function () { cb.onZone && cb.onZone('calendar'); } });
+    }
+    zones.push({ id: 'calendar', x: 356, y: 162, w: 120, h: 96,
+      tip: exam ? 'Calendar — ' + countdownLabel(exam) : 'Calendar — on the desk',
       action: function () { cb.onZone && cb.onZone('calendar'); } });
     zones.push({ id: 'new-bookcase', x: 32, y: 24, w: 80, h: 21, tip: 'Add a new bookcase',
       action: function () { cb.onNewBookcase && cb.onNewBookcase(); } });
@@ -377,6 +390,35 @@
       dy -= Math.round(4 * Math.sin(Math.PI * ph));
     }
     return dy;
+  }
+
+  /* ---------- exam countdown (desk calendar badge) ---------- */
+  function daysUntilExam(dateKey, from) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dateKey || ''));
+    if (!m) return null;
+    var f = from || new Date();
+    var a = Date.UTC(f.getFullYear(), f.getMonth(), f.getDate());
+    var b = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    return Math.round((b - a) / 86400000);
+  }
+  /* Nearest exam today-or-later, with daysLeft; null when none. The
+     badge text is computed from the frame's date, so it rolls over
+     at midnight with the room's normal redraw. */
+  function nearestExam(from) {
+    var best = null;
+    (data.exams || []).forEach(function (e) {
+      if (!e || !e.name) return;
+      var days = daysUntilExam(e.date, from);
+      if (days == null || days < 0) return;
+      if (!best || days < best.daysLeft) best = { name: e.name, date: e.date, daysLeft: days };
+    });
+    return best;
+  }
+  function countdownLabel(exam) {
+    if (!exam) return '';
+    if (exam.daysLeft === 0) return exam.name + ' · today!';
+    if (exam.daysLeft === 1) return exam.name + ' · tomorrow';
+    return exam.name + ' · ' + exam.daysLeft + ' days';
   }
 
   /* ---------- room shell ---------- */
@@ -846,12 +888,13 @@
     circle(cx, 177, 3, '#FFD98A');
   }
 
-  function steam(x, y, step, phase) {
-    for (var i = 0; i < 3; i++) {
-      var t = (step + phase + i * 2) % 6;
+  function steam(x, y, step, phase, boost) {
+    var wisps = boost ? 5 : 3; // timer running: fuller, taller steam
+    for (var i = 0; i < wisps; i++) {
+      var t = (step + phase + i * 2) % (boost ? 8 : 6);
       var yy = y - t * 3;
-      var xx = x + ((t % 2) ? 1 : -1) + i * 4;
-      ctx.globalAlpha = 0.75 - t * 0.11;
+      var xx = x + ((t % 2) ? 1 : -1) + (i % 3) * 4;
+      ctx.globalAlpha = Math.max(0.12, (boost ? 0.95 : 0.75) - t * 0.11);
       R(xx, yy, 2, 2, isDark() ? '#D8CBE8' : '#B98A9E');
     }
     ctx.globalAlpha = 1;
@@ -887,9 +930,18 @@
     R(bx, top - 6, 30, 6, '#CEB5D4'); outline(bx, top - 6, 30, 6, 'rgba(70,35,45,0.4)');
     R(bx + 3, top - 12, 26, 6, '#EFA8BE'); outline(bx + 3, top - 12, 26, 6, 'rgba(70,35,45,0.4)');
     R(bx + 6, top - 17, 21, 5, '#A8DFCF'); outline(bx + 6, top - 17, 21, 5, 'rgba(70,35,45,0.4)');
-    // mug with steam
+    // exam countdown badge: a pill label on the desk front, nearest
+    // exam only ("ESP · 12 days"); clicking it opens the calendar
+    var exam = nearestExam(date);
+    if (exam) {
+      var bdy = liftFor('exam-badge', now);
+      pill(x + 58, top + 31 + bdy, '🎓 ' + countdownLabel(exam), '#FFFFFF',
+        { size: 8.5, weight: 800, maxW: 96, minSize: 6.5, padX: 12, h: 16,
+          bg: exam.daysLeft <= 1 ? '#D6455B' : '#C65D7B', border: '#8A3A52' });
+    }
+    // mug with steam (fuller steam while the study timer runs)
     var mx = x + 88;
-    steam(mx + 3, top - 14, step, 0);
+    steam(mx + 3, top - 14, step, 0, !!data.timerRunning);
     R(mx, top - 12, 12, 12, '#F3C6D3'); outline(mx, top - 12, 12, 12, '#C98CA3');
     R(mx, top - 12, 12, 3, '#8A5A3B');
     R(mx + 12, top - 9, 3, 2, '#C98CA3'); R(mx + 12, top - 4, 3, 2, '#C98CA3'); R(mx + 14, top - 9, 2, 7, '#C98CA3');
@@ -1164,6 +1216,8 @@
       if (d.notebooksByBc) data.notebooksByBc = d.notebooksByBc;
       if (d.pinNotes) data.pinNotes = d.pinNotes;
       if (typeof d.remindCount === 'number') data.remindCount = d.remindCount;
+      if (d.exams) data.exams = d.exams;
+      if (typeof d.timerRunning === 'boolean') data.timerRunning = d.timerRunning;
       buildZones();
       if (ctx) drawScene(performance.now(), new Date());
     },
@@ -1184,6 +1238,14 @@
       ctx = prevCtx; data = prevData; hover = prevHover;
     },
     _zones: function () { return buildZones(); },
+    _countdown: function (exams, date) {
+      var prev = data;
+      data = { exams: exams || [] };
+      var exam = nearestExam(date || new Date());
+      data = prev;
+      return exam ? { name: exam.name, date: exam.date, daysLeft: exam.daysLeft,
+                      label: countdownLabel(exam) } : null;
+    },
     W: W, H: H, SS: SS
   };
   if (typeof window !== 'undefined') window.PixelHome = api;
