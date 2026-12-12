@@ -16,8 +16,20 @@
  *   'inkpen'         fountain pen: width varies strongly with pressure AND
  *                    velocity (slow = thick, fast = hairline), tapered ends
  *   'highlighter'    wide translucent multiply marker (v1)
- *   'eraser'         stroke eraser: deletes whole strokes it touches,
- *                    including shapes (touch the shape outline)
+ *   'eraser'         normal area eraser: removes ink wherever its disc
+ *                    passes, splitting strokes (pen/pencil/inkpen/
+ *                    highlighter) into the pieces that remain — a stroke
+ *                    is never deleted whole just for being touched. A
+ *                    shape it touches becomes a pen polyline along its
+ *                    outline, then splits the same way. Eraser diameter
+ *                    follows setSize() (size + 8 page px, matching the
+ *                    cursor ring). One drag = one undo step. Public API:
+ *                    eraseAt(x, y[, radius]) one-shot, or
+ *                    beginEraseGesture/eraseGestureTo/endEraseGesture
+ *                    for hosts with their own pointer surface (zoom
+ *                    box); DrawEngine.eraseFromStrokes(strokes, x1, y1,
+ *                    x2, y2, radius) is the pure helper other surfaces
+ *                    (whiteboard) share.
  *   'shape-line'     drag = straight line; hold still ~350ms = snap angle
  *                    to the nearest 15 degrees
  *   'shape-rect'     drag = rectangle; hold = snap to a square
@@ -245,6 +257,205 @@
     return stroke;
   }
 
+  // ---------------------------------------------------------- area eraser
+  // The eraser is a normal area eraser: it removes ink wherever its disc
+  // passes, splitting strokes into the pieces that remain (never deleting
+  // a whole stroke just for touching it). Splitting — rather than a
+  // destination-out mask — keeps the saved model plain strokes, so
+  // persistence, thumbnails, whiteboard/pin previews and PNG/PDF export
+  // (which draw the composited canvas / the same stroke list) all reflect
+  // the erasure with no extra plumbing, undo snapshots keep working, and
+  // new ink can be drawn over an erased spot. A shape touched by the
+  // eraser is converted to a pen polyline along its outline, then split
+  // the same way; untouched shapes stay shapes.
+
+  // Half the rendered width of a stroke at a point (page px).
+  function strokeHalfWidth(stroke, point) {
+    var size = stroke.size || 3;
+    var p = point && point.p != null ? point.p : 0.5;
+    if (stroke.tool === 'highlighter') return size * 3 / 2;
+    if (stroke.tool === 'pencil') return pencilWidth(size, p) / 2;
+    if (stroke.tool === 'inkpen') {
+      return (point && point.w != null ? point.w : inkTargetWidth(size, p, 0.3)) / 2;
+    }
+    if (stroke.tool === 'shape') return size / 2;
+    return size * (0.4 + 0.6 * p) / 2; // pen
+  }
+
+  function segmentsCross(ax, ay, bx, by, cx, cy, dx, dy) {
+    function orient(px, py, qx, qy, rx, ry) {
+      var v = (qy - py) * (rx - qx) - (qx - px) * (ry - qy);
+      return v === 0 ? 0 : (v > 0 ? 1 : -1);
+    }
+    var o1 = orient(ax, ay, bx, by, cx, cy);
+    var o2 = orient(ax, ay, bx, by, dx, dy);
+    var o3 = orient(cx, cy, dx, dy, ax, ay);
+    var o4 = orient(cx, cy, dx, dy, bx, by);
+    return o1 !== o2 && o3 !== o4;
+  }
+
+  // Distance between segments (a-b) and (c-d); 0 when they cross.
+  function distSegmentToSegment(ax, ay, bx, by, cx, cy, dx, dy) {
+    if (segmentsCross(ax, ay, bx, by, cx, cy, dx, dy)) return 0;
+    return Math.min(
+      distToSegment(ax, ay, cx, cy, dx, dy),
+      distToSegment(bx, by, cx, cy, dx, dy),
+      distToSegment(cx, cy, ax, ay, bx, by),
+      distToSegment(dx, dy, ax, ay, bx, by));
+  }
+
+  function clonePoint(q) {
+    var out = { x: q.x, y: q.y };
+    if (q.p != null) out.p = q.p;
+    if (q.t != null) out.t = q.t;
+    if (q.w != null) out.w = q.w;
+    return out;
+  }
+
+  function lerpPoint(a, b, t) {
+    var out = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+    ['p', 't', 'w'].forEach(function (k) {
+      if (a[k] != null && b[k] != null) out[k] = a[k] + (b[k] - a[k]) * t;
+      else if (a[k] != null) out[k] = a[k];
+      else if (b[k] != null) out[k] = b[k];
+    });
+    return out;
+  }
+
+  // Outline of a shape as a densified polyline (p = 1 so a pen stroke of
+  // the same size renders at the shape's outline width). Closed shapes
+  // repeat the first point at the end. Densified at ~5px so the pen
+  // renderer's midpoint smoothing does not round the corners away.
+  function shapeToPoints(s) {
+    var verts;
+    if (s.shape === 'circle') {
+      var cx = (s.x1 + s.x2) / 2, cy = (s.y1 + s.y2) / 2;
+      var rx = Math.abs(s.x2 - s.x1) / 2, ry = Math.abs(s.y2 - s.y1) / 2;
+      var n = Math.max(24, Math.min(220,
+        Math.ceil(Math.PI * (rx + ry) / 5)));
+      verts = [];
+      for (var i = 0; i <= n; i++) {
+        var a = (i / n) * Math.PI * 2;
+        verts.push({ x: cx + rx * Math.cos(a), y: cy + ry * Math.sin(a), p: 1 });
+      }
+      return verts;
+    }
+    if (s.shape === 'line') {
+      verts = [{ x: s.x1, y: s.y1, p: 1 }, { x: s.x2, y: s.y2, p: 1 }];
+    } else if (s.shape === 'triangle') {
+      verts = [{ x: (s.x1 + s.x2) / 2, y: s.y1, p: 1 },
+        { x: s.x1, y: s.y2, p: 1 }, { x: s.x2, y: s.y2, p: 1 },
+        { x: (s.x1 + s.x2) / 2, y: s.y1, p: 1 }];
+    } else { // rect
+      verts = [{ x: s.x1, y: s.y1, p: 1 }, { x: s.x2, y: s.y1, p: 1 },
+        { x: s.x2, y: s.y2, p: 1 }, { x: s.x1, y: s.y2, p: 1 },
+        { x: s.x1, y: s.y1, p: 1 }];
+    }
+    var pts = [verts[0]];
+    for (var j = 1; j < verts.length; j++) {
+      var a2 = verts[j - 1], b2 = verts[j];
+      var steps = Math.max(1, Math.ceil(Math.hypot(b2.x - a2.x, b2.y - a2.y) / 5));
+      for (var k = 1; k <= steps; k++) pts.push(lerpPoint(a2, b2, k / steps));
+    }
+    return pts;
+  }
+
+  // Erase the capsule (x1,y1)-(x2,y2) of the given radius from one stroke.
+  // Returns null when nothing was erased (stroke untouched), otherwise the
+  // array of remaining pieces (possibly empty). Only segments near the
+  // capsule are subdivided (~2px samples) so the cut follows the eraser
+  // edge even on sparse strokes, without densifying the whole stroke.
+  function eraseFromStroke(stroke, x1, y1, x2, y2, radius) {
+    if (!stroke) return null;
+    // Upper bound on half the rendered width, by tool (exact per-point
+    // widths are used when classifying samples below).
+    var size = stroke.size || 3;
+    var maxHalf = stroke.tool === 'highlighter' ? size * 1.5
+      : stroke.tool === 'inkpen' ? size
+      : stroke.tool === 'pencil' ? size * 0.36
+      : size / 2;
+    var reach = radius + Math.min(maxHalf, 3);
+    // Quick reject before touching points: stroke bounds vs capsule
+    // bounds (keeps a drag over a dense page cheap).
+    var b = strokeBounds(stroke);
+    if (b) {
+      var pad = reach + maxHalf;
+      if (b.x - pad > Math.max(x1, x2) || b.x + b.w + pad < Math.min(x1, x2) ||
+          b.y - pad > Math.max(y1, y2) || b.y + b.h + pad < Math.min(y1, y2)) {
+        return null;
+      }
+    }
+    var src = stroke.tool === 'shape' ? shapeToPoints(stroke) : (stroke.points || []);
+    if (src.length === 0) return null;
+    // Sample the polyline: original points far from the capsule, ~2px
+    // interpolated samples near it.
+    var samples = [clonePoint(src[0])];
+    if (src.length === 1) {
+      // single dot: handled by the classification below
+    } else {
+      for (var i = 1; i < src.length; i++) {
+        var a = src[i - 1], c = src[i];
+        var near = distSegmentToSegment(a.x, a.y, c.x, c.y, x1, y1, x2, y2) <= reach + 2;
+        if (!near) {
+          samples.push(clonePoint(c));
+        } else {
+          var steps = Math.max(1, Math.ceil(Math.hypot(c.x - a.x, c.y - a.y) / 2));
+          for (var k = 1; k <= steps; k++) samples.push(lerpPoint(a, c, k / steps));
+        }
+      }
+    }
+    // A sample is erased when the eraser disc covers the ink there: the
+    // centreline within radius + half the ink width (capped, so a small
+    // eraser on a wide highlighter band does not clear far beyond its
+    // cursor).
+    var runs = [];
+    var run = null;
+    var erasedAny = false;
+    for (var s2 = 0; s2 < samples.length; s2++) {
+      var q = samples[s2];
+      var eff = radius + Math.min(strokeHalfWidth(stroke, q), 3);
+      if (distToSegment(q.x, q.y, x1, y1, x2, y2) <= eff) {
+        erasedAny = true;
+        run = null;
+      } else {
+        if (!run) { run = []; runs.push(run); }
+        run.push(q);
+      }
+    }
+    if (!erasedAny) return null;
+    return runs.map(function (pts) {
+      var piece = {};
+      Object.keys(stroke).forEach(function (key) {
+        if (key !== 'points' && key !== 'shape' &&
+            key !== 'x1' && key !== 'y1' && key !== 'x2' && key !== 'y2') {
+          piece[key] = stroke[key];
+        }
+      });
+      if (stroke.tool === 'shape') piece.tool = 'pen';
+      piece.points = pts;
+      return piece;
+    });
+  }
+
+  // Erase a capsule from a stroke list. Untouched strokes keep their
+  // identity and order; affected strokes are replaced in place by their
+  // remaining pieces, so layering is preserved.
+  // -> { strokes, changed }
+  function eraseFromStrokes(strokes, x1, y1, x2, y2, radius) {
+    var out = [];
+    var changed = false;
+    (strokes || []).forEach(function (stroke) {
+      var pieces = eraseFromStroke(stroke, x1, y1, x2, y2, radius);
+      if (pieces === null) {
+        out.push(stroke);
+      } else {
+        changed = true;
+        pieces.forEach(function (p) { out.push(p); });
+      }
+    });
+    return { strokes: changed ? out : (strokes || []), changed: changed };
+  }
+
   // Snap a shape box to its "perfect" form (hold-to-snap):
   // line -> angle to nearest 15deg (length kept), rect -> square,
   // circle -> equal axes, triangle -> equilateral height. Drag direction
@@ -397,7 +608,8 @@
     this._guidedByRuler = false;
     this._erasing = false; // an eraser gesture is in progress
     this._eraseChanged = false;
-    this._eraseSnapshot = null;
+    this._eraseLast = null; // last eraser position (capsule sweep)
+    this._eraseRadius = null; // gesture radius override (zoom box)
 
     this._shapeDrag = null; // {shape, points, snapped, holdTimer, anchorX, anchorY, lastMoveAt}
     this._lassoLoop = null; // points while looping
@@ -993,10 +1205,7 @@
     var pos = this._toPageCoords(e);
 
     if (this.tool === 'eraser') {
-      this._erasing = true;
-      this._eraseChanged = false;
-      this._eraseSnapshot = cloneStrokes(this.strokes);
-      this._eraseAt(pos.x, pos.y);
+      this.beginEraseGesture(pos.x, pos.y);
       this._updateEraserCursor(pos.x, pos.y);
       return;
     }
@@ -1109,7 +1318,20 @@
     var pos = this._toPageCoords(e);
 
     if (this._erasing) {
-      this._eraseAt(pos.x, pos.y);
+      // Coalesced samples + capsule sweep between them: a fast drag
+      // leaves no unerased gaps.
+      var evts = null;
+      if (typeof e.getCoalescedEvents === 'function') {
+        try { evts = e.getCoalescedEvents(); } catch (err) { evts = null; }
+      }
+      if (evts && evts.length > 1) {
+        for (var ei = 0; ei < evts.length; ei++) {
+          var ep = this._toPageCoords(evts[ei]);
+          this.eraseGestureTo(ep.x, ep.y);
+        }
+      } else {
+        this.eraseGestureTo(pos.x, pos.y);
+      }
       this._updateEraserCursor(pos.x, pos.y);
       return;
     }
@@ -1170,12 +1392,7 @@
 
   DrawEngine.prototype._onPointerUp = function (e) {
     if (this._erasing) {
-      this._erasing = false;
-      if (this._eraseChanged) {
-        this._pushHistory();
-        this._scheduleChange();
-      }
-      this._eraseSnapshot = null;
+      this.endEraseGesture();
       this._hideEraserCursor();
       return;
     }
@@ -1265,7 +1482,7 @@
   DrawEngine.prototype._onPointerLeave = function (e) {
     // Pointer capture usually keeps events flowing; if capture is lost
     // mid-gesture, finish it rather than leaving it dangling.
-    if (this._drawing || this._shapeDrag || this._lassoLoop ||
+    if (this._drawing || this._erasing || this._shapeDrag || this._lassoLoop ||
         this._selectionMove || this._rulerDrag) {
       this._onPointerUp(e);
     }
@@ -1283,6 +1500,7 @@
     this._drawing = false;
     this._current = null;
     this._guidedByRuler = false;
+    if (this._erasing) this.endEraseGesture();
   };
 
   // ------------------------------------------------------------------- shapes
@@ -1742,37 +1960,55 @@
 
   // ------------------------------------------------------------------- eraser
 
-  DrawEngine.prototype._eraseAt = function (x, y) {
-    var radius = this.size / 2 + 4;
-    var removed = false;
-    for (var i = this.strokes.length - 1; i >= 0; i--) {
-      if (this._strokeHit(this.strokes[i], x, y, radius)) {
-        this.strokes.splice(i, 1);
-        removed = true;
-      }
+  // Area eraser gesture: begin -> eraseGestureTo (capsule sweep from the
+  // previous position) -> end. The whole drag is ONE undo step and one
+  // onChange. Radius defaults to the cursor ring (size/2 + 4 page px, so
+  // the Size control drives the eraser too); hosts may pass their own.
+  DrawEngine.prototype.beginEraseGesture = function (x, y, radius) {
+    this._erasing = true;
+    this._eraseChanged = false;
+    this._eraseRadius = (typeof radius === 'number' && radius > 0)
+      ? radius : this.size / 2 + 4;
+    this._eraseLast = { x: x, y: y };
+    this._eraseSegment(x, y, x, y);
+  };
+
+  DrawEngine.prototype.eraseGestureTo = function (x, y) {
+    if (!this._erasing) return;
+    var last = this._eraseLast || { x: x, y: y };
+    this._eraseSegment(last.x, last.y, x, y);
+    this._eraseLast = { x: x, y: y };
+  };
+
+  DrawEngine.prototype.endEraseGesture = function () {
+    if (!this._erasing) return false;
+    this._erasing = false;
+    this._eraseLast = null;
+    this._eraseRadius = null;
+    var changed = this._eraseChanged;
+    this._eraseChanged = false;
+    if (changed) {
+      this._pushHistory();
+      this._scheduleChange();
     }
-    if (removed) {
+    return changed;
+  };
+
+  // One-shot area erase at a point (single undo step). Returns changed.
+  DrawEngine.prototype.eraseAt = function (x, y, radius) {
+    this.beginEraseGesture(x, y, radius);
+    return this.endEraseGesture();
+  };
+
+  DrawEngine.prototype._eraseSegment = function (x1, y1, x2, y2) {
+    var radius = this._eraseRadius != null ? this._eraseRadius : this.size / 2 + 4;
+    var result = eraseFromStrokes(this.strokes, x1, y1, x2, y2, radius);
+    if (result.changed) {
+      this.strokes = result.strokes;
       this._eraseChanged = true;
       this._setSelection([]);
       this.redraw();
     }
-  };
-
-  DrawEngine.prototype._strokeHit = function (stroke, x, y, radius) {
-    var pts = strokeSamplePoints(stroke);
-    if (pts.length === 0) return false;
-    var reach = radius + (stroke.tool === 'shape' ? (stroke.size || 3) / 2 : 0);
-    if (pts.length === 1) {
-      return Math.hypot(pts[0].x - x, pts[0].y - y) <= reach;
-    }
-    var closed = stroke.tool === 'shape' && stroke.shape !== 'line';
-    var n = closed ? pts.length : pts.length - 1;
-    for (var i = 0; i < n; i++) {
-      var a = pts[i];
-      var b = pts[(i + 1) % pts.length];
-      if (distToSegment(x, y, a.x, a.y, b.x, b.y) <= reach) return true;
-    }
-    return false;
   };
 
   // Optional circle cursor feedback for the eraser: a plain div ring that
@@ -1847,6 +2083,7 @@
   };
 
   DrawEngine.TOOLS = TOOLS.slice();
+  DrawEngine.eraseFromStrokes = eraseFromStrokes;
   DrawEngine.SHAPE_HOLD_MS = SHAPE_HOLD_MS;
   DrawEngine.HIGHLIGHT_ALPHA = HIGHLIGHT_ALPHA;
 
@@ -1874,7 +2111,9 @@
       distanceToRuler: distanceToRuler,
       zoomBoxToPagePoint: zoomBoxToPagePoint,
       pageToZoomBoxPoint: pageToZoomBoxPoint,
-      distToSegment: distToSegment
+      distToSegment: distToSegment,
+      eraseFromStrokes: eraseFromStrokes,
+      eraseFromStroke: eraseFromStroke
     };
   }
 })();

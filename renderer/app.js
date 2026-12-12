@@ -721,6 +721,9 @@
       b.type = 'button';
       b.onclick = () => {
         engine.setTool(t);
+        // No size control in this dialog: the area eraser gets a wider
+        // disc than the pen nib so it feels like a normal eraser.
+        engine.setSize(t === 'eraser' ? 10 : 3);
         tools.querySelectorAll('.pill-btn[data-tool]').forEach((x) => x.classList.toggle('active', x === b));
       };
       b.dataset.tool = t;
@@ -851,11 +854,19 @@
     return { x: (e.clientX - r.left - cam.x) / cam.zoom, y: (e.clientY - r.top - cam.y) / cam.zoom };
   }
   function wbEraseAt(pos) {
+    // Normal area eraser: split strokes where the disc passes (shared
+    // DrawEngine helper), sweeping a capsule from the last position so
+    // fast drags leave no gaps. Radius follows the whiteboard size
+    // slider, as before.
     const radius = 14 / wb.data.camera.zoom + wb.size;
-    const before = wb.data.strokes.length;
-    wb.data.strokes = wb.data.strokes.filter((s) =>
-      !(s.points || []).some((p) => Math.hypot(p.x - pos.x, p.y - pos.y) <= radius));
-    if (wb.data.strokes.length !== before) { drawWhiteboard(); wbMarkDirty(); }
+    const last = wb.eraseLast || pos;
+    const result = window.DrawEngine.eraseFromStrokes(
+      wb.data.strokes, last.x, last.y, pos.x, pos.y, radius);
+    wb.eraseLast = { x: pos.x, y: pos.y };
+    if (result.changed) {
+      wb.data.strokes = result.strokes;
+      drawWhiteboard(); wbMarkDirty();
+    }
   }
   function wireWhiteboard() {
     document.querySelectorAll('[data-wb-tool]').forEach((b) => {
@@ -930,7 +941,7 @@
         }
         return;
       }
-      if (wb.tool === 'eraser') { wb.erasing = true; wbEraseAt(pos); return; }
+      if (wb.tool === 'eraser') { wb.erasing = true; wb.eraseLast = null; wbEraseAt(pos); return; }
       wb.drawing = { tool: wb.tool, color: wb.color, size: wb.size, points: [{ x: pos.x, y: pos.y, p: e.pressure > 0 ? e.pressure : 0.5 }] };
       drawWhiteboard();
     });
@@ -948,7 +959,7 @@
     });
     const finish = () => {
       if (wb.panning) { wb.panning = null; wbMarkDirty(); }
-      if (wb.erasing) { wb.erasing = false; wbSnapshot(); }
+      if (wb.erasing) { wb.erasing = false; wb.eraseLast = null; wbSnapshot(); }
       if (wb.drawing) {
         wb.data.strokes.push(wb.drawing); wb.drawing = null;
         wbSnapshot(); drawWhiteboard(); wbMarkDirty();
@@ -1525,9 +1536,11 @@
       cv.setPointerCapture(e.pointerId);
       const pos = toPage(e);
       if (state.tool === 'eraser') {
-        const strokes = state.engine.getStrokes().filter((s) =>
-          !(s.points || []).some((p) => Math.hypot(p.x - pos.x, p.y - pos.y) <= 12));
-        state.engine.loadStrokes(strokes); markDirty(); drawZoombox(); return;
+        // Area eraser, same disc as the page (Size control + 8px ring);
+        // the drag is one undo step, finished in finish() below.
+        state.zoombox.erasing = true;
+        state.engine.beginEraseGesture(pos.x, pos.y, state.size / 2 + 4);
+        drawZoombox(); return;
       }
       const tool = ['pen', 'pencil', 'inkpen', 'highlighter'].includes(state.tool) ? state.tool : 'pen';
       state.zoombox.drawing = { tool, color: state.color, size: state.size,
@@ -1535,12 +1548,22 @@
       drawZoombox();
     });
     cv.addEventListener('pointermove', (e) => {
+      if (state.zoombox.erasing && state.engine) {
+        const pos = toPage(e);
+        state.engine.eraseGestureTo(pos.x, pos.y);
+        drawZoombox(); return;
+      }
       if (!state.zoombox.drawing) return;
       const pos = toPage(e);
       state.zoombox.drawing.points.push({ x: pos.x, y: pos.y, p: e.pressure > 0 ? e.pressure : 0.5 });
       drawZoombox();
     });
     const finish = () => {
+      if (state.zoombox.erasing && state.engine) {
+        state.zoombox.erasing = false;
+        if (state.engine.endEraseGesture()) markDirty();
+        drawZoombox(); return;
+      }
       if (!state.zoombox.drawing || !state.engine) return;
       const strokes = state.engine.getStrokes();
       strokes.push(state.zoombox.drawing);

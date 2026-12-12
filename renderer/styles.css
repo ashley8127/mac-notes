@@ -220,8 +220,9 @@ html[data-theme="dark"] .bc-nb-row button{background:rgba(42,46,74,.92)}
 /* ---------- pinboard ----------
    Panel chrome stays the rounded pink/navy style; only the board surface
    inside echoes the pixel room: stepped-corner wood frame, pegboard-cork
-   texture, washi corners and glossy pins. Picture notes are white
-   polaroids; text stickies keep their pastel colours. */
+   texture, washi corners on text stickies and glossy pins. Picture
+   notes are white polaroids held by the pin alone (no tape); text
+   stickies keep their pastel colours and tape. */
 .pinboard{position:relative;height:min(520px,58vh);overflow:hidden;
   border:10px solid var(--pin-frame);
   clip-path:polygon(16px 0,calc(100% - 16px) 0,calc(100% - 16px) 4px,calc(100% - 12px) 4px,
@@ -277,7 +278,8 @@ html[data-theme="dark"] .bc-nb-row button{background:rgba(42,46,74,.92)}
     radial-gradient(circle at 50% 55%,rgba(255,255,255,.28),rgba(0,0,0,.20) 82%),var(--pin-head);
   box-shadow:0 3px 5px rgba(60,20,35,.42),inset 0 -2px 3px rgba(0,0,0,.26),
     0 0 0 2px rgba(255,255,255,.34)}
-/* washi-tape corner */
+/* washi-tape corner (text stickies only — pinned pictures are held by
+   the push-pin alone, no tape; see .pin-note-picture::after below) */
 .pin-note::after{content:'';position:absolute;top:-7px;left:-15px;z-index:2;width:66px;height:18px;
   transform:rotate(-38deg);pointer-events:none;opacity:.88;
   background:repeating-linear-gradient(45deg,rgba(255,255,255,.36) 0 6px,transparent 6px 12px),
@@ -286,7 +288,9 @@ html[data-theme="dark"] .bc-nb-row button{background:rgba(42,46,74,.92)}
   box-shadow:0 1px 3px rgba(60,35,10,.24)}
 .pin-note .pin-text{position:relative;z-index:1;white-space:pre-wrap;word-break:break-word;
   max-height:118px;overflow:hidden}
-/* pinned picture = white polaroid paper, whatever colour was stored */
+/* pinned picture = white polaroid paper, whatever colour was stored;
+   pin only, no washi tape on the photo */
+.pin-note-picture::after{content:none;display:none}
 .pin-note-picture{background-color:#FFFFFF;padding:25px 12px 30px;border-radius:4px;
   background-image:linear-gradient(180deg,#FFFFFF,#FFF9FB 72%,#F5EAEE);
   box-shadow:0 1px 2px rgba(60,35,10,.24),0 12px 24px rgba(60,35,10,.34),
