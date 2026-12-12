@@ -43,7 +43,7 @@
     try {
       var state = await call('getState');
       var due = state.summary.due;
- btn.textContent = due > 0 ?'Study ·'+ due +'due':'Study';
+ btn.innerHTML = '<span class="mn-ic">' + window.MNIcon('cards') + '</span> Study' + (due > 0 ? ' · ' + due + ' due' : '');
       btn.classList.toggle('study-due', due > 0);
     } catch (e) { /* older backend: leave the plain label */ }
   }
@@ -101,7 +101,7 @@
 
     var actions = el('div', 'row-gap ai-actions');
     var reviewBtn = el('button', 'pill-btn solid',
-      summary.due > 0 ? '▶ Review ' + summary.due + ' due card' + (summary.due === 1 ? '' : 's') : '▶ Review due cards');
+      summary.due > 0 ? 'Review ' + summary.due + ' due card' + (summary.due === 1 ? '' : 's') : 'Review due cards');
     reviewBtn.disabled = summary.due === 0;
     reviewBtn.onclick = function () { startSession(modal, state, null); };
     actions.appendChild(reviewBtn);

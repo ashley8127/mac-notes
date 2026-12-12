@@ -1529,3 +1529,9 @@ html[data-theme="dark"] .mood-prompt{background:rgba(42,46,74,.94)}
 .quote-off{margin-top:16px;background:none;border:none;color:var(--muted);font-size:12.5px;
   text-decoration:underline;cursor:pointer}
 .quote-off:hover{color:var(--accent-strong)}
+
+/* 0.7.1: new header controls stay compact so the approved 0.6.7
+   one-row room header never wraps over the room */
+.header-actions .season-select{width:auto;flex:0 0 auto;padding:0 10px}
+.header-actions #btn-cat,.header-actions #btn-journey,.header-actions #btn-leaderboard{width:auto;flex:0 0 auto;padding:0 14px}
+@media(max-width:1420px){.nb-header{flex-wrap:wrap}}

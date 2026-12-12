@@ -262,7 +262,7 @@
     const sel = $('season-select');
     if (sel && sel.value !== roomLife.season) sel.value = roomLife.season;
     const btn = $('btn-cat');
- if (btn) btn.textContent ='Mochi'+ (roomLife.treats ?'·'+ roomLife.treats +'':'');
+ if (btn) btn.innerHTML = '<span class="mn-ic">' + window.MNIcon('cat') + '</span> Mochi' + (roomLife.treats ? ' · ' + roomLife.treats : '');
     renderCatPanel();
   }
   function renderCatPanel() {
@@ -283,7 +283,7 @@
       roomLife.studyMinutes + ' study minutes · ' + roomLife.pagesEdited + ' pages edited';
     $('btn-cat-feed').disabled = roomLife.treats <= 0;
     const mute = $('btn-cat-mute');
- mute.textContent = roomLife.muted ?'Meow off':'Meow on';
+ mute.innerHTML = '<span class="mn-ic">' + window.MNIcon(roomLife.muted ? 'mute' : 'volume') + '</span> ' + (roomLife.muted ? 'Meow off' : 'Meow on');
     mute.setAttribute('aria-pressed', roomLife.muted ? 'true' : 'false');
   }
   function meow() {
@@ -1102,7 +1102,7 @@
     $('timer-clock').textContent = fmtClock(target == null ? elapsed : target - elapsed);
     $('timer-phase').textContent = t.done ? 'Done — nice work '
       : p.pomodoro ? (t.phase === 'break' ? ' Break time' : ' Focus time')
-      : p.plainMode === 'stopwatch' ? '⏱ Stopwatch' : '⏳ Countdown';
+      : p.plainMode === 'stopwatch' ? 'Stopwatch' : '⏳ Countdown';
     $('timer-cycle').textContent = p.pomodoro
       ? 'Cycle ' + (t.cycle + 1) + ' · ' + p.focusMin + ' min focus / ' + p.breakMin + ' min break'
       : '';
@@ -1256,7 +1256,7 @@
     }
     const modeLabels = {
      'pomodoro-focus': ' Focus', 'pomodoro-break': ' Break',
-      stopwatch: '⏱ Stopwatch', countdown: '⏳ Countdown',
+      stopwatch: 'Stopwatch', countdown: '⏳ Countdown',
     };
     stats.recentSessions.forEach((sess) => {
       const li = el('li');
@@ -1283,7 +1283,7 @@
       const check = el('input'); check.type = 'checkbox'; check.checked = !!r.done;
       check.onchange = async () => { await Organizer.toggleReminder(r.id, check.checked); await refreshReminders(); };
       const body = el('span', 'r-text', r.text);
-      if (r.due) body.appendChild(el('span', 'r-due', '⏰ ' + new Date(r.due).toLocaleString('en-GB')));
+      if (r.due) body.appendChild(el('span', 'r-due', '' + new Date(r.due).toLocaleString('en-GB')));
       const del = el('button', null, '×'); del.title = 'Delete';
       del.onclick = async () => { await Organizer.deleteReminder(r.id); await refreshReminders(); };
       li.append(check, body, del); list.appendChild(li);
@@ -1826,7 +1826,7 @@
   async function examSetupModal() {
     let sets = [];
     try { sets = orgResult(await Organizer.listQuizSets()) || []; } catch (e) { /* older backend */ }
- const modal = openModal('⏱ Timed mock exam',
+ const modal = openModal('Timed mock exam',
       'Pick a saved quiz/flashcard set, or a notebook for blank-answer pages. The timer auto-submits when it runs out.', true);
     const source = el('select'); source.className = 'exam-source';
     sets.forEach((set) => {
@@ -1853,7 +1853,7 @@
 'No notebooks or saved sets yet. Create a quiz set below, or make flashcards with AI in a notebook and save the set.'));
     }
     const row = el('div', 'row-gap');
-    const startBtn = el('button', 'pill-btn solid big', '▶ Start exam');
+    const startBtn = el('button', 'pill-btn solid big', 'Start exam');
     startBtn.disabled = !source.options.length;
     const newSet = el('button', 'pill-btn', '＋ New quiz set');
     newSet.onclick = () => quizSetModal();
@@ -1949,7 +1949,7 @@
       idx: 0, totalSec, endsAt: Date.now() + totalSec * 1000, timer: null,
       submitted: false, autoSubmitted: false, saved: false,
     };
- const modal = openModal('⏱ Mock exam —'+ exam.title,
+ const modal = openModal('Mock exam —'+ exam.title,
       exam.questions.length + ' questions · ' + Study.formatClock(totalSec) +
       ' · answers auto-submit at time up', true);
     modal.box.classList.add('exam-modal');
@@ -2015,7 +2015,7 @@
       exam.autoSubmitted = !!auto;
       clearInterval(exam.timer);
       state.modalLocked = false;
-      if (auto) toast('⏰ Time up — exam auto-submitted');
+      if (auto) toast('Time up — exam auto-submitted');
       renderReview(modal, exam);
     }
     exam.timer = setInterval(() => {
@@ -2048,7 +2048,7 @@
       const result = Study.scoreExam(exam.questions, exam.answers, exam.selfMarks);
       scoreBox.innerHTML = '';
       scoreBox.appendChild(el('h3', null,
- (exam.autoSubmitted ?'⏰ Auto-submitted ·':'Submitted ·') +
+ (exam.autoSubmitted ?'Auto-submitted ·':'Submitted ·') +
         'Score ' + result.correct + ' / ' + result.total + ' (' + result.percent + '%)'));
       if (hasBlank) {
         scoreBox.appendChild(el('p', 'muted small',
@@ -2096,7 +2096,7 @@
         }));
         exam.saved = true;
  save.textContent ='Saved';
- toast('Exam result saved ⏱');
+ toast('Exam result saved ');
       } catch (e) { toast(e.message); }
     };
     const again = el('button', 'pill-btn', 'New exam');
@@ -4102,7 +4102,7 @@
   }
   function updateReadingSoundBtn() {
     const btn = $('btn-reading-sound');
- if (btn) btn.textContent = state.reading.muted ?'Sound off':'Sound on';
+ if (btn) btn.innerHTML = '<span class="mn-ic">' + window.MNIcon(state.reading.muted ? 'mute' : 'volume') + '</span> ' + (state.reading.muted ? 'Sound off' : 'Sound on');
   }
   function playPaperSound() {
     if (state.reading.muted) return;

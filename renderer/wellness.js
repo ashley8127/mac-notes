@@ -128,7 +128,7 @@
     var label = document.getElementById('journey-timer-clock');
     if (label) label.textContent = fmtClock(Math.max(0, timer.leftSec));
     var btn = document.getElementById('journey-timer-toggle');
-    if (btn) btn.textContent = timer.running ? '⏸ Pause' : (timer.leftSec < timer.totalSec ? '▶ Resume' : '▶ Start focus');
+    if (btn) btn.textContent = timer.running ? 'Pause' : (timer.leftSec < timer.totalSec ? 'Resume' : 'Start focus');
   }
   function stopTimerInterval() {
     if (timer.interval) clearInterval(timer.interval);
@@ -182,7 +182,7 @@
  statChip('', stats.studyDays,'study days'),
  statChip('', stats.pages,'pages'),
  statChip('', stats.flashcards,'flashcards'),
-      statChip('⏰', stats.timerHours + 'h', 'focus time'),
+      statChip('', stats.timerHours + 'h', 'focus time'),
  statChip('', stats.moodDays,'mood check-ins'),
     );
     body.appendChild(chips);
@@ -212,7 +212,7 @@
 
     /* focus timer */
     var timerBox = el('div', 'journey-timer');
-    timerBox.appendChild(el('h3', null, '⏰ Focus timer'));
+    timerBox.appendChild(el('h3', null, 'Focus timer'));
     timerBox.appendChild(el('p', 'muted small',
       'Focus minutes count toward the timer badges (and their lamp shade, hanging plant and fairy lights).'));
     var row = el('div', 'row-gap journey-timer-row');
@@ -229,7 +229,7 @@
     var clock = el('span', 'journey-timer-clock', fmtClock(timer.leftSec));
     clock.id = 'journey-timer-clock';
     row.appendChild(clock);
-    var toggle = el('button', 'pill-btn solid', timer.running ? '⏸ Pause' : '▶ Start focus');
+    var toggle = el('button', 'pill-btn solid', timer.running ? 'Pause' : 'Start focus');
     toggle.id = 'journey-timer-toggle';
     toggle.onclick = toggleTimer;
     row.appendChild(toggle);

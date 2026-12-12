@@ -80,10 +80,10 @@
   var canvas = null, ctx = null, cb = {};
   var data = { bookcases: [], notebooksByBc: {}, pinNotes: [], remindCount: 0,
     musicPlaying: false, flashcardCount: 0, exams: [], timerRunning: false,
-    season: 'default', cat: { fullness: 72, happiness: 68, treats: 2 } };
+    season: 'default', cat: { fullness: 72, happiness: 68, treats: 2 },
+    decorations: [] };
   var catHappyUntil = 0;   // performance.now() deadline for pet/feed bounce
   var catFeedUntil = 0;    // fish-bowl moment after feeding
-  var data = { bookcases: [], notebooksByBc: {}, pinNotes: [], remindCount: 0, decorations: [] };
   var hover = null;          // hovered hit-zone
   var pop = null;            // {id, start} click bounce
   var sparkles = [];         // click sparkle particles
@@ -1620,12 +1620,12 @@
       ellipse(122 + sway2, 231, 4, 2, '#8FC48E');
     }
     if (hasItem('monstera')) {
-      ellipse(18, 292, 17, 3, 'rgba(90,45,30,0.28)');
-      R(7, 272, 23, 5, '#8B7BC0'); outline(7, 272, 23, 5, '#6C5B9E');
-      for (var r2 = 0; r2 < 15; r2++) R(8 + Math.floor(r2 / 5), 277 + r2, 21 - Math.floor(r2 / 3), 1, '#7E6BB0');
+      ellipse(146, 292, 17, 3, 'rgba(90,45,30,0.28)');
+      R(135, 272, 23, 5, '#8B7BC0'); outline(135, 272, 23, 5, '#6C5B9E');
+      for (var r2 = 0; r2 < 15; r2++) R(136 + Math.floor(r2 / 5), 277 + r2, 21 - Math.floor(r2 / 3), 1, '#7E6BB0');
       var sway3 = (step % 8 < 4) ? 0 : 1;
-      [[6, 252], [14, 242], [24, 246], [30, 258], [18, 256]].forEach(function (leaf, i) {
-        line(18, 274, leaf[0] + sway3, leaf[1] + 6, '#4E7A52');
+      [[134, 252], [142, 242], [152, 246], [158, 258], [146, 256]].forEach(function (leaf, i) {
+        line(146, 274, leaf[0] + sway3, leaf[1] + 6, '#4E7A52');
         ellipse(leaf[0] + sway3, leaf[1], 7, 5, i % 2 ? '#63996B' : '#5B8A5E');
         px(leaf[0] - 3 + sway3, leaf[1], '#F9E3EC'); px(leaf[0] + 3 + sway3, leaf[1] - 2, '#F9E3EC');
       });

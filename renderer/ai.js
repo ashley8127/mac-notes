@@ -747,7 +747,7 @@
       };
       tabs.appendChild(saveDeck);
     }
- var saveSet = el('button','choice','⏱ Save set for mock exam');
+ var saveSet = el('button','choice','Save set for mock exam');
     saveSet.disabled = !cards.length && !quiz.length;
     saveSet.onclick = async function () {
       var title = await new Promise(function (resolve) {
@@ -774,7 +774,7 @@
           title: title.trim(), source: 'ai', cards: cards, quiz: quiz,
         });
         if (res && res.error) throw new Error(res.error);
- deps.toast('Set saved — find it under ⏱ Mock exam');
+ deps.toast('Set saved — find it under Mock exam');
       } catch (e) { deps.toast(e.message); }
     };
     tabs.append(cardsTab, quizTab, saveSet);
@@ -1474,7 +1474,7 @@
       'Drag to pan, scroll to zoom, click a node with ＋/− to fold its branch.'));
 
     var toolbar = el('div', 'row-gap ai-actions');
-    var radialBtn = el('button', 'choice selected', '◎ Radial');
+    var radialBtn = el('button', 'choice selected', 'Radial');
  var treeBtn = el('button','choice','Tree');
     var zoomOut = el('button', 'pill-btn', '−');
     var zoomIn = el('button', 'pill-btn', '＋');
