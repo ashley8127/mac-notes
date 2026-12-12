@@ -1,8 +1,8 @@
 # MacNotes
 
-## ⬇️ [Download MacNotes 0.6.4](https://github.com/ashley8127/mac-notes/releases/tag/v0.6.4)
+## ⬇️ [Download MacNotes 0.6.5](https://github.com/ashley8127/mac-notes/releases/tag/v0.6.5)
 
-Download `MacNotes-0.6.4-arm64-mac.zip` from the release page, unzip it, then
+Download `MacNotes-0.6.5-arm64-mac.zip` from the release page, unzip it, then
 right-click `MacNotes.app` → **Open** on first launch (unsigned app). Apple
 Silicon (arm64) macOS. The zip is large (~260 MB) because 0.6.0 bundles a
 145.7 MB offline focus-music soundtrack (6 tracks, listed under Focus music
@@ -401,6 +401,14 @@ no key).
   notebook header stays on one row down to 900px; before/after audit
   screenshots `docs/shots/buttons-{before,after}-*.png` (regenerate
   with `node tools/render-buttons-demo.js [prefix]`).
+- **0.6.5 (2026-12-13):** gramophone redrawn from scratch in the room's
+  own pixel style (pastel brass horn facing right, wooden cabinet with
+  pink diamond inlay, record stack tight on its right, spinning-disc
+  marker + music notes while playing) — no pasted artwork; focus-music
+  progress + volume sliders aligned on one grid (same left/right edges,
+  times at both ends); panel scrollbar hidden, track-list scrollbar
+  slim/inset, repeat icon redrawn with filled arrowheads.
+  Harness **189/189**.
 - **0.6.4 (2026-12-13):** gramophone artwork restyled to fit the room
   (defringed — no white halo — shading flattened and recoloured into
   the room's pastel wood/honey palette, soft room-brown outline;
@@ -447,7 +455,7 @@ no key).
   ~260 MB with the bundled soundtrack).
 
 ## Install
-1. Download and unzip `MacNotes-0.6.4-arm64-mac.zip` → `MacNotes.app`.
+1. Download and unzip `MacNotes-0.6.5-arm64-mac.zip` → `MacNotes.app`.
 2. The app is unsigned, so on first launch **right-click the app → Open**
    (don't double-click), then confirm **Open** in the dialog. If macOS
    still blocks it: System Settings → Privacy & Security → **Open Anyway**.

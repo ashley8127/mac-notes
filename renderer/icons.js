@@ -8,8 +8,8 @@
   var P = {
     note: '<path d="M10 19V7l9-2.2V16"/><path d="M10 10.5l9-2.2"/><circle cx="7" cy="19" r="3" fill="currentColor" stroke="none"/><circle cx="16" cy="16" r="3" fill="currentColor" stroke="none"/>',
     shuffle: '<path d="M3.5 6.5h3.2c4.6 0 5.7 11 10.3 11h3.5"/><path d="M17.8 14.8l2.9 2.7-2.9 2.7"/><path d="M3.5 17.5h3.2c1.9 0 3.2-1.9 4.4-4.2"/><path d="M13.4 10.7c1-2.3 2-4.2 3.6-4.2h3.5"/><path d="M17.8 3.8l2.9 2.7-2.9 2.7"/>',
-    repeat: '<path d="M16.5 3.8L20 7l-3.5 3.2"/><path d="M20 7H8.5A4.5 4.5 0 0 0 4 11.5v.5"/><path d="M7.5 20.2L4 17l3.5-3.2"/><path d="M4 17h11.5a4.5 4.5 0 0 0 4.5-4.5V12"/>',
-    repeat1: '<path d="M16.5 3.8L20 7l-3.5 3.2"/><path d="M20 7H8.5A4.5 4.5 0 0 0 4 11.5v.5"/><path d="M7.5 20.2L4 17l3.5-3.2"/><path d="M4 17h11.5a4.5 4.5 0 0 0 4.5-4.5V12"/><path d="M12 9.5v5"/>',
+    repeat: '<path d="M19.5 7.5H9a4.5 4.5 0 0 0-4.5 4.5v1"/><path d="M4.5 16.5H15a4.5 4.5 0 0 0 4.5-4.5v-1"/><path d="M16.2 3.6l4.1 3.9-4.1 3.9z" fill="currentColor" stroke="none"/><path d="M7.8 20.4l-4.1-3.9 4.1-3.9z" fill="currentColor" stroke="none"/>',
+    repeat1: '<path d="M19.5 7.5H9a4.5 4.5 0 0 0-4.5 4.5v1"/><path d="M4.5 16.5H15a4.5 4.5 0 0 0 4.5-4.5v-1"/><path d="M16.2 3.6l4.1 3.9-4.1 3.9z" fill="currentColor" stroke="none"/><path d="M7.8 20.4l-4.1-3.9 4.1-3.9z" fill="currentColor" stroke="none"/><path d="M12 9.5v5"/>',
     volume: '<path d="M4 9.5v5h3.5L13 19V5L7.5 9.5H4z" fill="currentColor" stroke="none"/><path d="M15.8 9.2a4.2 4.2 0 0 1 0 5.6"/><path d="M18.4 6.8a7.6 7.6 0 0 1 0 10.4"/>',
     play: '<path d="M8 5.5v13l11-6.5z"/>',
     pause: '<path d="M8 5v14M16 5v14"/>',

@@ -903,40 +903,78 @@
     R(x + 4, y - 8, 3, 2, color);
     R(x + 5, y - 6, 2, 2, color);
   }
-  var gramophoneImg = null;
   function drawVinylShelf(P, step, now) {
-    // Owner's own pixel gramophone artwork (0.6.3): the exact image she
-    // sent, background removed and flipped horizontally so the brass
-    // horn faces RIGHT into the room, far left of the room. A stack of
-    // records sits immediately to its RIGHT, tight against the machine.
+    // Gramophone drawn from scratch in the room's own pixel style
+    // (owner 0.6.5: the pasted artwork never fit the room). Same
+    // pastel palette + soft-brown outlines as the furniture, brass
+    // horn facing RIGHT into the room, far left; a stack of records
+    // sits immediately to its RIGHT, tight against the machine.
     // Clicking opens the focus-music player; while playing a marker
     // spins on the disc and music notes stream out of the horn.
     var dy = liftFor('vinyl', now);
-    ellipse(64, 285, 60, 4, 'rgba(90,45,30,0.25)');
-    if (!gramophoneImg && typeof Image !== 'undefined') {
-      gramophoneImg = new Image();
-      gramophoneImg.src = 'assets/gramophone.png';
+    var dark = isDark();
+    var brassA = dark ? '#C98F4E' : '#F7D9A8';   // horn highlight
+    var brassB = dark ? '#B07A3E' : '#F2C879';   // horn body
+    var brassC = dark ? '#8F6130' : '#E3A857';   // horn shade
+    var bellIn = dark ? '#6E2F42' : '#B8546E';   // bell opening
+    var bellDeep = dark ? '#4E2130' : '#8A3A52';
+    var edge = dark ? '#3A2A20' : '#8A5A3B';     // soft furniture outline
+    ellipse(48, 285, 54, 4, 'rgba(90,45,30,0.25)');
+    // ---- horn cone (behind cabinet top): throat -> flared bell ----
+    for (var hx = 42; hx <= 66; hx++) {
+      var t = (hx - 42) / 24;
+      var cy = Math.round(226 - 28 * t * t);
+      var half = Math.round(3 + 19 * Math.pow(t, 1.5));
+      R(hx, cy - half + dy, 1, half * 2, t < 0.35 ? brassA : (t < 0.75 ? brassB : brassC));
+      R(hx, cy + Math.round(half * 0.45) + dy, 1, half - Math.round(half * 0.45), brassC);
+      R(hx, cy - half + dy, 1, 2, brassA);
+      px(hx, cy - half - 1 + dy, edge);
+      px(hx, cy + half + dy, edge);
     }
-    var gx = 0, gy = 176 + dy, gw = 84, gh = 106;
-    if (gramophoneImg && gramophoneImg.complete && gramophoneImg.naturalWidth) {
-      ctx.imageSmoothingEnabled = false;
-      ctx.drawImage(gramophoneImg, gx * SS, gy * SS, gw * SS, gh * SS);
-      ctx.imageSmoothingEnabled = true;
-    }
-    // spinning-disc overlay: marker orbiting the disc (flipped art:
-    // disc centre ~31% across, ~47% down the image)
-    var dcx = gx + gw * 0.31, dcy = gy + gh * 0.47;
+    // bell rim + opening (facing right)
+    ellipse(67, 198 + dy, 10, 23, brassC);
+    ellipse(68, 198 + dy, 9, 22, brassB);
+    ellipse(69, 198 + dy, 7, 20, bellIn);
+    ellipse(70, 198 + dy, 5, 16, bellDeep);
+    ellipse(66, 186 + dy, 2, 5, brassA);
+    // horn support post down to the cabinet
+    R(52, 216 + dy, 3, 20, P.woodDark);
+    circle(53, 215 + dy, 3, brassC);
+    // ---- cabinet ----
+    R(14, 272 + dy, 5, 10, P.woodDark); R(52, 272 + dy, 5, 10, P.woodDark);
+    R(10, 240 + dy, 54, 34, P.wood); outline(10, 240 + dy, 54, 34, P.woodDark);
+    R(15, 246 + dy, 44, 22, shade(P.wood, -0.07)); outline(15, 246 + dy, 44, 22, P.woodDark);
+    // little pink diamond inlay on the cabinet front
+    [[37, 252], [35, 254], [37, 254], [39, 254], [33, 256], [35, 256], [37, 256], [39, 256], [41, 256],
+     [35, 258], [37, 258], [39, 258], [37, 260]].forEach(function (p) {
+      px(p[0], p[1] + dy, dark ? '#E88CA0' : '#C65D7B');
+    });
+    circle(54, 257 + dy, 2, brassC);
+    // crank on the right side
+    line(64, 256 + dy, 69, 256 + dy, P.woodDark, 2);
+    R(69, 250 + dy, 3, 7, P.woodDark);
+    circle(70, 249 + dy, 2, dark ? '#E88CA0' : '#C65D7B');
+    // top slab
+    R(7, 234 + dy, 60, 7, P.woodLight); outline(7, 234 + dy, 60, 7, P.woodDark);
+    R(7, 234 + dy, 60, 2, shade(P.woodLight, 0.25));
+    // turntable disc + tonearm
+    ellipse(32, 233 + dy, 19, 5, '#2B2135');
+    ellipse(32, 232 + dy, 13, 3, dark ? '#453254' : '#3A2E47');
+    ellipse(32, 232 + dy, 5, 2, dark ? '#E88CA0' : '#C65D7B');
+    px(32, 232 + dy, '#FFF3E2');
+    line(57, 229 + dy, 41, 227 + dy, P.woodDark, 2);
+    circle(57, 229 + dy, 3, brassC);
+    px(40, 227 + dy, edge);
     if (data.musicPlaying) {
       var ang = (step % 12) * Math.PI / 6;
-      px(Math.round(dcx + Math.cos(ang) * 13), Math.round(dcy + Math.sin(ang) * 4), '#FFF3E2');
-      px(Math.round(dcx + Math.cos(ang + 2.4) * 9), Math.round(dcy + Math.sin(ang + 2.4) * 3), '#E8D9B0');
-      // music notes streaming from the horn bell (top right of the art)
-      var bellX = gx + gw * 0.82, bellY = gy + gh * 0.16;
+      px(Math.round(32 + Math.cos(ang) * 13), Math.round(232 + dy + Math.sin(ang) * 3), '#FFF3E2');
+      px(Math.round(32 + Math.cos(ang + 2.4) * 9), Math.round(232 + dy + Math.sin(ang + 2.4) * 2), '#E8D9B0');
+      // music notes streaming from the bell
       [0, 1, 2].forEach(function (i) {
         var phase = (step + i * 4) % 12;
         ctx.globalAlpha = Math.max(0, 0.95 - phase * 0.08);
-        musicNote(Math.round(bellX + 4 + phase * 3), Math.round(bellY - 4 - phase * 2 + (i % 2 ? 6 : -4)),
-          isDark() ? '#F3C6D3' : '#C65D7B');
+        musicNote(Math.round(80 + phase * 3), Math.round(192 + dy - phase * 2 + (i % 2 ? 6 : -4)),
+          dark ? '#F3C6D3' : '#C65D7B');
       });
       ctx.globalAlpha = 1;
     }

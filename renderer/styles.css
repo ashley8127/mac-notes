@@ -132,12 +132,20 @@ html[data-theme="dark"] .room-status{background:rgba(42,46,74,.8)}
 .panel-backdrop{position:absolute;inset:0;z-index:45;background:rgba(74,43,58,.34);backdrop-filter:blur(2.5px)}
 .zone-panel{position:absolute;z-index:50;top:76px;right:22px;width:452px;max-width:calc(100vw - 44px);
   max-height:calc(100% - 104px);overflow-y:auto;overflow-x:hidden;scrollbar-gutter:stable;
-  border-radius:24px;padding:18px 12px 18px 20px;
+  border-radius:24px;padding:18px 14px 18px 20px;
   box-shadow:var(--shadow);border:1.5px solid var(--border);background:var(--card);
   animation:panel-in .22s ease}
 .zone-panel.zone-pinboard{width:760px;right:50%;transform:translateX(50%)}
 @keyframes panel-in{from{opacity:0;translate:0 14px}to{opacity:1;translate:0 0}}
 .zone-panel .card-head h2{font-size:22px;color:var(--accent-strong)}
+.zone-panel{scrollbar-width:none}
+.zone-panel::-webkit-scrollbar{display:none;width:0;height:0}
+.music-list::-webkit-scrollbar{width:5px}
+.music-list::-webkit-scrollbar-track{background:transparent;margin:8px 0}
+.music-list::-webkit-scrollbar-thumb{background:var(--card-pink2);
+  border-radius:99px;border:1px solid transparent;background-clip:padding-box}
+.music-list::-webkit-scrollbar-thumb:hover{background:var(--accent);
+  border:1px solid transparent;background-clip:padding-box}
 .zone-panel.zone-calendar{width:540px}
 .zone-panel .card-head{flex-wrap:wrap}
 .zone-panel .cal-title{min-width:0;font-size:15.5px}
@@ -170,8 +178,10 @@ html[data-theme="dark"] .music-now-disc,html[data-theme="dark"] .music-disc{colo
 .music-btn-play{width:54px;height:54px;font-size:20px;color:#fff;
   background:linear-gradient(135deg,var(--card-pink2),var(--accent));border-color:transparent}
 html[data-theme="dark"] .music-btn-play{color:#2A1830}
-.music-progress-row,.music-volume-row{display:flex;align-items:center;gap:10px;margin:6px 0}
-.music-progress-row input,.music-volume-row input{flex:1;accent-color:var(--accent);padding:0;border:none;background:none}
+.music-progress-row,.music-volume-row{display:grid;grid-template-columns:76px 1fr 44px;align-items:center;column-gap:10px;margin:8px 0}
+.music-progress-row input[type=range],.music-volume-row input[type=range]{width:100%;min-width:0;height:20px;margin:0;accent-color:var(--accent);padding:0;border:none;background:none}
+#music-time-current{text-align:right}
+#music-time-total,#music-volume-label{text-align:left}
 .music-volume-row label{font-size:13px;font-weight:700;color:var(--accent-strong);flex-shrink:0;display:inline-flex;align-items:center;gap:6px}
 .music-volume-row label .mn-ic-svg{width:20px;height:20px}
 .music-time{font-size:12px;color:var(--muted);min-width:36px;text-align:center;font-variant-numeric:tabular-nums}
