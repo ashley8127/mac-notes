@@ -22,7 +22,10 @@
  *   (i) area eraser: partial erase splits ink/highlighter/shape strokes
  *       (middle gone, ends remain), undo/redo + JSON persistence
  *   (j) pinboard: pinned pictures have no washi tape (pin only), text
- *       stickies keep theirs (styles.css)
+ *       stickies keep theirs (styles.css); no window.prompt anywhere in
+ *       the renderer (Electron throws "prompt() is not supported." —
+ *       that silently broke "+ Sticky note"), sticky add/edit and
+ *       whiteboard text go through the in-app textPromptModal
  *   (h) round 3 English UI: renderer/index.html + renderer/app.js string
  *       literals must contain no Vietnamese diacritics. EXPECTED TO FAIL
  *       until the round-3 i18n work lands — it lists every offender
@@ -435,6 +438,30 @@ function pinboardChecks() {
     assert(/content:\s*none/.test(m[1]) && /display:\s*none/.test(m[1]),
       'picture tape rule does not remove the tape: ' + m[1]);
     return '.pin-note-picture::after { content:none; display:none }';
+  });
+  check('pinboard: no window.prompt in renderer (Electron does not support it)', () => {
+    const rendererDir = path.join(repoRoot, 'renderer');
+    const offenders = [];
+    for (const f of listJsFiles(rendererDir)) {
+      // Strip block comments first: app.js documents the bug by name.
+      const src = fs.readFileSync(f, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+      src.split('\n').forEach((line, i) => {
+        if (/\bwindow\.prompt\s*\(/.test(line) || /[^.\w]prompt\s*\(/.test(line)) {
+          offenders.push(path.relative(repoRoot, f) + ':' + (i + 1) + ' ' + line.trim());
+        }
+      });
+    }
+    assert(!offenders.length, 'window.prompt call(s) would throw in Electron: ' + offenders.join('; '));
+    return 'no prompt() calls in renderer/*.js';
+  });
+  check('pinboard: sticky add/edit + whiteboard text use in-app textPromptModal', () => {
+    const app = fs.readFileSync(path.join(repoRoot, 'renderer', 'app.js'), 'utf8');
+    assert(/function textPromptModal\(/.test(app), 'textPromptModal helper missing');
+    const calls = (app.match(/textPromptModal\(\{/g) || []).length;
+    assert(calls >= 3, 'expected >=3 textPromptModal call sites (add, edit, whiteboard), got ' + calls);
+    const addPin = /\$\('btn-add-pin'\)\.onclick[\s\S]{0,400}?textPromptModal/.test(app);
+    assert(addPin, '"+ Sticky note" handler does not open textPromptModal');
+    return calls + ' textPromptModal call sites; + Sticky note opens the modal';
   });
   check('pinboard: text sticky keeps its washi tape + pin', () => {
     assert(/\.pin-note::after\{[^}]*--pin-washi/.test(css),
