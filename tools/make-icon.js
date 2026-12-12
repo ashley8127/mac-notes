@@ -60,14 +60,14 @@ function drawIcon(ctx, size) {
   // deep-red rounded square with a soft top-left light
   var inset = 96, r = 196, w = 1024 - inset * 2;
   var grad = ctx.createLinearGradient(inset, inset, inset + w, inset + w);
-  grad.addColorStop(0, '#A62639');
-  grad.addColorStop(0.55, '#8E1F30');
-  grad.addColorStop(1, '#701627');
+  grad.addColorStop(0, '#FDF1F3');
+  grad.addColorStop(0.55, '#FAE0E7');
+  grad.addColorStop(1, '#F4CBD8');
   ctx.beginPath();
   ctx.roundRect(inset, inset, w, w, r);
   ctx.fillStyle = grad;
   ctx.fill();
-  ctx.strokeStyle = 'rgba(255,255,255,0.16)';
+  ctx.strokeStyle = 'rgba(122,22,38,0.14)';
   ctx.lineWidth = 3;
   ctx.stroke();
   // sakura: five notched petals, thin white line
@@ -80,33 +80,24 @@ function drawIcon(ctx, size) {
     ctx.save();
     ctx.translate(cx, cy);
     ctx.rotate(angle);
-    ctx.translate(0, -118); // clean gap between petal base and centre (owner 0.6.1: no overlapping elements)
+    ctx.translate(0, -30); ctx.scale(0.78, 0.78); // solid joined blossom, owner-picked option 5 (0.6.3)
     ctx.beginPath();
     ctx.moveTo(0, 0);
     ctx.bezierCurveTo(-78, -44, -92, -140, -47, -222);
     ctx.quadraticCurveTo(-28, -250, 0, -211);   // notch valley
     ctx.quadraticCurveTo(28, -250, 47, -222);
     ctx.bezierCurveTo(92, -140, 78, -44, 0, 0);
-    ctx.fillStyle = 'rgba(255,246,248,0.07)';
+    ctx.fillStyle = '#7A1626';
     ctx.fill();
-    ctx.stroke();
     ctx.restore();
     ctx.lineWidth = 17;
     ctx.strokeStyle = '#FFF6F8';
   }
   for (var i = 0; i < 5; i++) petal(-Math.PI / 2 + i * (Math.PI * 2 / 5) + Math.PI / 2);
-  // stamens: thin lines with dot tips around a small centre ring
-  ctx.lineWidth = 10;
-  for (var j = 0; j < 5; j++) {
-    var a = (j / 5) * Math.PI * 2 - Math.PI / 2 + 0.63;
-    var x1 = cx + Math.cos(a) * 20, y1 = cy + Math.sin(a) * 20;
-    var x2 = cx + Math.cos(a) * 52, y2 = cy + Math.sin(a) * 52;
-    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
-    ctx.beginPath(); ctx.arc(x2, y2, 9, 0, Math.PI * 2);
-    ctx.fillStyle = '#FFF6F8'; ctx.fill();
-  }
-  ctx.beginPath(); ctx.arc(cx, cy, 15, 0, Math.PI * 2);
+  ctx.beginPath(); ctx.arc(cx, cy, 34, 0, Math.PI * 2);
   ctx.fillStyle = '#FFF6F8'; ctx.fill();
+  ctx.beginPath(); ctx.arc(cx, cy, 15, 0, Math.PI * 2);
+  ctx.fillStyle = '#E88CA0'; ctx.fill();
   ctx.restore();
 }
 `;
@@ -217,8 +208,8 @@ fs.writeFileSync(path.join(buildDir, 'icon.icns'), Buffer.concat([header, ...chu
 const petalPath = 'M0 0 C-78 -44 -92 -140 -47 -222 Q-28 -250 0 -211 ' +
   'Q28 -250 47 -222 C92 -140 78 -44 0 0 Z';
 const petals = [0, 72, 144, 216, 288].map((deg) =>
-  `  <g transform="translate(512 512) rotate(${deg}) translate(0 -118)">\n` +
-  `    <path d="${petalPath}" fill="rgba(255,246,248,0.07)" stroke="#FFF6F8" stroke-width="17" stroke-linejoin="round"/>\n` +
+  `  <g transform="translate(512 512) rotate(${deg}) translate(0 -30) scale(0.78)">\n` +
+  `    <path d="${petalPath}" fill="#7A1626"/>\n` +
   '  </g>').join('\n');
 const stamens = Array.from({ length: 5 }, (_, j) => {
   const a = (j / 5) * Math.PI * 2 - Math.PI / 2 + 0.63;
@@ -234,16 +225,16 @@ const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
        rounded square. Regenerate PNG/ICNS with: node tools/make-icon.js -->
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#A62639"/>
-      <stop offset="0.55" stop-color="#8E1F30"/>
-      <stop offset="1" stop-color="#701627"/>
+      <stop offset="0" stop-color="#FDF1F3"/>
+      <stop offset="0.55" stop-color="#FAE0E7"/>
+      <stop offset="1" stop-color="#F4CBD8"/>
     </linearGradient>
   </defs>
   <rect x="96" y="96" width="832" height="832" rx="196" fill="url(#bg)"
-        stroke="rgba(255,255,255,0.16)" stroke-width="3"/>
+        stroke="rgba(122,22,38,0.14)" stroke-width="3"/>
 ${petals}
-${stamens}
-  <circle cx="512" cy="512" r="15" fill="#FFF6F8"/>
+  <circle cx="512" cy="512" r="34" fill="#FFF6F8"/>
+  <circle cx="512" cy="512" r="15" fill="#E88CA0"/>
 </svg>
 `;
 fs.writeFileSync(path.join(buildDir, 'icon.svg'), svg);

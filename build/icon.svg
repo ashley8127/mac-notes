@@ -3,37 +3,28 @@
        rounded square. Regenerate PNG/ICNS with: node tools/make-icon.js -->
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#A62639"/>
-      <stop offset="0.55" stop-color="#8E1F30"/>
-      <stop offset="1" stop-color="#701627"/>
+      <stop offset="0" stop-color="#FDF1F3"/>
+      <stop offset="0.55" stop-color="#FAE0E7"/>
+      <stop offset="1" stop-color="#F4CBD8"/>
     </linearGradient>
   </defs>
   <rect x="96" y="96" width="832" height="832" rx="196" fill="url(#bg)"
-        stroke="rgba(255,255,255,0.16)" stroke-width="3"/>
-  <g transform="translate(512 512) rotate(0) translate(0 -118)">
-    <path d="M0 0 C-78 -44 -92 -140 -47 -222 Q-28 -250 0 -211 Q28 -250 47 -222 C92 -140 78 -44 0 0 Z" fill="rgba(255,246,248,0.07)" stroke="#FFF6F8" stroke-width="17" stroke-linejoin="round"/>
+        stroke="rgba(122,22,38,0.14)" stroke-width="3"/>
+  <g transform="translate(512 512) rotate(0) translate(0 -30) scale(0.78)">
+    <path d="M0 0 C-78 -44 -92 -140 -47 -222 Q-28 -250 0 -211 Q28 -250 47 -222 C92 -140 78 -44 0 0 Z" fill="#7A1626"/>
   </g>
-  <g transform="translate(512 512) rotate(72) translate(0 -118)">
-    <path d="M0 0 C-78 -44 -92 -140 -47 -222 Q-28 -250 0 -211 Q28 -250 47 -222 C92 -140 78 -44 0 0 Z" fill="rgba(255,246,248,0.07)" stroke="#FFF6F8" stroke-width="17" stroke-linejoin="round"/>
+  <g transform="translate(512 512) rotate(72) translate(0 -30) scale(0.78)">
+    <path d="M0 0 C-78 -44 -92 -140 -47 -222 Q-28 -250 0 -211 Q28 -250 47 -222 C92 -140 78 -44 0 0 Z" fill="#7A1626"/>
   </g>
-  <g transform="translate(512 512) rotate(144) translate(0 -118)">
-    <path d="M0 0 C-78 -44 -92 -140 -47 -222 Q-28 -250 0 -211 Q28 -250 47 -222 C92 -140 78 -44 0 0 Z" fill="rgba(255,246,248,0.07)" stroke="#FFF6F8" stroke-width="17" stroke-linejoin="round"/>
+  <g transform="translate(512 512) rotate(144) translate(0 -30) scale(0.78)">
+    <path d="M0 0 C-78 -44 -92 -140 -47 -222 Q-28 -250 0 -211 Q28 -250 47 -222 C92 -140 78 -44 0 0 Z" fill="#7A1626"/>
   </g>
-  <g transform="translate(512 512) rotate(216) translate(0 -118)">
-    <path d="M0 0 C-78 -44 -92 -140 -47 -222 Q-28 -250 0 -211 Q28 -250 47 -222 C92 -140 78 -44 0 0 Z" fill="rgba(255,246,248,0.07)" stroke="#FFF6F8" stroke-width="17" stroke-linejoin="round"/>
+  <g transform="translate(512 512) rotate(216) translate(0 -30) scale(0.78)">
+    <path d="M0 0 C-78 -44 -92 -140 -47 -222 Q-28 -250 0 -211 Q28 -250 47 -222 C92 -140 78 -44 0 0 Z" fill="#7A1626"/>
   </g>
-  <g transform="translate(512 512) rotate(288) translate(0 -118)">
-    <path d="M0 0 C-78 -44 -92 -140 -47 -222 Q-28 -250 0 -211 Q28 -250 47 -222 C92 -140 78 -44 0 0 Z" fill="rgba(255,246,248,0.07)" stroke="#FFF6F8" stroke-width="17" stroke-linejoin="round"/>
+  <g transform="translate(512 512) rotate(288) translate(0 -30) scale(0.78)">
+    <path d="M0 0 C-78 -44 -92 -140 -47 -222 Q-28 -250 0 -211 Q28 -250 47 -222 C92 -140 78 -44 0 0 Z" fill="#7A1626"/>
   </g>
-  <line x1="523.8" y1="495.8" x2="542.6" y2="470.0" stroke="#FFF6F8" stroke-width="10" stroke-linecap="round"/>
-  <circle cx="542.6" cy="470.0" r="9" fill="#FFF6F8"/>
-  <line x1="531.0" y1="518.2" x2="561.4" y2="528.2" stroke="#FFF6F8" stroke-width="10" stroke-linecap="round"/>
-  <circle cx="561.4" cy="528.2" r="9" fill="#FFF6F8"/>
-  <line x1="512.0" y1="532.0" x2="511.9" y2="564.0" stroke="#FFF6F8" stroke-width="10" stroke-linecap="round"/>
-  <circle cx="511.9" cy="564.0" r="9" fill="#FFF6F8"/>
-  <line x1="493.0" y1="518.1" x2="462.5" y2="528.0" stroke="#FFF6F8" stroke-width="10" stroke-linecap="round"/>
-  <circle cx="462.5" cy="528.0" r="9" fill="#FFF6F8"/>
-  <line x1="500.3" y1="495.8" x2="481.5" y2="469.9" stroke="#FFF6F8" stroke-width="10" stroke-linecap="round"/>
-  <circle cx="481.5" cy="469.9" r="9" fill="#FFF6F8"/>
-  <circle cx="512" cy="512" r="15" fill="#FFF6F8"/>
+  <circle cx="512" cy="512" r="34" fill="#FFF6F8"/>
+  <circle cx="512" cy="512" r="15" fill="#E88CA0"/>
 </svg>

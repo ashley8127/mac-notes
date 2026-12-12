@@ -904,85 +904,56 @@
     R(x + 4, y - 8, 3, 2, color);
     R(x + 5, y - 6, 2, 2, color);
   }
+  var gramophoneImg = null;
   function drawVinylShelf(P, step, now) {
-    // Antique gramophone (owner 0.6.1): brass horn facing RIGHT into
-    // the room, black disc with red label on a wooden cabinet, a stack
-    // of records beside it on the floor, far left of the room. Clicking
-    // opens the focus-music player; while playing the disc spins and
-    // music notes stream out of the horn.
+    // Owner's own pixel gramophone artwork (0.6.3): the exact image she
+    // sent, background removed and flipped horizontally so the brass
+    // horn faces RIGHT into the room, far left of the room. A stack of
+    // records sits immediately to its RIGHT, tight against the machine.
+    // Clicking opens the focus-music player; while playing a marker
+    // spins on the disc and music notes stream out of the horn.
     var dy = liftFor('vinyl', now);
-    ellipse(66, 284, 58, 4, 'rgba(90,45,30,0.25)');
-    // ---- stack of records beside the cabinet (left) ----
-    var stackCols = ['#2B2135', '#3A2E47', '#2B2135', '#453254', '#2B2135'];
-    for (var si = 0; si < 5; si++) {
-      var sy2 = 276 - si * 4 + dy;
-      ellipse(26, sy2, 17, 4, stackCols[si]);
-      ellipse(26, sy2 - 1, 17, 4, si % 2 ? '#4A3A5E' : '#3A2E47');
-      ellipse(26, sy2 - 1, 6, 2, ['#C65D7B', '#E8A13C', '#7FC8B5', '#CEB5D4', '#E88CA0'][si]);
+    ellipse(64, 285, 60, 4, 'rgba(90,45,30,0.25)');
+    if (!gramophoneImg && typeof Image !== 'undefined') {
+      gramophoneImg = new Image();
+      gramophoneImg.src = 'assets/gramophone.png';
     }
-    // one record leaning against the stack
-    circle(14, 252 + dy, 13, '#2B2135');
-    circle(14, 252 + dy, 9, '#3A2E47');
-    circle(14, 252 + dy, 4, '#E8A13C');
-    circle(14, 252 + dy, 1, '#FFF3E2');
-    // ---- wooden cabinet ----
-    var cx0 = 48, cw = 52, ctop = 242 + dy;
-    R(cx0, ctop, cw, 34, '#8A5A34'); outline(cx0, ctop, cw, 34, '#5E3B1E');
-    R(cx0, ctop, cw, 4, '#A9713F');
-    R(cx0 + 4, ctop + 8, cw - 8, 20, '#7A4E2A');
-    outline(cx0 + 4, ctop + 8, cw - 8, 20, '#5E3B1E');
-    // decorative grille diamond on cabinet front
-    var gx = cx0 + cw / 2, gy = ctop + 18;
-    [[0,-6],[3,-3],[6,0],[3,3],[0,6],[-3,3],[-6,0],[-3,-3]].forEach(function(o){ px(gx+o[0], gy+o[1], '#D9AC77'); });
-    circle(gx, gy, 2, '#D9AC77');
-    // crank handle on the right side
-    R(cx0 + cw, ctop + 12, 5, 2, '#5E3B1E'); R(cx0 + cw + 4, ctop + 12, 2, 6, '#5E3B1E');
-    circle(cx0 + cw + 5, ctop + 19, 2, '#D9AC77');
-    // legs + base shelf
-    R(cx0 - 2, ctop + 34, cw + 4, 3, '#5E3B1E');
-    R(cx0 + 3, ctop + 37, 5, 4, '#5E3B1E'); R(cx0 + cw - 8, ctop + 37, 5, 4, '#5E3B1E');
-    // ---- turntable disc on top (spins while playing) ----
-    var dcx = cx0 + 24, dcy = ctop - 2;
-    ellipse(dcx, dcy, 25, 6, '#1E1626');
-    ellipse(dcx, dcy - 1, 25, 6, '#2B2135');
-    ellipse(dcx, dcy - 1, 17, 4, '#3A2E47');
-    ellipse(dcx, dcy - 1, 8, 2, '#C0392B');
-    px(dcx, dcy - 1, '#FFF3E2');
-    var ang = data.musicPlaying ? (step % 12) * Math.PI / 6 : 0.6;
-    px(dcx + Math.round(Math.cos(ang) * 20), dcy - 1 + Math.round(Math.sin(ang) * 4), '#FFF3E2');
-    px(dcx + Math.round(Math.cos(ang + 2.4) * 13), dcy - 1 + Math.round(Math.sin(ang + 2.4) * 3), '#E8D9B0');
-    // tonearm from cabinet corner to disc
-    for (var ti = 0; ti <= 8; ti++) px(cx0 + cw - 6 - ti * 2, ctop - 6 + Math.round(ti * 0.4), '#8A6A3A');
-    circle(cx0 + cw - 6, ctop - 6, 3, '#6E5228');
-    // ---- brass horn, bell facing RIGHT ----
-    // cone: stepped rows from bell (right, wide) narrowing to cabinet
-    var bellX = 112, bellY = 204 + dy;
-    for (var hi = 0; hi <= 10; hi++) {
-      var t = hi / 10;                       // 0 at bell, 1 at throat
-      var hx = Math.round(bellX - t * 26);
-      var hy = Math.round(bellY + t * 30);
-      var hr = Math.round(27 - t * 22);      // half-height of cone
-      var col = hi % 2 ? '#D9A441' : '#E8BC5E';
-      R(hx, hy - hr, 4, hr * 2, col);
+    var gx = 0, gy = 176 + dy, gw = 84, gh = 106;
+    if (gramophoneImg && gramophoneImg.complete && gramophoneImg.naturalWidth) {
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(gramophoneImg, gx * SS, gy * SS, gw * SS, gh * SS);
+      ctx.imageSmoothingEnabled = true;
     }
-    // bell rim + inner shading (opening faces right)
-    ellipse(bellX + 2, bellY, 10, 29, '#B97F26');
-    ellipse(bellX + 3, bellY, 9, 27, '#E8BC5E');
-    ellipse(bellX + 4, bellY, 7, 23, '#C98F2E');
-    ellipse(bellX + 5, bellY, 6, 18, '#8A5E1A');
-    ellipse(bellX + 5, bellY - 6, 2, 8, '#F6D98A');
-    // horn support strut down to cabinet
-    for (var s2 = 0; s2 <= 6; s2++) px(96 - s2, 228 + dy + s2 * 2, '#6E5228');
-    // ---- music notes streaming from the horn while playing ----
+    // spinning-disc overlay: marker orbiting the disc (flipped art:
+    // disc centre ~31% across, ~47% down the image)
+    var dcx = gx + gw * 0.31, dcy = gy + gh * 0.47;
     if (data.musicPlaying) {
+      var ang = (step % 12) * Math.PI / 6;
+      px(Math.round(dcx + Math.cos(ang) * 13), Math.round(dcy + Math.sin(ang) * 4), '#FFF3E2');
+      px(Math.round(dcx + Math.cos(ang + 2.4) * 9), Math.round(dcy + Math.sin(ang + 2.4) * 3), '#E8D9B0');
+      // music notes streaming from the horn bell (top right of the art)
+      var bellX = gx + gw * 0.82, bellY = gy + gh * 0.16;
       [0, 1, 2].forEach(function (i) {
         var phase = (step + i * 4) % 12;
         ctx.globalAlpha = Math.max(0, 0.95 - phase * 0.08);
-        musicNote(bellX + 12 + phase * 3, bellY - 8 - phase * 2 + (i % 2 ? 6 : -4),
+        musicNote(Math.round(bellX + 4 + phase * 3), Math.round(bellY - 4 - phase * 2 + (i % 2 ? 6 : -4)),
           isDark() ? '#F3C6D3' : '#C65D7B');
       });
       ctx.globalAlpha = 1;
     }
+    // ---- stack of records immediately right of the machine ----
+    var stackCols = ['#2B2135', '#3A2E47', '#2B2135', '#453254', '#2B2135'];
+    for (var si = 0; si < 5; si++) {
+      var sy2 = 278 - si * 4 + dy;
+      ellipse(86, sy2, 16, 4, stackCols[si]);
+      ellipse(86, sy2 - 1, 16, 4, si % 2 ? '#4A3A5E' : '#3A2E47');
+      ellipse(86, sy2 - 1, 6, 2, ['#C65D7B', '#E8A13C', '#7FC8B5', '#CEB5D4', '#E88CA0'][si]);
+    }
+    // one record leaning against the stack, tight to the machine
+    circle(100, 256 + dy, 12, '#2B2135');
+    circle(100, 256 + dy, 8, '#3A2E47');
+    circle(100, 256 + dy, 4, '#E8A13C');
+    circle(100, 256 + dy, 1, '#FFF3E2');
   }
 
   function drawLamp(P, step) {

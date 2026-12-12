@@ -67,7 +67,7 @@ if (!electron) {
 
 const W = 480, H = 300;
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pixel-demo-'));
-const page = `<!doctype html><meta charset="utf-8">
+const page = `<!doctype html><meta charset="utf-8"><base href="file://${path.join(repo, 'renderer')}/">
 <body style="margin:0;background:#888">
 <canvas id="c" width="${W * 4}" height="${H * 4}"
   style="width:${W * scale}px;height:${H * scale}px;display:block"></canvas>
@@ -97,7 +97,7 @@ app.whenReady().then(async () => {
   await win.loadFile(path.join(__dirname, 'page.html'));
   for (const theme of ['light', 'dark']) {
     await win.webContents.executeJavaScript('renderTheme(' + JSON.stringify(theme) + ')');
-    await new Promise((r) => setTimeout(r, 250));
+    await new Promise((r) => setTimeout(r, 900)); await win.webContents.executeJavaScript('renderTheme(' + JSON.stringify(theme) + ')'); await new Promise((r) => setTimeout(r, 120));
     const img = await win.webContents.capturePage();
     const png = path.join(${JSON.stringify(outDir)}, 'pixel-home-' + theme + '.png');
     fs.writeFileSync(png, img.toPNG());
