@@ -4,16 +4,21 @@ A CollaNote-style, local-first note-taking app for macOS. Notebooks, handwriting
 with pen-tablet pressure support, PDF annotation, autosave — no account, no cloud.
 
 ## Features
-- **Home = isometric library room** (SVG/CSS art, no 3D): wooden shelf units
-  on a pastel wall, warm wooden floor, purple sofa, lamp glow. Each bookcase
-  is a shelf unit themed by a 5-color palette (12 curated palettes in
-  `renderer/palettes.js`, incl. the owner's Space Cadet); notebooks stand on
-  the shelf as covers (style + color from the palette). Calendar / whiteboard /
-  reminds / pinboard are clickable room corners opening their zones below.
-  Soft pink pastel bento cards, Playfair Display headings (Georgia fallback
-  offline), Vietnamese labels, light/dark toggle persisted in
-  `localStorage['macnotes-theme']` (dark = cozy evening library, navy/plum +
-  warm lamp glow).
+- **Home = interactive library room** (hand-drawn SVG/CSS, no 3D): a cozy
+  isometric room — wooden bookshelves along the back wall, window daylight,
+  purple sofa with a sleeping cat, rug, floor lamp, plant, bunting. The room
+  itself is the navigation (all UI text in English): each bookcase is a shelf
+  unit themed by a 5-color palette (12 curated palettes in
+  `renderer/palettes.js`, incl. the owner's Space Cadet) and each notebook is
+  a book spine on the shelf — click a spine to open it, a nameplate for
+  bookcase options, the dashed “+” spine for a new notebook, the hanging sign
+  for a new bookcase. The desk calendar opens the Calendar panel, the easel
+  the Whiteboard, the cork pinboard (mirroring your real sticky notes) the
+  Pinboard panel, and the wall clock (live time + open-reminder badge) the
+  Reminders panel; panels float over the room with a “Back to room” button.
+  Search / settings / day-evening toggle float over the scene; the theme is
+  persisted in `localStorage['macnotes-theme']` (evening = navy/plum room,
+  moonlight window, lamps glowing).
   - **Bookcase (giá sách)**: create / rename / delete, palette picker, import
     a PDF as a book on the shelf (button or drag & drop from Finder).
   - **Calendar (lịch)**: month grid, day notes, events (add/delete), quick

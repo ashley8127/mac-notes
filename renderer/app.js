@@ -1,6 +1,6 @@
-/* MacNotes renderer controller — round 2 UI.
-   Home = isometric library room (bookcase shelves) + calendar / whiteboard /
-   reminds / pinboard zones. Notebook view: A4 pages, paper templates +
+/* MacNotes renderer controller — round 3 UI.
+   Home = interactive library room: bookcase shelves with notebook spines,
+   desk calendar, easel whiteboard, cork pinboard and clock reminders. Notebook view: A4 pages, paper templates +
    patterns, all draw tools, stickers/washi, page flip, overview, zoom box.
    Depends on: DrawEngine (draw.js), PDF (pdf.js), Store/Organizer
    (storage.js), MACNOTES_PALETTES (palettes.js), Paper (paper.js). */
@@ -14,9 +14,9 @@
     '#1971C2', '#4E7AB1', '#7048E8', '#9B5FA6', '#8A6D4B', '#FFFFFF'];
   const PIN_COLORS = ['#FFE8A3', '#FFC9D6', '#C9E8D8', '#C5DBF5', '#E3D4F5', '#FFD9BE'];
   const COVER_STYLES = [
-    { id: 'classic', name: 'Cổ điển' }, { id: 'minimal', name: 'Tối giản' },
-    { id: 'floral', name: 'Hoa' }, { id: 'stripes', name: 'Sọc' },
-    { id: 'dots', name: 'Chấm bi' }, { id: 'plain', name: 'Trơn' },
+    { id: 'classic', name: 'Classic' }, { id: 'minimal', name: 'Minimal' },
+    { id: 'floral', name: 'Floral' }, { id: 'stripes', name: 'Stripes' },
+    { id: 'dots', name: 'Dots' }, { id: 'plain', name: 'Plain' },
   ];
   const BOOKMARK_COLORS = ['#E03131', '#F08C00', '#E9C46A', '#2F9E44', '#1971C2', '#9B5FA6', '#EFA8BE'];
   const STICKERS = ['🌸', '🌷', '🌻', '🍒', '🍓', '🧸', '🐰', '🐱', '⭐', '💖', '🎀', '☁️',
@@ -91,7 +91,7 @@
   }
   function closeModal() { $('modal-root').innerHTML = ''; }
   function modalButtons(modal, okLabel, onOk) {
-    const cancel = el('button', 'pill-btn', 'Huỷ'); cancel.onclick = closeModal;
+    const cancel = el('button', 'pill-btn', 'Cancel'); cancel.onclick = closeModal;
     const ok = el('button', 'pill-btn solid', okLabel);
     ok.onclick = async () => { try { await onOk(); } catch (e) { toast(e.message); } };
     modal.actions.append(cancel, ok);
@@ -105,7 +105,7 @@
   function applyTheme(theme) {
     document.documentElement.dataset.theme = theme;
     try { localStorage.setItem('macnotes-theme', theme); } catch (e) { /* private mode */ }
-    $('theme-toggle').textContent = theme === 'dark' ? '☀️ Sáng' : '🌙 Tối';
+    $('theme-toggle').textContent = theme === 'dark' ? '☀️ Day' : '🌙 Evening';
   }
   function wireTheme() {
     let saved = 'light';
@@ -137,10 +137,10 @@
         try { results = await Store.search(q); }
         catch (e) { results = localTitleSearch(q); }
         box.innerHTML = '';
-        if (!results.length) box.appendChild(el('div', 'search-item', 'Không tìm thấy “' + q + '”'));
+        if (!results.length) box.appendChild(el('div', 'search-item', 'No matches for “' + q + '”'));
         results.slice(0, 30).forEach((r) => {
           const item = el('div', 'search-item');
-          item.appendChild(el('b', null, (r.nbTitle || 'Sổ tay') + (r.bcTitle ? ' · ' + r.bcTitle : '')));
+          item.appendChild(el('b', null, (r.nbTitle || 'Notebook') + (r.bcTitle ? ' · ' + r.bcTitle : '')));
           item.appendChild(el('span', null, r.snippet || r.match || ''));
           item.onclick = () => { box.classList.add('hidden'); openNotebook(r.bcId, r.nbId, r.pageId); };
           box.appendChild(item);
@@ -175,6 +175,7 @@
     renderShelves();
   }
 
+  /* Notebook cover preview (used by the cover picker in notebookModal). */
   function coverElement(bc, nb, index) {
     const palette = paletteOf(bc);
     const cover = nb.cover || {};
@@ -182,89 +183,401 @@
     const style = COVER_STYLES.some((s) => s.id === cover.style) ? cover.style : 'classic';
     const c = el('div', 'cover style-' + style);
     c.style.backgroundColor = color;
-    c.title = nb.title + (nb.kind === 'book' ? ' (sách PDF)' : '');
+    c.title = nb.title + (nb.kind === 'book' ? ' (PDF book)' : '');
     const title = el('div', 'cover-title', nb.title);
     if (luminance(color) > 0.72) title.style.color = '#5A3A4A';
     c.appendChild(title);
-    const badge = el('span', 'cover-badge', nb.locked ? '🔒 Khoá' : (nb.kind === 'book' ? '📕 PDF' : (nb.pageCount != null ? nb.pageCount + ' trang' : 'Sổ tay')));
+    const badge = el('span', 'cover-badge', nb.locked ? '🔒 Locked' : (nb.kind === 'book' ? '📕 PDF' : (nb.pageCount != null ? nb.pageCount + ' pages' : 'Notebook')));
     c.appendChild(badge);
-    const actions = el('div', 'cover-actions');
-    const edit = el('button', null, '✎'); edit.title = 'Sửa bìa / giấy / tên';
-    edit.onclick = (e) => { e.stopPropagation(); notebookModal(bc, nb); };
-    const lock = el('button', null, nb.locked ? '🔓' : '🔒'); lock.title = 'Khoá mật khẩu (khoá riêng tư)';
-    lock.onclick = (e) => { e.stopPropagation(); lockNotebookFlow(bc, nb); };
-    const del = el('button', null, '🗑'); del.title = 'Xoá sổ';
-    del.onclick = async (e) => {
-      e.stopPropagation();
-      if (!window.confirm('Xoá “' + nb.title + '”? Không khôi phục được.')) return;
-      await Store.deleteNotebook(bc.id, nb.id); await refreshLibrary(); toast('Đã xoá sổ');
-    };
-    actions.append(edit, lock, del);
-    c.appendChild(actions);
-    c.onclick = () => openNotebook(bc.id, nb.id);
-    // Drop a PDF onto the cover -> add its pages to this notebook.
-    c.addEventListener('dragover', (e) => { e.preventDefault(); c.style.outline = '3px dashed #fff'; });
-    c.addEventListener('dragleave', () => { c.style.outline = ''; });
-    c.addEventListener('drop', async (e) => {
-      e.preventDefault(); e.stopPropagation(); c.style.outline = '';
-      const file = [...e.dataTransfer.files].find((f) => /\.pdf$/i.test(f.name));
-      if (file) { await addPdfPagesToNotebook(bc.id, nb.id, file.name, await fileToBase64(file)); toast('Đã thêm trang PDF vào “' + nb.title + '”'); await refreshLibrary(); }
-    });
     return c;
   }
 
-  function renderShelves() {
-    const list = $('bookcase-list'); list.innerHTML = '';
-    if (!state.bookcases.length) {
-      const empty = el('div', 'shelf-empty', 'Chưa có giá sách nào — bấm “＋ Giá sách mới” để bắt đầu 🌸');
-      empty.style.color = 'var(--muted)'; empty.style.textShadow = 'none';
-      list.appendChild(empty); return;
+  /* ---------------- home: the library room shelves (SVG) ----------------
+     Each bookcase is a wooden shelf unit on the back wall; each notebook is
+     a book spine coloured from its cover / the bookcase palette. Clicking a
+     spine opens the notebook, the nameplate/frame opens bookcase options,
+     the dashed “+” spine creates a notebook, and PDFs can be dropped on a
+     shelf (adds a PDF book) or on a spine (adds its pages to that notebook). */
+  const SVGNS = 'http://www.w3.org/2000/svg';
+  function svgEl(tag, attrs, text) {
+    const e = document.createElementNS(SVGNS, tag);
+    if (attrs) Object.keys(attrs).forEach((k) => e.setAttribute(k, attrs[k]));
+    if (text != null) e.textContent = text;
+    return e;
+  }
+  function seedRand(seed) {
+    let h = 2166136261;
+    const s = String(seed);
+    for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+    return () => { h = Math.imul(h ^ (h >>> 15), 2246822519); h ^= h >>> 13; return ((h >>> 0) % 10000) / 10000; };
+  }
+  function truncate(text, max) {
+    const t = String(text || '');
+    return t.length > max ? t.slice(0, Math.max(1, max - 1)) + '…' : t;
+  }
+  const DECOR_COLORS = ['#F3C6D3', '#CEB5D4', '#B7D4EE', '#A8DFCF', '#F5E2AC', '#F8CBA8', '#E9D8C8', '#C9BEE8', '#F2A7BC', '#9CC9CE'];
+
+  function decorBooks(g, x, baseline, width, rowH, rand, palette) {
+    // Fill leftover shelf space with quiet decorative books / objects so the
+    // room looks lived-in; they carry no title and are not clickable.
+    let cx = x;
+    const end = x + width;
+    while (end - cx > 34) {
+      const r = rand();
+      if (r < 0.08 && end - cx > 86) {
+        // small vase with sprigs
+        const vx = cx + 22;
+        g.appendChild(svgEl('path', { d: 'M' + (vx - 13) + ' ' + baseline + ' q-3-26 6-36 h14 q9 10 6 36 Z', fill: '#CEB5D4', class: 'decor-book' }));
+        g.appendChild(svgEl('path', {
+          d: 'M' + vx + ' ' + (baseline - 34) + ' q-14-16-24-18 M' + vx + ' ' + (baseline - 34) + ' q0-22-8-32 M' + vx + ' ' + (baseline - 34) + ' q12-16 24-18',
+          stroke: '#5B8A5E', 'stroke-width': 3.4, fill: 'none', 'stroke-linecap': 'round',
+        }));
+        [[vx - 26, baseline - 54, -36], [vx - 10, baseline - 68, -14], [vx + 26, baseline - 54, 36]].forEach(([lx, ly, rot]) => {
+          g.appendChild(svgEl('ellipse', { cx: lx, cy: ly, rx: 11, ry: 6, fill: '#7FB27E', transform: 'rotate(' + rot + ' ' + lx + ' ' + ly + ')' }));
+        });
+        cx += 58;
+      } else if (r < 0.24 && end - cx > 96) {
+        // horizontal stack
+        const sw = 62 + rand() * 18;
+        let sy = baseline;
+        for (let i = 0; i < 3; i++) {
+          const sh = 13 + rand() * 5;
+          sy -= sh;
+          g.appendChild(svgEl('rect', {
+            x: cx + rand() * 6, y: sy, width: sw - rand() * 10, height: sh - 2, rx: 3,
+            fill: palette[Math.floor(rand() * palette.length)] || DECOR_COLORS[0], class: 'decor-book',
+          }));
+        }
+        cx += sw + 14;
+      } else {
+        const bw = 17 + rand() * 13;
+        const bh = rowH * (0.60 + rand() * 0.20);
+        const lean = rand() < 0.14 ? (rand() * 7 - 3.5) : 0;
+        const book = svgEl('g', { class: 'decor-book', transform: 'rotate(' + lean + ' ' + (cx + bw / 2) + ' ' + baseline + ')' });
+        book.appendChild(svgEl('rect', {
+          x: cx, y: baseline - bh, width: bw, height: bh, rx: 3,
+          fill: rand() < 0.55 ? DECOR_COLORS[Math.floor(rand() * DECOR_COLORS.length)] : palette[Math.floor(rand() * palette.length)],
+        }));
+        book.appendChild(svgEl('path', {
+          d: 'M' + (cx + 3) + ' ' + (baseline - bh + 12) + 'H' + (cx + bw - 3) + 'M' + (cx + 3) + ' ' + (baseline - 12) + 'H' + (cx + bw - 3),
+          stroke: 'rgba(255,255,255,.65)', 'stroke-width': 2.2,
+        }));
+        g.appendChild(book);
+        cx += bw + 3.5;
+      }
     }
-    state.bookcases.forEach((bc) => {
-      const unit = el('div', 'shelf-unit');
-      const head = el('div', 'shelf-head');
-      head.appendChild(el('div', 'shelf-title', bc.title));
-      const dots = el('div', 'palette-dots');
-      paletteOf(bc).forEach((hex) => { const i = el('i'); i.style.background = hex; dots.appendChild(i); });
-      head.appendChild(dots);
-      unit.appendChild(head);
+  }
 
-      const actions = el('div', 'shelf-actions');
-      const mk = (label, fn) => { const b = el('button', null, label); b.onclick = fn; return b; };
-      actions.append(
-        mk('＋ Sổ tay', () => notebookModal(bc, null)),
-        mk('📕 Sách PDF', () => importPdfBookFlow(bc)),
-        mk('🎨 Bảng màu', () => bookcaseModal(bc)),
-        mk('✎ Đổi tên', () => bookcaseModal(bc)),
-        mk('🗑 Xoá giá', async () => {
-          if (!window.confirm('Xoá giá sách “' + bc.title + '” và toàn bộ sổ bên trong? Không khôi phục được.')) return;
-          await Store.deleteBookcase(bc.id); await refreshLibrary(); toast('Đã xoá giá sách');
-        }),
-      );
-      unit.appendChild(actions);
-
-      const notebooks = state.notebooksByBc[bc.id] || [];
-      // Two shelf rows per unit, covers standing on planks.
-      const rows = [notebooks.slice(0, 4), notebooks.slice(4, 8)];
-      if (notebooks.length > 8) rows.push(notebooks.slice(8));
-      if (!notebooks.length) rows[0] = [];
-      rows.forEach((rowNbs) => {
-        const row = el('div', 'shelf-row');
-        rowNbs.forEach((nb, i) => row.appendChild(coverElement(bc, nb, notebooks.indexOf(nb) + i * 0)));
-        if (!rowNbs.length) row.appendChild(el('div', 'shelf-empty', 'Giá trống — thêm sổ tay đầu tiên nhé ♡'));
-        unit.appendChild(row);
-        unit.appendChild(el('div', 'shelf-plank'));
-      });
-
-      unit.addEventListener('dragover', (e) => { e.preventDefault(); unit.classList.add('drop-hl'); });
-      unit.addEventListener('dragleave', () => unit.classList.remove('drop-hl'));
-      unit.addEventListener('drop', async (e) => {
-        e.preventDefault(); unit.classList.remove('drop-hl');
-        const file = [...e.dataTransfer.files].find((f) => /\.pdf$/i.test(f.name));
-        if (file) await importPdfBookData(bc, file.name.replace(/\.pdf$/i, ''), await fileToBase64(file));
-      });
-      list.appendChild(unit);
+  function spineElement(bc, nb, index, x, baseline, w, h) {
+    const palette = paletteOf(bc);
+    const cover = nb.cover || {};
+    const color = cover.color || palette[(index + 1) % palette.length];
+    const g = svgEl('g', {
+      class: 'spine', tabindex: '0', role: 'button',
+      'aria-label': 'Open notebook ' + nb.title,
+      'data-tip': 'Open “' + nb.title + '”' +
+        (nb.locked ? ' · locked' : nb.kind === 'book' ? ' · PDF book' : nb.pageCount != null ? ' · ' + nb.pageCount + ' pages' : '') +
+        ' · right-click for options',
     });
+    g.appendChild(svgEl('title', null, nb.title));
+    g.appendChild(svgEl('rect', { x, y: baseline - h, width: w, height: h, rx: 4.5, fill: color, stroke: 'rgba(70,35,45,.35)', 'stroke-width': 1.4 }));
+    g.appendChild(svgEl('rect', { x, y: baseline - h, width: Math.min(7, w * 0.24), height: h, class: 'spine-shade' }));
+    g.appendChild(svgEl('path', {
+      d: 'M' + (x + 3) + ' ' + (baseline - h + 13) + 'H' + (x + w - 3) +
+         'M' + (x + 3) + ' ' + (baseline - h + 19) + 'H' + (x + w - 3) +
+         'M' + (x + 3) + ' ' + (baseline - 19) + 'H' + (x + w - 3) +
+         'M' + (x + 3) + ' ' + (baseline - 13) + 'H' + (x + w - 3),
+      class: 'spine-band',
+    }));
+    const fontSize = w >= 37 ? 12.5 : w >= 30 ? 11.5 : 10.5;
+    const maxChars = Math.max(4, Math.floor((h - 46) / (fontSize * 0.52)));
+    const title = svgEl('text', {
+      class: 'spine-title' + (luminance(color) > 0.60 ? ' dark-ink' : ''),
+      'font-size': fontSize,
+      transform: 'translate(' + (x + w / 2 + fontSize * 0.36) + ' ' + (baseline - h / 2 - ((nb.locked || nb.kind === 'book') ? 13 : 0)) + ') rotate(-90)',
+    }, truncate(nb.title, maxChars));
+    g.appendChild(title);
+    if (nb.locked || nb.kind === 'book') {
+      g.appendChild(svgEl('circle', { cx: x + w / 2, cy: baseline - 30, r: 10.5, class: 'spine-badge' }));
+      g.appendChild(svgEl('text', { x: x + w / 2, y: baseline - 26, class: 'spine-badge-text' }, nb.locked ? '🔒' : 'PDF'));
+    }
+    const open = () => openNotebook(bc.id, nb.id);
+    g.addEventListener('click', (e) => { e.stopPropagation(); open(); });
+    g.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } });
+    g.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); bookcaseActionsModal(bc); });
+    // Drop a PDF onto the spine -> add its pages to this notebook.
+    g.addEventListener('dragover', (e) => { e.preventDefault(); e.stopPropagation(); });
+    g.addEventListener('drop', async (e) => {
+      e.preventDefault(); e.stopPropagation();
+      const file = [...e.dataTransfer.files].find((f) => /\.pdf$/i.test(f.name));
+      if (file) {
+        await addPdfPagesToNotebook(bc.id, nb.id, file.name, await fileToBase64(file));
+        toast('Added PDF pages to “' + nb.title + '”');
+        await refreshLibrary();
+      }
+    });
+    return g;
+  }
+
+  function plusSpine(x, baseline, w, h, tip, onClick, label) {
+    const g = svgEl('g', { class: 'spine-plus', tabindex: '0', role: 'button', 'aria-label': tip, 'data-tip': tip });
+    g.appendChild(svgEl('rect', { x, y: baseline - h, width: w, height: h, rx: 4.5 }));
+    g.appendChild(svgEl('text', { x: x + w / 2, y: baseline - h / 2 + 9, 'font-size': 27 }, label || '＋'));
+    g.addEventListener('click', (e) => { e.stopPropagation(); onClick(); });
+    g.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onClick(); } });
+    return g;
+  }
+
+  function bookcaseUnit(bc, x, y, w, h) {
+    const palette = paletteOf(bc);
+    const notebooks = state.notebooksByBc[bc.id] || [];
+    const g = svgEl('g', { class: 'shelf-unit-svg' });
+    g.appendChild(svgEl('ellipse', { cx: x + w / 2, cy: y + h + 14, rx: w * 0.52, ry: 15, class: 'floor-shadow' }));
+    g.appendChild(svgEl('rect', { x, y, width: w, height: h, rx: 12, class: 'unit-frame' }));
+    g.appendChild(svgEl('rect', { x: x - 7, y: y - 8, width: w + 14, height: 20, rx: 7, class: 'unit-cornice' }));
+    const cavity = { x: x + 15, y: y + 46, w: w - 30, h: h - 62 };
+    g.appendChild(svgEl('rect', { x: cavity.x, y: cavity.y, width: cavity.w, height: cavity.h, rx: 6, class: 'unit-cavity' }));
+    g.appendChild(svgEl('rect', { x: cavity.x, y: cavity.y, width: 13, height: cavity.h, class: 'unit-side-shade' }));
+    g.appendChild(svgEl('rect', { x: cavity.x + cavity.w - 13, y: cavity.y, width: 13, height: cavity.h, class: 'unit-side-shade' }));
+    // feet
+    g.appendChild(svgEl('rect', { x: x + 14, y: y + h - 2, width: 16, height: 15, rx: 3, class: 'unit-cornice' }));
+    g.appendChild(svgEl('rect', { x: x + w - 30, y: y + h - 2, width: 16, height: 15, rx: 3, class: 'unit-cornice' }));
+    // nameplate + palette dots
+    const plateW = Math.min(w - 56, Math.max(120, bc.title.length * 11 + 44));
+    g.appendChild(svgEl('rect', { x: x + (w - plateW) / 2, y: y + 13, width: plateW, height: 27, rx: 13.5, class: 'nameplate' }));
+    g.appendChild(svgEl('text', {
+      x: x + w / 2, y: y + 32, class: 'nameplate-text',
+      'font-size': w < 210 ? 14.5 : 16.5,
+    }, truncate(bc.title, Math.floor(plateW / 9.5))));
+    palette.slice(0, 5).forEach((hex, i) => {
+      g.appendChild(svgEl('circle', {
+        cx: x + w / 2 + (i - 2) * 16, cy: y + h - 8, r: 4.8, fill: hex,
+        stroke: 'rgba(255,249,240,.85)', 'stroke-width': 1.6,
+      }));
+    });
+    // whole-frame click target (spines sit above it and stop propagation)
+    const hit = svgEl('rect', {
+      x, y, width: w, height: h, class: 'frame-hit',
+      'data-tip': '“' + bc.title + '” — bookcase options',
+    });
+    hit.addEventListener('click', () => bookcaseActionsModal(bc));
+    g.appendChild(hit);
+
+    const rows = h > 330 ? 3 : 2;
+    const rowH = cavity.h / rows;
+    const capPerRow = Math.max(3, Math.floor((cavity.w - 16) / 34));
+    const chunks = [];
+    for (let i = 0; i < rows; i++) chunks.push(notebooks.slice(i * capPerRow, (i + 1) * capPerRow));
+    const overflow = notebooks.length - rows * capPerRow;
+    const rand = seedRand(bc.id + ':' + bc.title);
+
+    chunks.forEach((rowNbs, rowIdx) => {
+      const baseline = cavity.y + rowH * (rowIdx + 1) - 11;
+      const isLastUsed = rowIdx === Math.min(rows - 1, Math.floor(Math.max(0, notebooks.length - 1) / capPerRow));
+      const showPlus = notebooks.length === 0 ? rowIdx === 0 : (isLastUsed && overflow <= 0);
+      const showOverflow = overflow > 0 && rowIdx === rows - 1;
+      const slots = rowNbs.length + (showPlus || showOverflow ? 1 : 0);
+      const spineW = slots ? Math.max(24, Math.min(44, (cavity.w - 26) / slots - 6)) : 40;
+      let cx = cavity.x + 14;
+      rowNbs.forEach((nb, i) => {
+        const idx = rowIdx * capPerRow + i;
+        const spineH = Math.min(rowH - 18, 104 + ((idx * 37) % 17));
+        g.appendChild(spineElement(bc, nb, idx, cx, baseline, spineW, spineH));
+        cx += spineW + 6;
+      });
+      if (showOverflow) {
+        g.appendChild(plusSpine(cx, baseline, Math.max(34, spineW), Math.min(rowH - 24, 112),
+          overflow + ' more notebooks in “' + bc.title + '” — see all',
+          () => bookcaseActionsModal(bc), '+' + overflow));
+        cx += Math.max(34, spineW) + 6;
+      } else if (showPlus) {
+        g.appendChild(plusSpine(cx, baseline, Math.max(32, spineW), Math.min(rowH - 24, 112),
+          'New notebook in “' + bc.title + '”', () => notebookModal(bc, null)));
+        cx += Math.max(32, spineW) + 8;
+        if (!notebooks.length) {
+          const hint = svgEl('text', {
+            x: cx + 10, y: baseline - (rowH - 24) / 2 - 2, class: 'shelf-hint-text', 'text-anchor': 'start',
+          });
+          hint.appendChild(svgEl('tspan', { x: cx + 10, dy: 0 }, 'An empty shelf ♡'));
+          if (h > 330) hint.appendChild(svgEl('tspan', { x: cx + 10, dy: 20 }, 'tap + to add a notebook'));
+          g.appendChild(hint);
+          cx = cavity.x + cavity.w - 10;
+        }
+      }
+      // decorative fill for the rest of the row
+      const decorWidth = cavity.x + cavity.w - 12 - cx;
+      if (decorWidth > 40) decorBooks(g, cx + 4, baseline, decorWidth - 4, rowH, rand, palette);
+      // plank
+      g.appendChild(svgEl('rect', { x: cavity.x - 4, y: baseline, width: cavity.w + 8, height: 11, rx: 3, class: 'unit-plank' }));
+    });
+
+    g.addEventListener('dragover', (e) => { e.preventDefault(); g.classList.add('drop-hl'); });
+    g.addEventListener('dragleave', () => g.classList.remove('drop-hl'));
+    g.addEventListener('drop', async (e) => {
+      e.preventDefault(); g.classList.remove('drop-hl');
+      const file = [...e.dataTransfer.files].find((f) => /\.pdf$/i.test(f.name));
+      if (file) await importPdfBookData(bc, file.name.replace(/\.pdf$/i, ''), await fileToBase64(file));
+    });
+    return g;
+  }
+
+  function overflowBookcaseUnit(rest, x, y, w, h) {
+    const g = svgEl('g', { class: 'shelf-unit-svg' });
+    g.appendChild(svgEl('ellipse', { cx: x + w / 2, cy: y + h + 14, rx: w * 0.52, ry: 15, class: 'floor-shadow' }));
+    g.appendChild(svgEl('rect', { x, y, width: w, height: h, rx: 12, class: 'unit-frame' }));
+    g.appendChild(svgEl('rect', { x: x - 7, y: y - 8, width: w + 14, height: 20, rx: 7, class: 'unit-cornice' }));
+    g.appendChild(svgEl('rect', { x: x + 15, y: y + 46, width: w - 30, height: h - 62, rx: 6, class: 'unit-cavity' }));
+    const rand = seedRand('overflow');
+    const rows = h > 330 ? 3 : 2;
+    for (let i = 0; i < rows; i++) {
+      const baseline = y + 46 + ((h - 62) / rows) * (i + 1) - 11;
+      decorBooks(g, x + 30, baseline, w - 60, (h - 62) / rows, rand, DECOR_COLORS);
+      g.appendChild(svgEl('rect', { x: x + 11, y: baseline, width: w - 22, height: 11, rx: 3, class: 'unit-plank' }));
+    }
+    const sign = svgEl('g', {
+      class: 'empty-sign-btn', tabindex: '0', role: 'button',
+      'aria-label': 'Show ' + rest.length + ' more bookcases',
+      'data-tip': rest.length + ' more bookcases — show all',
+    });
+    const sw = Math.min(w - 36, 210);
+    sign.appendChild(svgEl('rect', { x: x + (w - sw) / 2, y: y + h / 2 - 26, width: sw, height: 52, rx: 26 }));
+    sign.appendChild(svgEl('text', { x: x + w / 2, y: y + h / 2 + 6 }, '+' + rest.length + ' more bookcases'));
+    const open = () => {
+      const modal = openModal('All bookcases', 'Pick a bookcase to open its options.');
+      const list = el('div', 'bc-nb-list');
+      state.bookcases.forEach((bc) => {
+        const row = el('div', 'bc-nb-row');
+        const grow = el('div', 'grow');
+        grow.appendChild(el('b', null, bc.title));
+        grow.appendChild(el('small', null, (state.notebooksByBc[bc.id] || []).length + ' notebooks'));
+        const btn = el('button', null, 'Options');
+        btn.onclick = () => bookcaseActionsModal(bc);
+        row.append(grow, btn);
+        list.appendChild(row);
+      });
+      modal.body.appendChild(list);
+      const close = el('button', 'pill-btn', 'Close'); close.onclick = closeModal;
+      modal.actions.appendChild(close);
+    };
+    sign.addEventListener('click', open);
+    sign.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } });
+    g.appendChild(sign);
+    return g;
+  }
+
+  function emptyShelfUnit() {
+    const x = 322, y = 112, w = 500, h = 506;
+    const g = svgEl('g', { class: 'shelf-unit-svg' });
+    g.appendChild(svgEl('ellipse', { cx: x + w / 2, cy: y + h + 14, rx: w * 0.52, ry: 15, class: 'floor-shadow' }));
+    g.appendChild(svgEl('rect', { x, y, width: w, height: h, rx: 12, class: 'unit-frame' }));
+    g.appendChild(svgEl('rect', { x: x - 7, y: y - 8, width: w + 14, height: 20, rx: 7, class: 'unit-cornice' }));
+    g.appendChild(svgEl('rect', { x: x + 15, y: y + 46, width: w - 30, height: h - 62, rx: 6, class: 'unit-cavity' }));
+    const rand = seedRand('empty-library');
+    for (let i = 0; i < 3; i++) {
+      const baseline = y + 46 + ((h - 62) / 3) * (i + 1) - 11;
+      if (i !== 1) decorBooks(g, x + 34, baseline, w - 68, (h - 62) / 3, rand, DECOR_COLORS);
+      g.appendChild(svgEl('rect', { x: x + 11, y: baseline, width: w - 22, height: 11, rx: 3, class: 'unit-plank' }));
+    }
+    const sign = svgEl('g', { filter: 'url(#softShadow)' });
+    sign.appendChild(svgEl('rect', { x: x + 62, y: y + 196, width: w - 124, height: 158, rx: 20, class: 'empty-sign' }));
+    sign.appendChild(svgEl('text', { x: x + w / 2, y: y + 248, class: 'empty-sign-title' }, 'Your library is waiting'));
+    sign.appendChild(svgEl('text', { x: x + w / 2, y: y + 278, class: 'empty-sign-sub' }, 'Create your first bookcase and start'));
+    sign.appendChild(svgEl('text', { x: x + w / 2, y: y + 300, class: 'empty-sign-sub' }, 'shelving notebooks on it.'));
+    const btn = svgEl('g', {
+      class: 'empty-sign-btn', tabindex: '0', role: 'button',
+      'aria-label': 'Create your first bookcase', 'data-tip': 'Create your first bookcase',
+    });
+    btn.appendChild(svgEl('rect', { x: x + w / 2 - 118, y: y + 312, width: 236, height: 46, rx: 23 }));
+    btn.appendChild(svgEl('text', { x: x + w / 2, y: y + 341 }, '＋ Create a bookcase'));
+    btn.addEventListener('click', () => bookcaseModal(null));
+    btn.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); bookcaseModal(null); } });
+    sign.appendChild(btn);
+    g.appendChild(sign);
+    return g;
+  }
+
+  function renderShelves() {
+    const layer = $('shelf-layer');
+    if (!layer) return;
+    layer.innerHTML = '';
+    if (!state.bookcases.length) { layer.appendChild(emptyShelfUnit()); return; }
+    const AREA = { x: 205, y: 112, w: 740, h: 506 };
+    const n = state.bookcases.length;
+    const shown = n > 8 ? state.bookcases.slice(0, 7) : state.bookcases;
+    const cells = shown.length + (n > 8 ? 1 : 0);
+    const cols = cells <= 4 ? cells : cells <= 6 ? 3 : 4;
+    const rows = Math.ceil(cells / cols);
+    const gap = 16;
+    const unitW = cells === 1 ? 500 : (AREA.w - gap * (cols - 1)) / cols;
+    const unitH = (AREA.h - gap * (rows - 1)) / rows;
+    const startX = AREA.x + (AREA.w - (unitW * cols + gap * (cols - 1))) / 2;
+    shown.forEach((bc, i) => {
+      const cx = startX + (i % cols) * (unitW + gap);
+      const cy = AREA.y + Math.floor(i / cols) * (unitH + gap);
+      layer.appendChild(bookcaseUnit(bc, cx, cy, unitW, unitH));
+    });
+    if (n > 8) {
+      const i = shown.length;
+      layer.appendChild(overflowBookcaseUnit(state.bookcases.slice(7),
+        startX + (i % cols) * (unitW + gap), AREA.y + Math.floor(i / cols) * (unitH + gap), unitW, unitH));
+    }
+  }
+
+  /* Bookcase options: opened from a shelf nameplate/frame or a spine
+     right-click. Reuses the existing create/edit/lock/delete flows. */
+  function bookcaseActionsModal(bc) {
+    const notebooks = state.notebooksByBc[bc.id] || [];
+    const modal = openModal(bc.title,
+      notebooks.length + (notebooks.length === 1 ? ' notebook' : ' notebooks') +
+      ' on this shelf. Drop a PDF onto the shelf to add it as a book.', true);
+    const actions = el('div', 'row-gap');
+    const mk = (label, fn, solid) => {
+      const b = el('button', 'pill-btn' + (solid ? ' solid' : ''), label);
+      b.onclick = fn; return b;
+    };
+    actions.append(
+      mk('＋ New notebook', () => notebookModal(bc, null), true),
+      mk('📕 Add PDF book', async () => { closeModal(); await importPdfBookFlow(bc); }),
+      mk('✎ Rename & palette', () => bookcaseModal(bc)),
+      mk('🗑 Delete bookcase', async () => {
+        if (!window.confirm('Delete the bookcase “' + bc.title + '” and every notebook in it? This cannot be undone.')) return;
+        await Store.deleteBookcase(bc.id);
+        closeModal(); await refreshLibrary(); toast('Bookcase deleted');
+      }),
+    );
+    modal.body.appendChild(actions);
+    const list = el('div', 'bc-nb-list');
+    if (!notebooks.length) list.appendChild(el('p', 'muted', 'No notebooks yet — add your first one above. ♡'));
+    notebooks.forEach((nb, i) => {
+      const palette = paletteOf(bc);
+      const color = (nb.cover && nb.cover.color) || palette[(i + 1) % palette.length];
+      const row = el('div', 'bc-nb-row');
+      const dot = el('span', 'dot'); dot.style.background = color;
+      const grow = el('div', 'grow');
+      grow.appendChild(el('b', null, nb.title));
+      grow.appendChild(el('small', null,
+        nb.locked ? '🔒 Locked' : nb.kind === 'book' ? '📕 PDF book' :
+        nb.pageCount != null ? nb.pageCount + ' pages' : 'Notebook'));
+      const open = el('button', null, 'Open');
+      open.onclick = () => { closeModal(); openNotebook(bc.id, nb.id); };
+      const edit = el('button', null, '✎ Edit');
+      edit.title = 'Cover, paper & title';
+      edit.onclick = () => notebookModal(bc, nb);
+      const lock = el('button', null, nb.locked ? '🔓 Unlock' : '🔒 Lock');
+      lock.title = 'Password lock (privacy lock)';
+      lock.onclick = () => lockNotebookFlow(bc, nb);
+      const del = el('button', null, '🗑 Delete');
+      del.onclick = async () => {
+        if (!window.confirm('Delete “' + nb.title + '”? This cannot be undone.')) return;
+        await Store.deleteNotebook(bc.id, nb.id);
+        await refreshLibrary(); toast('Notebook deleted'); bookcaseActionsModal(bc);
+      };
+      row.append(dot, grow, open, edit, lock, del);
+      list.appendChild(row);
+    });
+    modal.body.appendChild(list);
+    const close = el('button', 'pill-btn', 'Close'); close.onclick = closeModal;
+    modal.actions.appendChild(close);
   }
 
   /* ---------------- create / edit modals ---------------- */
@@ -286,25 +599,25 @@
   }
 
   function bookcaseModal(existing) {
-    const modal = openModal(existing ? 'Sửa giá sách' : 'Giá sách mới',
-      'Chọn bảng màu 5 sắc — bìa sổ trên giá sẽ theo màu này.');
+    const modal = openModal(existing ? 'Edit bookcase' : 'New bookcase',
+      'Pick a 5-colour palette — the notebook spines on this shelf will follow it.');
     const name = el('input'); name.type = 'text';
-    name.value = existing ? existing.title : ''; name.placeholder = 'Tên giá sách…';
-    modal.body.appendChild(field('Tên giá sách', name));
+    name.value = existing ? existing.title : ''; name.placeholder = 'Bookcase name…';
+    modal.body.appendChild(field('Bookcase name', name));
     let picked = existing
       ? (window.MACNOTES_PALETTES.find((p) => p.id === existing.paletteId) || { id: null, colors: paletteOf(existing) })
       : window.MACNOTES_PALETTES[1];
-    modal.body.appendChild(field('Bảng màu', palettePicker(picked.id, (p) => { picked = p; })));
-    modalButtons(modal, existing ? 'Lưu' : 'Tạo giá sách', async () => {
-      const title = name.value.trim() || 'Giá sách mới';
+    modal.body.appendChild(field('Palette', palettePicker(picked.id, (p) => { picked = p; })));
+    modalButtons(modal, existing ? 'Save' : 'Create bookcase', async () => {
+      const title = name.value.trim() || 'New bookcase';
       if (existing) {
         if (title !== existing.title) await Store.renameBookcase(existing.id, title);
         try { await Store.setBookcasePalette(existing.id, picked.id, picked.colors); }
-        catch (e) { toast('Đã đổi tên; bảng màu cần bản backend mới để lưu'); }
+        catch (e) { toast('Renamed; saving the palette needs a newer backend'); }
       } else {
         await Store.createBookcase(title, { paletteId: picked.id, palette: picked.colors });
       }
-      closeModal(); await refreshLibrary(); toast(existing ? 'Đã lưu giá sách' : 'Đã tạo giá sách 🌸');
+      closeModal(); await refreshLibrary(); toast(existing ? 'Bookcase saved' : 'Bookcase created 🌸');
     });
     name.focus();
   }
@@ -332,11 +645,11 @@
 
   function notebookModal(bc, existing) {
     const palette = paletteOf(bc);
-    const modal = openModal(existing ? 'Sửa sổ tay' : 'Sổ tay mới',
-      'Bìa, màu và loại giấy cho sổ trên giá “' + bc.title + '”.', true);
+    const modal = openModal(existing ? 'Edit notebook' : 'New notebook',
+      'Cover, colour and paper for a notebook on the “' + bc.title + '” shelf.', true);
     const name = el('input'); name.type = 'text';
-    name.value = existing ? existing.title : ''; name.placeholder = 'Tên sổ tay…';
-    modal.body.appendChild(field('Tên sổ tay', name));
+    name.value = existing ? existing.title : ''; name.placeholder = 'Notebook title…';
+    modal.body.appendChild(field('Notebook title', name));
 
     let coverStyle = (existing && existing.cover && existing.cover.style) || 'classic';
     let coverColor = (existing && existing.cover && existing.cover.color) || palette[1] || palette[0];
@@ -346,7 +659,7 @@
       COVER_STYLES.forEach((s) => {
         const btn = el('button', 'cover-choice' + (s.id === coverStyle ? ' selected' : ''));
         btn.type = 'button'; btn.title = s.name;
-        const fake = { title: name.value.trim() || 'Sổ tay', cover: { style: s.id, color: coverColor }, kind: 'notebook' };
+        const fake = { title: name.value.trim() || 'Notebook', cover: { style: s.id, color: coverColor }, kind: 'notebook' };
         const preview = coverElement(bc, fake, 0);
         preview.onclick = null; preview.style.pointerEvents = 'none';
         btn.appendChild(preview);
@@ -355,7 +668,7 @@
       });
     };
     name.addEventListener('input', renderPreviews);
-    modal.body.appendChild(field('Kiểu bìa', previewRow));
+    modal.body.appendChild(field('Cover style', previewRow));
     renderPreviews();
 
     const colorRow = el('div', 'color-row');
@@ -368,20 +681,20 @@
         colorRow.appendChild(b);
       });
       const custom = el('input', 'swatch-input'); custom.type = 'color'; custom.value = coverColor;
-      custom.title = 'Màu tuỳ chọn';
+      custom.title = 'Custom colour';
       custom.oninput = () => { coverColor = custom.value; renderPreviews(); };
       colorRow.appendChild(custom);
     };
-    modal.body.appendChild(field('Màu bìa (từ bảng màu của giá)', colorRow));
+    modal.body.appendChild(field('Cover colour (from the shelf palette)', colorRow));
     renderColors();
 
     let template = (existing && existing.paper && existing.paper.template) || 'grid';
     let pattern = (existing && existing.paper && existing.paper.pattern) || null;
-    modal.body.appendChild(field('Loại giấy', paperChoiceRow('template', template, (id) => { template = id; })));
-    modal.body.appendChild(field('Họa tiết trang (nhẹ, không rối nét chữ)', paperChoiceRow('pattern', pattern, (id) => { pattern = id; })));
+    modal.body.appendChild(field('Paper type', paperChoiceRow('template', template, (id) => { template = id; })));
+    modal.body.appendChild(field('Page pattern (subtle, keeps handwriting clear)', paperChoiceRow('pattern', pattern, (id) => { pattern = id; })));
 
-    modalButtons(modal, existing ? 'Lưu' : 'Tạo sổ tay', async () => {
-      const title = name.value.trim() || 'Sổ tay mới';
+    modalButtons(modal, existing ? 'Save' : 'Create notebook', async () => {
+      const title = name.value.trim() || 'New notebook';
       const cover = { style: coverStyle, color: coverColor };
       const paper = { template, pattern };
       if (existing) {
@@ -389,7 +702,7 @@
         let warned = false;
         try { await Store.setNotebookCover(bc.id, existing.id, cover); } catch (e) { warned = true; }
         try { await Store.setNotebookPaper(bc.id, existing.id, paper); } catch (e) { warned = true; }
-        if (warned) toast('Đã đổi tên; bìa/giấy cần bản backend mới để lưu');
+        if (warned) toast('Renamed; saving cover/paper needs a newer backend');
         if (state.currentNb && state.currentNb.meta.id === existing.id) {
           state.currentNb.meta.cover = cover; state.currentNb.meta.paper = paper;
           state.currentNb.meta.title = title; $('nb-title').textContent = title; renderPaper();
@@ -397,22 +710,22 @@
       } else {
         const meta = await Store.createNotebook(bc.id, title, { cover, paper });
         closeModal(); await refreshLibrary();
-        await openNotebook(bc.id, meta.id); toast('Đã tạo sổ tay 🌸'); return;
+        await openNotebook(bc.id, meta.id); toast('Notebook created 🌸'); return;
       }
-      closeModal(); await refreshLibrary(); toast('Đã lưu sổ tay');
+      closeModal(); await refreshLibrary(); toast('Notebook saved');
     });
     name.focus();
   }
 
   async function lockNotebookFlow(bc, nb) {
-    if (nb.locked) { unlockModal(bc.id, nb.id, nb.title, async () => { await refreshLibrary(); toast('Đã mở khoá 🔓'); }); return; }
-    const modal = openModal(nb.locked ? 'Đổi / gỡ khoá sổ' : 'Khoá sổ bằng mật khẩu',
-      'Đây là khoá riêng tư trong app (không phải mã hoá file). Để trống + Lưu để gỡ khoá.');
-    const pw = el('input'); pw.type = 'password'; pw.placeholder = 'Mật khẩu mới…';
-    modal.body.appendChild(field('Mật khẩu', pw));
-    modalButtons(modal, 'Lưu', async () => {
+    if (nb.locked) { unlockModal(bc.id, nb.id, nb.title, async () => { await refreshLibrary(); toast('Unlocked 🔓'); }); return; }
+    const modal = openModal(nb.locked ? 'Change / remove notebook lock' : 'Lock notebook with a password',
+      'This is an in-app privacy lock (not file encryption). Leave blank and save to remove the lock.');
+    const pw = el('input'); pw.type = 'password'; pw.placeholder = 'New password…';
+    modal.body.appendChild(field('Password', pw));
+    modalButtons(modal, 'Save', async () => {
       await Store.setNotebookPassword(bc.id, nb.id, pw.value || null);
-      closeModal(); await refreshLibrary(); toast(pw.value ? 'Đã khoá sổ 🔒' : 'Đã gỡ khoá');
+      closeModal(); await refreshLibrary(); toast(pw.value ? 'Notebook locked 🔒' : 'Lock removed');
     });
     pw.focus();
   }
@@ -426,14 +739,14 @@
   async function importPdfBookData(bc, title, dataBase64) {
     try {
       const book = await Store.importPdfBook(bc.id, title, dataBase64);
-      await refreshLibrary(); toast('Đã thêm sách “' + title + '” 📕');
+      await refreshLibrary(); toast('Added the book “' + title + '” 📕');
       if (book && book.id) await openNotebook(bc.id, book.id);
     } catch (e) {
       // Fallback (older backend): notebook + PDF pages, same visible result.
       const meta = await Store.createNotebook(bc.id, title, { cover: { style: 'classic', color: paletteOf(bc)[0] } });
       await addPdfPagesToNotebook(bc.id, meta.id, title + '.pdf', dataBase64);
       await refreshLibrary(); await openNotebook(bc.id, meta.id);
-      toast('Đã thêm sách “' + title + '” 📕');
+      toast('Added the book “' + title + '” 📕');
     }
   }
   async function addPdfPagesToNotebook(bcId, nbId, name, dataBase64) {
@@ -448,7 +761,7 @@
   async function refreshCalendar() {
     const cursor = state.calCursor;
     const yyyyMm = cursor.getFullYear() + '-' + pad(cursor.getMonth() + 1);
-    $('cal-title').textContent = 'Tháng ' + (cursor.getMonth() + 1) + ' · ' + cursor.getFullYear();
+    $('cal-title').textContent = ['January','February','March','April','May','June','July','August','September','October','November','December'][cursor.getMonth()] + ' ' + cursor.getFullYear();
     state.calNotes = {};
     try {
       (await Organizer.listMonthNotes(yyyyMm)).forEach((n) => { state.calNotes[n.date] = n.text; });
@@ -481,8 +794,10 @@
     const key = state.calSelected;
     const d = new Date(key + 'T00:00:00');
     $('cal-selected-label').textContent =
-      ['Chủ nhật', 'Thứ 2', 'Thứ 3', 'Thứ 4', 'Thứ 5', 'Thứ 6', 'Thứ 7'][d.getDay()] +
-      ', ' + d.getDate() + '/' + (d.getMonth() + 1) + '/' + d.getFullYear();
+      ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][d.getDay()] +
+      ', ' + d.getDate() + ' ' +
+      ['January','February','March','April','May','June','July','August','September','October','November','December'][d.getMonth()] +
+      ' ' + d.getFullYear();
     let note = state.calNotes[key] || '';
     try { note = (await Organizer.getDayNote(key)).text || ''; } catch (e) { /* noop */ }
     $('day-note-input').value = note;
@@ -493,7 +808,7 @@
         const li = el('li');
         li.appendChild(el('b', null, (ev.start || '') + (ev.end ? '–' + ev.end : '')));
         li.appendChild(el('span', null, ev.title));
-        const del = el('button', null, '×'); del.title = 'Xoá sự kiện';
+        const del = el('button', null, '×'); del.title = 'Delete event';
         del.onclick = async () => { await Organizer.deleteEvent(ev.id); await refreshCalendar(); };
         li.appendChild(del); list.appendChild(li);
       });
@@ -506,21 +821,21 @@
     $('cal-next').onclick = async () => { state.calCursor.setMonth(state.calCursor.getMonth() + 1); await refreshCalendar(); };
     $('btn-save-day-note').onclick = async () => {
       await Organizer.saveDayNote(state.calSelected, $('day-note-input').value);
-      toast('Đã lưu ghi chú ngày'); await refreshCalendar();
+      toast('Day note saved'); await refreshCalendar();
     };
     $('btn-add-event').onclick = async () => {
       const title = $('event-title').value.trim();
-      if (!title) { toast('Nhập tên sự kiện trước nhé'); return; }
+      if (!title) { toast('Type an event name first'); return; }
       try {
         await Organizer.addEvent({ title, date: state.calSelected, start: $('event-start').value, end: $('event-end').value });
-        $('event-title').value = ''; await refreshCalendar(); toast('Đã thêm sự kiện 🗓️');
+        $('event-title').value = ''; await refreshCalendar(); toast('Event added 🗓️');
       } catch (e) { toast(e.message); }
     };
     $('btn-add-reminder-from-cal').onclick = async () => {
       const text = $('event-title').value.trim() || $('day-note-input').value.trim();
-      if (!text) { toast('Nhập nội dung sự kiện/ghi chú trước nhé'); return; }
+      if (!text) { toast('Type an event or note first'); return; }
       await Organizer.addReminder(text, state.calSelected + 'T' + ($('event-start').value || '09:00'));
-      $('event-title').value = ''; await refreshReminders(); toast('Đã tạo nhắc việc 🔔');
+      $('event-title').value = ''; await refreshReminders(); toast('Reminder created 🔔');
     };
   }
 
@@ -529,14 +844,20 @@
     const list = $('remind-list'); list.innerHTML = '';
     let items = [];
     try { items = await Organizer.listReminders(); } catch (e) { /* noop */ }
-    if (!items.length) { list.appendChild(el('li', null, 'Chưa có nhắc việc nào — thong thả 🌿')); return; }
+    if (!items.length) { list.appendChild(el('li', null, 'No reminders yet — take it easy 🌿')); return; }
+    const openCount = items.filter((r) => !r.done).length;
+    const badge = $('room-remind-badge');
+    if (badge) {
+      badge.classList.toggle('hidden', openCount === 0);
+      $('room-remind-count').textContent = openCount > 9 ? '9+' : String(openCount);
+    }
     items.forEach((r) => {
       const li = el('li', (r.done ? 'done ' : '') + (!r.done && r.due && new Date(r.due) < new Date() ? 'overdue' : ''));
       const check = el('input'); check.type = 'checkbox'; check.checked = !!r.done;
       check.onchange = async () => { await Organizer.toggleReminder(r.id, check.checked); await refreshReminders(); };
       const body = el('span', 'r-text', r.text);
-      if (r.due) body.appendChild(el('span', 'r-due', '⏰ ' + new Date(r.due).toLocaleString('vi-VN')));
-      const del = el('button', null, '×'); del.title = 'Xoá';
+      if (r.due) body.appendChild(el('span', 'r-due', '⏰ ' + new Date(r.due).toLocaleString('en-GB')));
+      const del = el('button', null, '×'); del.title = 'Delete';
       del.onclick = async () => { await Organizer.deleteReminder(r.id); await refreshReminders(); };
       li.append(check, body, del); list.appendChild(li);
     });
@@ -544,10 +865,10 @@
   function wireReminders() {
     $('btn-add-remind').onclick = async () => {
       const text = $('remind-text').value.trim();
-      if (!text) { toast('Nhập việc cần nhớ trước nhé'); return; }
+      if (!text) { toast('Type something to remember first'); return; }
       await Organizer.addReminder(text, $('remind-due').value || null);
       $('remind-text').value = ''; $('remind-due').value = '';
-      await refreshReminders(); toast('Đã thêm nhắc việc 🔔');
+      await refreshReminders(); toast('Reminder added 🔔');
     };
     $('remind-text').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('btn-add-remind').click(); });
   }
@@ -574,6 +895,47 @@
     try { state.pinNotes = (await Organizer.getPinboard()).notes || []; }
     catch (e) { state.pinNotes = []; }
     renderPinboard();
+    renderRoomPinPreview();
+  }
+  /* Mini sticky notes on the room's cork pinboard mirror the real notes. */
+  function renderRoomPinPreview() {
+    const g = $('room-pin-notes');
+    if (!g) return;
+    g.innerHTML = '';
+    const notes = state.pinNotes.length ? state.pinNotes.slice(0, 8)
+      : [{ text: 'Pin something lovely here ♡', color: '#FFE8A3' }];
+    const rand = seedRand('pin-preview');
+    const cols = notes.length <= 4 ? 2 : 4;
+    const size = cols === 2 ? 62 : 48;
+    notes.forEach((note, i) => {
+      const col = i % cols, row = Math.floor(i / cols);
+      const x = (cols === 2 ? 1152 : 1128) + col * (cols === 2 ? 104 : 56) + rand() * 6;
+      const y = 462 + row * 72 + col * 7 + rand() * 5;
+      const noteG = svgEl('g', { transform: 'rotate(' + ((rand() * 10) - 5) + ' ' + (x + size / 2) + ' ' + (y + size / 2) + ')' });
+      noteG.appendChild(svgEl('rect', {
+        x, y, width: size, height: size, rx: 3,
+        fill: note.color || PIN_COLORS[i % PIN_COLORS.length],
+        stroke: 'rgba(120,80,20,.3)', 'stroke-width': 1.4,
+      }));
+      noteG.appendChild(svgEl('circle', { cx: x + size / 2, cy: y + 7, r: 4.4, fill: '#D6455B', stroke: 'rgba(255,255,255,.8)', 'stroke-width': 1.4 }));
+      const words = String(note.text || '').trim().split(/\s+/).filter(Boolean);
+      let line = '', lines = [];
+      words.forEach((word) => {
+        if ((line + ' ' + word).trim().length > 9 && line) { lines.push(line); line = word; }
+        else line = (line + ' ' + word).trim();
+      });
+      if (line) lines.push(line);
+      lines.slice(0, 3).forEach((text, li) => {
+        noteG.appendChild(svgEl('text', {
+          x: x + size / 2, y: y + 24 + li * 11, 'text-anchor': 'middle',
+          'font-size': 8.6, fill: '#6B4A35', 'font-weight': 700,
+        }, truncate(text, 10)));
+      });
+      if (note.image && note.image.dataUrl) {
+        noteG.appendChild(svgEl('text', { x: x + size / 2, y: y + 34, 'text-anchor': 'middle', 'font-size': 17 }, '🖼️'));
+      }
+      g.appendChild(noteG);
+    });
   }
   function renderPinboard() {
     const board = $('pinboard'); board.innerHTML = '';
@@ -583,7 +945,7 @@
       n.style.background = note.color || PIN_COLORS[idx % PIN_COLORS.length];
       n.style.transform = 'rotate(' + (((idx * 37) % 5) - 2) + 'deg)';
       if (note.image && note.image.dataUrl) {
-        const img = document.createElement('img'); img.src = note.image.dataUrl; img.alt = 'Ảnh ghim';
+        const img = document.createElement('img'); img.src = note.image.dataUrl; img.alt = 'Pinned picture';
         n.appendChild(img);
       }
       if (note.text) n.appendChild(el('div', 'pin-text', note.text));
@@ -593,13 +955,13 @@
         n.appendChild(cv);
       }
       const actions = el('div', 'pin-actions');
-      const drawBtn = el('button', null, '✎'); drawBtn.title = 'Vẽ lên giấy nhớ';
+      const drawBtn = el('button', null, '✎'); drawBtn.title = 'Draw on this note';
       drawBtn.onclick = (e) => { e.stopPropagation(); pinDrawModal(note); };
-      const del = el('button', null, '×'); del.title = 'Gỡ giấy';
+      const del = el('button', null, '×'); del.title = 'Remove note';
       del.onclick = async (e) => { e.stopPropagation(); await Organizer.deletePinNote(note.id); await refreshPinboard(); };
       actions.append(drawBtn, del); n.appendChild(actions);
       n.addEventListener('dblclick', async () => {
-        const text = window.prompt('Sửa chữ trên giấy nhớ:', note.text || '');
+        const text = window.prompt('Edit the note text:', note.text || '');
         if (text == null) return;
         await Organizer.updatePinNote(note.id, { text }); await refreshPinboard();
       });
@@ -627,7 +989,7 @@
     });
   }
   function pinDrawModal(note) {
-    const modal = openModal('Vẽ lên giấy nhớ', 'Vẽ tự do — nét vẽ được lưu ngay trên giấy ghim.');
+    const modal = openModal('Draw on the sticky note', 'Draw freely — your strokes are saved right on the pinned note.');
     const wrap = el('div');
     wrap.style.cssText = 'position:relative;width:480px;height:360px;max-width:100%;border-radius:12px;overflow:hidden;box-shadow:var(--shadow-sm)';
     wrap.style.background = note.color || '#FFE8A3';
@@ -644,7 +1006,7 @@
     const engine = new DrawEngine(cv, { onChange: () => {} });
     engine.resize(480, 360); engine.setTool('pen'); engine.setColor(state.color); engine.setSize(3);
     engine.loadStrokes(note.strokes || []);
-    [['pen', '✒️ Bút'], ['highlighter', '🖍️ Highlight'], ['eraser', '🧽 Tẩy']].forEach(([t, label]) => {
+    [['pen', '✒️ Pen'], ['highlighter', '🖍️ Highlighter'], ['eraser', '🧽 Eraser']].forEach(([t, label]) => {
       const b = el('button', 'pill-btn', label); b.onclick = () => engine.setTool(t); tools.appendChild(b);
     });
     INK_COLORS.slice(0, 8).forEach((hex) => {
@@ -653,14 +1015,14 @@
     });
     const undo = el('button', 'pill-btn', '↩'); undo.onclick = () => engine.undo(); tools.appendChild(undo);
     modal.body.appendChild(tools);
-    modalButtons(modal, 'Lưu nét vẽ', async () => {
+    modalButtons(modal, 'Save drawing', async () => {
       await Organizer.updatePinNote(note.id, { strokes: engine.getStrokes() });
-      closeModal(); await refreshPinboard(); toast('Đã lưu nét vẽ 📌');
+      closeModal(); await refreshPinboard(); toast('Drawing saved 📌');
     });
   }
   function wirePinboard() {
     $('btn-add-pin').onclick = async () => {
-      const text = window.prompt('Chữ trên giấy nhớ:', '');
+      const text = window.prompt('Text for the sticky note:', '');
       if (text == null || !text.trim()) return;
       const i = state.pinNotes.length;
       await Organizer.addPinNote(text.trim(), PIN_COLORS[i % PIN_COLORS.length],
@@ -678,7 +1040,7 @@
         state.pinNotes.push({ id: crypto.randomUUID(), text: '', color: '#FFF9FB', x, y, image: { dataUrl } });
         await Organizer.savePinboard({ notes: state.pinNotes });
       }
-      await refreshPinboard(); toast('Đã ghim ảnh 📌');
+      await refreshPinboard(); toast('Picture pinned 📌');
     };
   }
 
@@ -706,15 +1068,8 @@
       try {
         await Organizer.saveWhiteboard(wb.data);
         $('wb-status').textContent = 'Đã lưu ✓ ' + new Date().toLocaleTimeString('vi-VN');
-        updateWbEntryInfo();
       } catch (e) { $('wb-status').textContent = 'Lỗi lưu: ' + e.message; }
     }, 700);
-  }
-  function updateWbEntryInfo() {
-    const n = wb.data.strokes.length;
-    $('wb-entry-info').textContent = n
-      ? 'Đang có ' + n + ' nét vẽ trên bảng — mở ra vẽ tiếp nhé.'
-      : 'Canvas vô hạn — vẽ, kéo, phóng to thoải mái.';
   }
   async function loadWhiteboard() {
     try {
@@ -725,7 +1080,6 @@
       };
     } catch (e) { /* keep blank */ }
     wb.history = []; wb.historyIdx = -1; wbSnapshot();
-    updateWbEntryInfo();
   }
   function resizeWhiteboard() {
     const stage = $('wb-stage'), cv = $('wb-canvas');
@@ -813,7 +1167,6 @@
       });
       wbSnapshot(); drawWhiteboard(); wbMarkDirty();
     };
-    $('btn-open-whiteboard').onclick = () => showView('whiteboard');
     $('btn-wb-back').onclick = () => showView('home');
     window.addEventListener('resize', () => { if (state.view === 'whiteboard') { resizeWhiteboard(); drawWhiteboard(); } });
 
@@ -908,7 +1261,7 @@
   function unlockModal(bcId, nbId, title, onUnlocked) {
     const modal = openModal('🔒 Sổ đang khoá', '“' + (title || 'Sổ tay') + '” cần mật khẩu để mở. Đây là khoá riêng tư trong app.');
     const pw = el('input'); pw.type = 'password'; pw.placeholder = 'Mật khẩu…';
-    modal.body.appendChild(field('Mật khẩu', pw));
+    modal.body.appendChild(field('Password', pw));
     modalButtons(modal, 'Mở khoá', async () => {
       const ok = await Store.unlockNotebook(bcId, nbId, pw.value);
       if (ok === false) throw new Error('Mật khẩu chưa đúng');
@@ -1163,7 +1516,7 @@
     const page = currentPage(); if (!page) return;
     const modal = openModal('Mẫu giấy của trang này', 'Chỉ đổi trang hiện tại — các trang khác giữ nguyên.');
     let picked = page.template || notebookPaper().template;
-    modal.body.appendChild(field('Loại giấy', paperChoiceRow('template', picked, (id) => { picked = id; })));
+    modal.body.appendChild(field('Paper type', paperChoiceRow('template', picked, (id) => { picked = id; })));
     modalButtons(modal, 'Áp dụng', async () => {
       try { await Store.setPageTemplate(state.currentBc, state.currentNb.meta.id, page.id, picked); }
       catch (e) { /* older backend */ }
@@ -1516,7 +1869,7 @@
       colors.appendChild(b);
     });
     const custom = el('input', 'swatch-input'); custom.type = 'color'; custom.value = '#C65D7B';
-    custom.title = 'Màu tuỳ chọn';
+    custom.title = 'Custom colour';
     custom.oninput = () => { state.color = custom.value; if (state.engine) state.engine.setColor(custom.value); };
     colors.appendChild(custom);
 
@@ -1815,17 +2168,64 @@
   }
 
   /* ---------------- init ---------------- */
+  /* Zone panels float over the room; room objects open them. */
+  function openPanel(name) {
+    ['calendar', 'reminds', 'pinboard'].forEach((zone) => {
+      $('zone-' + zone).classList.toggle('hidden', zone !== name);
+    });
+    $('panel-backdrop').classList.toggle('hidden', !name);
+  }
+  function closePanels() { openPanel(null); }
+
+  function updateRoomClock() {
+    const now = new Date();
+    const hour = $('clock-hour'), minute = $('clock-minute');
+    if (hour) hour.setAttribute('transform', 'rotate(' + ((now.getHours() % 12) * 30 + now.getMinutes() * 0.5) + ' 986 196)');
+    if (minute) minute.setAttribute('transform', 'rotate(' + (now.getMinutes() * 6) + ' 986 196)');
+    const day = $('room-cal-day'), month = $('room-cal-month');
+    if (day) day.textContent = String(now.getDate());
+    if (month) month.textContent = ['January','February','March','April','May','June','July','August','September','October','November','December'][now.getMonth()];
+  }
+
   function wireHome() {
     $('btn-new-bookcase').onclick = () => bookcaseModal(null);
     $('btn-settings').onclick = settingsModal;
-    document.querySelectorAll('[data-goto]').forEach((b) => {
-      b.onclick = () => {
-        const target = b.dataset.goto;
-        if (target === 'whiteboard') { showView('whiteboard'); return; }
-        const node = $('zone-' + target);
-        if (node) node.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    document.querySelectorAll('[data-goto]').forEach((node) => {
+      const go = () => {
+        const target = node.dataset.goto;
+        if (target === 'whiteboard') { closePanels(); showView('whiteboard'); return; }
+        openPanel(target);
       };
+      node.addEventListener('click', go);
+      node.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); }
+      });
     });
+    document.querySelectorAll('[data-action="new-bookcase"]').forEach((node) => {
+      node.addEventListener('click', () => bookcaseModal(null));
+      node.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); bookcaseModal(null); }
+      });
+    });
+    document.querySelectorAll('[data-close-panel]').forEach((b) => { b.onclick = closePanels; });
+    $('panel-backdrop').addEventListener('click', closePanels);
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && state.view === 'home' && !$('modal-root').firstChild) closePanels();
+    });
+    // English tooltip following the pointer over room objects / spines.
+    const stage = $('room-stage'), tip = $('room-tooltip'), svg = $('room-svg');
+    svg.addEventListener('pointermove', (e) => {
+      const target = e.target.closest ? e.target.closest('[data-tip]') : null;
+      if (!target) { tip.classList.add('hidden'); return; }
+      const rect = stage.getBoundingClientRect();
+      tip.textContent = target.getAttribute('data-tip');
+      tip.style.left = (e.clientX - rect.left) + 'px';
+      tip.style.top = (e.clientY - rect.top) + 'px';
+      tip.classList.remove('hidden');
+    });
+    svg.addEventListener('pointerleave', () => tip.classList.add('hidden'));
+    updateRoomClock();
+    setInterval(updateRoomClock, 30000);
   }
   async function init() {
     wireTheme();
@@ -1841,21 +2241,14 @@
     setTool('pen');
     await loadSettings();
     await refreshLibrary();
-    if (!state.bookcases.length) {
-      const bc = await Store.createBookcase('Giá sách của tôi',
-        { paletteId: 'pastel-pink', palette: window.MACNOTES_PALETTE_BY_ID('pastel-pink').colors });
-      await Store.createNotebook(bc.id, 'Sổ tay đầu tiên',
-        { cover: { style: 'floral', color: '#EFA8BE' }, paper: { template: 'grid', pattern: 'stars' } });
-      await refreshLibrary();
-    }
     await refreshCalendar();
     await refreshReminders();
     await refreshPinboard();
     await loadWhiteboard();
     showView('home');
-    setStatus('Sẵn sàng 🌸');
+    setStatus('Ready 🌸');
   }
   document.addEventListener('DOMContentLoaded', () => {
-    init().catch((e) => { setStatus('Lỗi khởi động: ' + e.message); toast(e.message); });
+    init().catch((e) => { setStatus('Startup error: ' + e.message); toast(e.message); });
   });
 })();
