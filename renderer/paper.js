@@ -196,5 +196,128 @@
     ctx.restore();
   }
 
-  window.Paper = { TEMPLATES: TEMPLATES, PATTERNS: PATTERNS, normalize: normalize, draw: draw };
+
+  /* Crisp picker-tile preview. draw() paints a full A4 page; scaled to a
+     ~110px tile its 1px, low-alpha lines vanish, so tiles get a schematic
+     version: same layout, but line widths, spacing, labels and alpha are
+     sized for the tile so every template reads at a glance. */
+  function drawPreview(ctx, w, h, paper) {
+    var p = normalize(paper);
+    var u = w / 100; // 1 unit = 1% of tile width
+    ctx.save();
+    ctx.fillStyle = '#fffdfb';
+    ctx.fillRect(0, 0, w, h);
+    ctx.lineCap = 'round';
+    var pink = 'rgba(198,93,123,0.85)';
+    var pinkLine = 'rgba(214,120,160,0.75)';
+    var blueLine = 'rgba(110,150,205,0.75)';
+    function lines(x0, x1, y0, y1, step, style, lw) {
+      ctx.strokeStyle = style; ctx.lineWidth = lw; ctx.beginPath();
+      for (var y = y0; y <= y1; y += step) { ctx.moveTo(x0, y); ctx.lineTo(x1, y); }
+      ctx.stroke();
+    }
+    function label(text, x, y, size, style, align) {
+      ctx.fillStyle = style || pink;
+      ctx.font = '700 ' + size + 'px sans-serif';
+      ctx.textAlign = align || 'left';
+      ctx.fillText(text, x, y);
+      ctx.textAlign = 'left';
+    }
+
+    if (p.template === 'grid') {
+      var gs = w / 7;
+      ctx.strokeStyle = 'rgba(205,130,165,0.65)'; ctx.lineWidth = Math.max(1, u * 0.9);
+      ctx.beginPath();
+      for (var gx = gs; gx < w; gx += gs) { ctx.moveTo(gx, 0); ctx.lineTo(gx, h); }
+      for (var gy = gs; gy < h; gy += gs) { ctx.moveTo(0, gy); ctx.lineTo(w, gy); }
+      ctx.stroke();
+    } else if (p.template === 'line') {
+      lines(0, w, h * 0.1, h * 0.96, h / 11, blueLine, Math.max(1, u * 0.9));
+      ctx.strokeStyle = 'rgba(225,110,140,0.85)'; ctx.lineWidth = Math.max(1.2, u * 1.1);
+      ctx.beginPath(); ctx.moveTo(w * 0.15, 0); ctx.lineTo(w * 0.15, h); ctx.stroke();
+    } else if (p.template === 'dot') {
+      ctx.fillStyle = 'rgba(175,115,155,0.85)';
+      var ds = w / 6.5, dr = Math.max(1.4, u * 1.7);
+      for (var dx = ds * 0.7; dx < w; dx += ds) {
+        for (var dy = ds * 0.7; dy < h; dy += ds) {
+          ctx.beginPath(); ctx.arc(dx, dy, dr, 0, Math.PI * 2); ctx.fill();
+        }
+      }
+    } else if (p.template === 'cornell') {
+      label('Keywords', w * 0.06, h * 0.075, u * 6.6);
+      label('Notes', w * 0.4, h * 0.075, u * 6.6);
+      ctx.strokeStyle = pinkLine; ctx.lineWidth = Math.max(1.4, u * 1.3);
+      ctx.beginPath();
+      ctx.moveTo(w * 0.32, h * 0.1); ctx.lineTo(w * 0.32, h * 0.8);
+      ctx.moveTo(w * 0.06, h * 0.8); ctx.lineTo(w * 0.94, h * 0.8);
+      ctx.stroke();
+      lines(w * 0.38, w * 0.94, h * 0.17, h * 0.76, h / 13, blueLine, Math.max(1, u * 0.85));
+      lines(w * 0.07, w * 0.27, h * 0.17, h * 0.76, h / 9, 'rgba(214,150,175,0.6)', Math.max(1, u * 0.85));
+      label('Summary', w * 0.07, h * 0.87, u * 7.5);
+      lines(w * 0.07, w * 0.94, h * 0.91, h * 0.97, h / 16, blueLine, Math.max(1, u * 0.85));
+    } else if (p.template === 'timetable') {
+      label('Timetable', w * 0.07, h * 0.07, u * 8.5);
+      var days = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
+      var x0 = w * 0.16, y0 = h * 0.15, cw = (w * 0.93 - x0) / 7, ch = (h * 0.95 - y0) / 8;
+      days.forEach(function (d, i) { label(d, x0 + i * cw + cw / 2, y0 - h * 0.018, u * 7, pink, 'center'); });
+      for (var hr = 0; hr < 8; hr++) {
+        label(String(7 + hr), w * 0.13, y0 + hr * ch + ch * 0.68, u * 6.5, 'rgba(120,120,140,0.9)', 'right');
+      }
+      ctx.strokeStyle = 'rgba(205,130,165,0.7)'; ctx.lineWidth = Math.max(1, u * 0.9);
+      ctx.beginPath();
+      for (var vx = 0; vx <= 7; vx++) { ctx.moveTo(x0 + vx * cw, y0); ctx.lineTo(x0 + vx * cw, y0 + 8 * ch); }
+      for (var hy = 0; hy <= 8; hy++) { ctx.moveTo(x0, y0 + hy * ch); ctx.lineTo(x0 + 7 * cw, y0 + hy * ch); }
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(243,198,211,0.55)';
+      ctx.fillRect(x0 + 1, y0 + 1, cw - 2, ch * 2 - 2);
+      ctx.fillRect(x0 + cw * 3 + 1, y0 + ch * 3 + 1, cw - 2, ch * 2 - 2);
+      ctx.fillStyle = 'rgba(168,223,207,0.55)';
+      ctx.fillRect(x0 + cw * 5 + 1, y0 + ch + 1, cw - 2, ch * 3 - 2);
+    } else if (p.template === 'todo') {
+      label('To-do list', w * 0.09, h * 0.08, u * 9);
+      var rows = 7, ry = h * 0.15, rh = (h * 0.94 - ry) / rows;
+      for (var i = 0; i < rows; i++) {
+        var cy = ry + i * rh;
+        ctx.strokeStyle = pinkLine; ctx.lineWidth = Math.max(1.3, u * 1.2);
+        ctx.strokeRect(w * 0.09, cy, w * 0.11, w * 0.11);
+        if (i < 2) { // ticked boxes read instantly as a checklist
+          ctx.strokeStyle = pink; ctx.beginPath();
+          ctx.moveTo(w * 0.105, cy + w * 0.055);
+          ctx.lineTo(w * 0.14, cy + w * 0.09);
+          ctx.lineTo(w * 0.19, cy + w * 0.02);
+          ctx.stroke();
+        }
+        ctx.strokeStyle = blueLine; ctx.lineWidth = Math.max(1, u * 0.9);
+        ctx.beginPath(); ctx.moveTo(w * 0.27, cy + w * 0.085); ctx.lineTo(w * 0.92, cy + w * 0.085); ctx.stroke();
+      }
+    } else if (p.template === 'weekly') {
+      label('Weekly planner', w * 0.07, h * 0.065, u * 8.5);
+      var wdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+      var by0 = h * 0.1, bh = (h * 0.96 - by0) / 7;
+      wdays.forEach(function (d, i) {
+        var by = by0 + i * bh;
+        ctx.fillStyle = i % 2 ? 'rgba(243,198,211,0.4)' : 'rgba(206,181,212,0.38)';
+        ctx.fillRect(w * 0.07, by, w * 0.86, bh * 0.86);
+        ctx.strokeStyle = 'rgba(205,130,165,0.65)'; ctx.lineWidth = Math.max(1, u * 0.85);
+        ctx.strokeRect(w * 0.07, by, w * 0.86, bh * 0.86);
+        label(d, w * 0.11, by + bh * 0.42, u * 7);
+        lines(w * 0.3, w * 0.89, by + bh * 0.36, by + bh * 0.72, bh * 0.36, blueLine, Math.max(1, u * 0.8));
+      });
+    }
+    // 'blank' intentionally paints nothing — the contrast is the point.
+
+    if (p.pattern && MOTIFS[p.pattern]) {
+      var paint = MOTIFS[p.pattern];
+      ctx.fillStyle = 'rgba(231,130,170,0.55)';
+      ctx.strokeStyle = 'rgba(140,160,130,0.7)';
+      var gap = w / 3.1, size = w * 0.17, row = 0;
+      for (var my = gap * 0.55; my < h; my += gap, row++) {
+        var offset = row % 2 === 0 ? gap * 0.55 : gap * 1.05;
+        for (var mx = offset; mx < w; mx += gap) paint(ctx, mx, my, size);
+      }
+    }
+    ctx.restore();
+  }
+
+  window.Paper = { TEMPLATES: TEMPLATES, PATTERNS: PATTERNS, normalize: normalize, draw: draw, drawPreview: drawPreview };
 })();

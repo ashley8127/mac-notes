@@ -82,7 +82,7 @@
     const box = el('div', 'modal' + (wide ? ' wide' : ''));
     box.appendChild(el('h2', null, title));
     if (sub) box.appendChild(el('p', 'modal-sub', sub));
-    const body = el('div'); box.appendChild(body);
+    const body = el('div', 'modal-body'); box.appendChild(body);
     const actions = el('div', 'modal-actions'); box.appendChild(actions);
     back.appendChild(box);
     back.addEventListener('pointerdown', (e) => { if (e.target === back) closeModal(); });
@@ -595,6 +595,8 @@
       };
       wrap.appendChild(btn);
     });
+    const selected = wrap.querySelector('.palette-option.selected');
+    if (selected) requestAnimationFrame(() => selected.scrollIntoView({ block: 'nearest' }));
     return wrap;
   }
 
@@ -625,13 +627,12 @@
   function paperChoiceRow(kind, selected, onPick) {
     // kind: 'template' | 'pattern'
     const items = kind === 'template' ? window.Paper.TEMPLATES : window.Paper.PATTERNS;
-    const wrap = el('div', 'paper-preview-row');
+    const wrap = el('div', 'paper-preview-row paper-preview-' + kind);
     items.forEach((item) => {
       const btn = el('button', 'paper-choice' + (item.id === selected ? ' selected' : ''));
       btn.type = 'button';
-      const cv = document.createElement('canvas'); cv.width = 148; cv.height = 208;
-      const ctx = cv.getContext('2d'); ctx.scale(148 / PAGE_W, 208 / PAGE_H);
-      window.Paper.draw(ctx, PAGE_W, PAGE_H, kind === 'template'
+      const cv = document.createElement('canvas'); cv.width = 296; cv.height = 416;
+      window.Paper.drawPreview(cv.getContext('2d'), cv.width, cv.height, kind === 'template'
         ? { template: item.id, pattern: null } : { template: 'blank', pattern: item.id });
       btn.append(cv, el('span', null, item.name));
       btn.onclick = () => {
@@ -659,10 +660,10 @@
       COVER_STYLES.forEach((s) => {
         const btn = el('button', 'cover-choice' + (s.id === coverStyle ? ' selected' : ''));
         btn.type = 'button'; btn.title = s.name;
-        const fake = { title: name.value.trim() || 'Notebook', cover: { style: s.id, color: coverColor }, kind: 'notebook' };
+        const fake = { title: name.value.trim() || 'Notebook', cover: { style: s.id, color: coverColor }, kind: 'notebook', pageCount: 1 };
         const preview = coverElement(bc, fake, 0);
         preview.onclick = null; preview.style.pointerEvents = 'none';
-        btn.appendChild(preview);
+        btn.append(preview, el('span', 'cover-choice-name', s.name));
         btn.onclick = () => { coverStyle = s.id; renderPreviews(); };
         previewRow.appendChild(btn);
       });
@@ -844,13 +845,13 @@
     const list = $('remind-list'); list.innerHTML = '';
     let items = [];
     try { items = await Organizer.listReminders(); } catch (e) { /* noop */ }
-    if (!items.length) { list.appendChild(el('li', null, 'No reminders yet — take it easy 🌿')); return; }
     const openCount = items.filter((r) => !r.done).length;
     const badge = $('room-remind-badge');
     if (badge) {
       badge.classList.toggle('hidden', openCount === 0);
       $('room-remind-count').textContent = openCount > 9 ? '9+' : String(openCount);
     }
+    if (!items.length) { list.appendChild(el('li', null, 'No reminders yet — take it easy 🌿')); return; }
     items.forEach((r) => {
       const li = el('li', (r.done ? 'done ' : '') + (!r.done && r.due && new Date(r.due) < new Date() ? 'overdue' : ''));
       const check = el('input'); check.type = 'checkbox'; check.checked = !!r.done;
@@ -977,8 +978,8 @@
       let moved = false;
       const move = (ev) => {
         moved = true;
-        note.x = Math.max(0, Math.min(board.width - 120, ox + ev.clientX - startX));
-        note.y = Math.max(0, Math.min(board.height - 90, oy + ev.clientY - startY));
+        note.x = Math.max(0, Math.min(Math.max(0, board.width - node.offsetWidth), ox + ev.clientX - startX));
+        note.y = Math.max(0, Math.min(Math.max(0, board.height - node.offsetHeight), oy + ev.clientY - startY));
         node.style.left = note.x + 'px'; node.style.top = note.y + 'px';
       };
       const up = async () => {
@@ -991,7 +992,7 @@
   function pinDrawModal(note) {
     const modal = openModal('Draw on the sticky note', 'Draw freely — your strokes are saved right on the pinned note.');
     const wrap = el('div');
-    wrap.style.cssText = 'position:relative;width:480px;height:360px;max-width:100%;border-radius:12px;overflow:hidden;box-shadow:var(--shadow-sm)';
+    wrap.style.cssText = 'position:relative;width:480px;aspect-ratio:4/3;max-width:100%;border-radius:12px;overflow:hidden;box-shadow:var(--shadow-sm)';
     wrap.style.background = note.color || '#FFE8A3';
     if (note.image && note.image.dataUrl) {
       const img = document.createElement('img'); img.src = note.image.dataUrl;
@@ -999,7 +1000,7 @@
       wrap.appendChild(img);
     }
     const cv = document.createElement('canvas');
-    cv.style.cssText = 'position:absolute;inset:0';
+    cv.style.cssText = 'position:absolute;inset:0;width:100%;height:100%';
     wrap.appendChild(cv);
     modal.body.appendChild(wrap);
     const tools = el('div', 'row-gap'); tools.style.marginTop = '12px';
@@ -2222,9 +2223,11 @@
       if (!target) { tip.classList.add('hidden'); return; }
       const rect = stage.getBoundingClientRect();
       tip.textContent = target.getAttribute('data-tip');
-      tip.style.left = (e.clientX - rect.left) + 'px';
-      tip.style.top = (e.clientY - rect.top) + 'px';
       tip.classList.remove('hidden');
+      const half = tip.offsetWidth / 2 + 8;
+      const x = Math.max(half, Math.min(rect.width - half, e.clientX - rect.left));
+      tip.style.left = x + 'px';
+      tip.style.top = Math.max(48, e.clientY - rect.top) + 'px';
     });
     svg.addEventListener('pointerleave', () => tip.classList.add('hidden'));
     updateRoomClock();
