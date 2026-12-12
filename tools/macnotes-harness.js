@@ -61,6 +61,8 @@
  *       study-session log + stats aggregation (library scan, streak,
  *       week, flashcard sets, prefs), pixel-room countdown label +
  *       coffee/exam-badge zones, panel/timer wiring.
+ *   (m) flashcards/SRS (main/cards.js), share package (main/share.js),
+ *       QR encoder (renderer/qr.js), story export + study/share UI wiring
  *   (k) in-app updater (main/updater.js) with mocked fetch/fs only —
  *       no real network: version compare, asset selection, GitHub
  *       error states (private-repo 404, token, rate limit, network),
@@ -3812,6 +3814,244 @@ async function extrasChecks() {
   });
 }
 
+// ------------------------------------------------- (m) cards/share/qr/story
+function cardsShareChecks() {
+  const Cards = require(path.join(repoRoot, 'main', 'cards.js'));
+  const Share = require(path.join(repoRoot, 'main', 'share.js'));
+  const storage = require(path.join(repoRoot, 'main', 'storage.js'));
+  const QR = require(path.join(repoRoot, 'renderer', 'qr.js'));
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-cards-'));
+  const DAY = 24 * 60 * 60 * 1000;
+  const t0 = Date.parse('2026-12-13T09:00:00');
+
+  check('cards: SM-2-lite intervals 1d -> 6d -> interval x ease, easy bonus, hard cut', () => {
+    let srs = { ease: 2.5, intervalDays: 0, reps: 0, lapses: 0, dueAt: new Date(t0).toISOString(), reviews: 0 };
+    srs = Cards.gradeSrs(srs, 'good', t0);
+    assert(srs.intervalDays === 1 && srs.reps === 1, 'first good should be 1d: ' + JSON.stringify(srs));
+    assert(Date.parse(srs.dueAt) === t0 + DAY, 'due should be +1d');
+    srs = Cards.gradeSrs(srs, 'know', t0 + DAY); // Know == good
+    assert(srs.intervalDays === 6 && srs.reps === 2, 'second know should be 6d');
+    const easeBefore = srs.ease;
+    srs = Cards.gradeSrs(srs, 'good', t0 + 7 * DAY);
+    assert(srs.intervalDays === Math.round(6 * srs.ease), 'third interval should be 6 x ease');
+    assert(Math.abs(srs.ease - easeBefore) < 0.001, 'good keeps ease ~stable');
+    const easy = Cards.gradeSrs({ ease: 2.5, intervalDays: 10, reps: 3, lapses: 0, dueAt: new Date(t0).toISOString(), reviews: 3 }, 'easy', t0);
+    assert(easy.intervalDays > 25 && easy.ease > 2.5, 'easy should stretch interval + raise ease: ' + JSON.stringify(easy));
+    const hard = Cards.gradeSrs({ ease: 2.5, intervalDays: 10, reps: 3, lapses: 0, dueAt: new Date(t0).toISOString(), reviews: 3 }, 'hard', t0);
+    assert(hard.intervalDays < 25 && hard.ease < 2.5, 'hard should shorten interval + lower ease');
+    return '1d, 6d, x-ease, easy/hard modifiers';
+  });
+
+  check('cards: again/dont-know lapses to 10-minute relearn, ease floored at 1.3', () => {
+    let srs = { ease: 1.4, intervalDays: 30, reps: 5, lapses: 0, dueAt: new Date(t0).toISOString(), reviews: 5 };
+    srs = Cards.gradeSrs(srs, 'dont-know', t0);
+    assert(srs.reps === 0 && srs.lapses === 1 && srs.intervalDays === 0, 'lapse should reset reps');
+    assert(Date.parse(srs.dueAt) === t0 + 10 * 60 * 1000, 'relearn due in 10 min');
+    assert(srs.ease === 1.3, 'ease floored at 1.3, got ' + srs.ease);
+    let threw = false;
+    try { Cards.gradeSrs(srs, 'meh', t0); } catch { threw = true; }
+    assert(threw, 'invalid grade must throw');
+    return 'lapse + relearn + ease floor';
+  });
+
+  let bc; let nb; let cardIds = [];
+  check('cards: addCards dedupes, persists, due summary + queue order', () => {
+    bc = storage.createBookcase(tmp, 'Study shelf');
+    nb = storage.createNotebook(tmp, bc.id, 'DSA');
+    const res = Cards.addCards(tmp, {
+      bcId: bc.id, nbId: nb.id, notebookTitle: 'DSA', source: 'ai',
+      cards: [
+        { front: 'Big-O of binary search?', back: 'O(log n)' },
+        { front: 'big-o of binary search?', back: 'dupe' },
+        { front: 'Stack LIFO?', back: 'Yes' },
+        { front: '   ', back: 'blank front skipped' },
+      ],
+    });
+    assert(res.added.length === 2 && res.skipped === 2, 'expected 2 added 2 skipped: ' + JSON.stringify(res));
+    cardIds = res.added.map((c) => c.id);
+    const state = Cards.getState(tmp);
+    assert(state.summary.total === 2 && state.summary.due === 2 && state.summary.fresh === 2,
+      'new cards due immediately: ' + JSON.stringify(state.summary));
+    assert(state.summary.decks.length === 1 && state.summary.decks[0].due === 2, 'deck due count');
+    const queue = Cards.reviewQueue(state.cards, { nbId: nb.id });
+    assert(queue.length === 2, 'queue holds both due cards');
+    assert(fs.existsSync(path.join(tmp, 'flashcards.json')), 'flashcards.json persisted');
+    return 'dedupe + persist + due counts';
+  });
+
+  check('cards: gradeCard reschedules out of due; update/delete/deck delete', () => {
+    const res = Cards.gradeCard(tmp, cardIds[0], 'good');
+    assert(res.summary.due === 1, 'graded card leaves the due set');
+    assert(res.card.srs.intervalDays === 1, 'first good = 1 day');
+    const upd = Cards.updateCard(tmp, cardIds[1], { front: 'Stack: LIFO or FIFO?', back: 'LIFO' });
+    assert(upd.card.front.includes('LIFO or FIFO'), 'updateCard edits front');
+    Cards.deleteCard(tmp, cardIds[1]);
+    assert(Cards.getState(tmp).summary.total === 1, 'deleteCard removes one');
+    const deck = Cards.deleteDeck(tmp, nb.id);
+    assert(deck.removed === 1 && Cards.getState(tmp).summary.total === 0, 'deleteDeck clears the deck');
+    return 'grade/update/delete round-trip';
+  });
+
+  check('cards: quiet hours wrap midnight; reminder once a day, never quiet', () => {
+    const settings = { remindersEnabled: true, quietStart: '22:00', quietEnd: '08:00' };
+    assert(Cards.inQuietHours(settings, new Date(2026, 11, 13, 23, 30)), '23:30 is quiet');
+    assert(Cards.inQuietHours(settings, new Date(2026, 11, 13, 7, 59)), '07:59 is quiet');
+    assert(!Cards.inQuietHours(settings, new Date(2026, 11, 13, 9, 0)), '09:00 is not quiet');
+    assert(!Cards.inQuietHours({ quietStart: '08:00', quietEnd: '08:00' }, new Date(2026, 11, 13, 8, 0)),
+      'equal start/end = never quiet');
+    Cards.addCards(tmp, { bcId: bc.id, nbId: nb.id, notebookTitle: 'DSA', cards: [{ front: 'Q', back: 'A' }] });
+    Cards.saveSettings(tmp, settings);
+    const quiet = Cards.checkDueReminder(tmp, new Date(2026, 11, 13, 23, 30));
+    assert(!quiet.notify && quiet.due === 1, 'no notification in quiet hours');
+    const morning = Cards.checkDueReminder(tmp, new Date(2026, 11, 14, 9, 0));
+    assert(morning.notify && morning.due === 1, 'morning reminder fires');
+    const again = Cards.checkDueReminder(tmp, new Date(2026, 11, 14, 10, 0));
+    assert(!again.notify, 'only once per day');
+    Cards.saveSettings(tmp, { remindersEnabled: false });
+    const off = Cards.checkDueReminder(tmp, new Date(2026, 11, 15, 9, 0));
+    assert(!off.notify, 'reminders off = silent');
+    Cards.saveSettings(tmp, { remindersEnabled: true });
+    return 'quiet gate + once-a-day + opt-out';
+  });
+
+  check('share: package round-trip (pages, assets, cover, flashcards), new ids, no overwrite', () => {
+    const page = storage.getNotebook(tmp, bc.id, nb.id).pages[0];
+    const assetRel = storage.saveAsset(tmp, bc.id, nb.id, 'diagram.png',
+      Buffer.from([0x89, 0x50, 0x4e, 0x47]).toString('base64'));
+    page.texts = [{ id: 't1', x: 10, y: 10, w: 200, text: 'AVL rotations', fontSize: 17, color: '#2B2135' }];
+    page.images = [{ id: 'i1', src: assetRel, x: 0, y: 0, w: 100, h: 80 }];
+    storage.savePage(tmp, bc.id, nb.id, page);
+    storage.setNotebookCover(tmp, bc.id, nb.id, { style: 'floral', color: '#CEB5D4' });
+    const deck = Cards.getState(tmp).cards.filter((c) => c.nbId === nb.id)
+      .map((c) => ({ front: c.front, back: c.back }));
+    const pkg = Share.buildPackage(tmp, bc.id, nb.id, deck);
+    const text = Share.packageToText(pkg);
+    const info = Share.importInfoText(pkg, 'DSA.macnotes');
+    assert(info.startsWith('macnotes://import?'), 'import info scheme');
+    assert(info.includes('sum=' + Share.checksum(text)), 'QR payload carries the file checksum');
+    assert(info.length <= 213, 'QR payload fits version 10-M: ' + info.length);
+    const bc2 = storage.createBookcase(tmp, 'Friend shelf');
+    const res = Share.importPackage(tmp, bc2.id, text);
+    assert(res.title === 'DSA' && res.pageCount === 1, 'imported title/pages: ' + JSON.stringify(res));
+    assert(res.nbId !== nb.id, 'import mints a new notebook id');
+    const imported = storage.getNotebook(tmp, bc2.id, res.nbId);
+    assert(imported.meta.cover.color === '#CEB5D4', 'cover travels');
+    assert(imported.pages[0].id !== page.id, 'import mints new page ids');
+    assert(imported.pages[0].texts[0].text === 'AVL rotations', 'page content travels');
+    const imgSrc = imported.pages[0].images[0].src;
+    assert(storage.readAsset(tmp, bc2.id, res.nbId, imgSrc) ===
+      Buffer.from([0x89, 0x50, 0x4e, 0x47]).toString('base64'), 'asset bytes travel');
+    assert(res.flashcards.length === deck.length && deck.length >= 1, 'flashcard deck travels (no SRS)');
+    assert(storage.listNotebooks(tmp, bc.id).length === 1, 'original notebook untouched');
+    return 'round-trip with assets + deck, fresh ids';
+  });
+
+  check('share: locked notebook cannot be shared; damaged files rejected clearly', () => {
+    storage.setNotebookPassword(tmp, bc.id, nb.id, 'secret-pw');
+    storage.lockNotebook(tmp, bc.id, nb.id);
+    let lockedThrew = false;
+    try { Share.buildPackage(tmp, bc.id, nb.id, []); } catch { lockedThrew = true; }
+    assert(lockedThrew, 'locked notebook must refuse to share');
+    storage.unlockNotebook(tmp, bc.id, nb.id, 'secret-pw');
+    for (const bad of ['not json', '{"format":"other"}',
+      JSON.stringify({ format: 'macnotes-share', version: 99, notebook: { title: 'x', pages: [] } }),
+      JSON.stringify({ format: 'macnotes-share', version: 1, notebook: { title: 'x', pages: [] },
+        assets: { '../evil.png': 'AA==' } })]) {
+      let threw = false;
+      try { Share.parsePackage(bad); } catch { threw = true; }
+      assert(threw, 'damaged package must throw: ' + bad.slice(0, 40));
+    }
+    return 'lock respected, bad files rejected';
+  });
+
+  check('qr: structure (finders, timing, dark module, format BCH) + RS syndromes zero', () => {
+    const payload = 'macnotes://import?v=1&title=DSA&pages=12&file=DSA.macnotes&sum=abc123def456';
+    const qr = QR.encode(payload);
+    assert(qr.size === qr.version * 4 + 17, 'size matches version');
+    const m = qr.modules;
+    // finder centers + corners dark, separator light
+    assert(m[3][3] && m[0][0] && m[3][qr.size - 4] && m[qr.size - 4][3], 'finder patterns present');
+    assert(!m[7][0] && !m[0][7], 'separators light');
+    assert(m[6][8] === true && m[6][9] === false, 'timing alternates');
+    assert(m[qr.size - 8][8] === true, 'dark module set');
+    // format info: unmask, BCH remainder must be zero, EC indicator M=00
+    let bits = 0;
+    for (let i = 0; i <= 5; i++) if (m[i][8]) bits |= (1 << i);
+    if (m[7][8]) bits |= (1 << 6);
+    if (m[8][8]) bits |= (1 << 7);
+    if (m[8][7]) bits |= (1 << 8);
+    for (let i = 9; i < 15; i++) if (m[8][14 - i]) bits |= (1 << i);
+    const unmasked = bits ^ 0x5412;
+    assert((unmasked >>> 13) === 0, 'EC level indicator is M (00)');
+    assert(((unmasked >>> 10) & 7) === qr.mask, 'format mask matches chosen mask');
+    let rem = unmasked >>> 10;
+    for (let i = 0; i < 10; i++) rem = (rem << 1) ^ ((rem >>> 9) * 0x537);
+    assert((rem & 0x3FF) === (unmasked & 0x3FF), 'format BCH check bits valid');
+    // Reed-Solomon: data+ec of every block has zero remainder
+    const bytes = Array.from(new TextEncoder().encode(payload));
+    const codewords = QR._internals.buildCodewords(bytes, qr.version);
+    assert(codewords.length === QR._internals.TOTAL_CW[qr.version], 'codeword count = total');
+    const I = QR._internals;
+    const nb = I.NUM_BLOCKS[qr.version]; const ec = I.EC_PER_BLOCK[qr.version];
+    const total = I.TOTAL_CW[qr.version];
+    const numShort = nb - (total % nb);
+    const shortLen = Math.floor(total / nb) - ec;
+    const blocks = Array.from({ length: nb }, (_, b) =>
+      ({ data: [], ec: [], len: shortLen + (b >= numShort ? 1 : 0) }));
+    let ci = 0;
+    const maxLen = Math.max(...blocks.map((b) => b.len));
+    for (let d = 0; d < maxLen; d++) for (const b of blocks) if (d < b.len) b.data.push(codewords[ci++]);
+    for (let e = 0; e < ec; e++) for (const b of blocks) b.ec.push(codewords[ci++]);
+    const divisor = I.rsDivisor(ec);
+    for (const b of blocks) {
+      const syndrome = I.rsRemainder([...b.data, ...b.ec], divisor);
+      assert(syndrome.every((x) => x === 0), 'RS syndrome must be zero for every block');
+    }
+    return 'version ' + qr.version + ', mask ' + qr.mask + ', format BCH valid';
+  });
+
+  check('qr: version picks smallest fit, unicode bytes, oversize rejected', () => {
+    assert(QR.encode('hi').version === 1, 'tiny payload = v1');
+    const v10 = QR.encode('x'.repeat(213));
+    assert(v10.version === 10 && v10.size === 57, '213 bytes = v10');
+    let threw = false;
+    try { QR.encode('x'.repeat(214)); } catch { threw = true; }
+    assert(threw, '214 bytes rejected with clear error');
+    const uni = QR.encode('Ôn tập DSA 🌸');
+    assert(uni.version >= 1 && uni.modules.length === uni.size, 'UTF-8 payload encodes');
+    return 'v1..v10 byte mode, UTF-8 safe';
+  });
+
+  check('study/share/story UI wiring (buttons, scripts, flip+swipe+keys, 9:16)', () => {
+    const html = fs.readFileSync(path.join(repoRoot, 'renderer', 'index.html'), 'utf8');
+    for (const id of ['btn-study', 'btn-share', 'btn-story']) {
+      assert(html.includes('id="' + id + '"'), 'missing header button ' + id);
+    }
+    for (const src of ['qr.js', 'study.js', 'share-story.js']) {
+      assert(html.includes('src="' + src + '"'), 'missing script ' + src);
+    }
+    const study = fs.readFileSync(path.join(repoRoot, 'renderer', 'study.js'), 'utf8');
+    for (const needle of ['pointerdown', 'pointermove', 'ArrowRight', 'ArrowLeft',
+      "'1'", 'gradeCard', 'Review queue', 'quietStart']) {
+      assert(study.includes(needle), 'study.js missing ' + needle);
+    }
+    const shareStory = fs.readFileSync(path.join(repoRoot, 'renderer', 'share-story.js'), 'utf8');
+    assert(shareStory.includes('STORY_W = 1080') && shareStory.includes('STORY_H = 1920'),
+      'story canvas is 1080x1920 (9:16)');
+    assert(shareStory.includes('drawToCanvas'), 'share dialog draws the QR');
+    const ai = fs.readFileSync(path.join(repoRoot, 'renderer', 'ai.js'), 'utf8');
+    assert(ai.includes('Save deck for review'), 'AI flashcards can save the deck');
+    const css = fs.readFileSync(path.join(repoRoot, 'renderer', 'styles.css'), 'utf8');
+    assert(css.includes('.study-flip') && css.includes('.share-qr-canvas') &&
+      css.includes('.story-preview'), 'study/share/story styles present');
+    const main = fs.readFileSync(path.join(repoRoot, 'main.js'), 'utf8');
+    assert(main.includes('checkCardsDue') && main.includes('cards:open-study'),
+      'due notification wired in main');
+    return 'header buttons, swipe/keys, QR, 1080x1920 story';
+  });
+}
+
+
 // ------------------------------------------------------------------- main
 async function main() {
   console.log(`MacNotes QA harness — repo: ${repoRoot}`);
@@ -3836,6 +4076,7 @@ async function main() {
   profileChecks();
   integrationChecks();
   await extrasChecks();
+  cardsShareChecks();
 
   const passed = results.filter((r) => r.status === 'PASS').length;
   const skipped = results.filter((r) => r.status === 'SKIP').length;

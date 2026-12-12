@@ -93,6 +93,27 @@ contextBridge.exposeInMainWorld('macNotes', {
       return () => ipcRenderer.removeListener('drive:state', listener);
     },
   },
+  cards: {
+    getState: () => ipcRenderer.invoke('cards:get-state'),
+    addCards: (input) => ipcRenderer.invoke('cards:add-cards', input),
+    gradeCard: (cardId, grade) => ipcRenderer.invoke('cards:grade-card', cardId, grade),
+    updateCard: (cardId, patch) => ipcRenderer.invoke('cards:update-card', cardId, patch),
+    deleteCard: (cardId) => ipcRenderer.invoke('cards:delete-card', cardId),
+    deleteDeck: (nbId) => ipcRenderer.invoke('cards:delete-deck', nbId),
+    saveSettings: (patch) => ipcRenderer.invoke('cards:save-settings', patch),
+    onOpenStudy: (cb) => {
+      const listener = () => cb();
+      ipcRenderer.on('cards:open-study', listener);
+      return () => ipcRenderer.removeListener('cards:open-study', listener);
+    },
+  },
+  share: {
+    prepare: (bcId, nbId) => ipcRenderer.invoke('share:prepare', bcId, nbId),
+    exportNotebook: (bcId, nbId) => ipcRenderer.invoke('share:export-notebook', bcId, nbId),
+    importNotebook: (bcId) => ipcRenderer.invoke('share:import-notebook', bcId),
+    reveal: (filePath) => ipcRenderer.invoke('share:reveal', filePath),
+    copyText: (text) => ipcRenderer.invoke('share:copy-text', text),
+  },
   dialog: {
     openPdf: () => ipcRenderer.invoke('dialog:open-pdf'),
     openImage: () => ipcRenderer.invoke('dialog:open-image'),

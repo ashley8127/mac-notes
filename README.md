@@ -186,6 +186,31 @@ folder.
   no footer at all when there is no profile. Screenshots:
   `docs/shots/profile-create-dialog.png`, `profile-settings.png`,
   `profile-pdf-footer.png`.
+- **AI tools (Gemini)** — the **✨ AI** button in a notebook opens a panel
+  with handwriting recognition, page/notebook summary, Q&A chat about the
+  notebook, and flashcards + a short quiz. Zero setup for the owner (Mie
+  provisions the key file; see "AI features" below). Screenshots:
+  `docs/shots/ai-panel.png` / `ai-flashcards.png`.
+- **Flashcards & spaced repetition** — **🃏 Study** in a notebook (due
+  count on the button): persistent decks per notebook, saved from AI
+  flashcards (**💾 Save deck for review**) or typed by hand. 3D flip
+  card, drag/swipe (→ Know, ← Don't know) and keyboard (Space flip,
+  ←/→ browse, 1–4 grade). SM-2-lite scheduling (again = back in
+  10 min, then 1d → 6d → interval × ease), due counts + review queue,
+  and one gentle notification a day when cards are due — never during
+  quiet hours (default 22:00–08:00, editable in the study dialog).
+  Screenshots: `docs/shots/study-home.png` / `study-session.png`.
+- **Share a notebook** — **🔗 Share** packs the notebook (pages,
+  assets, cover, its flashcard deck) into one `.macnotes` file to send
+  any way you like, with a QR code carrying the import info (title,
+  pages, file name, checksum). No hosted link — MacNotes stays
+  local-first. **📥 Import** (share dialog, bookcase options, or
+  Settings) lands it as a brand-new notebook; locked notebooks can't
+  be shared until unlocked. Screenshot: `docs/shots/share-qr.png`.
+- **Story export** — **📱 Story** frames the current page as a pretty
+  1080×1920 (9:16) PNG: gradient theme (pink/lavender/mint/cream/
+  navy), washi tape, caption, and a MacNotes + profile-name footer.
+  Screenshots: `docs/shots/story-export.png` / `story-sample.png`.
 - Settings: check for updates (see Updating MacNotes below; a quiet
   launch check only dots the Settings button when an update is waiting),
   **Google Drive backup** (connect once, auto-upload after changes,
@@ -611,6 +636,9 @@ calendar/events.json            ([{id, title, date, start, end, createdAt}])
 whiteboard.json                 ({strokes, texts, images, camera: {x, y, zoom}})
 reminders.json                  ({reminders: [{id, text, due, done, createdAt, notifiedAt}]})
 pinboard.json                   ({notes: [{id, text, color, x, y, strokes, image, createdAt}]})
+flashcards.json                 ({cards: [{id, bcId, nbId, notebookTitle, front, back,
+                                  srs: {ease, intervalDays, reps, lapses, dueAt, ...}}],
+                                  settings: {remindersEnabled, quietStart, quietEnd}})
 settings.json                   ({backupFolder, autoBackup, shortcuts})
 custom-papers.json              ({papers: [{id, name, bg, style, spacing,
                                   lineColor, marginLeft/Right/Top/Bottom}]})
@@ -679,6 +707,8 @@ Three layers, no build step (vanilla JS + HTML/CSS):
   key change, recognize / summarize / chat / flashcards),
   `macNotes.drive.*` (Drive backup status/config/connect/backup/
   list/restore; secret and tokens never cross into the renderer).
+  `macNotes.cards.*` (flashcard decks, grading, reminder settings) and
+  `macNotes.share.*` (prepare/export/import `.macnotes`, reveal, copy).
   The renderer has no Node access.
 - **Renderer (`renderer/`)** — `index.html` (layout + element IDs the app
   code binds to), `styles.css` (pink pastel + evening-dark themes, isometric room), and plain
@@ -686,7 +716,9 @@ Three layers, no build step (vanilla JS + HTML/CSS):
   (templates + decorative patterns), `draw.js` (all tools, undo/redo, zoom),
   `pdf.js` (PDF.js rendering + annotation), `storage.js` (renderer-side
   wrapper around `window.macNotes`), `ai.js` (AI panel + Settings AI
-  section), `app.js` (wires sidebar, pages,
+  section), `qr.js` (dependency-free QR encoder, byte mode / EC-M /
+  versions 1–10), `study.js` (flashcard study + review queue),
+  `share-story.js` (share dialog + 9:16 story export), `app.js` (wires sidebar, pages,
   toolbar and autosave together). PDF.js is loaded as an ES module from
   `node_modules/pdfjs-dist/build/pdf.min.mjs` and attached to
   `window.pdfjsLib` before `pdf.js` runs.

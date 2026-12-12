@@ -468,6 +468,23 @@
     cardsTab.disabled = !cards.length;
     quizTab.disabled = !quiz.length;
     tabs.append(cardsTab, quizTab);
+    if (cards.length && window.MacNotesStudy) {
+      var saveDeck = el('button', 'pill-btn solid', '💾 Save deck for review');
+      saveDeck.title = 'Save these cards to this notebook’s flashcard deck (spaced repetition)';
+      saveDeck.onclick = async function () {
+        saveDeck.disabled = true;
+        try {
+          var res = await window.MacNotesStudy.saveAiCards(cards);
+          deps.toast('Saved ' + res.added.length + ' cards to your deck' +
+            (res.skipped ? ' (' + res.skipped + ' already there)' : '') + ' 🃏');
+          saveDeck.textContent = '✓ Deck saved';
+        } catch (err) {
+          saveDeck.disabled = false;
+          deps.toast(err.message);
+        }
+      };
+      tabs.appendChild(saveDeck);
+    }
     result.appendChild(tabs);
     var stage = el('div', 'ai-study');
     result.appendChild(stage);
