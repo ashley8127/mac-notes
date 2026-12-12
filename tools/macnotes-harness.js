@@ -29,9 +29,13 @@
  *       (file:line + text) so the translation pass can work from it.
  *       Scope is exactly those two files per the round-3 spec; other
  *       files (paper.js, palettes.js, pdf.js, main/*) are not scanned.
- *   (k) AI (Gemini): ai-config.json status/key handling (0600, key
- *       never returned), mocked-fetch recognize/summarize/chat/
- *       flashcards, 404 model fallback, friendly errors with the key
+ *   (k) AI (Gemini + OpenAI-compatible): ai-config.json status/key
+ *       handling (0600, key never returned), provisioned-key lookup
+ *       across the mac-notes/MacNotes app-data folders (0.5.0 bug),
+ *       defensive config parsing (alt field names, BOM, smart
+ *       quotes, bare key), provider/endpoint/model settings,
+ *       mocked-fetch recognize/summarize/chat/flashcards for BOTH
+ *       providers, 404 model fallback, friendly errors with the key
  *       redacted, backup zip excludes ai-config.json, renderer text
  *       collection, AI panel/settings wiring. No real API calls and
  *       no real key anywhere in these checks.
@@ -1108,10 +1112,12 @@ async function aiChecks() {
       assert(app.includes('MacNotesAI.init') && app.includes('renderSettingsSection'),
         'app.js does not wire the AI panel/settings section');
       for (const label of ['Recognize handwriting', 'Summarize', 'Ask a question', 'Flashcards & quiz',
-        'Insert as text box', 'ask Mie to set it up']) {
-        assert(panel.includes(label), 'AI panel missing: ' + label);
+        'Insert as text box', 'ask Mie to set it up',
+        'Provider', 'OpenAI-compatible', 'API endpoint (base URL)', 'Model',
+        'Custom model', 'API key', 'Save AI settings', 'Remove key']) {
+        assert(panel.includes(label), 'AI panel/settings missing: ' + label);
       }
-      assert(/sent to Google only when you press an AI button/.test(panel),
+      assert(/sent to your AI provider only when you press an AI button/.test(panel),
         'privacy note missing from AI panel/settings');
       assert(readRepo('.gitignore').includes('ai-config.json'), 'ai-config.json not gitignored');
       for (const file of ['main/ai.js', 'renderer/ai.js', 'renderer/app.js', 'renderer/index.html', 'README.md']) {
@@ -1125,6 +1131,278 @@ async function aiChecks() {
       assert(!fs.existsSync(path.join(tmp, 'ai-config.json')), 'config file should be removed');
       return 'optional Settings remove path works';
     });
+
+    // ---- 0.5.0 bug regression: provisioned key in the sibling folder.
+    // Electron userData is .../mac-notes (package.json name), but Mie
+    // provisioned .../MacNotes/ai-config.json. Both directions must work.
+    const appData = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-appdata-'));
+    try {
+      const baseDir = path.join(appData, 'mac-notes');
+      const provisionedDir = path.join(appData, 'MacNotes');
+      fs.mkdirSync(baseDir, { recursive: true });
+      fs.mkdirSync(provisionedDir, { recursive: true });
+      const AQ_KEY = 'AQ.' + 'FakeProvisionedKey0123456789'.repeat(2).slice(0, 50);
+      fs.writeFileSync(path.join(provisionedDir, 'ai-config.json'),
+        JSON.stringify({ geminiApiKey: AQ_KEY }) + '\n', { mode: 0o600 });
+      await check('ai: provisioned key in MacNotes sibling folder is recognized (0.5.0 bug)', async () => {
+        const status = ai.getAiStatus(baseDir);
+        assert(status.configured === true, 'provisioned sibling key not recognized: ' + JSON.stringify(status));
+        assert(status.provider === 'gemini' && status.model === 'gemini-3.5-flash',
+          'defaults should be Gemini + gemini-3.5-flash: ' + JSON.stringify(status));
+        assert(!JSON.stringify(status).includes(AQ_KEY), 'status leaked the provisioned key');
+        let seen = null;
+        const out = await ai.recognizeHandwriting(baseDir, 'aGVsbG8=', {
+          fetchImpl: async (url, opts) => { seen = { url, opts }; return okResponse('provisioned works'); },
+        });
+        assert(out.text === 'provisioned works', 'recognize via provisioned key failed');
+        assert(seen.opts.headers['x-goog-api-key'] === AQ_KEY, 'provisioned key not sent as header');
+        return 'MacNotes/ai-config.json found from mac-notes userData, zero setup';
+      });
+      await check('ai: saving settings migrates provisioned key into userData; remove scrubs both', () => {
+        const status = ai.setAiSettings(baseDir, {
+          provider: 'gemini', endpoint: 'https://generativelanguage.googleapis.com/v1beta',
+          model: 'gemini-3.5-flash', apiKey: '',
+        });
+        assert(status.configured === true, 'blank key field must keep provisioned key');
+        const migrated = JSON.parse(fs.readFileSync(path.join(baseDir, 'ai-config.json'), 'utf8'));
+        assert(migrated.geminiApiKey === AQ_KEY, 'key not migrated into userData config');
+        assert((fs.statSync(path.join(baseDir, 'ai-config.json')).mode & 0o777) === 0o600,
+          'migrated config not 0600');
+        const cleared = ai.setAiSettings(baseDir, {
+          provider: 'gemini', endpoint: status.endpoint, model: status.model, clearKey: true,
+        });
+        assert(cleared.configured === false, 'key resurrected after remove: ' + JSON.stringify(cleared));
+        assert(!fs.existsSync(path.join(provisionedDir, 'ai-config.json')) ||
+          !fs.readFileSync(path.join(provisionedDir, 'ai-config.json'), 'utf8').includes(AQ_KEY),
+          'sibling provisioned file still holds the removed key');
+        return 'migration on save; remove key cannot resurrect from sibling';
+      });
+    } finally {
+      fs.rmSync(appData, { recursive: true, force: true });
+    }
+
+    await check('ai: defensive config parsing (alt fields, BOM, smart quotes, nested, bare key)', () => {
+      const variants = [
+        ['apiKey field', JSON.stringify({ apiKey: FAKE_KEY })],
+        ['key field', JSON.stringify({ key: FAKE_KEY })],
+        ['BOM + whitespace', '\uFEFF  ' + JSON.stringify({ geminiApiKey: '  ' + FAKE_KEY + '\n' })],
+        ['smart quotes', '{\u201CgeminiApiKey\u201D: \u201C' + FAKE_KEY + '\u201D}'],
+        ['nested ai wrapper', JSON.stringify({ ai: { geminiApiKey: FAKE_KEY } })],
+        ['bare key file', FAKE_KEY + '\n'],
+        ['trailing comma', '{"geminiApiKey": "' + FAKE_KEY + '",}'],
+      ];
+      for (const [name, content] of variants) {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-cfg-'));
+        try {
+          fs.writeFileSync(path.join(dir, 'ai-config.json'), content);
+          const status = ai.getAiStatus(dir);
+          assert(status.configured === true, name + ' not recognized: ' + JSON.stringify(status));
+        } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+      }
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-cfg-'));
+      try {
+        fs.writeFileSync(path.join(dir, 'ai-config.json'), 'not json, not a key!!');
+        const status = ai.getAiStatus(dir);
+        assert(status.configured === false && status.configProblem === 'unreadable',
+          'unreadable config should be diagnosed, got ' + JSON.stringify(status));
+        fs.writeFileSync(path.join(dir, 'ai-config.json'), JSON.stringify({ provider: 'gemini' }));
+        assert(ai.getAiStatus(dir).configProblem === 'no-key', 'keyless config should say no-key');
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+      return variants.length + ' provisioned shapes recognized; broken file diagnosed';
+    });
+
+    // ---- OpenAI-compatible provider (mocked fetch only)
+    const oaiDir = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-openai-'));
+    const OAI_KEY = 'sk-fake-openai-key-1234567890';
+    const oaiResponse = (text) => ({
+      ok: true, status: 200,
+      json: async () => ({ model: 'meta-llama/llama-3.2-11b-vision-instruct',
+        choices: [{ message: { content: text } }] }),
+    });
+    try {
+      await check('ai: OpenAI-compatible settings persist (endpoint/model/key, 0600, no leak)', () => {
+        const status = ai.setAiSettings(oaiDir, {
+          provider: 'openai',
+          endpoint: 'https://openrouter.ai/api/v1/',
+          model: 'meta-llama/llama-3.2-11b-vision-instruct',
+          apiKey: OAI_KEY,
+        });
+        assert(status.configured === true && status.provider === 'openai', JSON.stringify(status));
+        assert(status.endpoint === 'https://openrouter.ai/api/v1', 'endpoint not normalized: ' + status.endpoint);
+        assert(status.model === 'meta-llama/llama-3.2-11b-vision-instruct', 'custom model not kept');
+        assert(!JSON.stringify(status).includes(OAI_KEY), 'status leaked the OpenAI key');
+        assert(status.saved.openai.hasKey === true && status.saved.gemini.hasKey === false,
+          'per-provider hasKey wrong: ' + JSON.stringify(status.saved));
+        assert((fs.statSync(path.join(oaiDir, 'ai-config.json')).mode & 0o777) === 0o600,
+          'ai-config.json not 0600');
+        return 'custom endpoint + custom model saved owner-only';
+      });
+      await check('ai: OpenAI-compatible recognize sends image_url data URI + Bearer key (mocked)', async () => {
+        let seen = null;
+        const out = await ai.recognizeHandwriting(oaiDir, 'aGVsbG8=', {
+          fetchImpl: async (url, opts) => { seen = { url, opts }; return oaiResponse('transcribed'); },
+        });
+        assert(out.text === 'transcribed' && out.provider === 'openai', JSON.stringify(out));
+        assert(seen.url === 'https://openrouter.ai/api/v1/chat/completions', 'url = ' + seen.url);
+        assert(seen.opts.headers.Authorization === 'Bearer ' + OAI_KEY, 'Bearer header missing');
+        assert(!seen.url.includes(OAI_KEY), 'key must not ride in the URL');
+        const body = JSON.parse(seen.opts.body);
+        assert(body.model === 'meta-llama/llama-3.2-11b-vision-instruct', 'model not sent');
+        const content = body.messages[0].content;
+        assert(Array.isArray(content) && content.some((c) => c.type === 'image_url' &&
+          c.image_url.url === 'data:image/png;base64,aGVsbG8='), 'image_url part missing: ' + JSON.stringify(content));
+        assert(content.some((c) => c.type === 'text' && /Transcribe ALL handwriting/.test(c.text)),
+          'transcription prompt missing');
+        return 'vision chat/completions shape verified against mock';
+      });
+      await check('ai: OpenAI-compatible summarize/chat/flashcards + response_format retry (mocked)', async () => {
+        const bodies = [];
+        let calls = 0;
+        const fetchImpl = async (url, opts) => {
+          calls++;
+          const body = JSON.parse(opts.body);
+          bodies.push(body);
+          if (body.response_format && calls === 3) {
+            return { ok: false, status: 400, json: async () => ({ error: { message: 'response_format unsupported' } }) };
+          }
+          if (body.response_format || (calls === 4 && !body.response_format)) {
+            return oaiResponse(JSON.stringify({
+              cards: [{ front: 'Q', back: 'A' }],
+              quiz: [{ question: 'Q?', choices: ['a', 'b', 'c', 'd'], answerIndex: 1, explanation: 'b' }],
+            }));
+          }
+          return oaiResponse('ok');
+        };
+        await ai.summarize(oaiDir, { scope: 'notebook', title: 'OS', text: 'Paging notes' }, { fetchImpl });
+        await ai.chatAboutNotebook(oaiDir, {
+          title: 'OS', text: 'Paging notes', history: [], question: 'What is paging?',
+        }, { fetchImpl });
+        const cards = await ai.makeFlashcards(oaiDir, { scope: 'page', title: 'OS', text: 'Paging notes' }, { fetchImpl });
+        assert(typeof bodies[0].messages[0].content === 'string' &&
+          bodies[0].messages[0].content.includes('Paging notes'), 'summary content wrong');
+        assert(bodies[1].messages[0].content.includes('What is paging?'), 'chat question missing');
+        assert(bodies[2].response_format && bodies[2].response_format.type === 'json_object',
+          'JSON mode not requested');
+        assert(!bodies[3].response_format, 'retry must drop response_format');
+        assert(cards.cards.length === 1 && cards.quiz.length === 1, 'flashcards not parsed: ' + JSON.stringify(cards));
+        return 'text features work; 400 on response_format retried without it';
+      });
+      await check('ai: OpenAI-compatible errors are clear + key redacted (mocked)', async () => {
+        let threw = null;
+        try {
+          await ai.summarize(oaiDir, { text: 'notes' }, {
+            fetchImpl: async () => ({ ok: false, status: 401,
+              json: async () => ({ error: { message: 'bad key ' + OAI_KEY } }) }),
+          });
+        } catch (err) { threw = err; }
+        assert(threw && /refused the API key \(401\)/.test(threw.message), '401 message: ' + (threw && threw.message));
+        assert(!threw.message.includes(OAI_KEY), 'error leaked the key');
+        threw = null;
+        try {
+          await ai.summarize(oaiDir, { text: 'notes' }, {
+            fetchImpl: async () => ({ ok: false, status: 404,
+              json: async () => ({ error: { message: 'no such model' } }) }),
+          });
+        } catch (err) { threw = err; }
+        assert(threw && /could not find the model/.test(threw.message), '404 message: ' + (threw && threw.message));
+        threw = null;
+        try {
+          await ai.summarize(oaiDir, { text: 'notes' }, {
+            fetchImpl: async () => { throw new Error('ECONNREFUSED'); },
+          });
+        } catch (err) { threw = err; }
+        assert(threw && /Could not reach OpenAI-compatible/.test(threw.message) &&
+          threw.message.includes('openrouter.ai'), 'network message: ' + (threw && threw.message));
+        return '401/404/network messages name provider, model, endpoint; key redacted';
+      });
+      await check('ai: switching providers keeps both keys; blank key field keeps saved key', async () => {
+        ai.setAiKey(oaiDir, FAKE_KEY); // Gemini key alongside the OpenAI one
+        let status = ai.setAiSettings(oaiDir, {
+          provider: 'gemini', endpoint: '', model: 'gemini-2.5-pro', apiKey: '',
+        });
+        assert(status.provider === 'gemini' && status.configured === true, JSON.stringify(status));
+        assert(status.saved.openai.hasKey === true && status.saved.gemini.hasKey === true,
+          'both keys should be remembered: ' + JSON.stringify(status.saved));
+        let seen = null;
+        const out = await ai.summarize(oaiDir, { text: 'notes' }, {
+          fetchImpl: async (url, opts) => { seen = { url, opts }; return okResponse('gemini again'); },
+        });
+        assert(out.model === 'gemini-2.5-pro' && seen.opts.headers['x-goog-api-key'] === FAKE_KEY,
+          'explicit Gemini model/key not used: ' + seen.url);
+        status = ai.setAiSettings(oaiDir, {
+          provider: 'openai', endpoint: status.saved.openai.endpoint,
+          model: status.saved.openai.model, apiKey: '',
+        });
+        assert(status.provider === 'openai' && status.configured === true,
+          'switching back lost the OpenAI key: ' + JSON.stringify(status));
+        return 'per-provider key/endpoint/model remembered across switches';
+      });
+      await check('ai: explicit Gemini model 404 is reported, not silently swapped (mocked)', async () => {
+        ai.setAiSettings(oaiDir, { provider: 'gemini', endpoint: '', model: 'gemini-2.5-pro', apiKey: '' });
+        let calls = 0;
+        let threw = null;
+        try {
+          await ai.summarize(oaiDir, { text: 'notes' }, {
+            fetchImpl: async () => { calls++; return { ok: false, status: 404,
+              json: async () => ({ error: { message: 'model not found' } }) }; },
+          });
+        } catch (err) { threw = err; }
+        assert(calls === 1, 'explicit model must not fall back, calls=' + calls);
+        assert(threw && /gemini-2.5-pro/.test(threw.message), '404 should name the model: ' + (threw && threw.message));
+        return 'one attempt, clear model-not-found error';
+      });
+      await check('ai: settings validation rejects bad provider/endpoint/model/key', () => {
+        const bad = [
+          [{ provider: 'nope', endpoint: '', model: 'x', apiKey: '' }, /provider/],
+          [{ provider: 'openai', endpoint: 'not a url', model: 'gpt-4o', apiKey: '' }, /endpoint/],
+          [{ provider: 'openai', endpoint: 'ftp://example.com/v1', model: 'gpt-4o', apiKey: '' }, /endpoint/],
+          [{ provider: 'openai', endpoint: 'https://user:pass@example.com/v1', model: 'gpt-4o', apiKey: '' }, /endpoint/],
+          [{ provider: 'openai', endpoint: '', model: 'has spaces', apiKey: '' }, /model/],
+          [{ provider: 'openai', endpoint: '', model: 'gpt-4o', apiKey: 'has spaces ok' }, /API key/],
+        ];
+        for (const [patch, re] of bad) {
+          let threw = null;
+          try { ai.setAiSettings(oaiDir, patch); } catch (err) { threw = err; }
+          assert(threw && re.test(threw.message),
+            'patch ' + JSON.stringify(patch) + ' should fail with ' + re + ', got ' + threw);
+        }
+        // Pasted full request URLs reduce to the base endpoint.
+        let status = ai.setAiSettings(oaiDir, {
+          provider: 'openai', endpoint: 'https://api.openai.com/v1/chat/completions',
+          model: 'gpt-4o-mini', apiKey: '',
+        });
+        assert(status.endpoint === 'https://api.openai.com/v1', 'chat/completions not stripped: ' + status.endpoint);
+        status = ai.setAiSettings(oaiDir, {
+          provider: 'gemini',
+          endpoint: 'https://generativelanguage.googleapis.com/v1beta/models',
+          model: 'gemini-3.5-flash', apiKey: '',
+        });
+        assert(status.endpoint === 'https://generativelanguage.googleapis.com/v1beta',
+          'gemini /models not stripped: ' + status.endpoint);
+        return 'invalid settings rejected with clear messages; full URLs normalized';
+      });
+      await check('ai: local OpenAI-compatible endpoint works with no key (mocked)', async () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-ollama-'));
+        try {
+          const status = ai.setAiSettings(dir, {
+            provider: 'openai', endpoint: 'http://localhost:11434/v1',
+            model: 'qwen2.5-vl:7b', apiKey: '',
+          });
+          assert(status.configured === true && status.keyOptional === true,
+            'local endpoint should not need a key: ' + JSON.stringify(status));
+          let seen = null;
+          const out = await ai.recognizeHandwriting(dir, 'aGVsbG8=', {
+            fetchImpl: async (url, opts) => { seen = { url, opts }; return oaiResponse('local transcription'); },
+          });
+          assert(out.text === 'local transcription', 'local recognize failed');
+          assert(!seen.opts.headers.Authorization, 'no Authorization header without a key');
+          assert(seen.url === 'http://localhost:11434/v1/chat/completions', 'url = ' + seen.url);
+          return 'Ollama-style endpoint configured keyless, vision request sent';
+        } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+      });
+    } finally {
+      fs.rmSync(oaiDir, { recursive: true, force: true });
+    }
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

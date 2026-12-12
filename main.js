@@ -12,7 +12,9 @@ const Ai = require('./main/ai.js');
 let mainWindow = null;
 
 function getBaseDir() {
-  // Home = library root: ~/Library/Application Support/MacNotes on macOS.
+  // Home = library root: ~/Library/Application Support/mac-notes on
+  // macOS (Electron userData follows the package.json name, not
+  // build.productName — see the AI note at the ai:* handlers).
   return app.getPath('userData');
 }
 
@@ -550,11 +552,17 @@ function registerIpc() {
     await shell.openExternal('https://github.com/settings/personal-access-tokens/new');
     return { ok: true };
   }));
-  /* AI (Gemini): the key lives in <userData>/ai-config.json, provisioned
-     by Mie — it is never sent to the renderer. Content goes to Google
-     only when the owner presses an AI button. */
+  /* AI (Gemini / OpenAI-compatible): provider, endpoint, model and key
+     live in ai-config.json (real userData dir, with a sibling-folder
+     fallback for the provisioned key — see main/ai.js header). The key
+     is never sent to the renderer. Content goes to the chosen provider
+     only when the owner presses an AI button. NOTE: userData is
+     ~/Library/Application Support/mac-notes (package.json name), not
+     MacNotes — do not "fix" that by adding productName, it would move
+     userData and orphan the library. */
   ipcMain.handle('ai:status', safe(() => Ai.getAiStatus(baseDir)));
   ipcMain.handle('ai:set-key', safe((e, key) => Ai.setAiKey(baseDir, key)));
+  ipcMain.handle('ai:set-settings', safe((e, settings) => Ai.setAiSettings(baseDir, settings)));
   ipcMain.handle('ai:recognize', safe((e, imageBase64) => Ai.recognizeHandwriting(baseDir, imageBase64)));
   ipcMain.handle('ai:summarize', safe((e, input) => Ai.summarize(baseDir, input)));
   ipcMain.handle('ai:chat', safe((e, input) => Ai.chatAboutNotebook(baseDir, input)));

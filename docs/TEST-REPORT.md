@@ -506,3 +506,52 @@ tools/render-ai-demo.js (headless Electron, mocked bridge),
 inspected as images. Not yet verified: a real Gemini call with a
 provisioned key on the owner's Mac (needs Mie to provision + smoke
 test after merge/release).
+
+## AI settings + provisioned-key bug fix (2026-12-13, feat/ai-settings)
+
+Root cause of 0.5.0 "AI isn't set up yet" despite provisioning:
+Electron derives userData from the package.json top-level name
+("mac-notes"; build.productName "MacNotes" only names the .app
+bundle), so the app reads ~/Library/Application Support/mac-notes/
+while the key was provisioned under .../MacNotes/. Verified locally:
+Electron with this package.json reports name=mac-notes and a
+mac-notes userData dir. Fix in main/ai.js: config lookup checks the
+real userData dir first, then sibling app-data folders (MacNotes,
+mac-notes, ...), merging field-by-field; saving AI settings migrates
+the merged config into userData; "Remove key" scrubs every candidate
+file so a sibling copy cannot resurrect. No app rename (that would
+move userData and orphan the library). Defensive parsing also
+accepts apiKey/key/token field names, BOM, smart quotes, trailing
+commas, nested {"ai": {...}} and a bare-key file; an unreadable or
+keyless config file is now diagnosed in Settings instead of the
+generic not-set-up message.
+
+Settings -> AI upgrade: provider choice (Gemini /
+OpenAI-compatible), API endpoint/base URL, model dropdown +
+"Custom model..." free text, API key (blank keeps saved; never
+echoed back). Per-provider endpoint/model/key remembered separately
+in ai-config.json (0600, backup-excluded). All four AI features run
+through the chosen provider: Gemini native generateContent
+(x-goog-api-key header, inline_data image) and OpenAI-compatible
+/chat/completions (Bearer key, image_url data URI, JSON
+response_format with one retry without it for servers that reject
+it). Local endpoints (Ollama/LM Studio) work keyless. Explicitly
+chosen models are respected (404 reported); the default
+gemini-3.5-flash keeps its 404 fallback chain. Provisioned Gemini
+key keeps working zero-setup (Gemini + gemini-3.5-flash defaults).
+
+Harness extended with 11 checks (mocked fetch only, fake keys):
+provisioned sibling-folder key recognized + used, migration on save
++ remove-scrubs-both, 7 defensive config shapes + broken-file
+diagnosis, OpenAI-compatible settings persistence, vision
+image_url/Bearer request shape, summarize/chat/flashcards +
+response_format retry, 401/404/network errors with key redaction,
+provider switching keeps both keys, explicit-model 404 not swapped,
+settings validation + full-URL normalization, local keyless
+endpoint. Harness 112/112. Screenshots
+docs/shots/ai-settings-{light,dark,openai}.png via
+tools/render-ai-settings.js (headless Electron, mocked bridge,
+DOM assertions on status/provider/endpoint/model/key field),
+inspected as images. Not yet verified: a real call with the
+provisioned key on the owner's Mac, and a real OpenAI-compatible
+endpoint (both mocked here).

@@ -1,11 +1,12 @@
-/* MacNotes AI panel (renderer) — Gemini features.
+/* MacNotes AI panel (renderer) — Gemini / OpenAI-compatible features.
    Handwriting recognition, summary, Q&A chat and flashcards/quiz for
    the open notebook. All network + key handling lives in the main
    process (main/ai.js); this file only renders UI and passes note
    text / a page image over IPC when the owner presses an AI button.
-   The owner never has to enter an API key: Mie provisions
-   ai-config.json on the Mac, and Settings only shows the status with
-   an optional field to change it. */
+   Zero setup by default: Mie provisions ai-config.json on the Mac
+   (Gemini + gemini-3.5-flash). Settings → AI additionally lets the
+   owner switch provider, endpoint, model and key; the saved key
+   itself is never sent back to this renderer. */
 (function () {
   'use strict';
 
@@ -455,7 +456,7 @@
     var nb = notebook();
     if (!nb) { deps.toast('Open a notebook first, then tap ✨ AI'); return; }
     var modal = deps.openModal('✨ AI tools',
-      'Powered by Gemini. Your notes are sent to Google only when you press an AI button — nothing leaves this Mac in the background.', true);
+      'Your notes are sent to your AI provider only when you press an AI button — nothing leaves this Mac in the background. Provider, endpoint and model live in Settings → AI.', true);
 
     var banner = el('div', 'ai-banner muted small', 'Checking AI setup…');
     modal.body.appendChild(banner);
@@ -500,10 +501,11 @@
     try {
       var status = await callAi('status');
       if (status && status.configured) {
-        banner.textContent = 'AI is ready ✓ (Gemini · ' + (status.model || 'flash') + ') — no setup needed.';
+        banner.textContent = 'AI is ready ✓ (' + (status.providerLabel || 'Gemini') + ' · ' +
+          (status.model || 'flash') + ') — no setup needed.';
         banner.classList.add('ai-banner-ok');
       } else {
-        banner.textContent = 'AI isn’t set up yet — ask Mie to set it up for you 🌸';
+        banner.textContent = 'AI isn’t set up yet — ask Mie to set it up for you, or add an API key in Settings → AI 🌸';
         banner.classList.add('ai-banner-warn');
         actionBtns.forEach(function (b) { b.disabled = true; });
         result.innerHTML = '';
@@ -518,56 +520,190 @@
   }
 
   /* ---------------- Settings section ----------------
-     Status only, zero setup required from the owner; the key field is
-     optional (for Mie, or if the owner ever wants to change it). */
+     Zero setup required from the owner (Mie provisions the Gemini
+     key; defaults just work). This section additionally allows:
+     provider (Gemini / OpenAI-compatible), API endpoint/base URL,
+     model (dropdown + free-text custom), and API key. The saved key
+     is never shown — the field only replaces it, blank keeps it. */
+  var FALLBACK_PROVIDERS = {
+    gemini: { label: 'Gemini', defaultEndpoint: 'https://generativelanguage.googleapis.com/v1beta',
+      defaultModel: 'gemini-3.5-flash',
+      modelOptions: ['gemini-3.5-flash', 'gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.0-flash'] },
+    openai: { label: 'OpenAI-compatible', defaultEndpoint: 'https://api.openai.com/v1',
+      defaultModel: 'gpt-4o-mini',
+      modelOptions: ['gpt-4o-mini', 'gpt-4o', 'gpt-4.1-mini', 'gpt-4.1', 'o4-mini'] },
+  };
+
   function renderSettingsSection(container) {
-    var row = el('div', 'settings-row');
-    var text = el('div', 'grow');
-    text.appendChild(el('b', null, '✨ AI (Gemini)'));
+    var status = null; // last status from main (never contains a key)
+    var provider = 'gemini';
+
+    var wrap = el('div', 'ai-settings');
+    var head = el('div', 'settings-row');
+    var headText = el('div', 'grow');
+    headText.appendChild(el('b', null, '✨ AI'));
     var statusLine = el('div', 'muted small', 'Checking AI setup…');
-    text.appendChild(statusLine);
-    text.appendChild(el('div', 'muted small',
-      'Privacy: your notes are sent to Google only when you press an AI button. Nothing is sent in the background, and the key stays on this Mac.'));
-    row.appendChild(text);
-    container.appendChild(row);
+    headText.appendChild(statusLine);
+    headText.appendChild(el('div', 'muted small',
+      'Privacy: your notes are sent to your AI provider only when you press an AI button. ' +
+      'Nothing is sent in the background, the key stays on this Mac, and it is left out of library backups.'));
+    head.appendChild(headText);
+    wrap.appendChild(head);
 
-    var keyRow = el('div', 'settings-row ai-key-row');
-    var keyText = el('div', 'grow');
-    keyText.appendChild(el('div', 'muted small',
-      'Optional — only if you ever want to change the key yourself. Mie normally sets this up for you.'));
-    var input = el('input', 'ai-key-input');
-    input.type = 'password';
-    input.placeholder = 'Paste a new Gemini API key…';
-    input.autocomplete = 'off';
-    keyText.appendChild(input);
-    var saveBtn = el('button', 'pill-btn', 'Save key');
+    function field(labelText, control, hint) {
+      var row = el('div', 'ai-setting-field');
+      row.appendChild(el('label', 'ai-setting-label', labelText));
+      row.appendChild(control);
+      if (hint) row.appendChild(el('div', 'muted small', hint));
+      wrap.appendChild(row);
+      return row;
+    }
+
+    /* Provider choice */
+    var providerRow = el('div', 'row-gap ai-provider-row');
+    var providerBtns = {};
+    ['gemini', 'openai'].forEach(function (name) {
+      var btn = el('button', 'choice', FALLBACK_PROVIDERS[name].label);
+      btn.type = 'button';
+      btn.onclick = function () { selectProvider(name, true); };
+      providerBtns[name] = btn;
+      providerRow.appendChild(btn);
+    });
+    field('Provider', providerRow,
+      'Gemini is set up for you by Mie. OpenAI-compatible works with OpenAI, OpenRouter, Ollama, LM Studio and similar endpoints.');
+
+    /* Endpoint */
+    var endpointInput = el('input', 'ai-setting-input');
+    endpointInput.type = 'url';
+    endpointInput.autocomplete = 'off';
+    endpointInput.spellcheck = false;
+    field('API endpoint (base URL)', endpointInput,
+      'Leave as the default unless your provider gave you a different base URL.');
+
+    /* Model: dropdown of sensible defaults + custom free text */
+    var modelSelect = el('select', 'ai-setting-input');
+    var customModelInput = el('input', 'ai-setting-input ai-custom-model hidden');
+    customModelInput.type = 'text';
+    customModelInput.autocomplete = 'off';
+    customModelInput.spellcheck = false;
+    customModelInput.placeholder = 'Custom model id, e.g. qwen2.5-vl:7b';
+    var modelBox = el('div', 'ai-model-box');
+    modelBox.append(modelSelect, customModelInput);
+    field('Model', modelBox,
+      'Handwriting recognition needs a vision-capable model. Pick “Custom model…” to type any model id your provider offers.');
+    modelSelect.onchange = function () {
+      customModelInput.classList.toggle('hidden', modelSelect.value !== '__custom__');
+      if (modelSelect.value === '__custom__') customModelInput.focus();
+    };
+
+    /* API key (replace-only; never echoed back) */
+    var keyInput = el('input', 'ai-setting-input');
+    keyInput.type = 'password';
+    keyInput.autocomplete = 'off';
+    field('API key', keyInput,
+      'Stored only on this Mac. Leave blank to keep the saved key. Local endpoints (Ollama / LM Studio) usually need no key.');
+
+    var actions = el('div', 'row-gap ai-settings-actions');
+    var saveBtn = el('button', 'pill-btn solid', 'Save AI settings');
     var removeBtn = el('button', 'pill-btn danger hidden', 'Remove key');
-    keyRow.append(keyText, saveBtn, removeBtn);
-    container.appendChild(keyRow);
+    actions.append(saveBtn, removeBtn);
+    wrap.appendChild(actions);
+    container.appendChild(wrap);
 
-    function paint(status) {
-      if (status && status.configured) {
-        statusLine.textContent = 'AI is set up ✓ (Gemini · ' + (status.model || 'flash') +
-          ') — you don’t need to do anything here.';
-        removeBtn.classList.remove('hidden');
+    function providers() {
+      return (status && status.providers) || FALLBACK_PROVIDERS;
+    }
+    function savedFor(name) {
+      var saved = status && status.saved && status.saved[name];
+      var meta = providers()[name] || FALLBACK_PROVIDERS[name];
+      return {
+        endpoint: (saved && saved.endpoint) || meta.defaultEndpoint,
+        model: (saved && saved.model) || meta.defaultModel,
+        hasKey: !!(saved && saved.hasKey),
+      };
+    }
+    function paintModelOptions(name, currentModel) {
+      var meta = providers()[name] || FALLBACK_PROVIDERS[name];
+      modelSelect.innerHTML = '';
+      meta.modelOptions.forEach(function (m) {
+        var opt = el('option', null, m + (m === meta.defaultModel ? ' (default)' : ''));
+        opt.value = m;
+        modelSelect.appendChild(opt);
+      });
+      var custom = el('option', null, 'Custom model…');
+      custom.value = '__custom__';
+      modelSelect.appendChild(custom);
+      if (meta.modelOptions.indexOf(currentModel) >= 0) {
+        modelSelect.value = currentModel;
+        customModelInput.value = '';
+        customModelInput.classList.add('hidden');
       } else {
-        statusLine.textContent = 'AI isn’t set up yet — ask Mie to set it up for you 🌸';
-        removeBtn.classList.add('hidden');
+        modelSelect.value = '__custom__';
+        customModelInput.value = currentModel || '';
+        customModelInput.classList.remove('hidden');
       }
     }
-    callAi('status').then(paint).catch(function (err) {
+    function selectProvider(name, fromClick) {
+      provider = name;
+      Object.keys(providerBtns).forEach(function (n) {
+        providerBtns[n].classList.toggle('selected', n === name);
+      });
+      var saved = savedFor(name);
+      var meta = providers()[name] || FALLBACK_PROVIDERS[name];
+      endpointInput.value = saved.endpoint;
+      endpointInput.placeholder = meta.defaultEndpoint;
+      paintModelOptions(name, saved.model);
+      keyInput.value = '';
+      keyInput.placeholder = saved.hasKey
+        ? 'A key is saved — paste a new one to replace it'
+        : 'Paste your ' + meta.label + ' API key…';
+      removeBtn.classList.toggle('hidden', !saved.hasKey);
+      if (fromClick) paintStatusLine();
+    }
+    function paintStatusLine() {
+      if (!status) return;
+      if (status.configured) {
+        statusLine.textContent = 'AI is set up ✓ (' + (status.providerLabel || 'Gemini') + ' · ' +
+          status.model + ') — you don’t need to do anything here.';
+      } else if (status.configProblem === 'unreadable' || status.configProblem === 'empty') {
+        statusLine.textContent = '⚠️ Found an ai-config.json on this Mac but could not read a key from it — ask Mie to check it, or paste a key below.';
+      } else if (status.configProblem === 'no-key') {
+        statusLine.textContent = '⚠️ Found AI settings on this Mac but no API key in them — ask Mie to set it up, or paste a key below.';
+      } else {
+        statusLine.textContent = 'AI isn’t set up yet — ask Mie to set it up for you, or add an API key below 🌸';
+      }
+    }
+    function applyStatus(next) {
+      status = next;
+      selectProvider((next && next.provider) || 'gemini', false);
+      paintStatusLine();
+    }
+    callAi('status').then(applyStatus).catch(function (err) {
       statusLine.textContent = '⚠️ ' + (err.message || String(err));
+      selectProvider('gemini', false);
     });
+    selectProvider('gemini', false);
 
+    function chosenModel() {
+      return modelSelect.value === '__custom__'
+        ? customModelInput.value.trim()
+        : modelSelect.value;
+    }
     saveBtn.onclick = async function () {
-      var key = input.value.trim();
-      if (!key) { deps.toast('Paste a key first — or just leave AI as Mie set it up'); return; }
+      var model = chosenModel();
+      if (!model) { deps.toast('Type a custom model id, or pick one from the list'); return; }
       saveBtn.disabled = true;
       try {
-        var status = await callAi('setKey', key);
-        input.value = '';
-        paint(status);
-        deps.toast('AI key saved ✓');
+        var next = await callAi('setSettings', {
+          provider: provider,
+          endpoint: endpointInput.value.trim(),
+          model: model,
+          apiKey: keyInput.value.trim(),
+        });
+        applyStatus(next);
+        deps.toast(next && next.configured
+          ? 'AI settings saved ✓ (' + next.providerLabel + ' · ' + next.model + ')'
+          : 'AI settings saved — add an API key to turn AI on');
       } catch (err) {
         deps.toast(err.message || String(err));
       } finally {
@@ -575,12 +711,17 @@
       }
     };
     removeBtn.onclick = async function () {
-      if (!window.confirm('Remove the AI key from this Mac? AI tools will stop working until Mie sets it up again.')) return;
+      if (!window.confirm('Remove the saved ' + providers()[provider].label +
+        ' API key from this Mac? AI tools will stop working until a key is added again.')) return;
       removeBtn.disabled = true;
       try {
-        var status = await callAi('setKey', '');
-        input.value = '';
-        paint(status);
+        var next = await callAi('setSettings', {
+          provider: provider,
+          endpoint: endpointInput.value.trim(),
+          model: chosenModel() || providers()[provider].defaultModel,
+          clearKey: true,
+        });
+        applyStatus(next);
         deps.toast('AI key removed');
       } catch (err) {
         deps.toast(err.message || String(err));
