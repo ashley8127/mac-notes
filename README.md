@@ -1,5 +1,11 @@
 # MacNotes
 
+## ⬇️ [Download MacNotes 0.3.0](https://github.com/ashley8127/mac-notes/releases/tag/v0.3.0)
+
+Download `MacNotes-0.3.0-arm64-mac.zip` from the release page, unzip it, then
+right-click `MacNotes.app` → **Open** on first launch (unsigned app). Apple
+Silicon (arm64) macOS.
+
 A CollaNote-style, local-first note-taking app for macOS. Notebooks, handwriting
 with pen-tablet pressure support, PDF annotation, autosave — no account, no cloud.
 
@@ -8,7 +14,7 @@ with pen-tablet pressure support, PDF annotation, autosave — no account, no cl
   isometric room — wooden bookshelves along the back wall, window daylight,
   purple sofa with a sleeping cat, rug, floor lamp, plant, bunting. The room
   itself is the navigation (all UI text in English): each bookcase is a shelf
-  unit themed by a 5-color palette (12 curated palettes in
+  unit themed by a 5-color palette (24 curated palettes in
   `renderer/palettes.js`, incl. the owner's Space Cadet) and each notebook is
   a book spine on the shelf — click a spine to open it, a nameplate for
   bookcase options, the dashed “+” spine for a new notebook, the hanging sign
@@ -19,14 +25,14 @@ with pen-tablet pressure support, PDF annotation, autosave — no account, no cl
   Search / settings / day-evening toggle float over the scene; the theme is
   persisted in `localStorage['macnotes-theme']` (evening = navy/plum room,
   moonlight window, lamps glowing).
-  - **Bookcase (giá sách)**: create / rename / delete, palette picker, import
+  - **Bookcase**: create / rename / delete, palette picker, import
     a PDF as a book on the shelf (button or drag & drop from Finder).
-  - **Calendar (lịch)**: month grid, day notes, events (add/delete), quick
+  - **Calendar**: month grid, day notes, events (add/delete), quick
     reminder for the selected day.
-  - **Whiteboard (bảng trắng)**: infinite canvas with pan/zoom camera
+  - **Whiteboard**: infinite canvas with pan/zoom camera
     (strokes in world coordinates), pen/highlighter/eraser/text/images,
     undo/redo, autosave.
-  - **Reminds (nhắc việc)**: add / toggle / delete with due date-time,
+  - **Reminders**: add / toggle / delete with due date-time,
     overdue highlighting.
   - **Pinboard (bảng ghim)**: corkboard, draggable sticky papernotes, pin a
     picture, draw on a papernote (editor overlay reusing the draw engine).
