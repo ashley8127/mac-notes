@@ -14,6 +14,10 @@
 
   function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
   function b64ToBytes(b64) { const bin = atob(b64); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u; }
+  function mimeFromName(name) {
+    const ext = String(name || '').split('.').pop().toLowerCase();
+    return { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif' }[ext] || 'image/png';
+  }
 
   function setStatus(msg) { const s = $('status'); if (s) s.textContent = msg; }
   function markDirty() {
@@ -24,7 +28,7 @@
   async function saveCurrentPage() {
     if (!state.currentNb) return;
     const page = currentPage(); if (!page) return;
-    page.strokes = state.engine.getStrokes();
+    if (state.engine) page.strokes = state.engine.getStrokes();
     collectOverlayIntoPage(page);
     try { await Store.savePage(state.currentNb.meta.id, page); state.dirty = false; setStatus('Đã lưu ✓ ' + new Date().toLocaleTimeString('vi-VN')); }
     catch (e) { setStatus('Lỗi lưu: ' + e.message); }
@@ -118,7 +122,8 @@
       state.pdfData = data;
       const doc = await window.PDF.load(data);
       state.pdfDoc = doc;
-      await window.PDF.renderPage(doc, page.pdf.pageIndex || 0, cv, 1);
+      const size = await window.PDF.getPageSize(doc, page.pdf.pageIndex || 0);
+      await window.PDF.renderPage(doc, page.pdf.pageIndex || 0, cv, PAGE_W / size.width);
     } catch (e) { setStatus('Không mở được PDF: ' + e.message); }
   }
 
@@ -133,7 +138,7 @@
       const tag = document.createElement('img');
       tag.style.width = '100%'; tag.style.height = '100%'; tag.draggable = false;
       window.macNotes.storage.readAsset(state.currentNb.meta.id, img.src)
-        .then((b64) => { tag.src = 'data:image/*;base64,' + b64; })
+        .then((b64) => { tag.src = 'data:' + mimeFromName(img.src) + ';base64,' + b64; })
         .catch(() => {});
       im.appendChild(tag);
       makeDraggable(im, img);
@@ -265,7 +270,8 @@
     ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, PAGE_W, PAGE_H);
     if (page.kind === 'pdf' && state.pdfDoc) {
       const tmp = document.createElement('canvas');
-      await window.PDF.renderPage(state.pdfDoc, page.pdf.pageIndex || 0, tmp, 1);
+      const psize = await window.PDF.getPageSize(state.pdfDoc, page.pdf.pageIndex || 0);
+      await window.PDF.renderPage(state.pdfDoc, page.pdf.pageIndex || 0, tmp, PAGE_W / psize.width);
       ctx.drawImage(tmp, 0, 0, PAGE_W, PAGE_H);
     }
     ctx.drawImage($('draw-canvas'), 0, 0, PAGE_W, PAGE_H);
@@ -279,7 +285,7 @@
     for (const img of page.images || []) {
       try {
         const b64 = await window.macNotes.storage.readAsset(state.currentNb.meta.id, img.src);
-        const im = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = 'data:image/*;base64,' + b64; });
+        const im = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = 'data:' + mimeFromName(img.src) + ';base64,' + b64; });
         ctx.drawImage(im, img.x, img.y, img.w, img.h);
       } catch (e) { /* skip missing image */ }
     }
