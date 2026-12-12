@@ -47,6 +47,12 @@
  *       bundle verification, swap + rollback, end-to-end install
  *       from a real zip, token store (0600, encrypted, excluded
  *       from library backups), pending-backup cleanup, UI wiring.
+ *   (l) profile (Create Profile): settings.json round-trip
+ *       (create/edit/delete, dismissal remembered, invalid input
+ *       refused, other settings preserved both ways), first-launch
+ *       prompt + Settings entry wiring, and the exported-page
+ *       footer ("This notebook was created by <name>!") requested
+ *       by PDF/PNG export only — never by the AI composite.
  */
 'use strict';
 
@@ -753,12 +759,12 @@ function a4Checks() {
   });
 
   check('a4: PNG export composites at 794x1123 (A4 ratio)', () => {
-    const fn = appSrc.match(/async function compositePageCanvas\(page\) \{([\s\S]*?)\n  \}/);
+    const fn = appSrc.match(/async function compositePageCanvas\(page(?:, opts)?\) \{([\s\S]*?)\n  \}/);
     assert(fn, 'compositePageCanvas not found in app.js');
     assert(/out\.width = PAGE_W; out\.height = PAGE_H;/.test(fn[1]),
       'composite canvas is not sized PAGE_W x PAGE_H');
-    assert(/exportCurrentPagePng[\s\S]*?compositePageCanvas\(currentPage\(\)\)/.test(appSrc),
-      'exportCurrentPagePng does not export the composite canvas');
+    assert(/exportCurrentPagePng[\s\S]*?compositePageCanvas\(currentPage\(\), \{ footer: true \}\)/.test(appSrc),
+      'exportCurrentPagePng does not export the composite canvas (with profile footer)');
     // 794x1123 px at 96dpi = 210.0x297.0mm; ratio checked in check 1 above.
     return 'PNG is exactly 794x1123 px (A4 @ 96dpi)';
   });
@@ -1697,6 +1703,118 @@ async function updaterChecks() {
   });
 }
 
+// ------------------------------------------------------------- (l) profile
+function profileChecks() {
+  const storage = require(path.join(repoRoot, 'main', 'storage.js'));
+  const avatar = 'data:image/jpeg;base64,' + Buffer.from('fake-jpeg-bytes').toString('base64');
+
+  check('profile: defaults are no profile, prompt not dismissed', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-profile-'));
+    try {
+      const s = storage.getSettings(tmp);
+      assert(s.profile === null, 'profile should start null: ' + JSON.stringify(s.profile));
+      assert(s.profilePromptDismissed === false, 'dismissal should start false');
+      return 'fresh settings: profile null, prompt armed';
+    } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+  });
+
+  check('profile: create/edit/delete round-trip in settings.json', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-profile-'));
+    try {
+      storage.saveSettings(tmp, { autoBackup: true });
+      let s = storage.saveSettings(tmp, {
+        profile: { name: '  Ngoc Anh  ', avatarDataUrl: avatar, accent: '#9B5FA6' },
+        profilePromptDismissed: true,
+      });
+      assert(s.profile.name === 'Ngoc Anh', 'name not trimmed: ' + s.profile.name);
+      assert(s.profile.avatarDataUrl === avatar, 'avatar did not round-trip');
+      assert(s.profile.accent === '#9B5FA6', 'accent did not round-trip');
+      assert(s.autoBackup === true, 'profile patch clobbered autoBackup');
+      // Edit: initial avatar (no photo) + new accent.
+      s = storage.saveSettings(tmp, {
+        profile: { name: 'Anh', avatarDataUrl: null, accent: '#1971C2' },
+      });
+      assert(s.profile.name === 'Anh' && s.profile.avatarDataUrl === null &&
+        s.profile.accent === '#1971C2', 'edit failed: ' + JSON.stringify(s.profile));
+      assert(s.profilePromptDismissed === true, 'edit reset the dismissal flag');
+      // Saving unrelated settings must not drop the profile.
+      s = storage.saveSettings(tmp, { autoBackup: false });
+      assert(s.profile && s.profile.name === 'Anh', 'unrelated patch dropped the profile');
+      assert(storage.getSettings(tmp).profile.name === 'Anh', 'profile not persisted to disk');
+      // Delete.
+      s = storage.saveSettings(tmp, { profile: null, profilePromptDismissed: true });
+      assert(s.profile === null && storage.getSettings(tmp).profile === null,
+        'delete did not clear the profile');
+      return 'create (photo) -> edit (initial) -> unrelated patch -> delete, all persisted';
+    } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+  });
+
+  check('profile: "Later" dismissal is remembered', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-profile-'));
+    try {
+      storage.saveSettings(tmp, { profile: null, profilePromptDismissed: true });
+      const s = storage.getSettings(tmp);
+      assert(s.profile === null && s.profilePromptDismissed === true,
+        'dismissal not persisted: ' + JSON.stringify(s));
+      return 'no profile + dismissed survives reload (no nagging)';
+    } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+  });
+
+  check('profile: invalid input refused, junk on disk sanitized', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-profile-'));
+    try {
+      for (const bad of [{ name: '   ' }, { name: 42 }, 'Anh', []]) {
+        let threw = false;
+        try { storage.saveSettings(tmp, { profile: bad }); } catch (e) { threw = true; }
+        assert(threw, 'accepted bad profile ' + JSON.stringify(bad));
+      }
+      for (const badAvatar of ['data:text/html;base64,PHNjcmlwdD4=',
+        'data:image/jpeg;base64,' + 'A'.repeat(700001), 42]) {
+        let threw = false;
+        try {
+          storage.saveSettings(tmp, { profile: { name: 'Anh', avatarDataUrl: badAvatar } });
+        } catch (e) { threw = true; }
+        assert(threw, 'accepted bad avatar ' + String(badAvatar).slice(0, 40));
+      }
+      // A hand-edited settings.json with junk must read back safely.
+      fs.writeFileSync(path.join(tmp, 'settings.json'), JSON.stringify({
+        profile: { name: 'Anh', accent: 'red; } evil', avatarDataUrl: 'javascript:alert(1)' },
+      }));
+      const s = storage.getSettings(tmp);
+      assert(s.profile.name === 'Anh', 'valid name lost during sanitize');
+      assert(/^#[0-9a-f]{6}$/i.test(s.profile.accent), 'junk accent kept: ' + s.profile.accent);
+      assert(s.profile.avatarDataUrl === null, 'junk avatar kept');
+      fs.writeFileSync(path.join(tmp, 'settings.json'),
+        JSON.stringify({ profile: { name: '  ' } }));
+      assert(storage.getSettings(tmp).profile === null, 'blank-name profile kept');
+      return 'blank/non-string names + bad/oversized avatars throw; junk sanitized on read';
+    } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+  });
+
+  check('profile: UI wiring (prompt, Settings entry, chip, footer)', () => {
+    const appJs = readRepo('renderer/app.js');
+    const html = readRepo('renderer/index.html');
+    const css = readRepo('renderer/styles.css');
+    assert(appJs.includes("'Create your profile'") && appJs.includes("'Later'") &&
+      appJs.includes('maybePromptProfile') && appJs.includes('profilePromptDismissed'),
+      'first-launch create-profile prompt missing');
+    assert(appJs.includes('profileSettingsSection') &&
+      appJs.includes("'Edit profile'") && appJs.includes("Delete profile'"),
+      'Settings profile section (create/edit/delete) missing');
+    assert(html.includes('id="profile-chip"') && css.includes('.profile-avatar{'),
+      'profile chip/avatar missing from home header');
+    assert(appJs.includes("'This notebook was created by ' + name + '!'"),
+      'export footer text missing');
+    assert(/exportNotebookPdf[\s\S]*?compositePageCanvas\(pages\[i\], \{ footer: true \}\)/.test(appJs),
+      'PDF export does not request the footer on every page');
+    assert(/if \(opts && opts\.footer\) drawExportFooter\(ctx\);/.test(appJs),
+      'footer is not opt-in per composite (AI recognition would get it too)');
+    assert(/const name = state\.profile && state\.profile\.name/.test(appJs),
+      'footer does not guard on a profile name (no profile must mean no footer)');
+    return 'prompt + Settings CRUD + chip + opt-in export footer wired';
+  });
+}
+
 // ------------------------------------------------------------------- main
 async function main() {
   console.log(`MacNotes QA harness — repo: ${repoRoot}`);
@@ -1713,6 +1831,7 @@ async function main() {
   await aiChecks();
   roomPolishChecks();
   await updaterChecks();
+  profileChecks();
 
   const passed = results.filter((r) => r.status === 'PASS').length;
   const skipped = results.filter((r) => r.status === 'SKIP').length;

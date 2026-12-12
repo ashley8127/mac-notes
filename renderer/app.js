@@ -30,6 +30,8 @@
     { color: '#CEB5D4', pattern: 'stars' }, { color: '#F5E2AC', pattern: 'grid' },
     { color: '#B7D4EE', pattern: 'hearts' }, { color: '#F8CBA8', pattern: 'plain' },
   ];
+  const PROFILE_ACCENTS = ['#C65D7B', '#E88CA0', '#9B5FA6', '#7048E8', '#4E7AB1',
+    '#1971C2', '#2F9E44', '#E9A13B', '#F08C00', '#8A6D4B'];
   const SHORTCUT_ACTIONS = [
     ['undo', 'Undo'], ['redo', 'Redo'], ['pen', 'Pen'], ['pencil', 'Pencil'],
     ['inkpen', 'Ink pen'], ['highlighter', 'Highlighter'], ['eraser', 'Eraser'],
@@ -44,6 +46,7 @@
     engine: null, pdfDoc: null, saveTimer: null, flipping: false,
     calCursor: null, calSelected: null, calNotes: {}, calEvents: [],
     pinNotes: [], settings: { autoBackup: false, backupFolder: '', shortcuts: [] },
+    profile: null, profilePromptDismissed: false, settingsLoaded: false,
     updater: { currentVersion: '', hasToken: false, lastCheck: null, busy: false, installing: false },
     modalLocked: false,
     zoombox: { on: false, region: { x: 90, y: 320, w: 320, h: 95 }, drawing: null },
@@ -1724,7 +1727,34 @@
   }
 
   /* ---------------- export ---------------- */
-  async function compositePageCanvas(page) {
+  /* Subtle credit line for exported pages, from the local profile.
+     Drawn last (over paper/ink) on a soft white pill at the very
+     bottom so it stays readable without hiding handwriting. No
+     profile / no name -> no footer at all. Only exports ask for it;
+     the AI tools composite without it so recognition stays clean. */
+  function drawExportFooter(ctx) {
+    const name = state.profile && state.profile.name && state.profile.name.trim();
+    if (!name) return;
+    let text = 'This notebook was created by ' + name + '!';
+    ctx.save();
+    ctx.font = 'italic 500 13px Georgia, "Times New Roman", serif';
+    const maxW = PAGE_W - 96;
+    while (ctx.measureText(text).width > maxW && text.length > 24) {
+      text = text.slice(0, -2).trimEnd() + '…!';
+    }
+    const w = ctx.measureText(text).width;
+    const padX = 12, h = 22, x = (PAGE_W - w) / 2 - padX, y = PAGE_H - h - 10;
+    ctx.fillStyle = 'rgba(255, 251, 252, 0.78)';
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(x, y, w + padX * 2, h, h / 2);
+    else ctx.rect(x, y, w + padX * 2, h);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(122, 74, 94, 0.92)';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(text, PAGE_W / 2, y + h / 2 + 0.5);
+    ctx.restore();
+  }
+  async function compositePageCanvas(page, opts) {
     const out = document.createElement('canvas');
     out.width = PAGE_W; out.height = PAGE_H;
     const ctx = out.getContext('2d');
@@ -1766,11 +1796,12 @@
       let y = t.y + (t.fontSize || 17);
       for (const line of (t.text || '').split('\n')) { ctx.fillText(line, t.x, y); y += (t.fontSize || 17) * 1.45; }
     }
+    if (opts && opts.footer) drawExportFooter(ctx);
     return out;
   }
   async function exportCurrentPagePng() {
     await saveCurrentPage();
-    const canvas = await compositePageCanvas(currentPage());
+    const canvas = await compositePageCanvas(currentPage(), { footer: true });
     const name = (state.currentNb.meta.title + '-page-' + (state.currentPageIdx + 1) + '.png').replace(/[\\/:*?"<>|]/g, '_');
     await window.macNotes.export.savePng(canvas.toDataURL('image/png'), name);
     toast('PNG exported');
@@ -1782,7 +1813,7 @@
     const imgs = [];
     for (let i = 0; i < pages.length; i++) {
       await selectPage(i, true);
-      imgs.push((await compositePageCanvas(pages[i])).toDataURL('image/png'));
+      imgs.push((await compositePageCanvas(pages[i], { footer: true })).toDataURL('image/png'));
     }
     await selectPage(keepIdx, true);
     const printRoot = el('div'); printRoot.id = 'print-root';
@@ -1816,8 +1847,226 @@
           backupFolder: s.backupFolder || '',
           shortcuts: Array.isArray(s.shortcuts) ? s.shortcuts : [],
         };
+        state.profile = (s.profile && s.profile.name) ? s.profile : null;
+        state.profilePromptDismissed = !!s.profilePromptDismissed;
+        state.settingsLoaded = true;
       }
-    } catch (e) { /* older backend: defaults */ }
+    } catch (e) { /* older backend: defaults, and no profile prompt */ }
+    applyProfileAccent();
+    renderProfileChip();
+  }
+
+  /* ---------------- profile (Create Profile) ----------------
+     Local only, stored in settings.json via saveSettings patches
+     ({profile, profilePromptDismissed}); other settings keys are
+     untouched by those patches. First launch with no profile shows
+     a friendly, skippable prompt; "Later" is remembered so it never
+     nags, and Settings always keeps a Create/Edit entry. */
+  function profileInitial(name) {
+    const clean = String(name || '').trim();
+    return clean ? clean[0].toUpperCase() : '?';
+  }
+  function avatarElement(profile, cls) {
+    const a = el('span', 'profile-avatar' + (cls ? ' ' + cls : ''));
+    const accent = (profile && profile.accent) || PROFILE_ACCENTS[0];
+    a.style.backgroundColor = accent;
+    if (profile && profile.avatarDataUrl) {
+      const img = document.createElement('img');
+      img.src = profile.avatarDataUrl; img.alt = '';
+      a.appendChild(img);
+    } else {
+      a.textContent = profileInitial(profile && profile.name);
+      a.style.color = luminance(accent) > 0.62 ? '#5A3A4A' : '#FFFFFF';
+    }
+    return a;
+  }
+  function applyProfileAccent() {
+    const root = document.documentElement;
+    if (state.profile && /^#[0-9a-f]{6}$/i.test(state.profile.accent || '')) {
+      root.style.setProperty('--accent', state.profile.accent);
+    } else {
+      root.style.removeProperty('--accent');
+    }
+  }
+  function renderProfileChip() {
+    const chip = $('profile-chip');
+    if (!chip) return;
+    chip.innerHTML = '';
+    if (!state.profile) { chip.classList.add('hidden'); return; }
+    chip.appendChild(avatarElement(state.profile, 'small'));
+    chip.appendChild(el('span', 'profile-chip-name', state.profile.name));
+    chip.title = 'Your profile — click to edit';
+    chip.classList.remove('hidden');
+  }
+  async function persistProfile(profile, dismissed) {
+    const saved = await Store.saveSettings({
+      profile: profile || null,
+      profilePromptDismissed: !!dismissed,
+    });
+    state.profile = (saved && saved.profile && saved.profile.name)
+      ? saved.profile : (profile || null);
+    state.profilePromptDismissed = saved && 'profilePromptDismissed' in saved
+      ? !!saved.profilePromptDismissed : !!dismissed;
+    applyProfileAccent();
+    renderProfileChip();
+  }
+  /* Downscale a picked photo to a 256px centre-cropped square so
+     settings.json stays small; returns a JPEG data URL. */
+  function avatarDataUrlFromImage(name, dataBase64) {
+    const src = 'data:' + mimeFromName(name) + ';base64,' + dataBase64;
+    return new Promise((resolve, reject) => {
+      const im = new Image();
+      im.onload = () => {
+        const side = Math.min(im.naturalWidth, im.naturalHeight);
+        if (!side) { reject(new Error('That image could not be read')); return; }
+        const cv = document.createElement('canvas');
+        cv.width = 256; cv.height = 256;
+        const ctx = cv.getContext('2d');
+        ctx.fillStyle = '#FFFFFF'; ctx.fillRect(0, 0, 256, 256);
+        ctx.drawImage(im, (im.naturalWidth - side) / 2, (im.naturalHeight - side) / 2,
+          side, side, 0, 0, 256, 256);
+        resolve(cv.toDataURL('image/jpeg', 0.85));
+      };
+      im.onerror = () => reject(new Error('That image could not be read'));
+      im.src = src;
+    });
+  }
+  function profileModal(opts) {
+    const firstRun = !!(opts && opts.firstRun);
+    const onDone = (opts && opts.onDone) || null;
+    const existing = state.profile;
+    const modal = openModal(
+      existing ? 'Your profile' : 'Create your profile',
+      firstRun
+        ? 'Welcome to your library 🌸 Add your name and it will sign your exported notebooks — “This notebook was created by you!” You can skip this and set it up later in Settings.'
+        : 'Your name signs exported notebooks — “This notebook was created by you!” — and your accent colour tints the app. Stored only on this Mac.',
+      false);
+    modal.box.classList.add('profile-modal');
+    let name = existing ? existing.name : '';
+    let accent = (existing && existing.accent) || PROFILE_ACCENTS[0];
+    let avatarDataUrl = (existing && existing.avatarDataUrl) || null;
+
+    const preview = el('div', 'profile-preview');
+    const renderPreview = () => {
+      preview.innerHTML = '';
+      preview.appendChild(avatarElement({ name, accent, avatarDataUrl }, 'large'));
+      const text = el('div', 'grow');
+      text.appendChild(el('b', null, name.trim() || 'Your name'));
+      text.appendChild(el('div', 'muted small',
+        avatarDataUrl ? 'Photo avatar' : 'Initial avatar — or pick a photo'));
+      preview.appendChild(text);
+    };
+    modal.body.appendChild(preview);
+    renderPreview();
+
+    const nameInput = el('input'); nameInput.type = 'text';
+    nameInput.value = name; nameInput.maxLength = 60;
+    nameInput.placeholder = 'Your name…';
+    nameInput.setAttribute('aria-label', 'Profile name');
+    nameInput.addEventListener('input', () => { name = nameInput.value; renderPreview(); });
+    modal.body.appendChild(field('Name', nameInput));
+
+    const photoRow = el('div', 'row-gap');
+    const pickBtn = el('button', 'pill-btn', '🖼️ Choose photo…');
+    pickBtn.type = 'button';
+    pickBtn.onclick = async () => {
+      try {
+        const res = await window.macNotes.dialog.openImage();
+        if (!res || res.canceled) return;
+        avatarDataUrl = await avatarDataUrlFromImage(res.name, res.dataBase64);
+        renderPreview(); syncPhotoButtons();
+      } catch (e) { toast(e.message); }
+    };
+    const removeBtn = el('button', 'pill-btn', 'Remove photo');
+    removeBtn.type = 'button';
+    removeBtn.onclick = () => { avatarDataUrl = null; renderPreview(); syncPhotoButtons(); };
+    const syncPhotoButtons = () => removeBtn.classList.toggle('hidden', !avatarDataUrl);
+    syncPhotoButtons();
+    photoRow.append(pickBtn, removeBtn);
+    modal.body.appendChild(field('Avatar (optional)', photoRow));
+
+    const colorRow = el('div', 'color-row');
+    const renderColors = () => {
+      colorRow.innerHTML = '';
+      PROFILE_ACCENTS.forEach((hex) => {
+        const b = el('button', 'swatch' + (hex.toLowerCase() === accent.toLowerCase() ? ' active' : ''));
+        b.type = 'button'; b.style.setProperty('--sw', hex); b.title = hex;
+        b.setAttribute('aria-label', 'Accent colour ' + hex);
+        b.onclick = () => { accent = hex; renderColors(); renderPreview(); };
+        colorRow.appendChild(b);
+      });
+      const custom = el('input', 'swatch-input'); custom.type = 'color'; custom.value = accent;
+      custom.title = 'Custom accent colour';
+      custom.oninput = () => { accent = custom.value; renderPreview(); };
+      colorRow.appendChild(custom);
+    };
+    modal.body.appendChild(field('Accent colour', colorRow));
+    renderColors();
+
+    if (existing) {
+      const del = el('button', 'pill-btn danger', '🗑 Delete profile');
+      del.type = 'button';
+      del.onclick = async () => {
+        if (!window.confirm('Delete your profile? Exported notebooks will no longer carry your name.')) return;
+        try {
+          // Remember the choice: deleting is not a reason to nag.
+          await persistProfile(null, true);
+          closeModal(); toast('Profile deleted');
+          if (onDone) onDone();
+        } catch (e) { toast(e.message); }
+      };
+      modal.actions.appendChild(del);
+    }
+    const later = el('button', 'pill-btn', firstRun ? 'Later' : 'Cancel');
+    later.type = 'button';
+    later.onclick = async () => {
+      if (firstRun) {
+        try { await persistProfile(null, true); } catch (e) { /* still close */ }
+      }
+      closeModal();
+      if (onDone) onDone();
+    };
+    const save = el('button', 'pill-btn solid', existing ? 'Save profile' : 'Create profile');
+    save.type = 'button';
+    save.onclick = async () => {
+      if (!name.trim()) { toast('Type your name first 🌸'); nameInput.focus(); return; }
+      try {
+        await persistProfile({ name: name.trim(), avatarDataUrl, accent }, true);
+        closeModal();
+        toast(existing ? 'Profile saved 🌸' : 'Welcome, ' + state.profile.name + ' 🌸');
+        if (onDone) onDone();
+      } catch (e) { toast(e.message); }
+    };
+    modal.actions.append(later, save);
+    if (firstRun && modal.box.parentElement) {
+      // Clicking outside the welcome dialog is also "Later": remember
+      // it so the prompt does not come back next launch.
+      modal.box.parentElement.addEventListener('pointerdown', (e) => {
+        if (e.target === modal.box.parentElement) {
+          persistProfile(null, true).catch(() => { /* closing anyway */ });
+        }
+      });
+    }
+    nameInput.focus();
+  }
+  function profileSettingsSection() {
+    const row = el('div', 'settings-row profile-settings-row');
+    row.appendChild(avatarElement(state.profile, 'medium'));
+    const text = el('div', 'grow');
+    text.appendChild(el('b', null, state.profile ? state.profile.name : 'No profile yet'));
+    text.appendChild(el('div', 'muted small', state.profile
+      ? 'Your profile signs exported notebooks: “This notebook was created by ' + state.profile.name + '!”'
+      : 'Create a profile and exported notebooks will be signed “This notebook was created by you!”'));
+    const btn = el('button', 'pill-btn' + (state.profile ? '' : ' solid'),
+      state.profile ? 'Edit profile' : 'Create profile');
+    btn.id = 'profile-settings-btn';
+    btn.onclick = () => profileModal({ onDone: settingsModal });
+    row.append(text, btn);
+    return row;
+  }
+  function maybePromptProfile() {
+    if (!state.settingsLoaded || state.profile || state.profilePromptDismissed) return;
+    profileModal({ firstRun: true });
   }
   function comboOf(e) {
     const parts = [];
@@ -2139,7 +2388,8 @@
   }
 
   function settingsModal() {
-    const modal = openModal('Settings & backup', 'Check for updates, export your whole library, set up automatic backups, and map shortcuts for the Deco 640’s 8 hardware keys.', true);
+    const modal = openModal('Settings & backup', 'Your profile, updates, library export, automatic backups, and shortcuts for the Deco 640’s 8 hardware keys.', true);
+    modal.body.appendChild(profileSettingsSection());
     modal.body.appendChild(updaterSection());
     renderUpdaterSection();
     // Refresh version/token/last-check in case the quiet launch
@@ -2227,6 +2477,8 @@
 
   function wireHome() {
     $('btn-settings').onclick = settingsModal;
+    const chip = $('profile-chip');
+    if (chip) chip.onclick = () => profileModal({});
     window.PixelHome.init($('pixel-canvas'), {
       paletteOf,
       onNotebook: (bc, nb) => openNotebook(bc.id, nb.id),
@@ -2304,6 +2556,7 @@
     await loadWhiteboard();
     showView('home');
     setStatus('Ready 🌸');
+    maybePromptProfile();
   }
   document.addEventListener('DOMContentLoaded', () => {
     init().catch((e) => { setStatus('Startup error: ' + e.message); toast(e.message); });
