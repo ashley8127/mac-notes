@@ -318,9 +318,124 @@ async function makeFlashcards(baseDir, input, opts) {
   return { cards: parsed.cards, quiz: parsed.quiz, model: out.model };
 }
 
+/* d. Study-path advisor: a chat that suggests what to study and builds
+   a day-by-day revision plan from the notebook text plus whatever
+   local context the renderer could find (exam dates/countdown from
+   the calendar + notebook metadata, upcoming events/reminders, and
+   flashcard due counts / weak areas when a flashcard store exists).
+   Context is sanitized + capped here so a malformed renderer payload
+   can never bloat the prompt; missing context is stated, never
+   invented. */
+function cleanShort(value, max) {
+  return String(value == null ? '' : value).replace(/\s+/g, ' ').trim().slice(0, max || 120);
+}
+function sanitizeAdvisorContext(raw) {
+  const ctx = raw && typeof raw === 'object' ? raw : {};
+  const dateOk = (d) => /^\d{4}-\d{2}-\d{2}$/.test(String(d || ''));
+  const list = (value, map, cap) => (Array.isArray(value) ? value : [])
+    .map(map).filter(Boolean).slice(0, cap);
+  const exams = list(ctx.exams, (e) => {
+    if (!e || !dateOk(e.date) || !cleanShort(e.title)) return null;
+    const days = Number.isInteger(e.daysLeft) ? Math.max(0, Math.min(3650, e.daysLeft)) : null;
+    return {
+      title: cleanShort(e.title), date: String(e.date),
+      start: /^\d{2}:\d{2}$/.test(String(e.start || '')) ? String(e.start) : null,
+      daysLeft: days,
+    };
+  }, 8);
+  const upcoming = list(ctx.upcoming, (e) => {
+    if (!e || !cleanShort(e.title)) return null;
+    return {
+      title: cleanShort(e.title),
+      date: dateOk(e.date) ? String(e.date) : null,
+      daysLeft: Number.isInteger(e.daysLeft) ? Math.max(0, Math.min(3650, e.daysLeft)) : null,
+    };
+  }, 8);
+  let flashcards = null;
+  if (ctx.flashcards && typeof ctx.flashcards === 'object') {
+    const total = Number.isInteger(ctx.flashcards.total) ? Math.max(0, ctx.flashcards.total) : 0;
+    const due = Number.isInteger(ctx.flashcards.due) ? Math.max(0, ctx.flashcards.due) : 0;
+    const weakAreas = list(ctx.flashcards.weakAreas,
+      (w) => cleanShort(w, 80) || null, 8);
+    if (total > 0 || due > 0 || weakAreas.length) flashcards = { total, due, weakAreas };
+  }
+  return {
+    today: dateOk(ctx.today) ? String(ctx.today) : null,
+    exams, upcoming, flashcards,
+  };
+}
+
+function advisorContextLines(ctx) {
+  const lines = [];
+  if (ctx.today) lines.push('Today is ' + ctx.today + '.');
+  if (ctx.exams.length) {
+    lines.push('Known exam dates (from the student calendar / notebook):');
+    for (const e of ctx.exams) {
+      lines.push('- ' + e.title + ' on ' + e.date + (e.start ? ' at ' + e.start : '') +
+        (e.daysLeft != null ? ' (' + e.daysLeft + ' day(s) from today)' : ''));
+    }
+  } else {
+    lines.push('No exam date is known from the calendar or notebook. Do not invent one; ' +
+      'if a plan needs a horizon, use the one the student asked for (or 7 days) and say so.');
+  }
+  if (ctx.upcoming.length) {
+    lines.push('Other upcoming calendar items / reminders:');
+    for (const e of ctx.upcoming) {
+      lines.push('- ' + e.title + (e.date ? ' on ' + e.date : '') +
+        (e.daysLeft != null ? ' (' + e.daysLeft + ' day(s) from today)' : ''));
+    }
+  }
+  if (ctx.flashcards) {
+    lines.push('Flashcards for this notebook: ' + ctx.flashcards.total + ' total, ' +
+      ctx.flashcards.due + ' due for review now.');
+    if (ctx.flashcards.weakAreas.length) {
+      lines.push('Weak areas from flashcard results: ' + ctx.flashcards.weakAreas.join('; ') + '.');
+    }
+  } else {
+    lines.push('No saved flashcard progress is available for this notebook yet.');
+  }
+  return lines;
+}
+
+async function adviseStudy(baseDir, input, opts) {
+  input = input || {};
+  const question = String(input.question || '').trim();
+  if (!question) throw new Error('Ask the study advisor something first.');
+  const text = String(input.text || '').trim() ? clipText(input.text) : '';
+  const ctx = sanitizeAdvisorContext(input.context);
+  const history = (Array.isArray(input.history) ? input.history : [])
+    .filter((h) => h && typeof h.text === 'string' && h.text.trim())
+    .slice(-10)
+    .map((h) => (h.role === 'model' ? 'Advisor: ' : 'Student: ') + h.text.trim().slice(0, 2000))
+    .join('\n');
+  const prompt = [
+    'You are a warm, practical study advisor inside a student notebook app' +
+      (input.title ? ', advising on the notebook titled "' + cleanShort(input.title) + '"' : '') + '.',
+    'Reply in the language the student writes in. If they tapped a suggested English prompt but their notes are mainly in another language, reply in the language of the notes.',
+    'Ground every suggestion in the notebook text and the local context below. Never invent exam dates, deadlines, flashcard counts or topics that are not there; if something is missing, say so in one short line and work with what exists.',
+    'When the student asks for a revision plan: give a day-by-day plan with real calendar dates starting today (or the horizon they asked for), each day listing concrete topics from the notebook, a realistic session length (25-50 minute blocks with breaks), and one active-recall task (flashcards, self-quiz, or writing from memory). Put weak areas and due flashcards early and revisit them spaced out; schedule a timed mock / past-paper session before the exam day when an exam date is known, and keep the last day light. Do not plan study on or after an exam day for that exam.',
+    'When they ask what to study today, pick the single highest-value next step first, then a short ordered list for the rest of the day.',
+    'Be concise and encouraging, never guilt-trippy. Format with short headings and "- " bullets; bold key terms with **term**.',
+    '',
+    '--- LOCAL CONTEXT ---',
+    ...advisorContextLines(ctx),
+    '--- END OF LOCAL CONTEXT ---',
+    '',
+    text ? '--- NOTEBOOK TEXT (text boxes + recognized handwriting) ---\n' + text + '\n--- END OF NOTEBOOK TEXT ---'
+      : '(No notebook text has been recognized yet, so advise from the title and context only, and suggest recognizing handwriting pages for a topic-level plan.)',
+    history ? '\nConversation so far:\n' + history : '',
+    '\nStudent: ' + question,
+    'Advisor:',
+  ].join('\n');
+  const out = await generate(baseDir, { ...opts, prompt });
+  return { text: out.text, model: out.model };
+}
+
+
 module.exports = {
   MODELS, NOT_SET_UP_MESSAGE,
   getAiStatus, setAiKey,
-  generate, recognizeHandwriting, summarize, chatAboutNotebook, makeFlashcards,
+  generate, recognizeHandwriting, summarize, chatAboutNotebook, makeFlashcards, adviseStudy,
+  sanitizeAdvisorContext,
   parseFlashcards,
 };

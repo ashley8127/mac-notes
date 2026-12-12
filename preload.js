@@ -67,6 +67,7 @@ contextBridge.exposeInMainWorld('macNotes', {
     summarize: (input) => ipcRenderer.invoke('ai:summarize', input),
     chat: (input) => ipcRenderer.invoke('ai:chat', input),
     flashcards: (input) => ipcRenderer.invoke('ai:flashcards', input),
+    advisor: (input) => ipcRenderer.invoke('ai:advisor', input),
   },
   dialog: {
     openPdf: () => ipcRenderer.invoke('dialog:open-pdf'),

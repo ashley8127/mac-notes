@@ -78,9 +78,11 @@ new releases.
   notebook PDF (template + stickers composited).
 - **AI tools (Gemini)** — the **✨ AI** button in a notebook opens a panel
   with handwriting recognition, page/notebook summary, Q&A chat about the
-  notebook, and flashcards + a short quiz. Zero setup for the owner (Mie
-  provisions the key file; see "AI features" below). Screenshots:
-  `docs/shots/ai-panel.png` / `ai-flashcards.png`.
+  notebook, flashcards + a short quiz, and a study advisor that builds
+  a revision plan from the notebook, exam dates and flashcards. Zero
+  setup for the owner (Mie provisions the key file; see "AI features"
+  below). Screenshots: `docs/shots/ai-panel.png` / `ai-flashcards.png` /
+  `ai-advisor.png`.
 - Settings: check for updates (see Updating MacNotes below; a quiet
   launch check only dots the Settings button when an update is waiting),
   export library zip, auto-backup toggle + folder display,
@@ -114,6 +116,16 @@ Open any notebook and tap **✨ AI** (top right, next to Export PNG):
 - **🃏 Flashcards & quiz** — flip-card viewer (click to flip, prev/next,
   shuffle) plus a short multiple-choice quiz with answer reveal,
   explanations and a final score.
+- **🧭 Study advisor** — chat that suggests what to study and builds a
+  day-by-day revision plan from the notebook text (text boxes +
+  recognized handwriting), exam dates/countdown found in the calendar
+  (events, day notes, reminders) or notebook metadata, and flashcard
+  due counts / weak areas when a saved deck exists. Suggested prompts
+  ("Make me a 7-day revision plan", "What should I study today?", ...);
+  replies follow the language you write in (or of your notes), and any
+  plan can be copied, saved as a text box on the current page, or
+  pinned to the pinboard. Missing exam/flashcard data is stated, never
+  invented. Screenshot: `docs/shots/ai-advisor.png`.
 
 If a page/notebook has no text yet, Summarize / Ask / Flashcards offer
 to **recognize the current page first** instead of failing. Every tool

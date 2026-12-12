@@ -559,6 +559,7 @@ function registerIpc() {
   ipcMain.handle('ai:summarize', safe((e, input) => Ai.summarize(baseDir, input)));
   ipcMain.handle('ai:chat', safe((e, input) => Ai.chatAboutNotebook(baseDir, input)));
   ipcMain.handle('ai:flashcards', safe((e, input) => Ai.makeFlashcards(baseDir, input)));
+  ipcMain.handle('ai:advisor', safe((e, input) => Ai.adviseStudy(baseDir, input)));
 
   ipcMain.handle('dialog:open-pdf', safe(async () => {
     const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {

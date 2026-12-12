@@ -690,6 +690,13 @@ html[data-theme="dark"] .ai-bubble.user{color:#2A1830}
 .ai-thinking{display:flex;align-items:center;color:var(--muted);font-weight:700}
 .ai-chat-form{display:flex;gap:8px;align-items:center}
 .ai-chat-input{flex:1 1 auto;min-width:0}
+/* study advisor */
+.ai-advisor-context{line-height:1.5;margin:0 0 10px;overflow-wrap:anywhere}
+.ai-suggestions{margin-bottom:10px}
+.ai-suggestion{font-size:13px;padding:7px 12px}
+.ai-suggestion:disabled{opacity:.45;cursor:default;transform:none}
+.ai-plan-actions{margin:10px 0 2px}
+.ai-plan-actions .pill-btn{font-size:13px;padding:6px 12px}
 /* flashcards */
 .ai-study{padding:2px 0 4px}
 .ai-flip{display:block;width:min(520px,100%);height:270px;margin:6px auto 14px;padding:0;

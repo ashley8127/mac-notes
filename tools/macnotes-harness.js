@@ -31,7 +31,8 @@
  *       files (paper.js, palettes.js, pdf.js, main/*) are not scanned.
  *   (k) AI (Gemini): ai-config.json status/key handling (0600, key
  *       never returned), mocked-fetch recognize/summarize/chat/
- *       flashcards, 404 model fallback, friendly errors with the key
+ *       flashcards + study advisor (context sanitizing, exam
+ *       countdown / flashcard weak areas in the prompt), 404 model fallback, friendly errors with the key
  *       redacted, backup zip excludes ai-config.json, renderer text
  *       collection, AI panel/settings wiring. No real API calls and
  *       no real key anywhere in these checks.
@@ -1107,7 +1108,8 @@ async function aiChecks() {
         html.indexOf('src="ai.js"') < html.indexOf('src="app.js"'), 'ai.js must load before app.js');
       assert(app.includes('MacNotesAI.init') && app.includes('renderSettingsSection'),
         'app.js does not wire the AI panel/settings section');
-      for (const label of ['Recognize handwriting', 'Summarize', 'Ask a question', 'Flashcards & quiz',
+      for (const label of ['Recognize handwriting', 'Summarize', 'Ask a question', 'Flashcards & quiz', 'Study advisor',
+        'Make me a 7-day revision plan', 'What should I study today?', 'Save to this page', 'Pin to pinboard',
         'Insert as text box', 'ask Mie to set it up']) {
         assert(panel.includes(label), 'AI panel missing: ' + label);
       }
@@ -1118,6 +1120,118 @@ async function aiChecks() {
         assert(!/AIza[0-9A-Za-z_\-]{20,}/.test(readRepo(file)), 'possible real API key in ' + file);
       }
       return 'button, panel, settings status + privacy wired; no key material in repo';
+    });
+
+    await check('ai: advisor prompt carries exam countdown + flashcard weak areas (mocked)', async () => {
+      let seenPrompt = '';
+      const fetchImpl = async (url, opts) => {
+        seenPrompt = JSON.parse(opts.body).contents[0].parts[0].text;
+        return okResponse('## Your 7-day plan\n- Day 1: sorting');
+      };
+      const out = await ai.adviseStudy(tmp, {
+        title: 'DSA', text: 'Sorting: quicksort, merge sort. Trees: BST, AVL.',
+        question: 'Make me a 7-day revision plan',
+        history: [{ role: 'user', text: 'I feel behind' }],
+        context: {
+          today: '2026-12-13',
+          exams: [{ title: 'DSA final exam', date: '2026-12-20', start: '09:00', daysLeft: 7 }],
+          upcoming: [{ title: 'FITCUP deadline', date: '2026-12-15', daysLeft: 2 }],
+          flashcards: { total: 40, due: 12, weakAreas: ['AVL rotations (3 weak cards)'] },
+        },
+      }, { fetchImpl });
+      assert(out.text.includes('7-day plan'), 'advisor reply lost: ' + JSON.stringify(out));
+      for (const needle of ['Today is 2026-12-13', 'DSA final exam on 2026-12-20 at 09:00 (7 day(s) from today)',
+        '40 total, 12 due', 'AVL rotations', 'Sorting: quicksort', 'I feel behind',
+        'Make me a 7-day revision plan', 'Never invent exam dates',
+        'language the student writes in', 'day-by-day plan with real calendar dates']) {
+        assert(seenPrompt.includes(needle), 'advisor prompt missing: ' + needle);
+      }
+      return 'exam countdown, due count, weak areas, notes + history all in prompt';
+    });
+    await check('ai: advisor sanitizes context and works with none (mocked)', async () => {
+      const clean = ai.sanitizeAdvisorContext({
+        today: 'not-a-date',
+        exams: [{ title: '  OS exam  ', date: '2026-12-20', start: '9am', daysLeft: -3 },
+          { title: '', date: '2026-12-21' }, { title: 'No date' }, 'junk'],
+        upcoming: 'junk',
+        flashcards: { total: 5, due: 99, weakAreas: ['  Paging  ', '', 42] },
+      });
+      assert(clean.today === null && clean.exams.length === 1, JSON.stringify(clean));
+      assert(clean.exams[0].title === 'OS exam' && clean.exams[0].start === null &&
+        clean.exams[0].daysLeft === 0, JSON.stringify(clean.exams));
+      assert(clean.upcoming.length === 0 && clean.flashcards.weakAreas.join() === 'Paging,42',
+        JSON.stringify(clean));
+      let seenPrompt = '';
+      const fetchImpl = async (url, opts) => {
+        seenPrompt = JSON.parse(opts.body).contents[0].parts[0].text;
+        return okResponse('Start with the basics today.');
+      };
+      const out = await ai.adviseStudy(tmp,
+        { title: 'OS', text: '', question: 'What should I study today?' }, { fetchImpl });
+      assert(out.text.includes('basics'), 'no-context advisor reply lost');
+      assert(seenPrompt.includes('No exam date is known') &&
+        seenPrompt.includes('No saved flashcard progress') &&
+        seenPrompt.includes('No notebook text has been recognized yet'),
+        'missing context must be stated, not invented');
+      let threw = null;
+      try { await ai.adviseStudy(tmp, { question: '  ' }, { fetchImpl }); } catch (err) { threw = err; }
+      assert(threw && /Ask the study advisor/.test(threw.message), 'empty question guard: ' + threw);
+      return 'garbage context capped/dropped; empty context stated plainly';
+    });
+    await check('ai: renderer advisor context from calendar, reminders, meta + flashcards', () => {
+      const sandbox = { window: {}, console };
+      vm.createContext(sandbox);
+      vm.runInContext(readRepo('renderer/ai.js'), sandbox, { filename: 'renderer/ai.js' });
+      const internals = sandbox.window.MacNotesAI._internals;
+      assert(internals.buildAdvisorContext && internals.ADVISOR_SUGGESTIONS.length >= 2,
+        'advisor internals/suggestions missing');
+      assert(internals.ADVISOR_SUGGESTIONS.includes('Make me a 7-day revision plan') &&
+        internals.ADVISOR_SUGGESTIONS.includes('What should I study today?'),
+        'suggested prompts missing');
+      const nb = {
+        meta: { id: 'nb1', title: 'DSA', examDate: '2026-12-20' },
+        pages: [],
+        flashcards: [
+          { front: 'AVL rotation?', topic: 'AVL', dueAt: '2026-12-12', lapses: 3 },
+          { front: 'BST search?', topic: 'BST', dueAt: '2026-12-13', wrongCount: 2 },
+          { front: 'Big-O?', topic: 'Big-O', dueAt: '2026-12-25', lapses: 0 },
+          { front: 'Heap?', tags: ['Heap'], ease: 1.8 },
+        ],
+      };
+      const ctx = internals.buildAdvisorContext(nb, {
+        events: [
+          { title: 'DSA final exam', date: '2026-12-20', start: '09:00' },
+          { title: 'Old quiz', date: '2026-12-01' },
+          { title: 'Team meeting', date: '2026-12-14', start: '15:00' },
+        ],
+        dayNotes: [{ date: '2026-12-16', text: 'OOP exam 09:00' }],
+        reminders: [
+          { text: 'Submit FITCUP form', due: '2026-12-15T09:00:00', done: false },
+          { text: 'Already done', due: '2026-12-14T09:00:00', done: true },
+        ],
+      }, '2026-12-13');
+      assert(ctx.today === '2026-12-13', 'today lost');
+      assert(ctx.exams.length === 3, 'exams = ' + JSON.stringify(ctx.exams));
+      assert(ctx.exams[0].date === '2026-12-16' && ctx.exams[0].daysLeft === 3,
+        'nearest exam/countdown wrong: ' + JSON.stringify(ctx.exams[0]));
+      assert(ctx.exams.some((e) => e.title === 'DSA final exam' && e.daysLeft === 7),
+        'calendar exam missing');
+      assert(!ctx.exams.some((e) => e.title === 'Old quiz'), 'past exam kept');
+      assert(ctx.upcoming.map((e) => e.title).join() === 'Team meeting,Submit FITCUP form',
+        'upcoming = ' + JSON.stringify(ctx.upcoming));
+      assert(ctx.flashcards.total === 4 && ctx.flashcards.due === 3,
+        'flashcard due count = ' + JSON.stringify(ctx.flashcards));
+      assert(ctx.flashcards.weakAreas.join(';').includes('AVL (1 weak card)') &&
+        ctx.flashcards.weakAreas.join(';').includes('Heap'),
+        'weak areas = ' + JSON.stringify(ctx.flashcards.weakAreas));
+      const summary = internals.advisorContextSummary(ctx);
+      assert(summary.includes('Next exam: OOP exam 09:00 on 2026-12-16 (3 days left)') &&
+        summary.includes('3 of 4 flashcards due'), 'summary = ' + summary);
+      const empty = internals.buildAdvisorContext({ meta: { title: 'OS' }, pages: [] }, null, '2026-12-13');
+      assert(empty.exams.length === 0 && empty.flashcards === null, 'empty context not empty');
+      assert(/No exam date found/.test(internals.advisorContextSummary(empty)),
+        'empty summary should say no exam date');
+      return 'exams+countdown, upcoming, due/weak flashcards, summary verified';
     });
     await check('ai: clearing the key returns to not-set-up', () => {
       const status = ai.setAiKey(tmp, '');
