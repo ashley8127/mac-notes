@@ -433,6 +433,25 @@ function packageChecks() {
     const ok = targets.some((t) => t.target === 'zip' && (t.arch || []).includes('arm64'));
     assert(ok, 'mac target = ' + JSON.stringify(targets));
   });
+  check('package: build.files covers all app code dirs', () => {
+    // Regression guard for the 2026-12-12 verify finding: build.files
+    // omitted "main/**/*", so the packaged app crashed on launch
+    // (require('./main/storage.js') missing from app.asar). The
+    // "build.files all exist" check above only verifies listed entries
+    // exist — it cannot catch a missing entry.
+    const files = (pkg.build && pkg.build.files) || [];
+    const required = ['main.js', 'preload.js', 'main/', 'renderer/'];
+    const missing = required.filter((req) => {
+      if (files.includes(req)) return false;
+      if (req.endsWith('/')) {
+        const dir = req.slice(0, -1);
+        return !files.some((f) => f === dir + '/**/*' || f === dir + '/**' || f.startsWith(dir + '/'));
+      }
+      return true;
+    });
+    assert(missing.length === 0, 'build.files missing coverage for: ' + missing.join(', '));
+    return `${files.length} entries cover main.js, preload.js, main/, renderer/`;
+  });
   check('package: build.files all exist', () => {
     const files = (pkg.build && pkg.build.files) || [];
     assert(files.length > 0, 'build.files empty');

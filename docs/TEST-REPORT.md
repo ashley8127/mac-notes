@@ -1,17 +1,44 @@
 # MacNotes — Test Report
 
-**Date/time:** Saturday 2026-12-12, 08:10 Asia/Ho_Chi_Minh (updated run)
+**Date/time:** Saturday 2026-12-12, 08:20 Asia/Ho_Chi_Minh (updated run)
 **Repo:** https://github.com/ashley8127/mac-notes (public)
-**Branch tested:** `feat/backend` @ `eb4f181` — "feat(backend): organizer data layer — calendar day notes, whiteboard, reminders, pinboard (round-trip 20/20)"
-**Harness:** `tools/macnotes-harness.js` (Node, no extra dependencies) — v2, updated for the new Library data model
+**Branch tested:** `feat/backend` @ `2667066` — "fix(backend): include main/ in build.files; renderPage always renders (no dims-cache skip)"
+**Harness:** `tools/macnotes-harness.js` (Node, no extra dependencies) — v2.1, updated for the new Library data model + build.files coverage check
 **Harness command:**
 
 ```sh
-node tools/macnotes-harness.js ~/workspace/mac-notes   # feat/backend checkout, HEAD eb4f181
+node tools/macnotes-harness.js ~/workspace/mac-notes   # feat/backend checkout, HEAD 2667066
 ```
 
-**Result: 41/41 checks passed, 0 FAILED, 0 skipped** (against `feat/backend` eb4f181).
+**Result: 42/42 checks passed, 0 FAILED, 0 skipped** (against `feat/backend` 2667066).
 Harness exits 0 on all-pass.
+
+## Verify HOLD + fixes (08:15, independent verifier)
+
+The independent verifier ran harness v2 (41/41 PASS) plus its own storage
+(24/24) and organizer (20/20 + 11/11 edge) round-trips and a build trial —
+and put `feat/backend` @ `eb4f181` on **HOLD, DO NOT MERGE** for 2 real bugs:
+
+1. **Bug 1 — packaged app could not launch.** `build.files` omitted the
+   whole `main/` directory, so `app.asar` had no `main/storage.js` /
+   `main/organizer.js` and `main.js:7` (`require('./main/storage.js')`)
+   crashed on launch. **Fix:** `"main/**/*"` added to `build.files`
+   (commit `2667066`). Harness check #41 only verified *listed* entries
+   exist, so it could not catch a missing entry — new check #42 below
+   (build.files must cover `main.js`, `preload.js`, `main/`, `renderer/`)
+   closes that gap.
+2. **Bug 2 — PDF-page export lost the PDF background.** `renderPage`
+   returned cached dims on a cache hit without rendering into the passed
+   canvas, so export compositing into a fresh tmp canvas produced a blank
+   background. **Fix:** cache early-return removed; every `renderPage`
+   call renders (commit `2667066`). Verified with a stub test
+   (`/tmp/pdf-fix-test.js`): two renders into two canvases → 2
+   `page.render` calls, dims 595×842 both times. The old cache helpers
+   (`cacheKey`/`getCache`/`renderCache`) are now unused — left in place,
+   cleanup later.
+
+Both fixes are on `feat/backend` @ `2667066`, re-run below (42/42), and
+sent back to the verifier for delta re-verification + merge.
 
 ## What changed in harness v2 (vs the 07:56 run)
 
@@ -39,7 +66,11 @@ Three harness assertions were corrected during this run after reading
 `saveWhiteboard`/`savePinboard` stamp `updatedAt`, so content fields are
 compared and `updatedAt` is asserted present separately.
 
-## Results (feat/backend @ eb4f181)
+**Harness v2.1** adds check #42 (build.files coverage — see "Verify HOLD +
+fixes" above), after the verifier proved check #41 cannot catch a missing
+`build.files` entry.
+
+## Results (feat/backend @ 2667066)
 
 | # | Check | Result | Notes |
 |---|-------|--------|-------|
@@ -83,9 +114,10 @@ compared and `updatedAt` is asserted present separately.
 | 38 | ipc: no handler channel is unused by preload | PASS | 33 channels all reachable |
 | 39 | package: main is main.js | PASS | |
 | 40 | package: build target mac/arm64/zip | PASS | |
-| 41 | package: build.files all exist | PASS | 6 entries verified (incl. `node_modules/pdfjs-dist/build/*.min.mjs` under the main checkout's `node_modules`) |
+| 41 | package: build.files covers all app code dirs | PASS | **NEW in harness v2.1** — regression guard for verify Bug 1: `main.js`, `preload.js`, `main/`, `renderer/` must all be covered by a `build.files` entry (7 entries) |
+| 42 | package: build.files all exist | PASS | 7 entries verified (incl. `node_modules/pdfjs-dist/build/*.min.mjs` under the main checkout's `node_modules`) |
 
-### Full harness output (against `feat/backend` eb4f181)
+### Full harness output (against `feat/backend` 2667066)
 
 ```text
 MacNotes QA harness — repo: /home/hatch/workspace/mac-notes
@@ -129,9 +161,10 @@ PASS  ipc: every preload exposure has a main handler — 33 exposures verified
 PASS  ipc: no handler channel is unused by preload — 33 channels all reachable
 PASS  package: main is main.js
 PASS  package: build target mac/arm64/zip
-PASS  package: build.files all exist — 6 entries verified
+PASS  package: build.files covers all app code dirs — 7 entries cover main.js, preload.js, main/, renderer/
+PASS  package: build.files all exist — 7 entries verified
 
-41/41 checks passed
+42/42 checks passed
 ```
 
 ## Previous run (superseded)
