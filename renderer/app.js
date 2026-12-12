@@ -1911,7 +1911,6 @@
   function closePanels() { openPanel(null); }
 
   function wireHome() {
-    $('btn-new-bookcase').onclick = () => bookcaseModal(null);
     $('btn-settings').onclick = settingsModal;
     window.PixelHome.init($('pixel-canvas'), {
       paletteOf,
