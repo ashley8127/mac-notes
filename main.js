@@ -12,6 +12,8 @@ const Drive = require('./main/drive.js');
 const Cards = require('./main/cards.js');
 const Share = require('./main/share.js');
 const Wellness = require('./main/wellness.js');
+const Backup = require('./main/backup.js');
+const Activity = require('./main/activity.js');
 
 let mainWindow = null;
 
@@ -134,11 +136,14 @@ function scheduleReminders() {
   checkDueReminders(); // fire anything already overdue (e.g. app was closed)
 }
 
-/* ---- Library auto-backup ----
-   If settings.autoBackup && settings.backupFolder: write
-   macnotes-backup-<yyyy-mm-dd>.zip into backupFolder on app quit and
-   once per day while running (checked on ready + hourly). Failures
-   are logged, never crash the app. */
+/* ---- Library auto-backup (versioned, main/backup.js) ----
+   When settings.autoBackup is on, a new full-library zip version is
+   written every settings.backupIntervalHours (default hourly) into
+   settings.backupFolder or <userData>/backups, keeping the last 24
+   versions + one per day for 7 days (rotation in backup.js). Checked
+   on launch, every minute while running (so interval/settings changes
+   apply without a restart), and once more on quit if a backup is due.
+   Failures are logged, never crash the app. */
 let autoBackupTimer = null;
 let quitBackupDone = false;
 
@@ -151,21 +156,19 @@ function backupDateStr(d) {
 function runAutoBackup(reason) {
   try {
     const baseDir = getBaseDir();
-    const settings = Store.getSettings(baseDir);
-    if (!settings.autoBackup || !settings.backupFolder) return;
-    const dest = path.join(settings.backupFolder, 'macnotes-backup-' + backupDateStr() + '.zip');
-    if (reason === 'daily' && fsSync.existsSync(dest)) return; // already backed up today
-    const result = Store.exportLibraryZip(baseDir, dest);
-    console.log('Auto-backup (' + reason + '):', result.path, result.bytes, 'bytes');
+    if (!Backup.isDue(baseDir)) return;
+    const result = Backup.createBackup(baseDir);
+    console.log('Auto-backup (' + reason + '):', result.name, result.bytes,
+      'bytes; pruned', result.pruned.length, 'old version(s)');
   } catch (err) {
     console.error('Auto-backup failed:', err);
   }
 }
 
 function scheduleAutoBackup() {
-  runAutoBackup('daily');
+  runAutoBackup('launch');
   if (!autoBackupTimer) {
-    autoBackupTimer = setInterval(() => runAutoBackup('daily'), 60 * 60 * 1000);
+    autoBackupTimer = setInterval(() => runAutoBackup('scheduled'), 60 * 1000);
   }
 }
 
@@ -611,6 +614,18 @@ function registerIpc() {
     broadcastDriveState();
     return result;
   }));
+  /* Leaderboard + study heartbeat (main/activity.js) */
+  ipcMain.handle('storage:leaderboard', safe((e, period) => Store.getLeaderboard(baseDir, period)));
+  ipcMain.handle('storage:log-study', safe((e, bcId, nbId, seconds) =>
+    Activity.recordStudy(baseDir, bcId, nbId, seconds)));
+  /* Versioned backups (main/backup.js): list / back up now / restore /
+     delete / prune. Restore swaps the library on disk; the renderer
+     reloads itself afterwards. */
+  ipcMain.handle('storage:list-backups', safe(() => Backup.listBackups(baseDir)));
+  ipcMain.handle('storage:create-backup', safe(() => Backup.createBackup(baseDir)));
+  ipcMain.handle('storage:restore-backup', safe((e, name) => Backup.restoreBackup(baseDir, name)));
+  ipcMain.handle('storage:delete-backup', safe((e, name) => Backup.deleteBackup(baseDir, name)));
+  ipcMain.handle('storage:prune-backups', safe(() => Backup.pruneBackups(baseDir)));
 
   ipcMain.handle('organizer:get-day-note', safe((e, date) => org().getDayNote(baseDir, date)));
   ipcMain.handle('organizer:save-day-note', safe((e, date, text) => org().saveDayNote(baseDir, date, text)));
@@ -879,7 +894,7 @@ app.on('window-all-closed', () => {
 app.on('before-quit', () => {
   if (!quitBackupDone) {
     quitBackupDone = true;
-    runAutoBackup('quit'); // synchronous zip; failures only logged
+    runAutoBackup('quit'); // only if due; synchronous zip, failures only logged
   }
   clearReminderTimers();
   if (autoBackupTimer) clearInterval(autoBackupTimer);

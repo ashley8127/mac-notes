@@ -1401,3 +1401,56 @@ html[data-theme="dark"] .mood-prompt{background:rgba(42,46,74,.94)}
 .mindmap-detail{font-size:11.5px;fill:var(--muted);font-family:var(--sans)}
 .mindmap-detail.on-color{fill:rgba(255,255,255,.88)}
 .mindmap-fold-sign{font-size:14px;font-weight:800;fill:var(--accent-strong)}
+/* ---------- subject leaderboard ---------- */
+.rank-toggle{justify-content:center;margin-bottom:6px}
+.rank-totals{text-align:center;margin:4px 0 10px}
+.rank-empty{text-align:center;color:var(--muted);padding:34px 18px;background:var(--accent-soft);
+  border-radius:16px;font-size:14px}
+.rank-podium{display:flex;align-items:flex-end;justify-content:center;gap:14px;margin:8px 0 18px}
+.rank-pod{display:flex;flex-direction:column;align-items:center;gap:3px;width:150px;max-width:30vw;
+  text-align:center}
+.rank-pod-empty{visibility:hidden}
+.rank-medal{font-size:30px;line-height:1}
+.rank-pod-1 .rank-medal{font-size:40px}
+.rank-cover{width:52px;height:72px;border-radius:8px 12px 12px 8px;background:var(--card-pink);
+  display:flex;align-items:center;justify-content:center;font-family:var(--serif);font-size:26px;
+  font-weight:700;color:rgba(255,255,255,.92);box-shadow:var(--shadow-sm)}
+.rank-pod-1 .rank-cover{width:64px;height:88px;font-size:32px}
+.rank-pod-title{max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rank-score{font-weight:800;color:var(--accent-strong)}
+.rank-stand{width:100%;margin-top:6px;border-radius:12px 12px 0 0;display:flex;align-items:flex-start;
+  justify-content:center;padding-top:8px;font-family:var(--serif);font-size:26px;font-weight:700;
+  color:var(--accent-strong);background:linear-gradient(180deg,var(--card-pink),var(--accent-soft))}
+.rank-pod-1 .rank-stand{height:86px}
+.rank-pod-2 .rank-stand{height:60px}
+.rank-pod-3 .rank-stand{height:44px}
+.rank-list{display:flex;flex-direction:column;gap:8px}
+.rank-row{display:flex;align-items:center;gap:11px;background:var(--accent-soft);
+  border-radius:13px;padding:9px 13px}
+.rank-row .grow{flex:1;min-width:0}
+.rank-dot{width:16px;height:16px;border-radius:5px;background:var(--card-pink);flex:0 0 auto}
+.rank-title-line{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rank-bar{height:7px;border-radius:99px;background:var(--card);margin-top:5px;overflow:hidden}
+.rank-bar-fill{height:100%;border-radius:99px;background:var(--accent);transition:width .4s}
+.rank-meta{flex:0 0 auto;font-weight:700;color:var(--accent-strong);font-size:12.5px;white-space:nowrap}
+
+/* ---------- backup versions (Settings) ---------- */
+.backup-versions{padding:11px 0;border-bottom:1.5px dashed var(--border)}
+.backup-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.backup-head .row-gap{margin-left:auto}
+.backup-folder{margin:4px 0 9px;overflow-wrap:anywhere}
+.backup-versions .version-list{max-height:240px;overflow-y:auto;padding-right:2px}
+
+/* ---------- morning quote card ---------- */
+.quote-backdrop{align-items:center;justify-content:center}
+.quote-card{width:min(520px,calc(100vw - 44px));background:linear-gradient(160deg,var(--card),var(--card-soft));
+  border:1.5px solid var(--border);border-radius:26px;box-shadow:var(--shadow);
+  padding:34px 36px 24px;text-align:center}
+.quote-greeting{font-weight:800;color:var(--accent-strong);letter-spacing:.04em;text-transform:uppercase;
+  font-size:12.5px}
+.quote-text{font-family:var(--serif);font-size:25px;line-height:1.45;margin:16px 0 8px;color:var(--text)}
+.quote-author{color:var(--muted);font-style:italic;margin:0 0 6px}
+.quote-actions{display:flex;gap:10px;justify-content:center;margin-top:20px;flex-wrap:wrap}
+.quote-off{margin-top:16px;background:none;border:none;color:var(--muted);font-size:12.5px;
+  text-decoration:underline;cursor:pointer}
+.quote-off:hover{color:var(--accent-strong)}
