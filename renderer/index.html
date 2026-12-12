@@ -94,11 +94,14 @@
       <div class="row-gap">
         <button id="btn-add-pin" class="pill-btn">＋ Sticky note</button>
         <button id="btn-pin-picture" class="pill-btn">🖼️ Pin a picture</button>
+        <button id="btn-add-goal" class="pill-btn">🎯 Semester goal</button>
+        <button id="btn-timetable" class="pill-btn">📅 Timetable</button>
+        <button id="btn-mock-exam" class="pill-btn">⏱️ Mock exam</button>
         <button class="pill-btn panel-close" data-close-panel>← Back to room</button>
       </div>
     </div>
     <div id="pinboard" class="pinboard"></div>
-    <p class="muted small">Drag to move · ✎ to draw on a note · double-click to edit its text</p>
+    <p class="muted small">Drag to move · ✎ to draw on a note · double-click to edit its text · 🎯 goal cards track semester progress</p>
   </section>
 </div>
 
@@ -113,6 +116,8 @@
     <button id="btn-page-prev" class="pill-btn" title="Previous page">‹ Prev</button>
     <button id="btn-page-next" class="pill-btn" title="Next page">Next ›</button>
     <button id="btn-overview" class="pill-btn" title="View all pages">▦ Overview</button>
+    <button id="btn-toc" class="pill-btn" title="Auto table of contents">📑 Contents</button>
+    <button id="btn-nb-exam" class="pill-btn" title="Timed mock exam from this notebook or a saved quiz set">⏱️ Mock exam</button>
     <span id="nb-status" class="status">Saved</span>
     <button id="btn-lock-notebook" class="pill-btn hidden" title="Lock this notebook again">🔒 Lock</button>
     <button id="btn-ai" class="pill-btn" title="AI tools: recognize handwriting, summarize, ask, flashcards">✨ AI</button>
@@ -159,6 +164,16 @@
   </div>
 
   <div class="nb-body">
+    <aside id="toc-panel" class="toc-panel hidden" aria-label="Table of contents">
+      <div class="card-head"><h3>📑 Contents</h3>
+        <span class="row-gap">
+          <button id="btn-toc-regen" class="pill-btn" title="Rebuild from page titles, headings and text boxes">↻ Regenerate</button>
+          <button id="btn-toc-close" class="icon-btn" title="Close contents">×</button>
+        </span>
+      </div>
+      <div id="toc-list" class="toc-list"></div>
+      <p class="muted small">Built from page titles, headings and text boxes. Click an entry to jump to its page.</p>
+    </aside>
     <aside class="page-strip">
       <div class="card-head"><h3>Pages</h3><button id="btn-add-page" class="icon-btn" title="Add page">＋</button></div>
       <div id="page-list" class="page-list"></div>
@@ -232,6 +247,7 @@
 <script src="pdf.js"></script>
 <script src="storage.js"></script>
 <script src="pixel-home.js"></script>
+<script src="study.js"></script>
 <script src="ai.js"></script>
 <script src="app.js"></script>
 </body>

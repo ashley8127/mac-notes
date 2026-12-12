@@ -44,6 +44,10 @@
  *       no real network: version compare, asset selection, GitHub
  *       error states (private-repo 404, token, rate limit, network),
  *       download progress/size/digest + redirect auth stripping,
+ *   (l) study: semester goals (progress/achievedAt), weekly timetable
+ *       reminder sync (create/move/delete, next occurrence), quiz sets
+ *       + exam attempts, and pure study.js logic (auto TOC, exam
+ *       questions/scoring/self-mark, set parsing, fireworks, drag move).
  *       bundle verification, swap + rollback, end-to-end install
  *       from a real zip, token store (0600, encrypted, excluded
  *       from library backups), pending-backup cleanup, UI wiring.
@@ -896,7 +900,7 @@ function englishUiChecks() {
     const jsFiles = [
       'renderer/app.js', 'renderer/pixel-home.js', 'renderer/paper.js',
       'renderer/palettes.js', 'renderer/draw.js', 'renderer/pdf.js',
-      'renderer/storage.js', 'renderer/ai.js', 'main.js', 'main/storage.js',
+      'renderer/storage.js', 'renderer/ai.js', 'renderer/study.js', 'main.js', 'main/storage.js',
       'main/organizer.js', 'main/updater.js', 'main/ai.js',
       'tools/render-pixel-demo.js',
     ];
@@ -1697,6 +1701,188 @@ async function updaterChecks() {
   });
 }
 
+// ------------------------------------- (l) study: goals/exam/TOC/timetable
+function studyChecks() {
+  const org = require(path.join(repoRoot, 'main', 'organizer.js'));
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-study-'));
+  try {
+    check('goals: create/list/update progress, achievedAt stamps + clears', () => {
+      const g = org.addGoal(tmp, { title: 'Finish DSA sets', target: 20, progress: 5, unit: 'sets', x: 10, y: 20 });
+      assert(g.id && g.achievedAt === null, 'bad goal: ' + JSON.stringify(g));
+      assert(org.listGoals(tmp).length === 1, 'goal not listed');
+      const done = org.updateGoal(tmp, g.id, { progress: 20 });
+      assert(done.achievedAt, 'achievedAt not stamped at target');
+      const back = org.updateGoal(tmp, g.id, { progress: 19 });
+      assert(back.achievedAt === null, 'achievedAt not cleared below target');
+      const moved = org.updateGoal(tmp, g.id, { x: 99, y: 88 });
+      assert(moved.x === 99 && moved.y === 88, 'goal pin position not saved');
+      let threw = null;
+      try { org.addGoal(tmp, { title: 'x', target: 0 }); } catch (e) { threw = e; }
+      assert(threw, 'zero target accepted');
+      org.deleteGoal(tmp, g.id);
+      assert(org.listGoals(tmp).length === 0, 'goal not deleted');
+      return 'progress + achieved stamp/clear + pin position persist';
+    });
+    check('timetable: block creates reminder, move re-syncs, delete removes both', () => {
+      const b = org.addTimetableBlock(tmp, { title: 'DSA revision', day: 0, start: '09:00', end: '10:30' });
+      assert(b.reminderId, 'block has no reminderId');
+      let reminders = org.listReminders(tmp);
+      assert(reminders.length === 1 && reminders[0].id === b.reminderId &&
+        /DSA revision/.test(reminders[0].text) && /Mon 09:00-10:30/.test(reminders[0].text),
+        'reminder mismatch: ' + JSON.stringify(reminders));
+      assert(/^\d{4}-\d{2}-\d{2}T09:00$/.test(reminders[0].due), 'due = ' + reminders[0].due);
+      const moved = org.updateTimetableBlock(tmp, b.id, { day: 2, start: '14:00', end: '15:30' });
+      reminders = org.listReminders(tmp);
+      assert(reminders.length === 1 && reminders[0].id === moved.reminderId &&
+        reminders[0].id !== b.reminderId && /Wed 14:00-15:30/.test(reminders[0].text) &&
+        /T14:00$/.test(reminders[0].due),
+        'moved reminder not re-synced: ' + JSON.stringify(reminders));
+      assert(org.getTimetable(tmp).blocks.length === 1, 'block not persisted');
+      let threw = null;
+      try { org.addTimetableBlock(tmp, { title: 'x', day: 7, start: '09:00', end: '10:00' }); } catch (e) { threw = e; }
+      assert(threw, 'day 7 accepted');
+      threw = null;
+      try { org.addTimetableBlock(tmp, { title: 'x', day: 1, start: '10:00', end: '09:00' }); } catch (e) { threw = e; }
+      assert(threw, 'end-before-start accepted');
+      org.deleteTimetableBlock(tmp, b.id);
+      assert(org.getTimetable(tmp).blocks.length === 0, 'block not deleted');
+      assert(org.listReminders(tmp).length === 0, 'reminder orphaned after block delete');
+      return 'reminder created/moved/deleted with its block, never orphaned';
+    });
+    check('timetable: next occurrence is today if ahead, else next week', () => {
+      // 2026-12-14 is a Monday.
+      assert(org.nextTimetableDue(0, '09:00', '2026-12-14T08:00:00') === '2026-12-14T09:00',
+        'later today should be today');
+      assert(org.nextTimetableDue(0, '09:00', '2026-12-14T10:00:00') === '2026-12-21T09:00',
+        'past today should roll to next week');
+      assert(org.nextTimetableDue(6, '20:00', '2026-12-14T08:00:00') === '2026-12-20T20:00',
+        'Sunday block from Monday');
+      return 'Mon/Sun next-occurrence math verified';
+    });
+    check('study sets + attempts: save/list/delete, score validation', () => {
+      const set = org.saveQuizSet(tmp, {
+        title: 'Sorting', source: 'manual',
+        cards: [{ front: 'Merge sort stable?', back: 'Yes' }, { front: '', back: 'dropped' }],
+        quiz: [
+          { question: 'Quicksort average?', choices: ['O(n)', 'O(n log n)'], answerIndex: 1, explanation: 'balanced' },
+          { question: 'bad', choices: ['only'], answerIndex: 0 },
+        ],
+      });
+      assert(set.cards.length === 1 && set.quiz.length === 1, 'invalid entries not dropped');
+      assert(org.listQuizSets(tmp).length === 1, 'set not listed');
+      const attempt = org.saveExamAttempt(tmp, {
+        title: 'Sorting', source: 'quiz-set', correct: 1, total: 2,
+        durationSec: 95, autoSubmitted: true, review: [{ question: 'q', correct: true }],
+      });
+      assert(attempt.percent === 50 && attempt.autoSubmitted === true, 'attempt mismatch');
+      assert(org.listExamAttempts(tmp).length === 1, 'attempt not listed');
+      let threw = null;
+      try { org.saveExamAttempt(tmp, { correct: 3, total: 2 }); } catch (e) { threw = e; }
+      assert(threw, 'score above total accepted');
+      threw = null;
+      try { org.saveQuizSet(tmp, { title: 'empty', cards: [], quiz: [] }); } catch (e) { threw = e; }
+      assert(threw, 'empty set accepted');
+      org.deleteQuizSet(tmp, set.id);
+      assert(org.listQuizSets(tmp).length === 0, 'set not deleted');
+      return 'sets/attempts persist; invalid entries dropped, bad scores refused';
+    });
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+
+  // Pure renderer logic (study.js) in a vm, like the draw engine.
+  const src = readRepo('renderer/study.js');
+  const sandbox = { window: {}, console };
+  sandbox.window.window = sandbox.window;
+  vm.createContext(sandbox);
+  vm.runInContext(src, sandbox, { filename: 'renderer/study.js' });
+  const S = sandbox.window.MacNotesStudy;
+  check('toc: titles/headings/text boxes, levels, page fallback, dedupe', () => {
+    assert(S && typeof S.buildToc === 'function', 'MacNotesStudy.buildToc missing');
+    const toc = S.buildToc([
+      { id: 'p1', title: 'Sorting', texts: [
+        { x: 0, y: 200, text: '## Quicksort', fontSize: 17 },
+        { x: 0, y: 40, text: 'Sorting', fontSize: 28 },
+        { x: 0, y: 300, text: 'body text that is not a heading', fontSize: 16 },
+      ] },
+      { id: 'p2', texts: [{ x: 0, y: 10, text: 'Binary search trees', fontSize: 17 }] },
+      { id: 'p3', texts: [], aiText: '# Hashing\nnotes' },
+      { id: 'p4', texts: [] },
+    ]);
+    const texts = toc.map((e) => e.text + '@' + e.pageNumber + 'L' + e.level);
+    assert(JSON.stringify(texts) === JSON.stringify([
+      'Sorting@1L1', 'Quicksort@1L2', 'Binary search trees@2L1', 'Hashing@3L1', 'Page 4@4L1',
+    ]), 'toc = ' + JSON.stringify(texts));
+    return texts.join(' · ');
+  });
+  check('exam: notebook/cards/quiz questions + scoring incl. self-mark', () => {
+    const nbQs = S.questionsFromNotebook({ pages: [
+      { id: 'p1', title: 'Trees', texts: [{ x: 0, y: 0, text: 'BST inorder is sorted', fontSize: 16 }] },
+    ] });
+    assert(nbQs.length === 1 && nbQs[0].kind === 'blank' && /Trees/.test(nbQs[0].question) &&
+      /inorder/.test(nbQs[0].expected), 'notebook question wrong: ' + JSON.stringify(nbQs));
+    const quizQs = S.questionsFromQuiz([
+      { question: '2+2?', choices: ['3', '4'], answerIndex: 1 },
+      { question: 'bad', choices: ['x'], answerIndex: 0 },
+    ]);
+    const cardQs = S.questionsFromCards([{ front: 'Capital?', back: 'Hanoi' }]);
+    const all = [...quizQs, ...cardQs, ...nbQs];
+    const scored = S.scoreExam(all, [1, 'Hanoi', ''], [null, true, false]);
+    assert(scored.correct === 2 && scored.total === 3 && scored.percent === 67 &&
+      scored.answered === 2, 'score = ' + JSON.stringify(scored));
+    assert(scored.review[0].correct && scored.review[1].correct && !scored.review[2].correct,
+      'review correctness wrong');
+    const unmarked = S.scoreExam(cardQs, ['Hanoi'], [null]);
+    assert(unmarked.correct === 0, 'blank counted correct before self-mark');
+    return 'choice auto-scored; blank needs self-mark; 2/3 = 67%';
+  });
+  check('exam: manual set parsing (Q/A/Answer/Why + Front :: Back)', () => {
+    const parsed = S.parseQuizSetText([
+      'Q: Average quicksort?', 'A) O(n)', 'B) O(n log n)', 'Answer: B', 'Why: balanced',
+      '', 'Merge sort stable? :: Yes', 'Q: incomplete (no answer)', 'A) x', 'B) y',
+    ].join('\n'));
+    assert(parsed.quiz.length === 1 && parsed.quiz[0].answerIndex === 1 &&
+      parsed.quiz[0].explanation === 'balanced', 'quiz parse: ' + JSON.stringify(parsed.quiz));
+    assert(parsed.cards.length === 1 && parsed.cards[0].back === 'Yes', 'card parse wrong');
+    assert(S.formatClock(65) === '01:05' && S.formatClock(3661) === '1:01:01', 'clock format');
+    return 'incomplete question dropped; clock mm:ss / h:mm:ss';
+  });
+  check('goals/timetable pure helpers: percent, fireworks, drag move keeps duration', () => {
+    assert(S.goalPercent({ target: 20, progress: 5 }) === 25, 'percent');
+    assert(S.goalPercent({ target: 20, progress: 25 }) === 100, 'percent cap');
+    assert(S.goalAchieved({ target: 20, progress: 20 }) === true, 'achieved at target');
+    let seed = 42;
+    const rand = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+    const parts = S.fireworkParticles(100, 100, 90, rand);
+    assert(parts.length === 90 && parts.every((p) => p.life === 1 && p.color && isFinite(p.vx)),
+      'firework particles malformed');
+    const moved = S.movedBlock({ start: '09:00', end: '10:30' }, 3, '14:00');
+    assert(moved.day === 3 && moved.start === '14:00' && moved.end === '15:30',
+      'moved = ' + JSON.stringify(moved));
+    return '25%/100% cap, 90 particles, 90-min block stays 90 min when dragged';
+  });
+  check('study UI wiring: pinboard goals, exam, timetable, TOC entry points', () => {
+    const html = readRepo('renderer/index.html');
+    const appJs = readRepo('renderer/app.js');
+    const css = readRepo('renderer/styles.css');
+    for (const id of ['btn-add-goal', 'btn-timetable', 'btn-mock-exam', 'btn-toc',
+      'btn-nb-exam', 'toc-panel', 'btn-toc-regen']) {
+      assert(html.includes('id="' + id + '"'), id + ' missing from index.html');
+    }
+    assert(html.includes('src="study.js"'), 'study.js not loaded');
+    for (const needle of ['goalCard', 'fireworks', 'timetableModal', 'examSetupModal',
+      'renderToc', 'auto-submitted', 'Organizer.addTimetableBlock',
+      'Organizer.saveExamAttempt', 'Organizer.updateGoal']) {
+      assert(appJs.includes(needle), needle + ' missing from app.js');
+    }
+    for (const sel of ['.goal-card{', '.tt-grid{', '.exam-clock{', '.toc-panel{', '.fireworks-canvas{']) {
+      assert(css.includes(sel), sel + ' missing from styles.css');
+    }
+    return 'buttons/panel + modals + CSS all present';
+  });
+}
+
+
 // ------------------------------------------------------------------- main
 async function main() {
   console.log(`MacNotes QA harness — repo: ${repoRoot}`);
@@ -1713,6 +1899,7 @@ async function main() {
   await aiChecks();
   roomPolishChecks();
   await updaterChecks();
+  studyChecks();
 
   const passed = results.filter((r) => r.status === 'PASS').length;
   const skipped = results.filter((r) => r.status === 'SKIP').length;

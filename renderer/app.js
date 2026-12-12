@@ -43,7 +43,7 @@
     tool: 'pen', color: INK_COLORS[0], size: 3, zoom: 0.82,
     engine: null, pdfDoc: null, saveTimer: null, flipping: false,
     calCursor: null, calSelected: null, calNotes: {}, calEvents: [],
-    pinNotes: [], settings: { autoBackup: false, backupFolder: '', shortcuts: [] },
+    pinNotes: [], goals: [], settings: { autoBackup: false, backupFolder: '', shortcuts: [] },
     updater: { currentVersion: '', hasToken: false, lastCheck: null, busy: false, installing: false },
     modalLocked: false,
     zoombox: { on: false, region: { x: 90, y: 320, w: 320, h: 95 }, drawing: null },
@@ -630,12 +630,13 @@
   async function refreshPinboard() {
     try { state.pinNotes = (await Organizer.getPinboard()).notes || []; }
     catch (e) { state.pinNotes = []; }
+    await refreshGoals();
     renderPinboard();
     if (window.PixelHome) window.PixelHome.setData({ pinNotes: state.pinNotes });
   }
   function renderPinboard() {
     const board = $('pinboard'); board.innerHTML = '';
-    if (!state.pinNotes.length) {
+    if (!state.pinNotes.length && !(state.goals || []).length) {
       const empty = el('div', 'pin-empty');
       empty.appendChild(el('div', 'pin-empty-pin', '📌'));
       empty.appendChild(el('div', 'pin-empty-title', 'Pin something lovely'));
@@ -675,10 +676,11 @@
       makePinDraggable(n, note);
       board.appendChild(n);
     });
+    (state.goals || []).forEach((goal, idx) => board.appendChild(goalCard(goal, idx)));
   }
-  function makePinDraggable(node, note) {
+  function makePinDraggable(node, note, onMoved) {
     node.addEventListener('pointerdown', (e) => {
-      if (e.target.closest('.pin-actions')) return;
+      if (e.target.closest('.pin-actions') || e.target.closest('button')) return;
       const board = $('pinboard').getBoundingClientRect();
       const startX = e.clientX, startY = e.clientY, ox = note.x || 0, oy = note.y || 0;
       let moved = false;
@@ -693,7 +695,10 @@
       const up = async () => {
         node.classList.remove('is-dragging');
         window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up);
-        if (moved) { try { await Organizer.updatePinNote(note.id, { x: note.x, y: note.y }); } catch (err) { /* noop */ } }
+        if (moved) {
+          if (onMoved) await onMoved(note);
+          else { try { await Organizer.updatePinNote(note.id, { x: note.x, y: note.y }); } catch (err) { /* noop */ } }
+        }
       };
       window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
     });
@@ -783,6 +788,586 @@
       await refreshPinboard(); toast('Picture pinned 📌');
     };
   }
+
+  /* ---------------- study: goals / timetable / mock exam / TOC ---------------- */
+  const Study = window.MacNotesStudy;
+  function orgResult(r) {
+    if (r && typeof r === 'object' && r.error) throw new Error(r.error);
+    return r;
+  }
+
+  /* ----- semester goals pinned on the pinboard ----- */
+  async function refreshGoals() {
+    try { state.goals = orgResult(await Organizer.listGoals()) || []; }
+    catch (e) { state.goals = state.goals || []; }
+  }
+  function goalCard(goal, idx) {
+    const card = el('div', 'pin-note goal-card' + (Study.goalAchieved(goal) ? ' goal-done' : ''));
+    card.style.left = (goal.x || 0) + 'px'; card.style.top = (goal.y || 0) + 'px';
+    card.style.backgroundColor = goal.color || PIN_COLORS[idx % PIN_COLORS.length];
+    card.style.setProperty('--pin-rot', (((idx * 29) % 5) - 2) + 'deg');
+    card.appendChild(el('div', 'goal-kicker', Study.goalAchieved(goal) ? '🎉 Goal achieved' : '🎯 Semester goal'));
+    card.appendChild(el('div', 'goal-title', goal.title));
+    const pct = Study.goalPercent(goal);
+    const bar = el('div', 'goal-bar');
+    const fill = el('div', 'goal-fill'); fill.style.width = pct + '%';
+    bar.appendChild(fill); card.appendChild(bar);
+    card.appendChild(el('div', 'goal-meta',
+      goal.progress + ' / ' + goal.target + (goal.unit ? ' ' + goal.unit : '') + ' · ' + pct + '%'));
+    const row = el('div', 'goal-row');
+    const step = Math.max(1, Math.round((Number(goal.target) || 1) / 20));
+    const minus = el('button', 'goal-step', '−'); minus.title = 'Progress -' + step;
+    minus.onclick = (e) => { e.stopPropagation(); bumpGoal(goal, -step); };
+    const plus = el('button', 'goal-step', '＋'); plus.title = 'Progress +' + step;
+    plus.onclick = (e) => { e.stopPropagation(); bumpGoal(goal, step); };
+    const edit = el('button', 'goal-step goal-edit', '✎'); edit.title = 'Edit goal';
+    edit.onclick = (e) => { e.stopPropagation(); goalModal(goal); };
+    const del = el('button', 'goal-step', '×'); del.title = 'Remove goal';
+    del.onclick = async (e) => {
+      e.stopPropagation();
+      if (!window.confirm('Remove the goal “' + goal.title + '”?')) return;
+      try { orgResult(await Organizer.deleteGoal(goal.id)); await refreshPinboard(); }
+      catch (err) { toast(err.message); }
+    };
+    row.append(minus, plus, edit, del);
+    card.appendChild(row);
+    makePinDraggable(card, goal, async (g) => {
+      try { orgResult(await Organizer.updateGoal(g.id, { x: g.x, y: g.y })); } catch (err) { /* noop */ }
+    });
+    return card;
+  }
+  async function bumpGoal(goal, delta) {
+    const was = Study.goalAchieved(goal);
+    try {
+      const updated = orgResult(await Organizer.updateGoal(goal.id,
+        { progress: Math.max(0, (Number(goal.progress) || 0) + delta) }));
+      await refreshPinboard();
+      if (!was && Study.goalAchieved(updated)) celebrateGoal(updated);
+    } catch (e) { toast(e.message); }
+  }
+  function goalModal(existing) {
+    const modal = openModal(existing ? '🎯 Edit semester goal' : '🎯 New semester goal',
+      'Pinned on the pinboard — update progress as you go and celebrate at 100%.');
+    const title = el('input'); title.type = 'text'; title.placeholder = 'e.g. Finish DSA exercises';
+    title.value = existing ? existing.title : '';
+    const target = el('input'); target.type = 'number'; target.min = '1'; target.step = 'any';
+    target.value = existing ? existing.target : 20;
+    const progress = el('input'); progress.type = 'number'; progress.min = '0'; progress.step = 'any';
+    progress.value = existing ? existing.progress : 0;
+    const unit = el('input'); unit.type = 'text'; unit.placeholder = 'pages, sets, hours… (optional)';
+    unit.value = existing ? (existing.unit || '') : '';
+    modal.body.append(field('Goal title', title), field('Target', target),
+      field('Progress so far', progress), field('Unit', unit));
+    modalButtons(modal, existing ? 'Save goal' : 'Pin goal', async () => {
+      const data = {
+        title: title.value.trim(), target: Number(target.value),
+        progress: Number(progress.value) || 0, unit: unit.value.trim(),
+      };
+      if (!data.title) throw new Error('Give the goal a title first');
+      if (!(data.target > 0)) throw new Error('Target must be above 0');
+      const was = existing ? Study.goalAchieved(existing) : false;
+      let saved;
+      if (existing) saved = orgResult(await Organizer.updateGoal(existing.id, data));
+      else {
+        const i = (state.goals || []).length + state.pinNotes.length;
+        saved = orgResult(await Organizer.addGoal({
+          ...data, color: PIN_COLORS[i % PIN_COLORS.length],
+          x: 36 + (i % 4) * 52, y: 36 + (i % 3) * 48,
+        }));
+      }
+      closeModal();
+      await refreshPinboard();
+      if (!was && Study.goalAchieved(saved)) celebrateGoal(saved);
+      else toast('Goal pinned 🎯');
+    });
+    title.focus();
+  }
+  function celebrateGoal(goal) {
+    toast('🎉 Goal achieved: ' + goal.title);
+    fireworks();
+  }
+  /* Canvas fireworks over everything; particles from study.js. */
+  function fireworks() {
+    const cv = document.createElement('canvas');
+    cv.className = 'fireworks-canvas';
+    cv.width = window.innerWidth; cv.height = window.innerHeight;
+    document.body.appendChild(cv);
+    const ctx = cv.getContext('2d');
+    let particles = [];
+    const bursts = [
+      [cv.width * 0.28, cv.height * 0.34], [cv.width * 0.55, cv.height * 0.24],
+      [cv.width * 0.78, cv.height * 0.4], [cv.width * 0.45, cv.height * 0.5],
+    ];
+    bursts.forEach(([x, y], i) => {
+      setTimeout(() => { particles = particles.concat(Study.fireworkParticles(x, y, 90)); }, i * 260);
+    });
+    const started = performance.now();
+    let last = started;
+    (function frame(now) {
+      const step = Math.max(0.2, Math.min(4, (now - last) / 16.7)); // frame-rate independent
+      last = now;
+      ctx.clearRect(0, 0, cv.width, cv.height);
+      particles = particles.filter((p) => p.life > 0);
+      particles.forEach((p) => {
+        p.x += p.vx * step; p.y += p.vy * step;
+        p.vy += 0.045 * step; p.vx *= Math.pow(0.99, step); p.life -= p.decay * step;
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, p.life);
+        ctx.fillStyle = p.color;
+        ctx.beginPath(); ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
+      });
+      if (now - started < 2600) requestAnimationFrame(frame);
+      else cv.remove();
+    })(started);
+  }
+
+  /* ----- weekly study timetable (drag-and-drop, reminder sync) ----- */
+  async function timetableModal() {
+    const modal = openModal('📅 Weekly study timetable',
+      'Drag blocks to another day or hour. Every block creates a reminder for its next session — moving or deleting the block moves or deletes that reminder.', true);
+    modal.box.classList.add('timetable-modal');
+    let blocks = [];
+    let editing = null;
+    const form = el('div', 'tt-form');
+    const title = el('input'); title.type = 'text'; title.placeholder = 'Study block, e.g. DSA revision';
+    const day = el('select');
+    Study.DAY_NAMES.forEach((name, i) => { const o = el('option', null, name); o.value = i; day.appendChild(o); });
+    const start = el('input'); start.type = 'time'; start.value = '09:00';
+    const end = el('input'); end.type = 'time'; end.value = '10:00';
+    const save = el('button', 'pill-btn solid', '＋ Add block');
+    const del = el('button', 'pill-btn danger hidden', 'Delete');
+    const cancel = el('button', 'pill-btn hidden', 'Cancel edit');
+    form.append(title, day, start, end, save, del, cancel);
+    modal.body.appendChild(form);
+    const gridWrap = el('div', 'tt-grid-wrap');
+    modal.body.appendChild(gridWrap);
+    const close = el('button', 'pill-btn solid', 'Done'); close.onclick = closeModal;
+    modal.actions.appendChild(close);
+
+    function setEditing(block) {
+      editing = block;
+      title.value = block ? block.title : '';
+      day.value = block ? block.day : day.value;
+      start.value = block ? block.start : start.value;
+      end.value = block ? block.end : end.value;
+      save.textContent = block ? 'Save block' : '＋ Add block';
+      del.classList.toggle('hidden', !block);
+      cancel.classList.toggle('hidden', !block);
+    }
+    async function reload() {
+      try { blocks = orgResult(await Organizer.getTimetable()).blocks || []; }
+      catch (e) { blocks = []; toast(e.message); }
+      renderGrid();
+    }
+    function renderGrid() {
+      gridWrap.innerHTML = '';
+      const grid = el('div', 'tt-grid');
+      grid.appendChild(el('div', 'tt-corner', ''));
+      Study.DAY_NAMES.forEach((name) => grid.appendChild(el('div', 'tt-day-head', name)));
+      for (let hour = 6; hour <= 23; hour++) {
+        grid.appendChild(el('div', 'tt-hour', pad(hour) + ':00'));
+        for (let d = 0; d < 7; d++) {
+          const cell = el('div', 'tt-cell');
+          cell.dataset.day = d; cell.dataset.hour = hour;
+          cell.title = 'Click to add a block on ' + Study.DAY_NAMES[d] + ' at ' + pad(hour) + ':00';
+          cell.onclick = (e) => {
+            if (e.target !== cell) return;
+            setEditing(null);
+            day.value = d; start.value = pad(hour) + ':00'; end.value = pad(Math.min(23, hour + 1)) + ':00';
+            title.focus();
+          };
+          cell.ondragover = (e) => { e.preventDefault(); cell.classList.add('tt-drop'); };
+          cell.ondragleave = () => cell.classList.remove('tt-drop');
+          cell.ondrop = async (e) => {
+            e.preventDefault(); cell.classList.remove('tt-drop');
+            const id = e.dataTransfer.getData('text/plain');
+            const block = blocks.find((b) => b.id === id);
+            if (!block) return;
+            const moved = Study.movedBlock(block, d, pad(hour) + ':' + String(block.start).slice(3, 5));
+            try {
+              orgResult(await Organizer.updateTimetableBlock(id, moved));
+              await refreshReminders(); await reload();
+              toast('Moved — reminder updated 🔔');
+            } catch (err) { toast(err.message); }
+          };
+          blocks.filter((b) => b.day === d && Number(String(b.start).slice(0, 2)) === hour)
+            .forEach((block) => {
+              const node = el('div', 'tt-block');
+              node.draggable = true;
+              node.style.backgroundColor = block.color || '#C5DBF5';
+              node.appendChild(el('b', null, block.title));
+              node.appendChild(el('span', null, block.start + '–' + block.end + ' 🔔'));
+              node.title = 'Drag to move · click to edit';
+              node.ondragstart = (e) => e.dataTransfer.setData('text/plain', block.id);
+              node.onclick = (e) => { e.stopPropagation(); setEditing(block); title.focus(); };
+              cell.appendChild(node);
+            });
+          grid.appendChild(cell);
+        }
+      }
+      gridWrap.appendChild(grid);
+      if (!blocks.length) {
+        gridWrap.appendChild(el('p', 'muted small',
+          'No study blocks yet — click any hour cell to add one.'));
+      }
+    }
+    save.onclick = async () => {
+      const data = {
+        title: title.value.trim(), day: Number(day.value),
+        start: start.value, end: end.value,
+        color: PIN_COLORS[blocks.length % PIN_COLORS.length],
+      };
+      if (!data.title) { toast('Name the study block first'); return; }
+      try {
+        if (editing) orgResult(await Organizer.updateTimetableBlock(editing.id, data));
+        else orgResult(await Organizer.addTimetableBlock(data));
+        setEditing(null); title.value = '';
+        await refreshReminders(); await reload();
+        toast('Timetable saved — reminder set 🔔');
+      } catch (e) { toast(e.message); }
+    };
+    del.onclick = async () => {
+      if (!editing) return;
+      try {
+        orgResult(await Organizer.deleteTimetableBlock(editing.id));
+        setEditing(null); title.value = '';
+        await refreshReminders(); await reload();
+        toast('Block and its reminder deleted');
+      } catch (e) { toast(e.message); }
+    };
+    cancel.onclick = () => { setEditing(null); title.value = ''; };
+    await reload();
+  }
+
+  /* ----- timed mock exam ----- */
+  async function examSetupModal() {
+    let sets = [];
+    try { sets = orgResult(await Organizer.listQuizSets()) || []; } catch (e) { /* older backend */ }
+    const modal = openModal('⏱️ Timed mock exam',
+      'Pick a saved quiz/flashcard set, or a notebook for blank-answer pages. The timer auto-submits when it runs out.', true);
+    const source = el('select'); source.className = 'exam-source';
+    sets.forEach((set) => {
+      const o = el('option', null, '🃏 ' + set.title + ' (' +
+        ((set.quiz || []).length ? set.quiz.length + ' quiz questions' : (set.cards || []).length + ' flashcards') + ')');
+      o.value = 'set:' + set.id;
+      source.appendChild(o);
+    });
+    state.bookcases.forEach((bc) => {
+      (state.notebooksByBc[bc.id] || []).forEach((nb) => {
+        const o = el('option', null, '📓 ' + nb.title + ' — blank answer pages (' + bc.title + ')');
+        o.value = 'nb:' + bc.id + ':' + nb.id;
+        source.appendChild(o);
+      });
+    });
+    if (state.currentNb) source.value = 'nb:' + state.currentBc + ':' + state.currentNb.meta.id;
+    const minutes = el('input'); minutes.type = 'number'; minutes.min = '1'; minutes.max = '180'; minutes.value = 30;
+    const shuffleRow = el('label', 'exam-check');
+    const shuffle = el('input'); shuffle.type = 'checkbox'; shuffle.checked = true;
+    shuffleRow.append(shuffle, document.createTextNode(' Shuffle questions'));
+    modal.body.append(field('Exam source', source), field('Time limit (minutes)', minutes), shuffleRow);
+    if (!source.options.length) {
+      modal.body.appendChild(el('p', 'muted',
+        'No notebooks or saved sets yet. Create a quiz set below, or make flashcards with ✨ AI in a notebook and save the set.'));
+    }
+    const row = el('div', 'row-gap');
+    const startBtn = el('button', 'pill-btn solid big', '▶ Start exam');
+    startBtn.disabled = !source.options.length;
+    const newSet = el('button', 'pill-btn', '＋ New quiz set');
+    newSet.onclick = () => quizSetModal();
+    const delSet = el('button', 'pill-btn danger', 'Delete selected set');
+    delSet.onclick = async () => {
+      if (!source.value.startsWith('set:')) { toast('Select a saved set first'); return; }
+      if (!window.confirm('Delete this quiz set?')) return;
+      try {
+        orgResult(await Organizer.deleteQuizSet(source.value.slice(4)));
+        toast('Quiz set deleted'); examSetupModal();
+      } catch (e) { toast(e.message); }
+    };
+    row.append(startBtn, newSet, delSet);
+    modal.body.appendChild(row);
+    let attempts = [];
+    try { attempts = orgResult(await Organizer.listExamAttempts()) || []; } catch (e) { /* noop */ }
+    if (attempts.length) {
+      modal.body.appendChild(el('h3', 'exam-history-title', 'Recent attempts'));
+      const list = el('ul', 'exam-history');
+      attempts.slice(0, 6).forEach((a) => {
+        list.appendChild(el('li', null, a.title + ' — ' + a.correct + '/' + a.total +
+          ' (' + a.percent + '%) · ' + Study.formatClock(a.durationSec) +
+          (a.autoSubmitted ? ' · auto-submitted' : '') + ' · ' +
+          new Date(a.createdAt).toLocaleDateString('en-GB')));
+      });
+      modal.body.appendChild(list);
+    }
+    const close = el('button', 'pill-btn', 'Close'); close.onclick = closeModal;
+    modal.actions.appendChild(close);
+    startBtn.onclick = async () => {
+      try {
+        const built = await buildExam(source.value, sets);
+        if (!built.questions.length) { toast('That source has no questions yet'); return; }
+        if (shuffle.checked) {
+          for (let i = built.questions.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [built.questions[i], built.questions[j]] = [built.questions[j], built.questions[i]];
+          }
+        }
+        runExam(built, Math.max(1, Math.min(180, Number(minutes.value) || 30)) * 60);
+      } catch (e) { toast(e.message); }
+    };
+  }
+  async function buildExam(value, sets) {
+    if (value.startsWith('set:')) {
+      const set = sets.find((s) => s.id === value.slice(4));
+      if (!set) throw new Error('Quiz set not found');
+      const questions = (set.quiz || []).length
+        ? Study.questionsFromQuiz(set.quiz) : Study.questionsFromCards(set.cards);
+      return { title: set.title, source: 'quiz-set', questions };
+    }
+    const [, bcId, nbId] = value.split(':');
+    let nb;
+    if (state.currentNb && state.currentBc === bcId && state.currentNb.meta.id === nbId) {
+      const page = currentPage();
+      if (page && state.engine) page.strokes = state.engine.getStrokes();
+      if (page) collectOverlayIntoPage(page);
+      nb = state.currentNb;
+    } else {
+      nb = await Store.getNotebook(bcId, nbId);
+      if (nb && nb.error) throw new Error(nb.error);
+    }
+    return {
+      title: (nb.meta && nb.meta.title) || 'Notebook',
+      source: 'notebook', questions: Study.questionsFromNotebook(nb),
+    };
+  }
+  function quizSetModal() {
+    const modal = openModal('🃏 New quiz set',
+      'Quiz format — Q: question, then A) B) C) choices, Answer: B, optional Why: explanation. Flashcards — one per line: Front :: Back. AI flashcard sets can also be saved from the ✨ AI panel.', true);
+    const title = el('input'); title.type = 'text'; title.placeholder = 'e.g. DSA sorting quiz';
+    const text = el('textarea'); text.rows = 14; text.className = 'exam-set-text';
+    text.placeholder = 'Q: Average time of quicksort?\nA) O(n)\nB) O(n log n)\nC) O(n^2)\nAnswer: B\nWhy: balanced partitions halve the problem.\n\nMerge sort stable? :: Yes';
+    modal.body.append(field('Set title', title), field('Questions / flashcards', text));
+    modalButtons(modal, 'Save set', async () => {
+      const parsed = Study.parseQuizSetText(text.value);
+      if (!title.value.trim()) throw new Error('Give the set a title first');
+      if (!parsed.quiz.length && !parsed.cards.length) {
+        throw new Error('No questions found — check the format above');
+      }
+      orgResult(await Organizer.saveQuizSet({
+        title: title.value.trim(), source: 'manual', cards: parsed.cards, quiz: parsed.quiz,
+      }));
+      toast('Quiz set saved 🃏');
+      examSetupModal();
+    });
+    title.focus();
+  }
+  function runExam(built, totalSec) {
+    const exam = {
+      title: built.title, source: built.source, questions: built.questions,
+      answers: built.questions.map(() => null), selfMarks: built.questions.map(() => null),
+      idx: 0, totalSec, endsAt: Date.now() + totalSec * 1000, timer: null,
+      submitted: false, autoSubmitted: false, saved: false,
+    };
+    const modal = openModal('⏱️ Mock exam — ' + exam.title,
+      exam.questions.length + ' questions · ' + Study.formatClock(totalSec) +
+      ' · answers auto-submit at time up', true);
+    modal.box.classList.add('exam-modal');
+    state.modalLocked = true; // backdrop/Esc cannot abandon a running exam
+    const head = el('div', 'exam-head');
+    const clock = el('span', 'exam-clock', Study.formatClock(totalSec));
+    const progress = el('span', 'muted', '');
+    head.append(clock, progress);
+    const nav = el('div', 'exam-nav');
+    const stage = el('div', 'exam-stage');
+    modal.body.append(head, nav, stage);
+    const abandon = el('button', 'pill-btn danger', 'Abandon exam');
+    const submit = el('button', 'pill-btn solid', 'Submit exam');
+    modal.actions.append(abandon, submit);
+
+    function answeredCount() {
+      return exam.answers.filter((a) => a !== null && String(a).trim() !== '').length;
+    }
+    function renderNav() {
+      nav.innerHTML = '';
+      exam.questions.forEach((q, i) => {
+        const b = el('button', 'exam-dot' + (i === exam.idx ? ' current' : '') +
+          (exam.answers[i] !== null && String(exam.answers[i]).trim() !== '' ? ' answered' : ''), String(i + 1));
+        b.onclick = () => { exam.idx = i; renderQuestion(); };
+        nav.appendChild(b);
+      });
+      progress.textContent = answeredCount() + ' / ' + exam.questions.length + ' answered';
+    }
+    function renderQuestion() {
+      renderNav();
+      stage.innerHTML = '';
+      const q = exam.questions[exam.idx];
+      stage.appendChild(el('p', 'muted small', 'Question ' + (exam.idx + 1) + ' / ' + exam.questions.length));
+      stage.appendChild(el('p', 'exam-question', q.question));
+      if (q.kind === 'choice') {
+        const choices = el('div', 'exam-choices');
+        q.choices.forEach((choice, i) => {
+          const b = el('button', 'choice exam-choice' + (exam.answers[exam.idx] === i ? ' selected' : ''),
+            String.fromCharCode(65 + i) + '. ' + choice);
+          b.onclick = () => { exam.answers[exam.idx] = i; renderQuestion(); };
+          choices.appendChild(b);
+        });
+        stage.appendChild(choices);
+      } else {
+        const area = el('textarea'); area.rows = 9; area.className = 'exam-answer';
+        area.placeholder = 'Write your answer here (blank answer page)…';
+        area.value = exam.answers[exam.idx] || '';
+        area.oninput = () => { exam.answers[exam.idx] = area.value; renderNav(); };
+        stage.appendChild(area);
+      }
+      const row = el('div', 'row-gap exam-pager');
+      const prev = el('button', 'pill-btn', '‹ Prev'); prev.disabled = exam.idx === 0;
+      prev.onclick = () => { exam.idx--; renderQuestion(); };
+      const next = el('button', 'pill-btn', 'Next ›');
+      next.disabled = exam.idx >= exam.questions.length - 1;
+      next.onclick = () => { exam.idx++; renderQuestion(); };
+      row.append(prev, next);
+      stage.appendChild(row);
+    }
+    function finish(auto) {
+      if (exam.submitted) return;
+      exam.submitted = true;
+      exam.autoSubmitted = !!auto;
+      clearInterval(exam.timer);
+      state.modalLocked = false;
+      if (auto) toast('⏰ Time up — exam auto-submitted');
+      renderReview(modal, exam);
+    }
+    exam.timer = setInterval(() => {
+      const left = Math.ceil((exam.endsAt - Date.now()) / 1000);
+      clock.textContent = Study.formatClock(left);
+      clock.classList.toggle('exam-clock-low', left <= 60);
+      if (left <= 0) finish(true);
+    }, 250);
+    abandon.onclick = () => {
+      if (!window.confirm('Abandon this exam? Your answers will be lost.')) return;
+      clearInterval(exam.timer);
+      state.modalLocked = false;
+      closeModal();
+    };
+    submit.onclick = () => {
+      const left = exam.questions.length - answeredCount();
+      if (left > 0 && !window.confirm(left + ' question(s) unanswered. Submit anyway?')) return;
+      finish(false);
+    };
+    renderQuestion();
+  }
+  function renderReview(modal, exam) {
+    const hasBlank = exam.questions.some((q) => q.kind === 'blank');
+    modal.body.innerHTML = '';
+    modal.actions.innerHTML = '';
+    const scoreBox = el('div', 'exam-score-box');
+    const list = el('div', 'exam-review');
+    modal.body.append(scoreBox, list);
+    function paint() {
+      const result = Study.scoreExam(exam.questions, exam.answers, exam.selfMarks);
+      scoreBox.innerHTML = '';
+      scoreBox.appendChild(el('h3', null,
+        (exam.autoSubmitted ? '⏰ Auto-submitted · ' : '🎉 Submitted · ') +
+        'Score ' + result.correct + ' / ' + result.total + ' (' + result.percent + '%)'));
+      if (hasBlank) {
+        scoreBox.appendChild(el('p', 'muted small',
+          'Blank-answer questions: compare with the expected answer, then mark yourself right or wrong.'));
+      }
+      list.innerHTML = '';
+      result.review.forEach((r) => {
+        const item = el('div', 'exam-review-item ' + (r.correct ? 'ok' : 'bad'));
+        item.appendChild(el('p', 'exam-question',
+          (r.index + 1) + '. ' + r.question + (r.correct ? ' ✅' : ' ❌')));
+        if (r.kind === 'choice') {
+          item.appendChild(el('p', 'muted small', 'Your answer: ' +
+            (r.answered ? String.fromCharCode(65 + r.answer) + '. ' + r.choices[r.answer] : '(blank)') +
+            ' · Correct: ' + String.fromCharCode(65 + r.answerIndex) + '. ' + r.choices[r.answerIndex]));
+        } else {
+          item.appendChild(el('p', 'muted small', 'Your answer: ' + (r.answer || '(blank)')));
+          if (r.expected) item.appendChild(el('p', 'exam-expected', 'Expected: ' + r.expected));
+          const row = el('div', 'row-gap');
+          const right = el('button', 'pill-btn' + (exam.selfMarks[r.index] === true ? ' solid' : ''), '✅ I got it right');
+          right.onclick = () => { exam.selfMarks[r.index] = true; paint(); };
+          const wrong = el('button', 'pill-btn' + (exam.selfMarks[r.index] === false ? ' solid' : ''), '❌ I got it wrong');
+          wrong.onclick = () => { exam.selfMarks[r.index] = false; paint(); };
+          row.append(right, wrong);
+          item.appendChild(row);
+        }
+        if (r.explanation) item.appendChild(el('p', 'muted small', r.explanation));
+        list.appendChild(item);
+      });
+      return result;
+    }
+    let result = paint();
+    const save = el('button', 'pill-btn solid', 'Save result');
+    save.onclick = async () => {
+      if (exam.saved) { toast('Result already saved'); return; }
+      result = paint();
+      try {
+        orgResult(await Organizer.saveExamAttempt({
+          title: exam.title, source: exam.source,
+          correct: result.correct, total: result.total,
+          durationSec: exam.totalSec - Math.max(0, Math.ceil((exam.endsAt - Date.now()) / 1000)),
+          autoSubmitted: exam.autoSubmitted,
+          review: result.review.map((r) => ({
+            question: r.question, correct: r.correct, answered: r.answered,
+          })),
+        }));
+        exam.saved = true;
+        save.textContent = 'Saved ✓';
+        toast('Exam result saved ⏱️');
+      } catch (e) { toast(e.message); }
+    };
+    const again = el('button', 'pill-btn', 'New exam');
+    again.onclick = () => examSetupModal();
+    const close = el('button', 'pill-btn', 'Close'); close.onclick = closeModal;
+    modal.actions.append(save, again, close);
+    if (!hasBlank) save.click(); // choice exams save their score right away
+  }
+
+  /* ----- auto table of contents ----- */
+  function renderToc() {
+    const list = $('toc-list');
+    if (!list || !state.currentNb) return;
+    const page = currentPage();
+    if (page) collectOverlayIntoPage(page);
+    const entries = Study.buildToc(state.currentNb.pages);
+    list.innerHTML = '';
+    entries.forEach((entry) => {
+      const b = el('button', 'toc-entry level-' + entry.level +
+        (entry.pageIdx === state.currentPageIdx ? ' active' : ''));
+      b.appendChild(el('span', 'toc-text', entry.text));
+      b.appendChild(el('span', 'toc-page', String(entry.pageNumber)));
+      b.title = entry.source === 'page'
+        ? 'Page ' + entry.pageNumber
+        : entry.text + ' — page ' + entry.pageNumber;
+      b.onclick = () => flipTo(entry.pageIdx);
+      list.appendChild(b);
+    });
+    return entries;
+  }
+  function toggleToc(force) {
+    const panel = $('toc-panel');
+    const show = typeof force === 'boolean' ? force : panel.classList.contains('hidden');
+    panel.classList.toggle('hidden', !show);
+    if (show) renderToc();
+  }
+  function wireStudy() {
+    $('btn-add-goal').onclick = () => goalModal(null);
+    $('btn-timetable').onclick = () => timetableModal();
+    $('btn-mock-exam').onclick = () => examSetupModal();
+    $('btn-nb-exam').onclick = () => examSetupModal();
+    $('btn-toc').onclick = () => toggleToc();
+    $('btn-toc-close').onclick = () => toggleToc(false);
+    $('btn-toc-regen').onclick = () => {
+      const entries = renderToc();
+      toast('Contents regenerated 📑 ' + (entries ? entries.length : 0) + ' entries');
+    };
+  }
+  /* Small hook for demo screenshots / QA (no user data exposed). */
+  window.MacNotesStudyUI = {
+    fireworks, timetableModal, examSetupModal, goalModal, toggleToc, renderToc,
+    openNotebook, refreshPinboard,
+  };
 
   /* ---------------- whiteboard (infinite canvas) ---------------- */
   const wb = {
@@ -1075,6 +1660,7 @@
     $('page-title').textContent = (page.kind === 'pdf' ? '📄 ' : '') + (page.title || ('Page ' + (idx + 1))) +
       ' / ' + state.currentNb.pages.length;
     renderPageList();
+    if (!$('toc-panel').classList.contains('hidden')) renderToc();
     ensureEngine();
     state.engine.loadStrokes(page.strokes || []);
     setTool(state.tool);
@@ -2290,6 +2876,7 @@
     wireCalendar();
     wireReminders();
     wirePinboard();
+    wireStudy();
     wireWhiteboard();
     wireToolbar();
     wireZoombox();

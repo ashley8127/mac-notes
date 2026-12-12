@@ -74,5 +74,18 @@
     addPinPicture: (dataUrl, x, y) => opt(orgBridge, 'addPinPicture', [dataUrl, x, y]),
     updatePinNote: (id, patch) => orgBridge().updatePinNote(id, patch),
     deletePinNote: (id) => orgBridge().deletePinNote(id),
+    listGoals: () => opt(orgBridge, 'listGoals', []),
+    addGoal: (goal) => opt(orgBridge, 'addGoal', [goal]),
+    updateGoal: (id, patch) => opt(orgBridge, 'updateGoal', [id, patch]),
+    deleteGoal: (id) => opt(orgBridge, 'deleteGoal', [id]),
+    getTimetable: () => opt(orgBridge, 'getTimetable', []),
+    addTimetableBlock: (block) => opt(orgBridge, 'addTimetableBlock', [block]),
+    updateTimetableBlock: (id, patch) => opt(orgBridge, 'updateTimetableBlock', [id, patch]),
+    deleteTimetableBlock: (id) => opt(orgBridge, 'deleteTimetableBlock', [id]),
+    listQuizSets: () => opt(orgBridge, 'listQuizSets', []),
+    saveQuizSet: (set) => opt(orgBridge, 'saveQuizSet', [set]),
+    deleteQuizSet: (id) => opt(orgBridge, 'deleteQuizSet', [id]),
+    listExamAttempts: () => opt(orgBridge, 'listExamAttempts', []),
+    saveExamAttempt: (attempt) => opt(orgBridge, 'saveExamAttempt', [attempt]),
   };
 })();

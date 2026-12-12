@@ -529,6 +529,32 @@ function registerIpc() {
   ipcMain.handle('organizer:add-pin-picture', safe((e, dataUrl, x, y) => org().addPinPicture(baseDir, dataUrl, x, y)));
   ipcMain.handle('organizer:update-pin-note', safe((e, id, patch) => org().updatePinNote(baseDir, id, patch)));
   ipcMain.handle('organizer:delete-pin-note', safe((e, id) => org().deletePinNote(baseDir, id)));
+  ipcMain.handle('organizer:list-goals', safe(() => org().listGoals(baseDir)));
+  ipcMain.handle('organizer:add-goal', safe((e, goal) => org().addGoal(baseDir, goal)));
+  ipcMain.handle('organizer:update-goal', safe((e, id, patch) => org().updateGoal(baseDir, id, patch)));
+  ipcMain.handle('organizer:delete-goal', safe((e, id) => org().deleteGoal(baseDir, id)));
+  ipcMain.handle('organizer:get-timetable', safe(() => org().getTimetable(baseDir)));
+  /* Timetable blocks sync reminder entries, so re-arm the scheduler. */
+  ipcMain.handle('organizer:add-timetable-block', safe((e, block) => {
+    const b = org().addTimetableBlock(baseDir, block);
+    scheduleReminders();
+    return b;
+  }));
+  ipcMain.handle('organizer:update-timetable-block', safe((e, id, patch) => {
+    const b = org().updateTimetableBlock(baseDir, id, patch);
+    scheduleReminders();
+    return b;
+  }));
+  ipcMain.handle('organizer:delete-timetable-block', safe((e, id) => {
+    const r = org().deleteTimetableBlock(baseDir, id);
+    scheduleReminders();
+    return r;
+  }));
+  ipcMain.handle('organizer:list-quiz-sets', safe(() => org().listQuizSets(baseDir)));
+  ipcMain.handle('organizer:save-quiz-set', safe((e, set) => org().saveQuizSet(baseDir, set)));
+  ipcMain.handle('organizer:delete-quiz-set', safe((e, id) => org().deleteQuizSet(baseDir, id)));
+  ipcMain.handle('organizer:list-exam-attempts', safe(() => org().listExamAttempts(baseDir)));
+  ipcMain.handle('organizer:save-exam-attempt', safe((e, attempt) => org().saveExamAttempt(baseDir, attempt)));
 
   ipcMain.handle('updater:get-state', safe(() => updaterState()));
   ipcMain.handle('updater:set-token', safe((e, token) => {

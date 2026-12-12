@@ -344,7 +344,21 @@
     var quizTab = el('button', 'choice', '🎯 Quiz (' + quiz.length + ')');
     cardsTab.disabled = !cards.length;
     quizTab.disabled = !quiz.length;
-    tabs.append(cardsTab, quizTab);
+    var saveSet = el('button', 'choice', '⏱️ Save set for mock exam');
+    saveSet.disabled = !cards.length && !quiz.length;
+    saveSet.onclick = async function () {
+      var title = window.prompt('Name this set for timed mock exams:',
+        notebookTitle(notebook()) + ' set');
+      if (title == null || !title.trim()) return;
+      try {
+        var res = await Organizer.saveQuizSet({
+          title: title.trim(), source: 'ai', cards: cards, quiz: quiz,
+        });
+        if (res && res.error) throw new Error(res.error);
+        deps.toast('Set saved — find it under ⏱️ Mock exam');
+      } catch (e) { deps.toast(e.message); }
+    };
+    tabs.append(cardsTab, quizTab, saveSet);
     result.appendChild(tabs);
     var stage = el('div', 'ai-study');
     result.appendChild(stage);

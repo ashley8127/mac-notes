@@ -81,6 +81,28 @@ new releases.
   notebook, and flashcards + a short quiz. Zero setup for the owner (Mie
   provisions the key file; see "AI features" below). Screenshots:
   `docs/shots/ai-panel.png` / `ai-flashcards.png`.
+- **Study tools** (`renderer/study.js` pure logic + app.js UI):
+  - **Semester goals** pinned as cards on the Pinboard (title, target,
+    unit, progress bar, +/- steppers, drag to move, edit/delete); reaching
+    the target stamps the goal achieved and fires a fireworks celebration.
+  - **Timed mock exam** (Pinboard or notebook header): pick a saved
+    quiz/flashcard set or a notebook (one blank-answer page per notebook
+    page), set a time limit, answer with a question navigator, and the
+    exam auto-submits at time up. Choice questions score automatically;
+    blank answers show the expected text for self-marking. Results are
+    saved with recent-attempt history. Sets come from the AI panel
+    ("Save set for mock exam") or manual entry (`Q:` / `A)` / `Answer:` /
+    `Why:` blocks, or `Front :: Back` flashcards).
+  - **Auto table of contents** (notebook header, Contents): built from
+    page titles, markdown/large-text headings and first text boxes, with
+    a Regenerate button; clicking an entry jumps to its page.
+  - **Weekly study timetable** (Pinboard header): Mon-Sun drag-and-drop
+    hour grid (06:00-23:00, click a cell to add, click a block to edit).
+    Every block syncs a reminder for its next session - moving or
+    deleting the block moves or deletes that reminder.
+  Screenshots: `docs/shots/goals-pinboard.png`, `goals-fireworks.png`,
+  `timetable.png`, `mock-exam.png`, `mock-exam-review.png`,
+  `toc-panel.png` (regenerate with `node tools/render-study-demo.js`).
 - Settings: check for updates (see Updating MacNotes below; a quiet
   launch check only dots the Settings button when an update is waiting),
   export library zip, auto-backup toggle + folder display,
@@ -357,6 +379,10 @@ calendar/events.json            ([{id, title, date, start, end, createdAt}])
 whiteboard.json                 ({strokes, texts, images, camera: {x, y, zoom}})
 reminders.json                  ({reminders: [{id, text, due, done, createdAt, notifiedAt}]})
 pinboard.json                   ({notes: [{id, text, color, x, y, strokes, image, createdAt}]})
+goals.json                      ({goals: [{id, title, target, progress, unit, color, x, y, achievedAt}]})
+timetable.json                  ({blocks: [{id, title, day (0=Mon), start, end, color, reminderId}]})
+study.json                      ({sets: [{id, title, source, cards, quiz}],
+                                  attempts: [{id, title, correct, total, percent, autoSubmitted, review}]})
 settings.json                   ({backupFolder, autoBackup, shortcuts})
 updater-token.json              (GitHub token for update checks, encrypted,
                                   owner-only; excluded from library backups)
