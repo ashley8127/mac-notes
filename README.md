@@ -237,6 +237,17 @@ the chain. Screenshots regenerate with `node tools/render-ai-demo.js`
   `docs/shots/updater-settings-light.png`,
   `docs/shots/updater-settings-dark.png`. Merged to `main` after
   verifier review.
+- **App icon + primary-button polish (unreleased):** the packaged app
+  now has its own icon — a cherry blossom (sakura) in thin white line
+  work on a deep-red rounded square (`build/icon.icns` / `icon.png` /
+  `icon.svg`, wired via `build.mac.icon` in `package.json`; regenerate
+  with `node tools/make-icon.js`, preview
+  `docs/shots/app-icon-sakura.png`) instead of the default Electron
+  atom. Primary pill buttons (Export PDF, Create notebook, …) centre
+  their label themselves with a clean opaque gradient edge, and the
+  notebook header stays on one row down to 900px; before/after audit
+  screenshots `docs/shots/buttons-{before,after}-*.png` (regenerate
+  with `node tools/render-buttons-demo.js [prefix]`).
 - Harness 101/101 for 0.5.0 (updater with mocked network/filesystem +
   AI with mocked Gemini; no real API calls in tests).
 - Packaged build: `MacNotes-0.5.0-arm64-mac.zip` (macOS arm64, unsigned).
