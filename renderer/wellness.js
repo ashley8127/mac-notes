@@ -92,14 +92,14 @@
  box.appendChild(el('span','mood-prompt-text','How are you feeling today?'));
     var faces = el('span', 'mood-prompt-faces');
     (summary.moods || []).forEach(function (m) {
-      var btn = el('button', 'mood-face-btn', m.face);
+      var btn = el('button', 'mood-face-btn'); btn.innerHTML = window.MNIcon(m.face);
       btn.title = m.label;
       btn.setAttribute('aria-label', 'Mood: ' + m.label);
       btn.onclick = async function () {
         try {
           var next = await call('setMood', summary.today, m.score, '');
           applySummary(next);
-          deps.toast('Mood saved ' + m.face + ' — ' + m.label.toLowerCase() + ' day noted.');
+          deps.toast('Mood saved — ' + m.label.toLowerCase() + ' day noted.');
         } catch (e) { deps.toast(e.message); }
       };
       faces.appendChild(btn);
@@ -166,7 +166,7 @@
   /* ---------------- panel: badges ---------------- */
   function statChip(icon, value, label) {
     var chip = el('div', 'journey-stat');
-    chip.appendChild(el('span', 'journey-stat-icon', icon));
+    var ic = el('span', 'journey-stat-icon'); ic.innerHTML = window.MNIcon(icon); chip.appendChild(ic);
     var body = el('div');
     body.appendChild(el('b', null, String(value)));
     body.appendChild(el('small', null, label));
@@ -178,12 +178,12 @@
     var stats = summary.stats;
     var chips = el('div', 'journey-stats');
     chips.append(
- statChip('', stats.currentStreak,'day streak'),
- statChip('', stats.studyDays,'study days'),
- statChip('', stats.pages,'pages'),
- statChip('', stats.flashcards,'flashcards'),
-      statChip('', stats.timerHours + 'h', 'focus time'),
- statChip('', stats.moodDays,'mood check-ins'),
+ statChip('flame', stats.currentStreak,'day streak'),
+ statChip('calendar', stats.studyDays,'study days'),
+ statChip('paper', stats.pages,'pages'),
+ statChip('cards', stats.flashcards,'flashcards'),
+      statChip('timer', stats.timerHours + 'h', 'focus time'),
+ statChip('heart', stats.moodDays,'mood check-ins'),
     );
     body.appendChild(chips);
     body.appendChild(el('p', 'muted small',
@@ -193,7 +193,7 @@
     var grid = el('div', 'badge-grid');
     summary.badges.forEach(function (b) {
       var card = el('div', 'badge-card' + (b.unlocked ? ' unlocked' : ' locked'));
- card.appendChild(el('div','badge-icon', b.unlocked ? b.icon :''));
+ var bi = el('div','badge-icon'); bi.innerHTML = window.MNIcon(b.unlocked ? b.icon : 'lock'); card.appendChild(bi);
       var text = el('div', 'badge-text');
       text.appendChild(el('b', null, b.name));
       text.appendChild(el('small', 'muted',
@@ -259,7 +259,7 @@
     if (moodMonth && moodMonth.average != null) {
       var avg = moodMeta(Math.round(moodMonth.average));
       head.appendChild(el('span', 'muted small',
-        'average ' + (avg ? avg.face + ' ' : '') + moodMonth.average + ' / 5'));
+        'average ' + moodMonth.average + ' / 5'));
     }
     body.appendChild(head);
 
@@ -285,7 +285,7 @@
         (key === moodSelected ? ' selected' : ''));
       if (meta) btn.style.background = meta.color;
       btn.appendChild(el('span', 'mood-day-num', String(d.getDate())));
-      if (meta) btn.appendChild(el('span', 'mood-day-face', meta.face));
+      if (meta) { var mf = el('span', 'mood-day-face'); mf.innerHTML = window.MNIcon(meta.face); btn.appendChild(mf); }
       if (entry && entry.note) btn.title = entry.note;
       (function (k) {
         btn.onclick = function () { moodSelected = k; renderPanel(); };
@@ -307,7 +307,7 @@
     ((summary && summary.moods) || []).forEach(function (m) {
       var btn = el('button', 'mood-face-choice' + (picked === m.score ? ' selected' : ''));
       btn.style.background = m.color;
-      btn.appendChild(el('span', 'mood-face-big', m.face));
+      var mfb = el('span', 'mood-face-big'); mfb.innerHTML = window.MNIcon(m.face); btn.appendChild(mfb);
       btn.appendChild(el('small', null, m.label));
       btn.onclick = function () {
         picked = m.score;

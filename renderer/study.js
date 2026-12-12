@@ -135,7 +135,7 @@
           deck.total + ' cards · ' + deck.due + ' due'));
         var study = el('button', null, deck.due > 0 ? 'Review due' : 'Study all');
         study.onclick = function () { startSession(modal, state, deck.nbId, deck.due === 0); };
- var del = el('button', null,'');
+ var del = el('button', null); del.innerHTML = window.MNIcon('trash');
         del.title = 'Delete this deck';
         del.onclick = async function () {
           if (!window.confirm('Delete all ' + deck.total + ' cards in “' + deck.notebookTitle + '”?')) return;

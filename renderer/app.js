@@ -1103,7 +1103,7 @@
     $('timer-clock').textContent = fmtClock(target == null ? elapsed : target - elapsed);
     $('timer-phase').textContent = t.done ? 'Done — nice work '
       : p.pomodoro ? (t.phase === 'break' ? ' Break time' : ' Focus time')
-      : p.plainMode === 'stopwatch' ? 'Stopwatch' : '⏳ Countdown';
+      : p.plainMode === 'stopwatch' ? 'Stopwatch' : 'Countdown';
     $('timer-cycle').textContent = p.pomodoro
       ? 'Cycle ' + (t.cycle + 1) + ' · ' + p.focusMin + ' min focus / ' + p.breakMin + ' min break'
       : '';
@@ -1257,7 +1257,7 @@
     }
     const modeLabels = {
      'pomodoro-focus': ' Focus', 'pomodoro-break': ' Break',
-      stopwatch: 'Stopwatch', countdown: '⏳ Countdown',
+      stopwatch: 'Stopwatch', countdown: 'Countdown',
     };
     stats.recentSessions.forEach((sess) => {
       const li = el('li');
@@ -1614,7 +1614,7 @@
     minus.onclick = (e) => { e.stopPropagation(); bumpGoal(goal, -step); };
     const plus = el('button', 'goal-step', '＋'); plus.title = 'Progress +' + step;
     plus.onclick = (e) => { e.stopPropagation(); bumpGoal(goal, step); };
- const edit = el('button','goal-step goal-edit',''); edit.title ='Edit goal';
+ const edit = el('button','goal-step goal-edit'); edit.innerHTML = window.MNIcon('edit'); edit.title = 'Edit goal';
     edit.onclick = (e) => { e.stopPropagation(); goalModal(goal); };
     const del = el('button', 'goal-step', '×'); del.title = 'Remove goal';
     del.onclick = async (e) => {

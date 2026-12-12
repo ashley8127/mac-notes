@@ -86,6 +86,13 @@
     link: '<path d="M10 14a4 4 0 0 0 6 0l3-3a4 4 0 1 0-5.7-5.7L12 6.6"/><path d="M14 10a4 4 0 0 0-6 0l-3 3a4 4 0 1 0 5.7 5.7L12 17.4"/>',
     phone: '<rect x="7" y="3" width="10" height="18" rx="2"/><path d="M11 18h2"/>',
     mute: '<path d="M4 9.5v5h3.5L13 19V5L7.5 9.5H4z" fill="currentColor" stroke="none"/><path d="M16 9.5l5 5M21 9.5l-5 5"/>',
+    mood1: '<circle cx="12" cy="12" r="8.5"/><path d="M8.5 10l2 1.5M15.5 10l-2 1.5"/><path d="M8.5 16.5c1.2-1.6 5.8-1.6 7 0"/>',
+    mood2: '<circle cx="12" cy="12" r="8.5"/><circle cx="9" cy="10" r="0.8" fill="currentColor"/><circle cx="15" cy="10" r="0.8" fill="currentColor"/><path d="M8.5 16c1.2-1.4 5.8-1.4 7 0"/>',
+    mood3: '<circle cx="12" cy="12" r="8.5"/><circle cx="9" cy="10" r="0.8" fill="currentColor"/><circle cx="15" cy="10" r="0.8" fill="currentColor"/><path d="M9 15.5h6"/>',
+    mood4: '<circle cx="12" cy="12" r="8.5"/><circle cx="9" cy="10" r="0.8" fill="currentColor"/><circle cx="15" cy="10" r="0.8" fill="currentColor"/><path d="M8.5 14.5c1.2 1.6 5.8 1.6 7 0"/>',
+    mood5: '<circle cx="12" cy="12" r="8.5"/><path d="M7.5 10c.8-1 2.2-1 3 0M13.5 10c.8-1 2.2-1 3 0"/><path d="M8 14c1.4 2.2 6.6 2.2 8 0"/>',
+    sprout: '<path d="M12 21v-8"/><path d="M12 13c0-3.5-2.5-5.5-6-5.5 0 3.5 2.5 5.5 6 5.5z"/><path d="M12 11c0-3 2-5 5.5-5 0 3.2-2.2 5-5.5 5z"/>',
+    lantern: '<path d="M9 3h6M12 3v2"/><ellipse cx="12" cy="12" rx="6" ry="7"/><path d="M12 5v14M6.5 8.5h11M6.5 15.5h11M12 19v2"/>',
     back: '<path d="M19 12H5M10 6l-6 6 6 6"/>'
   };
   function svg(name) {
