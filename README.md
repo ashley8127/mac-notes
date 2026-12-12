@@ -128,7 +128,8 @@ features, lecture audio recording.
   furniture, and removed every heart from the room decoration (above
   "An empty shelf", on the + Bookcase sign, desk mug and sofa pillow —
   tiny diamonds instead). Lamp flicker, sleeping cat, mug steam and
-  plant sway stay. Harness 56/56; screenshots
+  plant sway stay. Bookcase nameplates are smaller and tidier with
+  much less corner rounding. Harness 56/56; screenshots
   `docs/shots/pixel-home-{light,dark}.png`.
 - Packaged build: `MacNotes-0.4.2-arm64-mac.zip` (macOS arm64, unsigned).
 

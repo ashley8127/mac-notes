@@ -427,5 +427,10 @@ user-chosen templates, untouched.
 Independent verifier: APPROVE (diff limited to pixel-home.js + the
 two screenshots; node --check clean; harness 56/56; light+dark
 shots read as images — no stray dots, no hearts, scene intact).
+Also folded into 0.4.2 (owner follow-up, `fix/nameplate` 128c470,
+verifier APPROVE): bookcase nameplates smaller (h 14->11, padX
+13->9, font 9->8 semibold) with corner radius 3 instead of a full
+pill; other tags unchanged; titles readable/centred in both shots.
+
 Merged to main, packaged `MacNotes-0.4.2-arm64-mac.zip`, GitHub
 Release v0.4.2. Real-Mac smoke test remains the owner's.
