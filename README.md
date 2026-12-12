@@ -7,11 +7,12 @@ right-click `MacNotes.app` → **Open** on first launch (unsigned app). Apple
 Silicon (arm64) macOS.
 
 A CollaNote-style, local-first note-taking app for macOS. Notebooks, handwriting
-with pen-tablet pressure support, PDF annotation, autosave — no account,
-no cloud sync. Two features reach the network, only as described below:
-the AI tools send note content to Google only when you press an AI
-button, and the in-app updater contacts GitHub to check for / download
-new releases.
+with pen-tablet pressure support, PDF annotation, autosave — no account
+required, no cloud sync of your notes. Three optional features reach the
+network, only as described below: the AI tools send note content to
+Google only when you press an AI button, the in-app updater contacts
+GitHub to check for / download new releases, and Google Drive backup
+(if you set it up) uploads your library zip to your own Drive folder.
 
 ## Features
 - **Home = pixel-art library room** (`renderer/pixel-home.js`): the room is
@@ -64,7 +65,13 @@ new releases.
 - Paper templates (`renderer/paper.js`): grid / line / dot / blank / Cornell /
   timetable / todo / weekly, plus subtle decorative patterns (stars, hearts,
   flowers, clouds, cherries, bows) under the handwriting; export composites
-  template + pattern + strokes.
+  template + pattern + strokes. **Custom paper**: design your own in any
+  paper picker (**＋ New custom paper**) — background colour, lined / grid /
+  dotted / blank ruling, spacing, line colour and margins, with a live
+  preview. Saved templates appear in every picker (✎ to edit/delete);
+  pages keep an embedded copy, so editing or deleting a template never
+  changes existing pages. Screenshots: `docs/shots/custom-paper-editor.png`,
+  `docs/shots/custom-paper-picker.png`.
 - Drawing toolbar: pen, pencil, ink pen, highlighter, area eraser
   (erases where it passes, splitting strokes; Size sets its disc), text, image,
   line/rect/circle/triangle shapes, lasso, ruler — all via draw.js `setTool`;
@@ -74,8 +81,18 @@ new releases.
 - PDF books: open a book, pages materialise from the PDF and can be annotated;
   add PDF pages to a notebook (button or drag & drop); drop an image on a
   page to insert it.
-- Search across notebooks from the header; autosave; export page PNG /
+- Search across notebooks from the header — bookcase/notebook titles,
+  page text boxes, and **recognized handwriting** (`page.aiText` from the
+  AI recognize tool), labelled ✍️ Handwriting / 📝 Text with the page
+  number and a snippet around the match; clicking jumps straight to that
+  page. Locked notebooks never contribute page content. Screenshot:
+  `docs/shots/handwriting-search.png`. Autosave; export page PNG /
   notebook PDF (template + stickers composited).
+- **Presentation mode**: **▶ Present** in a notebook presents its pages
+  fullscreen, one at a time (rendered at 2×, next page pre-rendered).
+  Click the right/left side or use → / Space / ← (Home/End jump to the
+  ends); **Esc** exits and lands back on the last page shown.
+  Screenshot: `docs/shots/presentation.png`.
 - **AI tools (Gemini)** — the **✨ AI** button in a notebook opens a panel
   with handwriting recognition, page/notebook summary, Q&A chat about the
   notebook, and flashcards + a short quiz. Zero setup for the owner (Mie
@@ -83,12 +100,16 @@ new releases.
   `docs/shots/ai-panel.png` / `ai-flashcards.png`.
 - Settings: check for updates (see Updating MacNotes below; a quiet
   launch check only dots the Settings button when an update is waiting),
-  export library zip, auto-backup toggle + folder display,
-  shortcut mapping for the Deco 640's 8 hardware keys (click slot, press
-  combo, map to undo/redo/tools/new page/…). Page version history list +
-  restore per page.
-- Backend details: library search covers bookcase/notebook titles and page
-  text boxes; reminder notifications fire natively at due time (once only,
+  **Google Drive backup** (connect once, auto-upload after changes,
+  Back up now, restore from a Drive list — see "Google Drive backup"
+  below), custom paper templates, export library zip, auto-backup
+  toggle + folder display, shortcut mapping for the Deco 640's 8
+  hardware keys (click slot, press combo, map to undo/redo/tools/new
+  page/…). Page version history list + restore per page.
+  Screenshot: `docs/shots/drive-settings.png`.
+- Backend details: library search covers bookcase/notebook titles, page
+  text boxes and recognized handwriting; reminder notifications fire
+  natively at due time (once only,
   persisted); settings in `settings.json`, whole-library ZIP backup manual or
   auto (daily + on quit); page version history keeps one snapshot per page
   per day (newest 30). Notebook password lock is a **privacy lock, not
@@ -310,6 +331,65 @@ Screenshots: `docs/shots/updater-settings-light.png` /
 `updater-settings-dark.png` (regenerate with
 `node tools/render-updater-settings.js`).
 
+## Google Drive backup
+
+Optional, off until you set it up. MacNotes uploads the same
+whole-library zip as the manual export to a folder in **your** Google
+Drive (default `MacNotes Backups`), named
+`macnotes-backup-<yyyy-mm-dd>-<hhmmss>.zip`:
+
+- **Auto-backup** (toggle in Settings): about 45 seconds after the last
+  library change, one upload; a change made just before quitting is
+  caught on next launch. Offline or other failures are shown in
+  Settings and retried a few times — nothing crashes, and your notes
+  are never blocked by backup.
+- **Back up now** uploads immediately. **Restore from Drive…** lists
+  the zips in the folder; restoring replaces the library, keeps a
+  local safety copy (`before-restore-<timestamp>.zip` in the app data
+  folder, never itself backed up), and leaves this Mac's credentials
+  (Drive sign-in, AI key, updater token) untouched.
+- **Privacy:** the Google scope is `drive.file` only — MacNotes can
+  see and touch just the folder/files it creates, never the rest of
+  your Drive. (So let MacNotes create the backup folder itself; a
+  same-named folder you made by hand in Drive is invisible to it and
+  it will create its own.) Your OAuth client secret and tokens live in
+  `drive-config.json` / `drive-tokens.json` (owner-only, chmod 600),
+  are **excluded from every backup zip**, and are never shown in the
+  UI. Disconnect in Settings forgets the sign-in and revokes it.
+
+### One-time setup (owner, ~5 minutes)
+
+You create your own Google OAuth client — no shared credentials, and
+nothing to paste anywhere except MacNotes Settings:
+
+1. Go to the [Google Cloud Console](https://console.cloud.google.com/),
+   sign in with the Google account whose Drive should hold backups,
+   and create a project (any name, e.g. `MacNotes`).
+2. **APIs & Services → Library → Google Drive API → Enable.**
+3. **APIs & Services → OAuth consent screen**: choose **External**,
+   fill in an app name (e.g. `MacNotes`) and your email, save. Under
+   **Test users**, add your own Google account. (The app stays in
+   "Testing" — that is fine for personal use; Google may show an
+   "unverified app" warning at sign-in, which you accept once via
+   **Advanced → Go to MacNotes**. Note: while the consent screen is in
+   Testing, Google expires refresh tokens after 7 days, so you may
+   need to press **Connect** again weekly. Publishing the consent
+   screen — **Publish app** — removes that expiry; with only the
+   `drive.file` scope it does not need Google verification for your
+   own account.)
+4. **APIs & Services → Credentials → Create credentials → OAuth
+   client ID → Application type: Desktop app.** Name it `MacNotes`,
+   create it, and copy the **client ID** and **client secret**.
+5. In MacNotes: **Settings → Google Drive backup**, paste the client
+   ID and secret, keep or rename the Drive folder, turn on
+   **Auto-backup to Drive** if you want it, and press
+   **Connect Google Drive**. Your browser opens Google sign-in;
+   approve, and the tab says "Connected". Back in MacNotes, press
+   **Back up now** once to see the first zip land in Drive.
+
+Screenshot: `docs/shots/drive-settings.png` (regenerate all extras
+shots with `node tools/render-extras-demo.js`).
+
 ## Development workflow & QA
 - Work is split by task, one branch each: `feat/frontend`,
   `feat/backend`, `test/qa`.
@@ -358,6 +438,15 @@ whiteboard.json                 ({strokes, texts, images, camera: {x, y, zoom}})
 reminders.json                  ({reminders: [{id, text, due, done, createdAt, notifiedAt}]})
 pinboard.json                   ({notes: [{id, text, color, x, y, strokes, image, createdAt}]})
 settings.json                   ({backupFolder, autoBackup, shortcuts})
+custom-papers.json              ({papers: [{id, name, bg, style, spacing,
+                                  lineColor, marginLeft/Right/Top/Bottom}]})
+drive-config.json               ({clientId, clientSecret, folderName,
+                                  autoBackup, lastBackupAt, ...} — chmod 600,
+                                  excluded from library backups)
+drive-tokens.json               (Google OAuth tokens + account email —
+                                  chmod 600, excluded from library backups)
+before-restore-<timestamp>.zip  (safety copy kept before a Drive restore;
+                                  local only, excluded from backups)
 updater-token.json              (GitHub token for update checks, encrypted,
                                   owner-only; excluded from library backups)
 updater-pending.json            (update backup marker; also excluded)
@@ -375,9 +464,14 @@ whiteboard camera at origin). The notebook password lock stores only a
 salted scrypt hash in `meta.json` and gates the storage API while locked —
 again, a privacy lock, not encryption. Library backup zips this whole
 directory (system `zip`) except `updater-token.json`,
-`updater-pending.json` and `ai-config.json`; auto-backup writes
-`macnotes-backup-<yyyy-mm-dd>.zip` to the configured backup folder once a
-day and on quit.
+`updater-pending.json`, `ai-config.json`, `drive-config.json`,
+`drive-tokens.json` and `before-restore-*.zip`; local auto-backup
+writes `macnotes-backup-<yyyy-mm-dd>.zip` to the configured backup
+folder once a day and on quit, and Google Drive backup (when set up)
+uploads the same zip to Drive shortly after changes. A page/notebook
+using custom paper embeds a snapshot of the spec (`paper.custom` /
+`page.paperCustom`), so it renders even if the saved template in
+`custom-papers.json` is later edited or deleted.
 
 ## How it works
 Three layers, no build step (vanilla JS + HTML/CSS):
@@ -387,13 +481,17 @@ Three layers, no build step (vanilla JS + HTML/CSS):
   `nodeIntegration` off), a minimal native menu (Edit / View / Window), and
   all `ipcMain.handle` channels, plus the in-app updater
   (`main/updater.js`: GitHub Releases check, verified download, bundle
-  swap with backup/rollback, quiet launch check). It never touches the
-  filesystem directly for notes: storage channels delegate to
-  `main/storage.js` (bookcases / notebooks / pages / assets), organizer
+  swap with backup/rollback, quiet launch check) and the Google Drive
+  backup watcher/debounce. It never touches the filesystem directly for
+  notes: storage channels delegate to `main/storage.js` (bookcases /
+  notebooks / pages / assets / search / custom papers), organizer
   channels to `main/organizer.js` (calendar / whiteboard / reminders /
-  pinboard) and AI channels to `main/ai.js` (Gemini; key read from
-  `ai-config.json` in userData, never returned to the renderer), all with
-  `baseDir = <userData>` (the MacNotes folder itself).
+  pinboard), AI channels to `main/ai.js` (Gemini; key read from
+  `ai-config.json` in userData, never returned to the renderer) and
+  Drive channels to `main/drive.js` (OAuth loopback + PKCE, resumable
+  upload, restore; client secret/tokens never returned to the
+  renderer), all with `baseDir = <userData>` (the MacNotes folder
+  itself).
 - **Preload (`preload.js`)** — exposes one object, `window.macNotes`, via
   `contextBridge`: `macNotes.storage.*` (bookcases/palettes,
   notebooks/covers/paper/books, pages/insert/bookmarks/templates/versions,
@@ -404,7 +502,9 @@ Three layers, no build step (vanilla JS + HTML/CSS):
   (save page PNG, export notebook PDF), `macNotes.updater.*` (update
   check/install state and progress; the saved GitHub token itself never
   crosses into the renderer), `macNotes.ai.*` (status, optional
-  key change, recognize / summarize / chat / flashcards).
+  key change, recognize / summarize / chat / flashcards),
+  `macNotes.drive.*` (Drive backup status/config/connect/backup/
+  list/restore; secret and tokens never cross into the renderer).
   The renderer has no Node access.
 - **Renderer (`renderer/`)** — `index.html` (layout + element IDs the app
   code binds to), `styles.css` (pink pastel + evening-dark themes, isometric room), and plain

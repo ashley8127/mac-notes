@@ -726,3 +726,58 @@ html[data-theme="dark"] .ai-bubble.user{color:#2A1830}
   .ai-flip{height:240px}
   .ai-bubble{max-width:94%}
 }
+
+/* ---------- search: handwriting/text labels ---------- */
+.search-where{display:block;font-size:11px;font-weight:800;color:var(--accent-strong);letter-spacing:.02em}
+.search-item span{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+
+/* ---------- custom paper ---------- */
+.paper-choice{position:relative}
+.paper-choice-edit{position:absolute;top:2px;right:6px;font-size:13px;color:var(--muted);
+  background:var(--card);border:1px solid var(--border);border-radius:999px;
+  width:22px;height:22px;line-height:20px;text-align:center;cursor:pointer}
+.paper-choice-edit:hover{color:var(--accent-strong);border-color:var(--accent)}
+.paper-choice-new{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;
+  border:2px dashed var(--border);border-radius:13px;min-height:120px;color:var(--muted)}
+.paper-choice-new:hover{border-color:var(--accent);color:var(--accent-strong)}
+.paper-choice-plus{font-size:30px;line-height:1}
+.custom-paper-layout{display:flex;gap:18px;align-items:flex-start}
+.custom-paper-form{flex:1;min-width:0}
+.custom-paper-preview{flex:0 0 148px}
+.custom-paper-preview canvas{width:148px;height:auto;aspect-ratio:296/416;border-radius:9px;
+  box-shadow:var(--shadow-sm);display:block;background:#fff}
+.margin-grid{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}
+.margin-grid input[type=number]{width:100%}
+.custom-paper-form select{width:100%}
+.custom-paper-form input[type=range]{flex:1;accent-color:var(--accent)}
+
+/* ---------- presentation mode ---------- */
+.present-overlay{position:fixed;inset:0;z-index:200;background:#241722;
+  display:flex;align-items:center;justify-content:center;cursor:pointer}
+.present-page{display:flex;align-items:center;justify-content:center;
+  width:100%;height:100%;padding:18px 18px 74px;box-sizing:border-box}
+.present-page canvas{max-width:100%;max-height:100%;width:auto;height:auto;
+  border-radius:6px;box-shadow:0 24px 70px rgba(0,0,0,.55);background:#fff}
+.present-hud{position:absolute;z-index:2;left:50%;bottom:22px;transform:translateX(-50%);
+  display:flex;align-items:center;gap:10px;background:rgba(255,250,252,.94);
+  border-radius:999px;padding:7px 10px;box-shadow:var(--shadow-sm);cursor:default}
+.present-counter{font-size:13px;font-weight:700;color:#5a3a4a;white-space:nowrap}
+.present-hint{position:absolute;top:12px;left:50%;transform:translateX(-50%);margin:0;z-index:2;
+  color:rgba(255,235,242,.92);font-size:12.5px;pointer-events:none;white-space:nowrap;
+  background:rgba(36,23,34,.72);border-radius:999px;padding:5px 14px}
+.present-hud .pill-btn:disabled{opacity:.45;cursor:default;transform:none}
+
+/* ---------- Google Drive backup (Settings) ---------- */
+.drive-section{border-bottom:1.5px dashed var(--border);padding-bottom:6px}
+.drive-status{font-size:13px;color:var(--muted);margin:2px 0 10px;overflow-wrap:anywhere}
+.drive-status b{color:var(--text)}
+.drive-status.is-error{color:var(--danger)}
+.drive-grid{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}
+.drive-grid .field input{width:100%}
+.drive-backup-list{display:flex;flex-direction:column;gap:7px;margin-top:10px;
+  max-height:240px;overflow-y:auto;padding:2px}
+.drive-backup-row{display:flex;align-items:center;gap:10px;background:var(--accent-soft);
+  border-radius:13px;padding:8px 12px}
+.drive-backup-row .grow{flex:1;min-width:0}
+.drive-backup-row b{display:block;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.drive-backup-row small{color:var(--muted)}

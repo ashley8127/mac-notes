@@ -113,6 +113,7 @@
     <button id="btn-page-prev" class="pill-btn" title="Previous page">‹ Prev</button>
     <button id="btn-page-next" class="pill-btn" title="Next page">Next ›</button>
     <button id="btn-overview" class="pill-btn" title="View all pages">▦ Overview</button>
+    <button id="btn-present" class="pill-btn" title="Present this notebook fullscreen, page by page">▶ Present</button>
     <span id="nb-status" class="status">Saved</span>
     <button id="btn-lock-notebook" class="pill-btn hidden" title="Lock this notebook again">🔒 Lock</button>
     <button id="btn-ai" class="pill-btn" title="AI tools: recognize handwriting, summarize, ask, flashcards">✨ AI</button>
@@ -216,6 +217,18 @@
     </div>
   </div>
   <div id="wb-stage"><canvas id="wb-canvas"></canvas></div>
+</div>
+
+<!-- ================= PRESENTATION MODE ================= -->
+<div id="present-overlay" class="present-overlay hidden" aria-label="Presentation mode">
+  <div id="present-page" class="present-page"></div>
+  <div class="present-hud">
+    <button id="present-prev" class="pill-btn" title="Previous page (←)">‹ Prev</button>
+    <span id="present-counter" class="present-counter"></span>
+    <button id="present-next" class="pill-btn" title="Next page (→ or Space)">Next ›</button>
+    <button id="present-exit" class="pill-btn" title="Exit presentation (Esc)">✕ Exit</button>
+  </div>
+  <p class="present-hint">Click the right or left side to turn pages · Esc to exit</p>
 </div>
 
 <div id="modal-root"></div>

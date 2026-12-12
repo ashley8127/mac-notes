@@ -1,6 +1,9 @@
 /* MacNotes — paper templates + decorative patterns (renderer/paper.js).
    window.Paper.draw(ctx, w, h, paper) paints the page background:
-   paper = {template:'grid'|'line'|'dot'|'blank', pattern:<id>|null}.
+   paper = {template:'grid'|'line'|'dot'|'blank'|..., pattern:<id>|null},
+   or a custom paper the owner designed:
+   {template:'custom', pattern, custom:{name, bg, style:'line'|'grid'|
+   'dot'|'blank', spacing, lineColor, marginLeft/Right/Top/Bottom}}.
    Motifs are drawn with canvas paths, very subtle (low alpha pink/gray),
    spaced far apart so handwriting stays readable. The same draw() is used
    for the on-screen page, modal previews, thumbnails and PNG/PDF export
@@ -28,12 +31,83 @@
     { id: 'bows', name: 'Bows' },
   ];
 
+  var CUSTOM_STYLES = ['line', 'grid', 'dot', 'blank'];
+  function clampNum(v, lo, hi, fallback) {
+    var n = Number(v);
+    if (!isFinite(n)) return fallback;
+    return Math.max(lo, Math.min(hi, Math.round(n)));
+  }
+  /* Sanitise a custom spec (mirrors main/storage.js validateCustomPaper,
+     but never throws: junk reads as null so draw() can fall back). */
+  function normalizeCustom(spec) {
+    if (!spec || typeof spec !== 'object') return null;
+    var hex = function (v, fallback) {
+      return typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v) ? v : fallback;
+    };
+    return {
+      id: typeof spec.id === 'string' ? spec.id : null,
+      name: typeof spec.name === 'string' && spec.name.trim() ? spec.name.trim().slice(0, 40) : 'Custom paper',
+      bg: hex(spec.bg, '#fffdfb'),
+      style: CUSTOM_STYLES.indexOf(spec.style) !== -1 ? spec.style : 'line',
+      spacing: clampNum(spec.spacing, 12, 80, 32),
+      lineColor: hex(spec.lineColor, '#d696af'),
+      marginLeft: clampNum(spec.marginLeft, 0, 240, 56),
+      marginRight: clampNum(spec.marginRight, 0, 240, 40),
+      marginTop: clampNum(spec.marginTop, 0, 240, 48),
+      marginBottom: clampNum(spec.marginBottom, 0, 240, 40),
+    };
+  }
+
   function normalize(paper) {
     paper = paper || {};
-    var t = TEMPLATES.some(function (x) { return x.id === paper.template; }) ? paper.template : 'grid';
+    var custom = paper.template === 'custom' ? normalizeCustom(paper.custom) : null;
+    var t = custom ? 'custom'
+      : TEMPLATES.some(function (x) { return x.id === paper.template; }) ? paper.template : 'grid';
     var p = paper.pattern || null;
     if (!PATTERNS.some(function (x) { return x.id === p; })) p = null;
-    return { template: t, pattern: p };
+    return { template: t, pattern: p, custom: custom };
+  }
+
+  /* Paint a custom paper over the whole w x h page. Lines/dots live
+     inside the margin box; 'line' also gets a vertical margin rule.
+     lw lets picker previews (drawn scaled down) keep lines visible. */
+  function drawCustom(ctx, w, h, spec, lw) {
+    var c = normalizeCustom(spec);
+    if (!c) return;
+    ctx.fillStyle = c.bg;
+    ctx.fillRect(0, 0, w, h);
+    var x0 = c.marginLeft, x1 = w - c.marginRight;
+    var y0 = c.marginTop, y1 = h - c.marginBottom;
+    if (x1 <= x0 || y1 <= y0 || c.style === 'blank') return;
+    ctx.strokeStyle = c.lineColor;
+    ctx.fillStyle = c.lineColor;
+    ctx.lineWidth = lw || 1;
+    if (c.style === 'line' || c.style === 'grid') {
+      ctx.beginPath();
+      for (var y = y0 + c.spacing; y < y1; y += c.spacing) {
+        ctx.moveTo(x0, y + 0.5); ctx.lineTo(x1, y + 0.5);
+      }
+      if (c.style === 'grid') {
+        for (var x = x0 + c.spacing; x < x1; x += c.spacing) {
+          ctx.moveTo(x + 0.5, y0); ctx.lineTo(x + 0.5, y1);
+        }
+      }
+      ctx.stroke();
+      if (c.style === 'line' && c.marginLeft > 0) {
+        ctx.save();
+        ctx.globalAlpha = 0.85;
+        ctx.lineWidth = (lw || 1) * 1.4;
+        ctx.beginPath(); ctx.moveTo(x0 + 0.5, 0); ctx.lineTo(x0 + 0.5, h); ctx.stroke();
+        ctx.restore();
+      }
+    } else if (c.style === 'dot') {
+      var r = Math.max(1.4, (lw || 1) * 1.5);
+      for (var dx = x0 + c.spacing; dx < x1; dx += c.spacing) {
+        for (var dy = y0 + c.spacing; dy < y1; dy += c.spacing) {
+          ctx.beginPath(); ctx.arc(dx, dy, r, 0, Math.PI * 2); ctx.fill();
+        }
+      }
+    }
   }
 
   /* ---- tiny motif painters, centred at (x,y), ~s px across ---- */
@@ -101,8 +175,12 @@
   function draw(ctx, w, h, paper) {
     var p = normalize(paper);
     ctx.save();
-    ctx.fillStyle = '#fffdfb';
-    ctx.fillRect(0, 0, w, h);
+    if (p.template === 'custom') {
+      drawCustom(ctx, w, h, p.custom, 1);
+    } else {
+      ctx.fillStyle = '#fffdfb';
+      ctx.fillRect(0, 0, w, h);
+    }
 
     var step = 28;
     if (p.template === 'grid') {
@@ -205,6 +283,14 @@
     var p = normalize(paper);
     var u = w / 100; // 1 unit = 1% of tile width
     ctx.save();
+    if (p.template === 'custom') {
+      // Exact geometry, scaled from A4 page px; thicker lines so the
+      // ruling survives at tile size.
+      ctx.scale(w / 794, h / 1123);
+      drawCustom(ctx, 794, 1123, p.custom, 794 / w);
+      ctx.restore();
+      return;
+    }
     ctx.fillStyle = '#fffdfb';
     ctx.fillRect(0, 0, w, h);
     ctx.lineCap = 'round';
@@ -319,5 +405,5 @@
     ctx.restore();
   }
 
-  window.Paper = { TEMPLATES: TEMPLATES, PATTERNS: PATTERNS, normalize: normalize, draw: draw, drawPreview: drawPreview };
+  window.Paper = { TEMPLATES: TEMPLATES, PATTERNS: PATTERNS, CUSTOM_STYLES: CUSTOM_STYLES, normalize: normalize, normalizeCustom: normalizeCustom, draw: draw, drawPreview: drawPreview, drawCustom: drawCustom };
 })();
