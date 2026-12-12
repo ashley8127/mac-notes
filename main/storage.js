@@ -685,13 +685,36 @@ function sanitizeMusic(raw) {
   return { sources, volume, lastTrackId, loop, shuffle: !!music.shuffle };
 }
 
+/* Deco 640 shortcuts: the renderer owns an ordered array of
+   {key, action} slots (8 hardware keys) and saves that array.
+   Storage used to require an object here, so every Settings save
+   from the UI threw and fell into the "session only" toast, and
+   getSettings dropped arrays on read. Canonical form is now the
+   renderer's array, sanitized; a legacy object form ({combo:
+   action} or {0: {key, action}}) is migrated on read/write. */
+function sanitizeShortcuts(raw) {
+  let entries = [];
+  if (Array.isArray(raw)) entries = raw;
+  else if (raw && typeof raw === 'object') {
+    entries = Object.entries(raw).map(([k, v]) =>
+      v && typeof v === 'object' ? v : { key: k, action: v });
+  }
+  const out = [];
+  for (const e of entries.slice(0, 32)) {
+    if (!e || typeof e !== 'object') continue;
+    const key = typeof e.key === 'string' ? e.key.trim().slice(0, 80) : '';
+    const action = typeof e.action === 'string' ? e.action.trim().slice(0, 80) : '';
+    if (key && action) out.push({ key, action });
+  }
+  return out;
+}
+
 function getSettings(baseDir) {
   const data = readJson(settingsFile(baseDir), null) || {};
   return {
     backupFolder: typeof data.backupFolder === 'string' && data.backupFolder ? data.backupFolder : null,
     autoBackup: !!data.autoBackup,
-    shortcuts: data.shortcuts && typeof data.shortcuts === 'object' && !Array.isArray(data.shortcuts)
-      ? data.shortcuts : {},
+    shortcuts: sanitizeShortcuts(data.shortcuts),
     profile: sanitizeProfile(data.profile),
     profilePromptDismissed: !!data.profilePromptDismissed,
     music: sanitizeMusic(data.music),
@@ -709,10 +732,10 @@ function saveSettings(baseDir, patch) {
   }
   if ('autoBackup' in patch) settings.autoBackup = !!patch.autoBackup;
   if ('shortcuts' in patch) {
-    if (!patch.shortcuts || typeof patch.shortcuts !== 'object' || Array.isArray(patch.shortcuts)) {
-      throw new Error('Invalid shortcuts (needs an object)');
+    if (!patch.shortcuts || typeof patch.shortcuts !== 'object') {
+      throw new Error('Invalid shortcuts (needs an array of {key, action})');
     }
-    settings.shortcuts = patch.shortcuts;
+    settings.shortcuts = sanitizeShortcuts(patch.shortcuts);
   }
   if ('profile' in patch) {
     if (patch.profile === null) {

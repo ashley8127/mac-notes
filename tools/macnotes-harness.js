@@ -2870,6 +2870,91 @@ function pagesChecks() {
   });
 }
 
+// ------------------------------------------- (m) 0.6.0 integration glue
+// Settings shortcuts shape (renderer array vs storage object bug) and
+// cross-branch wiring that only exists after the 0.6.0 merge: spread
+// engines + pen settings, scratch/zoombox pressure, room zones for
+// vinyl + flashcards + pen cup coexisting, AI tabs + providers.
+function integrationChecks() {
+  const storage = require(path.join(repoRoot, 'main', 'storage.js'));
+
+  check('settings: shortcuts array saved by the UI round-trips', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-shortcuts-'));
+    try {
+      assert(Array.isArray(storage.getSettings(tmp).shortcuts),
+        'fresh shortcuts must be an array (renderer shape)');
+      const slots = [{ key: 'ctrl+z', action: 'undo' }, { key: 'ctrl+shift+z', action: 'redo' }];
+      const saved = storage.saveSettings(tmp, { autoBackup: true, shortcuts: slots });
+      assert(JSON.stringify(saved.shortcuts) === JSON.stringify(slots),
+        'saveSettings must keep the array: ' + JSON.stringify(saved.shortcuts));
+      assert(JSON.stringify(storage.getSettings(tmp).shortcuts) === JSON.stringify(slots),
+        'shortcuts must survive reload (getSettings must not drop arrays)');
+      // a later unrelated patch preserves them
+      storage.saveSettings(tmp, { autoBackup: false });
+      assert(storage.getSettings(tmp).shortcuts.length === 2, 'unrelated patch lost shortcuts');
+      return 'array save -> reload -> unrelated patch all preserve slots';
+    } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+  });
+
+  check('settings: legacy/junk shortcuts sanitized, bad type refused', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-shortcuts2-'));
+    try {
+      fs.writeFileSync(path.join(tmp, 'settings.json'),
+        JSON.stringify({ shortcuts: { 'ctrl+z': 'undo', '': 'redo', junk: 42 } }));
+      const migrated = storage.getSettings(tmp).shortcuts;
+      assert(JSON.stringify(migrated) === JSON.stringify([{ key: 'ctrl+z', action: 'undo' }]),
+        'legacy object form must migrate: ' + JSON.stringify(migrated));
+      const saved = storage.saveSettings(tmp, { shortcuts: [
+        { key: ' a ', action: 'pen' }, { key: '', action: 'pen' }, null, 'x',
+        { key: 'b' }, { key: 'c', action: 'eraser', extra: 1 }] });
+      assert(JSON.stringify(saved.shortcuts) === JSON.stringify(
+        [{ key: 'a', action: 'pen' }, { key: 'c', action: 'eraser' }]),
+        'junk entries must be dropped: ' + JSON.stringify(saved.shortcuts));
+      let threw = false;
+      try { storage.saveSettings(tmp, { shortcuts: 'ctrl+z' }); } catch (e) { threw = true; }
+      assert(threw, 'non-object shortcuts must throw');
+      return 'legacy object migrated; junk dropped; string refused';
+    } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+  });
+
+  check('integration: spread engines, scratch/zoombox honour pen settings', () => {
+    const appJs = readRepo('renderer/app.js');
+    assert((appJs.match(/penSettings: currentPenSettings\(\)/g) || []).length >= 2,
+      'both spread engines must be created with pen settings');
+    assert(appJs.includes('state.engineR.setPenSettings(settings)'),
+      'pen-settings change must apply to the right spread engine too');
+    const scratch = appJs.slice(appJs.indexOf('/* ---------------- scratch paper'),
+      appJs.indexOf('/* ---------------- page strip'));
+    assert(scratch.includes('adjustPressure') && scratch.includes('stabilizePoint'),
+      'scratch pen must use the pressure curve + stabilization');
+    const zoom = appJs.slice(appJs.indexOf('/* ---------------- zoom box'),
+      appJs.indexOf('/* ---------------- toolbar'));
+    assert(zoom.includes('adjustPressure') && zoom.includes('stabilizePoint'),
+      'zoombox pen must use the pressure curve + stabilization');
+    return 'engine+engineR, scratch, zoombox all pen-aware';
+  });
+
+  check('integration: room zones + AI tabs/providers coexist', () => {
+    const pixel = readRepo('renderer/pixel-home.js');
+    for (const id of ['vinyl', 'flashcards', 'pen-settings', 'calendar', 'reminds']) {
+      assert(pixel.includes("id: '" + id + "'"), 'room zone missing: ' + id);
+    }
+    assert((pixel.match(/id: 'reminds'/g) || []).length === 1, 'duplicate reminds zone');
+    const html = readRepo('renderer/index.html');
+    assert(html.includes('music.js') && html.includes('pen-settings.js') &&
+      html.includes('spread.js'), 'index.html must load music + pen-settings + spread');
+    const ai = readRepo('renderer/ai.js');
+    assert(ai.includes('openFlashcardLibrary'), 'flashcard library missing from ai.js');
+    assert(ai.includes('data-ai-tab') || ai.includes('ai-tabs') || ai.includes('selectTab'),
+      'AI dialog tabs missing');
+    assert(ai.includes('Current model') && ai.includes('ai-banner-model'),
+      'AI provider/model display missing');
+    assert(ai.includes('configured = true') && ai.includes('configured = false'),
+      'AI dialog configured flag (tab actions) missing');
+    return 'vinyl/flashcards/pen zones; tabs + providers + library in ai.js';
+  });
+}
+
 // ------------------------------------------------------------------- main
 async function main() {
   console.log(`MacNotes QA harness — repo: ${repoRoot}`);
@@ -2891,6 +2976,7 @@ async function main() {
   roomZonesChecks();
   await updaterChecks();
   profileChecks();
+  integrationChecks();
 
   const passed = results.filter((r) => r.status === 'PASS').length;
   const skipped = results.filter((r) => r.status === 'SKIP').length;

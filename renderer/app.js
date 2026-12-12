@@ -1525,7 +1525,10 @@
       }
       const tool = ['pen', 'pencil', 'inkpen', 'highlighter'].includes(state.tool)
         ? state.tool : 'pen';
+      const pen = currentPenSettings();
+      if (tool === 'pen' && window.DrawEngine) at.p = window.DrawEngine.adjustPressure(at.p, pen);
       state.scratch.drawing = { tool, color: state.color, size: state.size, points: [at] };
+      if (tool === 'pen') state.scratch.drawing.pen = { minWidth: pen.minWidth, maxWidth: pen.maxWidth };
       drawScratch();
     });
     cv.addEventListener('pointermove', (e) => {
@@ -1536,7 +1539,14 @@
         return;
       }
       if (!state.scratch.drawing) return;
-      state.scratch.drawing.points.push(at);
+      if (state.scratch.drawing.tool === 'pen' && window.DrawEngine) {
+        const pen = currentPenSettings();
+        at.p = window.DrawEngine.adjustPressure(at.p, pen);
+        const pts = state.scratch.drawing.points;
+        state.scratch.drawing.points.push(window.DrawEngine.stabilizePoint(pts[pts.length - 1], at, pen));
+      } else {
+        state.scratch.drawing.points.push(at);
+      }
       drawScratch();
     });
     const finish = () => {
@@ -1977,8 +1987,12 @@
         drawZoombox(); return;
       }
       const tool = ['pen', 'pencil', 'inkpen', 'highlighter'].includes(state.tool) ? state.tool : 'pen';
+      const pen = currentPenSettings();
+      const p0 = e.pressure > 0 ? e.pressure : 0.5;
       state.zoombox.drawing = { tool, color: state.color, size: state.size,
-        points: [{ x: pos.x, y: pos.y, p: e.pressure > 0 ? e.pressure : 0.5 }] };
+        points: [{ x: pos.x, y: pos.y,
+          p: tool === 'pen' && window.DrawEngine ? window.DrawEngine.adjustPressure(p0, pen) : p0 }] };
+      if (tool === 'pen') state.zoombox.drawing.pen = { minWidth: pen.minWidth, maxWidth: pen.maxWidth };
       drawZoombox();
     });
     cv.addEventListener('pointermove', (e) => {
@@ -1989,7 +2003,15 @@
       }
       if (!state.zoombox.drawing) return;
       const pos = toPage(e);
-      state.zoombox.drawing.points.push({ x: pos.x, y: pos.y, p: e.pressure > 0 ? e.pressure : 0.5 });
+      const raw = { x: pos.x, y: pos.y, p: e.pressure > 0 ? e.pressure : 0.5 };
+      if (state.zoombox.drawing.tool === 'pen' && window.DrawEngine) {
+        const pen = currentPenSettings();
+        raw.p = window.DrawEngine.adjustPressure(raw.p, pen);
+        const pts = state.zoombox.drawing.points;
+        state.zoombox.drawing.points.push(window.DrawEngine.stabilizePoint(pts[pts.length - 1], raw, pen));
+      } else {
+        state.zoombox.drawing.points.push(raw);
+      }
       drawZoombox();
     });
     const finish = () => {
@@ -2908,7 +2930,7 @@
         shortcuts: slots.map((s) => ({ key: s.key, action: s.select.value })).filter((s) => s.key),
       };
       try { await Store.saveSettings(state.settings); toast('Settings saved ⚙️'); }
-      catch (e) { toast('Shortcuts apply for this session; saving them needs a newer backend'); }
+      catch (e) { toast('Could not save settings — shortcuts apply for this session only'); }
       closeModal();
     });
   }
