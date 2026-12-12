@@ -40,6 +40,9 @@
  *       top-bar sizing stay), no decorative fake spines/stacks and
  *       exactly one lily-vase draw site, hanging sign lowered, sofa
  *       group shifted left.
+ *   (l) subject leaderboard (activity aggregation, month/all-time),
+ *       scheduled versioned backups (rotation, restore safety),
+ *       morning quote (bundled EN+VI, daily pick + shuffle)
  *   (k) in-app updater (main/updater.js) with mocked fetch/fs only —
  *       no real network: version compare, asset selection, GitHub
  *       error states (private-repo 404, token, rate limit, network),
@@ -1697,6 +1700,203 @@ async function updaterChecks() {
   });
 }
 
+/* (l) subject leaderboard + scheduled versioned backups + morning
+   quote: activity aggregation (month vs all-time, page-edit dedupe,
+   heartbeat clamp, deleted notebooks drop off), backup naming /
+   rotation policy (keep 24 recent + 7 daily) / due check / restore
+   with safety copy + secret preservation / unsafe-zip refusal, quote
+   determinism + shuffle, and UI wiring. */
+function rankBackupQuoteChecks() {
+  const storage = require(path.join(repoRoot, 'main', 'storage.js'));
+  const activity = require(path.join(repoRoot, 'main', 'activity.js'));
+  const backup = require(path.join(repoRoot, 'main', 'backup.js'));
+  const quotes = require(path.join(repoRoot, 'renderer', 'quotes.js'));
+  const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-rank-'));
+  const bc = storage.createBookcase(baseDir, 'Study');
+  const dsa = storage.createNotebook(baseDir, bc.id, 'DSA');
+  const oop = storage.createNotebook(baseDir, bc.id, 'OOP');
+  const now = new Date();
+
+  check('rank: study heartbeat clamps and aggregates per notebook', () => {
+    assert(activity.recordStudy(baseDir, bc.id, dsa.id, 3600, now).credited === 300,
+      'a single heartbeat must credit at most 300s');
+    for (let i = 0; i < 11; i++) activity.recordStudy(baseDir, bc.id, dsa.id, 300, now);
+    activity.recordStudy(baseDir, bc.id, oop.id, 300, now);
+    const board = storage.getLeaderboard(baseDir, 'month');
+    assert(board.rows.length === 2 && board.rows[0].title === 'DSA', 'DSA should lead: ' + JSON.stringify(board.rows));
+    assert(board.rows[0].studyMinutes === 60, 'DSA minutes = ' + board.rows[0].studyMinutes);
+    assert(board.totals.studyMinutes === 65, 'total minutes = ' + board.totals.studyMinutes);
+    return 'clamp 300s/heartbeat; DSA 60 min leads OOP 5 min';
+  });
+
+  check('rank: pages edited counted once per page per day via savePage', () => {
+    const page = storage.getNotebook(baseDir, bc.id, dsa.id).pages[0];
+    storage.savePage(baseDir, bc.id, dsa.id, { ...page, texts: [{ id: 't1', text: 'a' }] });
+    storage.savePage(baseDir, bc.id, dsa.id, { ...page, texts: [{ id: 't1', text: 'b' }] });
+    const p2 = storage.addPage(baseDir, bc.id, dsa.id, 'blank', null);
+    storage.savePage(baseDir, bc.id, dsa.id, { ...p2, texts: [{ id: 't2', text: 'c' }] });
+    const row = storage.getLeaderboard(baseDir, 'month').rows[0];
+    assert(row.pagesEdited === 2, 'pagesEdited = ' + row.pagesEdited + ', expected 2 (autosave dedupe)');
+    assert(row.score === 60 + 2 * 5, 'score = ' + row.score + ', expected 70');
+    return 'same page saved twice counts once; score = minutes + 5/page';
+  });
+
+  check('rank: month filter excludes old activity, all-time keeps it', () => {
+    const old = new Date(now.getFullYear(), now.getMonth() - 2, 15, 10, 0, 0);
+    activity.recordStudy(baseDir, bc.id, oop.id, 300, old);
+    activity.recordPageEdit(baseDir, bc.id, oop.id, 'old-page', old);
+    const month = storage.getLeaderboard(baseDir, 'month');
+    const all = storage.getLeaderboard(baseDir, 'all');
+    const oopMonth = month.rows.find((r) => r.title === 'OOP');
+    const oopAll = all.rows.find((r) => r.title === 'OOP');
+    assert(oopMonth.studyMinutes === 5 && oopMonth.pagesEdited === 0, 'month leaked old activity');
+    assert(oopAll.studyMinutes === 10 && oopAll.pagesEdited === 1, 'all-time missing old activity');
+    return 'this-month vs all-time toggle data verified';
+  });
+
+  check('rank: deleted notebook drops off the board', () => {
+    const tmp = storage.createNotebook(baseDir, bc.id, 'Ephemeral');
+    activity.recordStudy(baseDir, bc.id, tmp.id, 300, now);
+    assert(storage.getLeaderboard(baseDir, 'month').rows.some((r) => r.title === 'Ephemeral'),
+      'new notebook should appear');
+    storage.deleteNotebook(baseDir, bc.id, tmp.id);
+    assert(!storage.getLeaderboard(baseDir, 'month').rows.some((r) => r.title === 'Ephemeral'),
+      'deleted notebook still ranked');
+    return 'catalog join drops deleted notebooks';
+  });
+
+  check('backup: settings defaults + validation (hourly, keep 24+7, quote on)', () => {
+    const s = storage.getSettings(baseDir);
+    assert(s.backupIntervalHours === 1 && s.backupKeepRecent === 24 && s.backupKeepDaily === 7,
+      'defaults wrong: ' + JSON.stringify(s));
+    assert(s.morningQuote === true && s.lastQuoteDate === null, 'quote defaults wrong');
+    let threw = false;
+    try { storage.saveSettings(baseDir, { backupIntervalHours: 2 }); } catch { threw = true; }
+    assert(threw, 'interval 2h should be rejected (only 1/3/6/12/24)');
+    const saved = storage.saveSettings(baseDir, {
+      autoBackup: true, backupIntervalHours: 3, morningQuote: false,
+      lastQuoteDate: '2026-12-13', shortcuts: [{ key: 'Cmd+1', action: 'pen' }],
+    });
+    assert(saved.backupIntervalHours === 3 && saved.morningQuote === false, 'save did not stick');
+    assert(Array.isArray(saved.shortcuts) && saved.shortcuts[0].key === 'Cmd+1',
+      'renderer shortcut array must round-trip');
+    storage.saveSettings(baseDir, { backupIntervalHours: 1, morningQuote: true });
+    return 'defaults 1h/24/7; bad interval rejected; shortcuts array round-trips';
+  });
+
+  let firstBackup = null;
+  check('backup: versioned create + list with sizes, due check follows interval', () => {
+    assert(backup.isDue(baseDir, now) === true, 'no versions yet: should be due');
+    const t0 = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 8, 0, 0);
+    firstBackup = backup.createBackup(baseDir, { now: t0 });
+    assert(/^macnotes-backup-\d{8}-080000\.zip$/.test(firstBackup.name), 'name: ' + firstBackup.name);
+    const list = backup.listBackups(baseDir);
+    assert(list.count === 1 && list.totalBytes === firstBackup.bytes && list.versions[0].bytes > 0,
+      'list/sizes wrong: ' + JSON.stringify(list));
+    assert(backup.isDue(baseDir, new Date(t0.getTime() + 30 * 60000)) === false, 'due too early');
+    assert(backup.isDue(baseDir, new Date(t0.getTime() + 61 * 60000)) === true, 'not due after 1h');
+    storage.saveSettings(baseDir, { autoBackup: false });
+    assert(backup.isDue(baseDir, new Date(t0.getTime() + 99 * 3600000)) === false, 'due while off');
+    storage.saveSettings(baseDir, { autoBackup: true });
+    return 'named versions, total size, hourly due window, off means never due';
+  });
+
+  check('backup: rotation keeps last 24 + newest of 7 more days, newest never pruned', () => {
+    const versions = [];
+    // 30 hourly versions today/yesterday + 10 daily versions before that.
+    for (let i = 0; i < 40; i++) {
+      const d = new Date(2026, 11, 13, 12, 0, 0);
+      d.setHours(d.getHours() - i * (i < 30 ? 1 : 24));
+      const day = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') +
+        '-' + String(d.getDate()).padStart(2, '0');
+      versions.push({ name: 'v' + i, createdAt: d.toISOString(), day });
+    }
+    const doomed = backup.prunePlan(versions, 24, 7);
+    assert(!doomed.includes('v0'), 'newest version must never be pruned');
+    assert(versions.length - doomed.length <= 24 + 7,
+      'kept ' + (versions.length - doomed.length) + ' > 31');
+    assert(doomed.length > 0, 'nothing pruned from 40 versions');
+    return '40 versions -> keep ' + (versions.length - doomed.length) + ' (24 recent + daily), newest safe';
+  });
+
+  check('backup: prune/delete only touch our own files; newest is undeletable', () => {
+    const folder = backup.backupDir(baseDir);
+    fs.writeFileSync(path.join(folder, 'keep-me.txt'), 'not a backup');
+    fs.writeFileSync(path.join(folder, 'macnotes-backup-20200101-000000.zip'), 'old');
+    const res = backup.pruneBackups(baseDir);
+    assert(fs.existsSync(path.join(folder, 'keep-me.txt')), 'foreign file was pruned');
+    let threw = false;
+    try { backup.deleteBackup(baseDir, backup.listBackups(baseDir).versions[0].name); } catch { threw = true; }
+    assert(threw, 'deleting the newest backup should be refused');
+    threw = false;
+    try { backup.deleteBackup(baseDir, '../settings.json'); } catch { threw = true; }
+    assert(threw, 'path traversal delete should be refused');
+    return 'foreign files untouched (' + res.pruned.length + ' pruned); newest + traversal protected';
+  });
+
+  check('backup: restore swaps library, keeps safety copy + secrets + backups', () => {
+    fs.writeFileSync(path.join(baseDir, 'ai-config.json'), '{"secret":true}');
+    storage.renameNotebook(baseDir, bc.id, dsa.id, 'RENAMED AFTER BACKUP');
+    const res = backup.restoreBackup(baseDir, firstBackup.name);
+    assert(res.ok && /pre-restore/.test(res.safetyBackup), 'no safety backup: ' + JSON.stringify(res));
+    const titles = storage.listNotebooks(baseDir, bc.id).map((n) => n.title);
+    assert(titles.includes('DSA') && !titles.includes('RENAMED AFTER BACKUP'),
+      'restore did not roll back titles: ' + titles.join(','));
+    assert(fs.readFileSync(path.join(baseDir, 'ai-config.json'), 'utf8').includes('secret'),
+      'ai-config.json was overwritten by restore');
+    const names = backup.listBackups(baseDir).versions.map((v) => v.name);
+    assert(names.includes(firstBackup.name) && names.includes(res.safetyBackup),
+      'backups folder lost versions during restore');
+    return 'rolled back, safety copy kept, secrets + backups preserved';
+  });
+
+  check('backup: restore refuses unsafe / non-library zips', () => {
+    const folder = backup.backupDir(baseDir);
+    const evil = path.join(folder, 'macnotes-backup-20200102-000000.zip');
+    const staging = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-evil-'));
+    fs.writeFileSync(path.join(staging, 'random.txt'), 'hello');
+    execFileSync('zip', ['-q', '-r', evil, '.'], { cwd: staging });
+    let threw = false;
+    try { backup.restoreBackup(baseDir, path.basename(evil)); } catch { threw = true; }
+    assert(threw, 'non-library zip should be refused');
+    assert(storage.listNotebooks(baseDir, bc.id).length === 2, 'library damaged by refused restore');
+    fs.rmSync(evil, { force: true });
+    return 'non-library zip refused, live library untouched';
+  });
+
+  check('quote: bundled set, deterministic daily pick, shuffle differs', () => {
+    assert(quotes.QUOTES.length >= 30, 'only ' + quotes.QUOTES.length + ' quotes bundled');
+    assert(quotes.QUOTES.some((q) => /[àáâãèéêìíòóôõùúýăđơưạảấầẩẫậắằẳẵặẹẻẽếềểễệỉịọỏốồổỗộớờởỡợụủứừửữựỳỵỷỹ]/i.test(q.text)),
+      'no Vietnamese quotes in the mix');
+    const a = quotes.quoteOfDay('2026-12-13');
+    const b = quotes.quoteOfDay('2026-12-13');
+    assert(a.index === b.index && a.text === b.text, 'daily quote not deterministic');
+    const shuffled = quotes.randomQuote(a.index, () => a.index / quotes.QUOTES.length);
+    assert(shuffled.index !== a.index, 'shuffle returned the same quote');
+    return quotes.QUOTES.length + ' quotes (EN+VI), same all day, shuffle changes it';
+  });
+
+  check('rank/backup/quote: UI wiring (button, podium, settings, quote card)', () => {
+    const html = readRepo('renderer/index.html');
+    const app = readRepo('renderer/app.js');
+    const css = readRepo('renderer/styles.css');
+    assert(html.includes('id="btn-leaderboard"') && html.includes('quotes.js'),
+      'leaderboard button / quotes script missing from index.html');
+    for (const needle of ['leaderboardModal', 'rank-podium', 'This month', 'All time',
+      'startStudyHeartbeat', 'logStudy', 'maybeShowMorningQuote', 'New quote',
+      'Backup versions', 'Back up now', 'Prune old', 'Morning quote', 'backupIntervalHours']) {
+      assert(app.includes(needle), 'app.js missing: ' + needle);
+    }
+    for (const needle of ['.rank-podium', '.rank-stand', '.quote-card', '.backup-versions']) {
+      assert(css.includes(needle), 'styles.css missing: ' + needle);
+    }
+    const main = readRepo('main.js');
+    assert(main.includes('Backup.isDue') && main.includes('storage:restore-backup'),
+      'main.js scheduler/IPC missing');
+    return 'Ranking button, podium/list, backup settings, morning quote wired';
+  });
+}
+
 // ------------------------------------------------------------------- main
 async function main() {
   console.log(`MacNotes QA harness — repo: ${repoRoot}`);
@@ -1713,6 +1913,7 @@ async function main() {
   await aiChecks();
   roomPolishChecks();
   await updaterChecks();
+  rankBackupQuoteChecks();
 
   const passed = results.filter((r) => r.status === 'PASS').length;
   const skipped = results.filter((r) => r.status === 'SKIP').length;

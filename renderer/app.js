@@ -43,7 +43,8 @@
     tool: 'pen', color: INK_COLORS[0], size: 3, zoom: 0.82,
     engine: null, pdfDoc: null, saveTimer: null, flipping: false,
     calCursor: null, calSelected: null, calNotes: {}, calEvents: [],
-    pinNotes: [], settings: { autoBackup: false, backupFolder: '', shortcuts: [] },
+    pinNotes: [], settings: { autoBackup: false, backupFolder: '', backupIntervalHours: 1,
+      backupKeepRecent: 24, backupKeepDaily: 7, morningQuote: true, lastQuoteDate: null, shortcuts: [] },
     updater: { currentVersion: '', hasToken: false, lastCheck: null, busy: false, installing: false },
     modalLocked: false,
     zoombox: { on: false, region: { x: 90, y: 320, w: 320, h: 95 }, drawing: null },
@@ -1048,6 +1049,7 @@
     $('nb-title').textContent = state.currentNb.meta.title;
     $('btn-lock-notebook').classList.toggle('hidden', !(state.currentNb.meta.locked || (listItem && listItem.locked)));
     showView('notebook');
+    startStudyHeartbeat();
     const idx = pageId ? state.currentNb.pages.findIndex((p) => p.id === pageId) : 0;
     state.currentPageIdx = idx >= 0 ? idx : 0;
     renderPageList();
@@ -1675,6 +1677,7 @@
     $('btn-export-png').onclick = exportCurrentPagePng;
     $('btn-export-pdf').onclick = exportNotebookPdf;
     $('btn-back-library').onclick = async () => {
+      stopStudyHeartbeat();
       await saveCurrentPage();
       showView('home');
       await refreshLibrary();
@@ -1806,6 +1809,181 @@
     }
   }
 
+  /* ---------------- study heartbeat + subject leaderboard ----------------
+     While a notebook is open and the window is visible, credit study
+     time in 30s heartbeats (main/activity.js clamps each credit).
+     Pages edited are counted in the main process on every savePage. */
+  let studyTimer = null;
+  let studyLastTick = 0;
+  function flushStudy() {
+    if (!studyLastTick || !state.currentBc || !state.currentNb) return;
+    const secs = Math.round((Date.now() - studyLastTick) / 1000);
+    studyLastTick = Date.now();
+    if (secs > 0 && state.view === 'notebook') {
+      Store.logStudy(state.currentBc, state.currentNb.meta.id, secs).catch(() => {});
+    }
+  }
+  function startStudyHeartbeat() {
+    stopStudyHeartbeat();
+    studyLastTick = Date.now();
+    studyTimer = setInterval(() => {
+      if (document.visibilityState === 'visible' && state.view === 'notebook') flushStudy();
+      else studyLastTick = Date.now(); // hidden/away time does not count
+    }, 30000);
+  }
+  function stopStudyHeartbeat() {
+    flushStudy();
+    if (studyTimer) clearInterval(studyTimer);
+    studyTimer = null;
+    studyLastTick = 0;
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') flushStudy();
+    else studyLastTick = Date.now();
+  });
+
+  function formatStudy(minutes) {
+    if (!minutes) return '0 min';
+    if (minutes < 60) return minutes + ' min';
+    const h = Math.floor(minutes / 60);
+    const m = minutes % 60;
+    return h + 'h' + (m ? ' ' + m + 'm' : '');
+  }
+
+  async function leaderboardModal() {
+    const modal = openModal('🏆 Subject leaderboard',
+      'Ranked by study time + pages edited (1 point per study minute, 5 per page). Just you against you.', true);
+    const toggle = el('div', 'row-gap rank-toggle');
+    const monthBtn = el('button', 'pill-btn solid', 'This month');
+    const allBtn = el('button', 'pill-btn', 'All time');
+    toggle.append(monthBtn, allBtn);
+    const body = el('div', 'rank-body');
+    modal.body.append(toggle, body);
+    const closeBtn = el('button', 'pill-btn solid', 'Close');
+    closeBtn.onclick = closeModal;
+    modal.actions.appendChild(closeBtn);
+
+    async function render(period) {
+      monthBtn.classList.toggle('solid', period === 'month');
+      allBtn.classList.toggle('solid', period === 'all');
+      body.innerHTML = '';
+      body.appendChild(el('p', 'muted', 'Counting your study time…'));
+      let data;
+      try { data = await Store.leaderboard(period); }
+      catch (e) {
+        body.innerHTML = '';
+        body.appendChild(el('p', 'muted', 'Leaderboard needs a newer backend: ' + e.message));
+        return;
+      }
+      body.innerHTML = '';
+      const rows = (data && data.rows) || [];
+      if (!rows.length) {
+        body.appendChild(el('div', 'rank-empty',
+          period === 'month'
+            ? 'No study time logged this month yet — open a notebook and the clock starts. 🌸'
+            : 'No study time logged yet — open a notebook and the clock starts. 🌸'));
+        return;
+      }
+      body.appendChild(el('p', 'muted small rank-totals',
+        'Total: ' + formatStudy(data.totals.studyMinutes) + ' studied · ' +
+        data.totals.pagesEdited + (data.totals.pagesEdited === 1 ? ' page' : ' pages') + ' edited'));
+      // Podium: 2nd, 1st, 3rd (visual order), then the rest as a list.
+      const medals = ['🥇', '🥈', '🥉'];
+      const podium = el('div', 'rank-podium');
+      [rows[1], rows[0], rows[2]].forEach((row) => {
+        if (!row) { podium.appendChild(el('div', 'rank-pod rank-pod-empty')); return; }
+        const pod = el('div', 'rank-pod rank-pod-' + row.rank);
+        const cover = el('div', 'rank-cover');
+        if (row.coverColor) cover.style.background = row.coverColor;
+        cover.textContent = (row.title || '?').slice(0, 1).toUpperCase();
+        pod.append(
+          el('div', 'rank-medal', medals[row.rank - 1]),
+          cover,
+          el('b', 'rank-pod-title', row.title),
+          el('span', 'muted small', formatStudy(row.studyMinutes) + ' · ' + row.pagesEdited + ' pages'),
+          el('span', 'rank-score', row.score + ' pts'),
+          el('div', 'rank-stand', String(row.rank)),
+        );
+        podium.appendChild(pod);
+      });
+      body.appendChild(podium);
+      const max = rows[0].score || 1;
+      const list = el('div', 'rank-list');
+      rows.forEach((row) => {
+        const item = el('div', 'rank-row');
+        const dot = el('span', 'rank-dot');
+        if (row.coverColor) dot.style.background = row.coverColor;
+        const main = el('div', 'grow');
+        const titleLine = el('div', 'rank-title-line');
+        titleLine.append(
+          el('b', null, row.rank + '. ' + row.title),
+          el('span', 'muted small', row.bookcaseTitle ? ' · ' + row.bookcaseTitle : ''),
+        );
+        const bar = el('div', 'rank-bar');
+        const fill = el('div', 'rank-bar-fill');
+        fill.style.width = Math.max(3, Math.round((row.score / max) * 100)) + '%';
+        if (row.coverColor) fill.style.background = row.coverColor;
+        bar.appendChild(fill);
+        main.append(titleLine, bar);
+        item.append(dot, main, el('span', 'rank-meta',
+          formatStudy(row.studyMinutes) + ' · ' + row.pagesEdited + ' pg · ' + row.score + ' pts'));
+        list.appendChild(item);
+      });
+      body.appendChild(list);
+    }
+    monthBtn.onclick = () => render('month');
+    allBtn.onclick = () => render('all');
+    render('month');
+  }
+
+  /* ---------------- morning quote card ----------------
+     Shown once on the first open of each day (settings.lastQuoteDate),
+     unless turned off in Settings. Quotes are bundled (quotes.js). */
+  function showQuoteCard() {
+    if (!window.MacNotesQuotes) return;
+    let quote = window.MacNotesQuotes.quoteOfDay(dateKey(new Date()));
+    const back = el('div', 'modal-backdrop quote-backdrop');
+    const card = el('div', 'quote-card');
+    const hour = new Date().getHours();
+    const greeting = hour < 12 ? '☀️ Good morning' : (hour < 18 ? '🌤️ Good afternoon' : '🌙 Good evening');
+    const text = el('p', 'quote-text');
+    const author = el('p', 'quote-author');
+    function paint() {
+      text.textContent = '“' + quote.text + '”';
+      author.textContent = quote.author ? '— ' + quote.author : '';
+      author.classList.toggle('hidden', !quote.author);
+    }
+    paint();
+    const shuffleBtn = el('button', 'pill-btn', '🔀 New quote');
+    shuffleBtn.onclick = () => { quote = window.MacNotesQuotes.randomQuote(quote.index); paint(); };
+    const startBtn = el('button', 'pill-btn solid', 'Start studying 🌸');
+    const dismiss = () => back.remove();
+    startBtn.onclick = dismiss;
+    const offBtn = el('button', 'quote-off', 'Don’t show these again');
+    offBtn.onclick = async () => {
+      state.settings.morningQuote = false;
+      try { await Store.saveSettings({ morningQuote: false }); } catch (e) { /* session only */ }
+      dismiss();
+      toast('Morning quotes off — turn them back on in Settings');
+    };
+    const actions = el('div', 'quote-actions');
+    actions.append(shuffleBtn, startBtn);
+    card.append(el('div', 'quote-greeting', greeting), text, author, actions, offBtn);
+    back.appendChild(card);
+    back.addEventListener('pointerdown', (e) => { if (e.target === back) dismiss(); });
+    $('modal-root').appendChild(back);
+    startBtn.focus();
+  }
+
+  async function maybeShowMorningQuote() {
+    if (state.settings.morningQuote === false) return;
+    const today = dateKey(new Date());
+    if (state.settings.lastQuoteDate === today) return;
+    state.settings.lastQuoteDate = today;
+    try { await Store.saveSettings({ lastQuoteDate: today }); } catch (e) { /* older backend */ }
+    showQuoteCard();
+  }
+
   /* ---------------- settings: backup + shortcuts ---------------- */
   async function loadSettings() {
     try {
@@ -1814,6 +1992,11 @@
         state.settings = {
           autoBackup: !!s.autoBackup,
           backupFolder: s.backupFolder || '',
+          backupIntervalHours: [1, 3, 6, 12, 24].includes(s.backupIntervalHours) ? s.backupIntervalHours : 1,
+          backupKeepRecent: s.backupKeepRecent || 24,
+          backupKeepDaily: s.backupKeepDaily == null ? 7 : s.backupKeepDaily,
+          morningQuote: s.morningQuote !== false,
+          lastQuoteDate: s.lastQuoteDate || null,
           shortcuts: Array.isArray(s.shortcuts) ? s.shortcuts : [],
         };
       }
@@ -2164,11 +2347,123 @@
     const autoText = el('div', 'grow');
     autoText.appendChild(el('b', null, 'Automatic backup'));
     autoText.appendChild(el('div', 'muted small',
-      'Backup folder: ' + (state.settings.backupFolder || '(app default)')));
+      'A new versioned backup of the whole library on a schedule, keeping the last ' +
+      state.settings.backupKeepRecent + ' versions plus one per day for ' +
+      state.settings.backupKeepDaily + ' days. Folder: ' +
+      (state.settings.backupFolder || '(app default: backups inside MacNotes data)')));
     const autoCheck = el('input'); autoCheck.type = 'checkbox'; autoCheck.checked = !!state.settings.autoBackup;
     autoCheck.style.cssText = 'width:20px;height:20px;accent-color:var(--accent)';
     autoRow.append(autoText, autoCheck);
     modal.body.appendChild(autoRow);
+
+    const intervalRow = el('div', 'settings-row');
+    const intervalText = el('div', 'grow');
+    intervalText.appendChild(el('b', null, 'Backup every'));
+    intervalText.appendChild(el('div', 'muted small', 'How often a new backup version is made while MacNotes is open.'));
+    const intervalSelect = el('select');
+    [[1, '1 hour'], [3, '3 hours'], [6, '6 hours'], [12, '12 hours'], [24, '24 hours']].forEach(([v, label]) => {
+      const opt = el('option', null, label); opt.value = String(v); intervalSelect.appendChild(opt);
+    });
+    intervalSelect.value = String(state.settings.backupIntervalHours || 1);
+    intervalRow.append(intervalText, intervalSelect);
+    modal.body.appendChild(intervalRow);
+
+    // Backup versions: storage size, back up now, prune, restore/delete.
+    const versionsBox = el('div', 'backup-versions');
+    modal.body.appendChild(versionsBox);
+    async function renderBackupVersions() {
+      versionsBox.innerHTML = '';
+      let data;
+      try { data = await Store.listBackups(); }
+      catch (e) {
+        versionsBox.appendChild(el('p', 'muted small', 'Backup versions need a newer backend.'));
+        return;
+      }
+      const head = el('div', 'backup-head');
+      head.appendChild(el('b', null, 'Backup versions'));
+      head.appendChild(el('span', 'muted small',
+        data.count + (data.count === 1 ? ' version' : ' versions') + ' · ' +
+        formatBytes(data.totalBytes) + ' total'));
+      const nowBtn = el('button', 'pill-btn', '💾 Back up now');
+      nowBtn.onclick = async () => {
+        nowBtn.disabled = true;
+        try {
+          const res = await Store.createBackup();
+          toast('Backup saved (' + formatBytes(res.bytes) + ')' +
+            (res.pruned && res.pruned.length ? ' · pruned ' + res.pruned.length + ' old' : ''));
+        } catch (e) { toast('Backup failed: ' + e.message); }
+        renderBackupVersions();
+      };
+      const pruneBtn = el('button', 'pill-btn', '🧹 Prune old');
+      pruneBtn.onclick = async () => {
+        try {
+          const res = await Store.pruneBackups();
+          toast(res.pruned.length
+            ? 'Pruned ' + res.pruned.length + ' old version(s), freed ' + formatBytes(res.freedBytes)
+            : 'Nothing to prune — already within the keep limit');
+        } catch (e) { toast('Prune failed: ' + e.message); }
+        renderBackupVersions();
+      };
+      const headActions = el('div', 'row-gap');
+      headActions.append(nowBtn, pruneBtn);
+      head.appendChild(headActions);
+      versionsBox.appendChild(head);
+      versionsBox.appendChild(el('div', 'muted small backup-folder', data.folder));
+      if (!data.versions.length) {
+        versionsBox.appendChild(el('p', 'muted small',
+          'No backup versions yet. Turn on automatic backup above, or press “Back up now”.'));
+        return;
+      }
+      const list = el('div', 'version-list');
+      data.versions.forEach((v, i) => {
+        const row = el('div', 'v-row');
+        const when = new Date(v.createdAt);
+        const label = when.toLocaleDateString('en-GB') + ' ' +
+          when.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+        const kind = v.kind === 'pre-restore' ? ' · safety copy before a restore'
+          : (v.kind === 'legacy' ? ' · daily backup' : '');
+        row.appendChild(el('span', 'grow', (i === 0 ? '⭐ ' : '') + label + kind));
+        row.appendChild(el('span', 'muted small', formatBytes(v.bytes)));
+        const restoreBtn = el('button', 'pill-btn', 'Restore');
+        restoreBtn.onclick = async () => {
+          if (!window.confirm('Restore the backup from ' + label +
+            '? Your current library will be replaced (a safety backup of it is made first).')) return;
+          restoreBtn.disabled = true;
+          try {
+            await Store.restoreBackup(v.name);
+            toast('Library restored — reloading…');
+            setTimeout(() => location.reload(), 600);
+          } catch (e) {
+            toast('Restore failed: ' + e.message);
+            restoreBtn.disabled = false;
+          }
+        };
+        row.appendChild(restoreBtn);
+        if (i > 0) { // the newest version is never deletable from here
+          const delBtn = el('button', 'pill-btn danger', 'Delete');
+          delBtn.onclick = async () => {
+            if (!window.confirm('Delete the backup from ' + label + '?')) return;
+            try { await Store.deleteBackup(v.name); } catch (e) { toast(e.message); }
+            renderBackupVersions();
+          };
+          row.appendChild(delBtn);
+        }
+        list.appendChild(row);
+      });
+      versionsBox.appendChild(list);
+    }
+    renderBackupVersions();
+
+    const quoteRow = el('div', 'settings-row');
+    const quoteText = el('div', 'grow');
+    quoteText.appendChild(el('b', null, 'Morning quote'));
+    quoteText.appendChild(el('div', 'muted small',
+      'A motivational quote card the first time you open MacNotes each day.'));
+    const quoteCheck = el('input'); quoteCheck.type = 'checkbox';
+    quoteCheck.checked = state.settings.morningQuote !== false;
+    quoteCheck.style.cssText = 'width:20px;height:20px;accent-color:var(--accent)';
+    quoteRow.append(quoteText, quoteCheck);
+    modal.body.appendChild(quoteRow);
 
     // AI status (zero setup for the owner; Mie provisions the key file)
     if (window.MacNotesAI) window.MacNotesAI.renderSettingsSection(modal.body);
@@ -2205,8 +2500,11 @@
     }
     modalButtons(modal, 'Save settings', async () => {
       state.settings = {
+        ...state.settings,
         autoBackup: autoCheck.checked,
         backupFolder: state.settings.backupFolder || '',
+        backupIntervalHours: Number(intervalSelect.value) || 1,
+        morningQuote: quoteCheck.checked,
         shortcuts: slots.map((s) => ({ key: s.key, action: s.select.value })).filter((s) => s.key),
       };
       try { await Store.saveSettings(state.settings); toast('Settings saved ⚙️'); }
@@ -2227,6 +2525,8 @@
 
   function wireHome() {
     $('btn-settings').onclick = settingsModal;
+    const rankBtn = $('btn-leaderboard');
+    if (rankBtn) rankBtn.onclick = leaderboardModal;
     window.PixelHome.init($('pixel-canvas'), {
       paletteOf,
       onNotebook: (bc, nb) => openNotebook(bc.id, nb.id),
@@ -2304,6 +2604,7 @@
     await loadWhiteboard();
     showView('home');
     setStatus('Ready 🌸');
+    maybeShowMorningQuote();
   }
   document.addEventListener('DOMContentLoaded', () => {
     init().catch((e) => { setStatus('Startup error: ' + e.message); toast(e.message); });

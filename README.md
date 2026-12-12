@@ -81,16 +81,30 @@ new releases.
   notebook, and flashcards + a short quiz. Zero setup for the owner (Mie
   provisions the key file; see "AI features" below). Screenshots:
   `docs/shots/ai-panel.png` / `ai-flashcards.png`.
+- **Subject leaderboard** (🏆 Ranking, top bar): notebooks ranked by study
+  time (credited while a notebook is open and visible) + pages edited
+  (distinct pages per day), podium + list, **This month / All time**
+  toggle. Activity aggregates live in `activity.json`.
+  Screenshot: `docs/shots/leaderboard.png`.
+- **Morning quote**: a motivational quote card (bundled English +
+  Vietnamese quotes, `renderer/quotes.js`) on the first open each day,
+  with a shuffle button; can be turned off on the card or in Settings.
+  Screenshot: `docs/shots/morning-quote.png`.
 - Settings: check for updates (see Updating MacNotes below; a quiet
   launch check only dots the Settings button when an update is waiting),
-  export library zip, auto-backup toggle + folder display,
+  export library zip, **scheduled versioned backups** (every 1/3/6/12/24h
+  while the app is open; keeps the last 24 versions + one per day for
+  7 days; version list with storage size, back-up-now, prune, restore —
+  restore makes a safety copy first — and delete), morning-quote toggle,
+  screenshot: `docs/shots/backup-settings.png`,
   shortcut mapping for the Deco 640's 8 hardware keys (click slot, press
   combo, map to undo/redo/tools/new page/…). Page version history list +
   restore per page.
 - Backend details: library search covers bookcase/notebook titles and page
   text boxes; reminder notifications fire natively at due time (once only,
   persisted); settings in `settings.json`, whole-library ZIP backup manual or
-  auto (daily + on quit); page version history keeps one snapshot per page
+  scheduled-versioned (see above; backup zips never contain the backups
+  folder itself, the updater token, or the AI key); page version history keeps one snapshot per page
   per day (newest 30). Notebook password lock is a **privacy lock, not
   encryption** — page files on disk remain plain JSON. Drawing tool names +
   stroke formats are documented at the top of `renderer/draw.js`.

@@ -14,6 +14,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { execFileSync } = require('child_process');
+const Activity = require('./activity.js');
 
 function bcDir(baseDir, bcId) { return path.join(baseDir, 'bookcases', bcId); }
 function nbDir(baseDir, bcId, nbId) { return path.join(bcDir(baseDir, bcId), 'notebooks', nbId); }
@@ -463,6 +464,7 @@ function savePage(baseDir, bcId, notebookId, page) {
   const clean = normalizePage(page, meta);
   snapshotPage(baseDir, bcId, notebookId, page.id); // version history, before overwrite
   writeJsonAtomic(pagePath(baseDir, bcId, notebookId, page.id), clean);
+  try { Activity.recordPageEdit(baseDir, bcId, notebookId, page.id); } catch { /* stats never block a save */ }
   if (!(meta.pageOrder || []).includes(page.id)) {
     meta.pageOrder = [...(meta.pageOrder || []), page.id];
   }
@@ -630,13 +632,29 @@ function readAsset(baseDir, bcId, notebookId, relPath) {
 
 function settingsFile(baseDir) { return path.join(baseDir, 'settings.json'); }
 
+const BACKUP_INTERVALS = [1, 3, 6, 12, 24];
+
 function getSettings(baseDir) {
   const data = readJson(settingsFile(baseDir), null) || {};
   return {
     backupFolder: typeof data.backupFolder === 'string' && data.backupFolder ? data.backupFolder : null,
     autoBackup: !!data.autoBackup,
-    shortcuts: data.shortcuts && typeof data.shortcuts === 'object' && !Array.isArray(data.shortcuts)
-      ? data.shortcuts : {},
+    // Scheduled versioned backups (main/backup.js): hourly by default,
+    // keep the last 24 versions + one per day for 7 more days.
+    backupIntervalHours: BACKUP_INTERVALS.includes(data.backupIntervalHours)
+      ? data.backupIntervalHours : 1,
+    backupKeepRecent: Number.isInteger(data.backupKeepRecent) && data.backupKeepRecent >= 1
+      ? Math.min(data.backupKeepRecent, 200) : 24,
+    backupKeepDaily: Number.isInteger(data.backupKeepDaily) && data.backupKeepDaily >= 0
+      ? Math.min(data.backupKeepDaily, 60) : 7,
+    // Morning quote card (renderer/quotes.js): on unless turned off;
+    // lastQuoteDate is the yyyy-mm-dd it was last shown.
+    morningQuote: data.morningQuote !== false,
+    lastQuoteDate: typeof data.lastQuoteDate === 'string' ? data.lastQuoteDate : null,
+    // The renderer stores an array of {key, action}; older files may
+    // hold an object. Accept both, hand back what was stored.
+    shortcuts: Array.isArray(data.shortcuts) ? data.shortcuts
+      : (data.shortcuts && typeof data.shortcuts === 'object' ? data.shortcuts : []),
   };
 }
 
@@ -650,9 +668,34 @@ function saveSettings(baseDir, patch) {
     settings.backupFolder = patch.backupFolder || null;
   }
   if ('autoBackup' in patch) settings.autoBackup = !!patch.autoBackup;
+  if ('backupIntervalHours' in patch) {
+    if (!BACKUP_INTERVALS.includes(patch.backupIntervalHours)) {
+      throw new Error('Invalid backupIntervalHours (needs one of ' + BACKUP_INTERVALS.join('|') + ')');
+    }
+    settings.backupIntervalHours = patch.backupIntervalHours;
+  }
+  if ('backupKeepRecent' in patch) {
+    if (!Number.isInteger(patch.backupKeepRecent) || patch.backupKeepRecent < 1 || patch.backupKeepRecent > 200) {
+      throw new Error('Invalid backupKeepRecent (needs an integer 1-200)');
+    }
+    settings.backupKeepRecent = patch.backupKeepRecent;
+  }
+  if ('backupKeepDaily' in patch) {
+    if (!Number.isInteger(patch.backupKeepDaily) || patch.backupKeepDaily < 0 || patch.backupKeepDaily > 60) {
+      throw new Error('Invalid backupKeepDaily (needs an integer 0-60)');
+    }
+    settings.backupKeepDaily = patch.backupKeepDaily;
+  }
+  if ('morningQuote' in patch) settings.morningQuote = !!patch.morningQuote;
+  if ('lastQuoteDate' in patch) {
+    if (patch.lastQuoteDate !== null && !/^\d{4}-\d{2}-\d{2}$/.test(String(patch.lastQuoteDate))) {
+      throw new Error('Invalid lastQuoteDate (needs yyyy-mm-dd or null)');
+    }
+    settings.lastQuoteDate = patch.lastQuoteDate;
+  }
   if ('shortcuts' in patch) {
-    if (!patch.shortcuts || typeof patch.shortcuts !== 'object' || Array.isArray(patch.shortcuts)) {
-      throw new Error('Invalid shortcuts (needs an object)');
+    if (!patch.shortcuts || typeof patch.shortcuts !== 'object') {
+      throw new Error('Invalid shortcuts (needs an array or object)');
     }
     settings.shortcuts = patch.shortcuts;
   }
@@ -672,7 +715,8 @@ function exportLibraryZip(baseDir, destPath) {
   // The updater's GitHub token, pending-update marker, and the Gemini
   // API key config are local machine state / secrets, never library
   // data: keep them out of every backup.
-  const excludes = ['*.tmp-*', 'updater-token.json', 'updater-pending.json', 'ai-config.json'];
+  const excludes = ['*.tmp-*', 'updater-token.json', 'updater-pending.json', 'ai-config.json',
+    'backups/*', '.restore-staging-*/*'];
   const rel = path.relative(path.resolve(baseDir), path.resolve(destPath));
   if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) excludes.push(rel);
   const args = ['-r', '-q', path.resolve(destPath), '.', '-x', ...excludes];
@@ -686,7 +730,25 @@ function exportLibraryZip(baseDir, destPath) {
   return { path: destPath, bytes: fs.statSync(destPath).size };
 }
 
+/* Personal subject leaderboard: activity aggregates joined with the
+   notebooks that still exist (deleted ones drop off the board). */
+function getLeaderboard(baseDir, period) {
+  const catalog = {};
+  for (const bc of listBookcases(baseDir)) {
+    let notebooks;
+    try { notebooks = listNotebooks(baseDir, bc.id); } catch { continue; }
+    for (const nb of notebooks) {
+      catalog[bc.id + '/' + nb.id] = {
+        title: nb.title, bookcaseTitle: bc.title,
+        coverColor: nb.cover && nb.cover.color ? nb.cover.color : null,
+      };
+    }
+  }
+  return Activity.leaderboard(baseDir, period === 'all' ? 'all' : 'month', catalog);
+}
+
 module.exports = {
+  getLeaderboard,
   listBookcases, createBookcase, renameBookcase, deleteBookcase, setBookcasePalette,
   listNotebooks, createNotebook, renameNotebook, deleteNotebook, getNotebook,
   setNotebookCover, setNotebookPaper, importPdfBook, getBookPdf,
