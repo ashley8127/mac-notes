@@ -117,7 +117,7 @@ contextBridge.exposeInMainWorld('macNotes', {
                pages: JSON.parse(JSON.stringify(pages)) };
     },
     savePage: async () => ({}),
-    getSettings: async () => ({ autoBackup: true, backupFolder: null, shortcuts: [
+    getSettings: async () => ({ autoBackup: true, backupFolder: null, profilePromptDismissed: true, shortcuts: [
       { key: 'Ctrl+Z', action: 'undo' }, { key: 'Ctrl+Shift+Z', action: 'redo' },
       { key: 'P', action: 'pen' },
     ] }),
@@ -627,6 +627,7 @@ app.whenReady().then(async () => {
   await sleep(700);
   await shot('ai-chat-light');
   await clickText('🃏 Flashcards & quiz');
+  await clickText('🃏 Make flashcards & quiz');
   await sleep(700);
   await shot('ai-flashcards-light');
   await clickText('🎯 Quiz');

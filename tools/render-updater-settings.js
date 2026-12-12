@@ -60,7 +60,7 @@ contextBridge.exposeInMainWorld('macNotes', {
   storage: {
     listBookcases: async () => bookcases,
     listNotebooks: async (bcId) => notebooks[bcId] || [],
-    getSettings: async () => ({ autoBackup: false, backupFolder: null, shortcuts: {} }),
+    getSettings: async () => ({ autoBackup: false, backupFolder: null, shortcuts: [], profilePromptDismissed: true }),
     saveSettings: async (s) => s,
     search: async () => [],
   },

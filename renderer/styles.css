@@ -91,7 +91,7 @@ html[data-theme="dark"] .room-stage{background:radial-gradient(120% 90% at 50% 0
   transform:translate(-50%,-150%);white-space:nowrap;max-width:80vw}
 html[data-theme="dark"] .room-tooltip{background:rgba(243,230,238,.95);color:#33244A}
 
-/* floating header + hint */
+/* floating header */
 .room-header{position:absolute;top:0;left:0;right:0;z-index:30;display:flex;justify-content:space-between;
   align-items:flex-start;gap:14px;padding:16px 20px;flex-wrap:wrap;pointer-events:none}
 .room-header>*{pointer-events:auto}
@@ -119,12 +119,8 @@ html[data-theme="dark"] .room-status{background:rgba(42,46,74,.8)}
 .search-item:hover{background:var(--accent-soft)}
 .search-item b{display:block;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .search-item span{font-size:12px;color:var(--muted);display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.room-hint{position:absolute;left:18px;bottom:14px;z-index:25;margin:0;max-width:min(520px,72vw);
-  background:rgba(255,249,251,.86);border:1.5px solid var(--border);color:var(--muted);
-  font-size:12px;font-weight:600;padding:7px 14px;border-radius:999px;box-shadow:var(--shadow-sm);backdrop-filter:blur(6px)}
-html[data-theme="dark"] .room-hint{background:rgba(42,46,74,.86)}
 @media(max-width:1120px){.brand-pill span{display:none}}
-@media(max-width:900px){.room-hint{display:none}
+@media(max-width:900px){
   .header-actions>*{width:118px;height:36px;flex-basis:118px}
   .search-box{flex-basis:118px;min-width:118px}.search-box input{height:36px}
   .room-status{line-height:36px}

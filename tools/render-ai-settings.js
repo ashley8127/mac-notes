@@ -76,7 +76,7 @@ contextBridge.exposeInMainWorld('macNotes', {
   storage: {
     listBookcases: async () => bookcases,
     listNotebooks: async () => [{ id: 'n1', title: 'DSA', pageCount: 24 }],
-    getSettings: async () => ({ autoBackup: false, backupFolder: null, shortcuts: [] }),
+    getSettings: async () => ({ autoBackup: false, backupFolder: null, shortcuts: [], profilePromptDismissed: true }),
     saveSettings: async (s) => s,
     search: async () => [],
   },

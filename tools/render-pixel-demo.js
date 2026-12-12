@@ -44,6 +44,7 @@ const demoData = {
   ],
   remindCount: 3,
   flashcardCount: 2,
+  musicPlaying: true,
 };
 
 function findElectron() {

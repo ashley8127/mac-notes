@@ -87,7 +87,7 @@ window.macNotes = {
     },
     search: async () => [{ bcId: 'bc1', bcTitle: 'Study', nbId: 'nb1',
       nbTitle: 'DSA', pageId: null, snippet: 'DSA' }],
-    getSettings: async () => ({}),
+    getSettings: async () => ({ shortcuts: [], profile: null, profilePromptDismissed: true }),
     saveSettings: async () => {},
   },
   organizer: {

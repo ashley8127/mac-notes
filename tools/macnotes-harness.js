@@ -2943,6 +2943,10 @@ function integrationChecks() {
     const html = readRepo('renderer/index.html');
     assert(html.includes('music.js') && html.includes('pen-settings.js') &&
       html.includes('spread.js'), 'index.html must load music + pen-settings + spread');
+    assert(!html.includes('room-hint') && !html.includes('Click a spine to open it'),
+      'bottom hint bar must stay removed (owner request, 0.6.0)');
+    assert(!readRepo('renderer/styles.css').includes('.room-hint'),
+      'room-hint CSS must stay removed');
     const ai = readRepo('renderer/ai.js');
     assert(ai.includes('openFlashcardLibrary'), 'flashcard library missing from ai.js');
     assert(ai.includes('data-ai-tab') || ai.includes('ai-tabs') || ai.includes('selectTab'),

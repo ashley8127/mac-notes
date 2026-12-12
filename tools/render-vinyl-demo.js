@@ -59,6 +59,7 @@ const demoData = {
   ],
   remindCount: 3,
   musicPlaying: true,
+  flashcardCount: 3,
 };
 
 const demoMusic = {
