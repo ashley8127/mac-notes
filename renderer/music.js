@@ -5,7 +5,7 @@
    URLs (mp3/ogg/wav/m4a/aac/flac/opus, extensionless radio) as
    extra sources; YouTube / other embed pages and playlist files
    cannot play inside the app: they can still be saved, are badged
-   "Unsupported", and clicking one explains why. Playback runs on
+  "Unsupported", and clicking one explains why. Playback runs on
    one module-level HTMLAudio element, so it keeps going while
    navigating the app; a mini player bar (body level, outside every
    view) shows the current track with play/pause, next and stop.
@@ -15,13 +15,13 @@
    Store.saveSettings({ music })), with a localStorage mirror as
    fallback when the bridge is unavailable. */
 (function () {
-  'use strict';
+ 'use strict';
 
   /* ---------------- pure helpers (harness-tested) ---------------- */
   var EMBED_HOSTS = [
-    'youtube.com', 'youtu.be', 'music.youtube.com',
-    'open.spotify.com', 'spotify.com', 'soundcloud.com',
-    'music.apple.com', 'bandcamp.com', 'vimeo.com', 'twitch.tv',
+   'youtube.com', 'youtu.be', 'music.youtube.com',
+   'open.spotify.com', 'spotify.com', 'soundcloud.com',
+   'music.apple.com', 'bandcamp.com', 'vimeo.com', 'twitch.tv',
   ];
   /* Bundled soundtrack: audio-only opus files shipped in the app
      (renderer/music/), selected from the owner's links for variety
@@ -69,20 +69,20 @@
       host === 'music.youtube.com' || host.endsWith('.youtube.com');
     if (isYoutube) {
       return { kind: 'youtube', message: 'YouTube links cannot play inside MacNotes yet. ' +
-        'Add a direct audio stream URL instead (mp3, ogg or a radio stream).' };
+       'Add a direct audio stream URL instead (mp3, ogg or a radio stream).' };
     }
     if (EMBED_HOSTS.some(function (h) { return host === h || host.endsWith('.' + h); })) {
       return { kind: 'embed', message: 'That site only offers an embed page, which cannot play ' +
-        'inside MacNotes. Add a direct audio stream URL instead (mp3, ogg or a radio stream).' };
+       'inside MacNotes. Add a direct audio stream URL instead (mp3, ogg or a radio stream).' };
     }
     var path = parsed.pathname.toLowerCase();
     if (/\.(m3u8|m3u|pls)$/.test(path)) {
       return { kind: 'playlist', message: 'Playlist files (.m3u, .m3u8, .pls) are not supported. ' +
-        'Open the playlist and add the direct stream URL inside it.' };
+       'Open the playlist and add the direct stream URL inside it.' };
     }
     if (/\.(html?|php|aspx?)$/.test(path)) {
       return { kind: 'embed', message: 'That link is a web page, not an audio stream. ' +
-        'Add a direct audio stream URL instead (mp3, ogg or a radio stream).' };
+       'Add a direct audio stream URL instead (mp3, ogg or a radio stream).' };
     }
     return { kind: 'audio', message: '' };
   }
@@ -204,7 +204,7 @@
       if (!loadedId) return;
       var track = allTracks().find(function (s) { return s.id === loadedId; });
       setStatus('Could not play "' + (track ? track.title : 'that source') +
-        '". Check the URL is a direct audio stream (mp3, ogg or radio).');
+       '". Check the URL is a direct audio stream (mp3, ogg or radio).');
       stopped = true;
       render();
     });
@@ -239,7 +239,7 @@
     if (promise && promise.catch) {
       promise.catch(function () {
         setStatus('Could not play "' + track.title +
-          '". Check the URL is a direct audio stream (mp3, ogg or radio).');
+         '". Check the URL is a direct audio stream (mp3, ogg or radio).');
         render();
       });
     }
@@ -315,13 +315,13 @@
     }
     if (els.loopBtn) {
       els.loopBtn.classList.toggle('active', settings.loop !== 'off');
-      els.loopBtn.textContent = settings.loop === 'one' ? '🔂' : '🔁';
+      els.loopBtn.innerHTML = window.MNIcon(settings.loop === 'one' ? 'repeat1' : 'repeat');
       els.loopBtn.title = settings.loop === 'one' ? 'Loop this track'
         : settings.loop === 'all' ? 'Loop playlist' : 'Loop off';
     }
-    els.playBtn.textContent = playing ? '❚❚' : '▶';
+    els.playBtn.innerHTML = window.MNIcon(playing ? 'pause' : 'play');
     els.playBtn.title = playing ? 'Pause' : 'Play';
-    els.miniPlay.textContent = playing ? '❚❚' : '▶';
+    els.miniPlay.innerHTML = window.MNIcon(playing ? 'pause' : 'play');
     els.miniPlay.title = playing ? 'Pause' : 'Play';
     els.volume.value = String(Math.round(settings.volume * 100));
     els.volumeLabel.textContent = Math.round(settings.volume * 100) + '%';
@@ -336,7 +336,7 @@
         (kind.kind !== 'audio' ? ' unsupported' : '');
       var disc = document.createElement('span');
       disc.className = 'music-disc' + (source.id === currentId && playing ? ' spinning' : '');
-      disc.textContent = '◉';
+      disc.innerHTML = window.MNIcon('disc');
       var grow = document.createElement('div');
       grow.className = 'grow';
       var title = document.createElement('b');
@@ -458,7 +458,7 @@
       if (addSource(els.addTitle.value, els.addUrl.value)) {
         els.addTitle.value = '';
         els.addUrl.value = '';
-        if (deps.toast) deps.toast('Music source added 🎵');
+        if (deps.toast) deps.toast('Music source added ');
       }
     };
     [els.addTitle, els.addUrl].forEach(function (input) {

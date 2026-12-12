@@ -11,7 +11,7 @@
    owner switch provider, endpoint, model and key; the saved key
    itself is never sent back to this renderer. */
 (function () {
-  'use strict';
+ 'use strict';
 
   var deps = null; // injected by app.js: el/openModal/closeModal/toast/...
   var scope = 'notebook'; // 'page' | 'notebook' (summary + flashcards)
@@ -172,12 +172,12 @@
   async function copyText(text, label) {
     try {
       await navigator.clipboard.writeText(text);
-      deps.toast((label || 'Text') + ' copied ✓');
+      deps.toast((label || 'Text') + ' copied ');
     } catch (e) {
       var ta = document.createElement('textarea');
       ta.value = text; document.body.appendChild(ta);
       ta.select();
-      try { document.execCommand('copy'); deps.toast((label || 'Text') + ' copied ✓'); }
+      try { document.execCommand('copy'); deps.toast((label || 'Text') + ' copied '); }
       catch (e2) { deps.toast('Copy failed — select the text and press Cmd+C'); }
       ta.remove();
     }
@@ -226,7 +226,7 @@
   function showError(result, err, retry) {
     result.innerHTML = '';
     var box = el('div', 'ai-error');
-    box.appendChild(el('p', null, '⚠️ ' + (err && err.message ? err.message : String(err))));
+    box.appendChild(el('p', null, ' ' + (err && err.message ? err.message : String(err))));
     if (retry) {
       var btn = el('button', 'pill-btn', 'Try again');
       btn.onclick = retry;
@@ -248,10 +248,10 @@
     result.innerHTML = '';
     var box = el('div', 'ai-empty');
     box.appendChild(el('p', null,
-      'There is no text to work with yet — this ' +
+     'There is no text to work with yet — this ' +
       (scope === 'page' ? 'page' : 'notebook') +
-      ' is handwriting so far. Recognize the current page first, then I can use it.'));
-    var btn = el('button', 'pill-btn solid', '✍️ Recognize this page first');
+     ' is handwriting so far. Recognize the current page first, then I can use it.'));
+    var btn = el('button', 'pill-btn solid', ' Recognize this page first');
     btn.onclick = async function () {
       if (!panelCtx) return;
       panelCtx.selectTab('recognize');
@@ -280,7 +280,7 @@
     if (!hasContent) {
       result.innerHTML = '';
       result.appendChild(el('div', 'ai-empty',
-        'This page looks empty — write something first, then recognize it. 🌸'));
+       'This page looks empty — write something first, then recognize it. '));
       return null;
     }
     setBusy(true, actionBtns);
@@ -292,14 +292,14 @@
       var text = String(out.text || '').trim();
       deps.onRecognized(text); // saved as page.aiText for summary/chat/cards
       result.innerHTML = '';
-      result.appendChild(el('h4', 'ai-heading', '✍️ Recognized text'));
+      result.appendChild(el('h4', 'ai-heading', ' Recognized text'));
       result.appendChild(el('p', 'muted small',
-        'Saved with this page, so Summarize, Ask and Flashcards can use it. You can edit it before copying or inserting.'));
+       'Saved with this page, so Summarize, Ask and Flashcards can use it. You can edit it before copying or inserting.'));
       var area = el('textarea', 'ai-textarea');
       area.rows = 10; area.value = text;
       result.appendChild(area);
       var row = el('div', 'row-gap ai-actions');
-      var copyBtn = el('button', 'pill-btn', '📋 Copy text');
+      var copyBtn = el('button', 'pill-btn', ' Copy text');
       copyBtn.onclick = function () { copyText(area.value, 'Recognized text'); };
       var insertBtn = el('button', 'pill-btn solid', 'Insert as text box on page');
       insertBtn.onclick = function () {
@@ -307,7 +307,7 @@
         if (!edited) { deps.toast('Nothing to insert — the text is empty'); return; }
         deps.onRecognized(edited);
         deps.insertTextBox(edited);
-        deps.toast('Inserted as a text box ✓');
+        deps.toast('Inserted as a text box ');
         deps.closeModal();
       };
       row.append(copyBtn, insertBtn);
@@ -333,12 +333,12 @@
       var out = await callAi('summarize', { scope: scope, title: notebookTitle(nb), text: text });
       result.innerHTML = '';
       result.appendChild(el('h4', 'ai-heading',
-        '📝 Summary — ' + (scope === 'page' ? 'this page' : 'whole notebook')));
+       ' Summary — ' + (scope === 'page' ? 'this page' : 'whole notebook')));
       var body = el('div', 'ai-rich');
       renderRichText(body, out.text);
       result.appendChild(body);
       var row = el('div', 'row-gap ai-actions');
-      var copyBtn = el('button', 'pill-btn', '📋 Copy summary');
+      var copyBtn = el('button', 'pill-btn', ' Copy summary');
       copyBtn.onclick = function () { copyText(out.text, 'Summary'); };
       row.appendChild(copyBtn);
       result.appendChild(row);
@@ -362,7 +362,7 @@
     var history = chatByNotebook[nbId];
 
     result.innerHTML = '';
-    result.appendChild(el('h4', 'ai-heading', '💬 Ask about “' + notebookTitle(nb) + '”'));
+    result.appendChild(el('h4', 'ai-heading', ' Ask about “' + notebookTitle(nb) + '”'));
     var log = el('div', 'ai-chat-log');
     result.appendChild(log);
     var formRow = el('div', 'ai-chat-form');
@@ -382,7 +382,7 @@
       return b;
     }
     if (!history.length) {
-      bubble('model', 'Hi! Ask me anything about this notebook — definitions, explanations, or a quick recap before your exam. 🌸');
+      bubble('model', 'Hi! Ask me anything about this notebook — definitions, explanations, or a quick recap before your exam. ');
     } else {
       history.forEach(function (h) { bubble(h.role, h.text); });
     }
@@ -413,7 +413,7 @@
         bubble('model', out.text);
       } catch (err) {
         thinking.remove();
-        var errBubble = bubble('model', '⚠️ ' + (err.message || String(err)));
+        var errBubble = bubble('model', ' ' + (err.message || String(err)));
         var retryBtn = el('button', 'pill-btn', 'Try again');
         retryBtn.onclick = function () { errBubble.remove(); send(q); };
         errBubble.appendChild(document.createElement('br'));
@@ -460,11 +460,11 @@
     result.innerHTML = '';
     if (opts.saved) {
       result.appendChild(el('p', 'muted small ai-saved-note',
-        'Saved to Flashcard sets — find it on the book stack on your desk. 🃏'));
+       'Saved to Flashcard sets — find it on the book stack on your desk. '));
     }
     var tabs = el('div', 'row-gap ai-actions');
-    var cardsTab = el('button', 'choice', '🃏 Flashcards (' + cards.length + ')');
-    var quizTab = el('button', 'choice', '🎯 Quiz (' + quiz.length + ')');
+    var cardsTab = el('button', 'choice', ' Flashcards (' + cards.length + ')');
+    var quizTab = el('button', 'choice', ' Quiz (' + quiz.length + ')');
     cardsTab.disabled = !cards.length;
     quizTab.disabled = !quiz.length;
     tabs.append(cardsTab, quizTab);
@@ -507,7 +507,7 @@
       var next = el('button', 'pill-btn', 'Next ›');
       next.disabled = cardIdx >= cards.length - 1;
       next.onclick = function () { cardIdx++; flipped = false; render(); };
-      var shuffle = el('button', 'pill-btn', '🔀 Shuffle');
+      var shuffle = el('button', 'pill-btn', ' Shuffle');
       shuffle.onclick = function () {
         for (var i = cards.length - 1; i > 0; i--) {
           var j = Math.floor(Math.random() * (i + 1));
@@ -522,7 +522,7 @@
     function renderQuiz() {
       if (quizIdx >= quiz.length) {
         var done = el('div', 'ai-quiz-done');
-        done.appendChild(el('h4', 'ai-heading', '🎉 Quiz finished'));
+        done.appendChild(el('h4', 'ai-heading', ' Quiz finished'));
         done.appendChild(el('p', 'ai-score', 'You scored ' + score + ' / ' + quiz.length));
         var again = el('button', 'pill-btn solid', 'Restart quiz');
         again.onclick = function () { quizIdx = 0; score = 0; answered = false; render(); };
@@ -532,7 +532,7 @@
       }
       var q = quiz[quizIdx];
       stage.appendChild(el('p', 'muted small', 'Question ' + (quizIdx + 1) + ' / ' + quiz.length +
-        ' · Score so far: ' + score));
+       ' · Score so far: ' + score));
       stage.appendChild(el('p', 'ai-quiz-question', q.question));
       var choices = el('div', 'ai-quiz-choices');
       var feedback = el('div', 'ai-quiz-feedback');
@@ -562,7 +562,7 @@
         reveal.disabled = true;
         feedback.innerHTML = '';
         feedback.appendChild(el('p', correct ? 'ai-feedback-ok' : 'ai-feedback-bad',
-          correct ? '✅ Correct!' : (picked < 0 ? '💡 Here is the answer.' : '❌ Not quite.')));
+          correct ? ' Correct!' : (picked < 0 ? ' Here is the answer.' : ' Not quite.')));
         if (q.explanation) feedback.appendChild(el('p', 'muted', q.explanation));
         var nextBtn = el('button', 'pill-btn solid',
           quizIdx >= quiz.length - 1 ? 'See my score' : 'Next question ›');
@@ -586,8 +586,8 @@
     return parts.join(' · ');
   }
   function openFlashcardLibrary() {
-    var modal = deps.openModal('🃏 Flashcard sets',
-      'Sets the AI made for you, saved on this Mac. Pick one to study again.', true);
+    var modal = deps.openModal(' Flashcard sets',
+     'Sets the AI made for you, saved on this Mac. Pick one to study again.', true);
     var close = el('button', 'pill-btn', '← Back to room');
     close.onclick = deps.closeModal;
     modal.actions.appendChild(close);
@@ -597,9 +597,9 @@
       var sets = listFlashcardSets();
       if (!sets.length) {
         var empty = el('div', 'ai-empty study-empty');
-        empty.appendChild(el('p', null, 'No flashcard sets yet. 🌸'));
+        empty.appendChild(el('p', null, 'No flashcard sets yet. '));
         empty.appendChild(el('p', 'muted',
-          'Open a notebook, tap ✨ AI, then “Flashcards & quiz” — the set you make will be saved here on the desk stack.'));
+         'Open a notebook, tap  AI, then “Flashcards & quiz” — the set you make will be saved here on the desk stack.'));
         modal.body.appendChild(empty);
         return;
       }
@@ -649,28 +649,28 @@
      inside a panel runs anything / can be disabled. */
   async function openPanel() {
     var nb = notebook();
-    if (!nb) { deps.toast('Open a notebook first, then tap ✨ AI'); return; }
-    var modal = deps.openModal('✨ AI tools',
-      'Your notes are sent to your AI provider only when you press an AI button — nothing leaves this Mac in the background. Provider, endpoint and model live in Settings → AI.', true);
+    if (!nb) { deps.toast('Open a notebook first, then tap  AI'); return; }
+    var modal = deps.openModal(' AI tools',
+     'Your notes are sent to your AI provider only when you press an AI button — nothing leaves this Mac in the background. Provider, endpoint and model live in Settings → AI.', true);
 
     var banner = el('div', 'ai-banner muted small', 'Checking AI setup…');
     modal.body.appendChild(banner);
 
     var TABS = [
-      { id: 'recognize', label: '✍️ Recognize handwriting',
+      { id: 'recognize', label: ' Recognize handwriting',
         desc: 'Transcribe the handwriting on the current page into text you can copy or insert as a text box. The recognized text is saved with the page, so the other tools can use it.',
-        action: '✍️ Recognize this page',
+        action: ' Recognize this page',
         run: function (result, btns) { runRecognize(result, btns); } },
-      { id: 'summarize', label: '📝 Summarize', scope: true,
+      { id: 'summarize', label: ' Summarize', scope: true,
         desc: 'A short summary with the key points, from the text on this page or in the whole notebook (recognized handwriting counts).',
-        action: '📝 Summarize',
+        action: ' Summarize',
         run: function (result, btns) { runSummarize(result, btns); } },
-      { id: 'ask', label: '💬 Ask a question',
+      { id: 'ask', label: ' Ask a question',
         desc: 'Chat about this notebook — definitions, explanations, or a quick recap before your exam. Answers use the text in the whole notebook.',
         action: null, run: null },
-      { id: 'flashcards', label: '🃏 Flashcards & quiz', scope: true,
+      { id: 'flashcards', label: ' Flashcards & quiz', scope: true,
         desc: 'Flip-card flashcards and a multiple-choice quiz made from this page or the whole notebook.',
-        action: '🃏 Make flashcards & quiz',
+        action: ' Make flashcards & quiz',
         run: function (result, btns) { runFlashcards(result, btns); } },
     ];
 
@@ -733,7 +733,7 @@
       if (configured === false) {
         entry.result.innerHTML = '';
         entry.result.appendChild(el('p', 'muted',
-          'Once Mie has set AI up on this Mac, you can ask questions here right away — you don’t need to enter anything yourself.'));
+         'Once Mie has set AI up on this Mac, you can ask questions here right away — you don’t need to enter anything yourself.'));
         entry.askStarted = false;
         return;
       }
@@ -783,12 +783,12 @@
         configured = true;
         // Model name up front in the dialog header area, so it is
         // always clear which model will answer.
-        banner.textContent = '🤖 Model: ' + (status.model || 'flash') +
-          ' (' + (status.providerLabel || 'Gemini') + ') — AI is ready ✓';
+        banner.textContent = ' Model: ' + (status.model || 'flash') +
+         ' (' + (status.providerLabel || 'Gemini') + ') — AI is ready ';
         banner.classList.add('ai-banner-ok', 'ai-banner-model');
       } else {
         configured = false;
-        banner.textContent = 'AI isn’t set up yet — ask Mie to set it up for you, or add an API key in Settings → AI 🌸';
+        banner.textContent = 'AI isn’t set up yet — ask Mie to set it up for you, or add an API key in Settings → AI ';
         banner.classList.add('ai-banner-warn');
         // Disable only the actions, never the tabs: every tab still
         // opens and explains itself.
@@ -797,7 +797,7 @@
       }
     } catch (err) {
       configured = false;
-      banner.textContent = '⚠️ ' + (err.message || String(err));
+      banner.textContent = ' ' + (err.message || String(err));
       banner.classList.add('ai-banner-warn');
       actionBtns.forEach(function (b) { b.disabled = true; });
     }
@@ -831,12 +831,12 @@
     var wrap = el('div', 'ai-settings');
     var head = el('div', 'settings-row');
     var headText = el('div', 'grow');
-    headText.appendChild(el('b', null, '✨ AI'));
+    headText.appendChild(el('b', null, ' AI'));
     var statusLine = el('div', 'muted small', 'Checking AI setup…');
     headText.appendChild(statusLine);
     headText.appendChild(el('div', 'muted small',
-      'Privacy: your notes are sent to your AI provider only when you press an AI button. ' +
-      'Nothing is sent in the background, the key stays on this Mac, and it is left out of library backups.'));
+     'Privacy: your notes are sent to your AI provider only when you press an AI button. ' +
+     'Nothing is sent in the background, the key stays on this Mac, and it is left out of library backups.'));
     head.appendChild(headText);
     wrap.appendChild(head);
 
@@ -869,8 +869,8 @@
       providerRow.appendChild(btn);
     });
     field('Provider', providerRow,
-      'Gemini is set up for you by Mie. Claude uses an Anthropic API key (console.anthropic.com). ' +
-      'OpenAI-compatible works with OpenAI, OpenRouter, Ollama, LM Studio and similar endpoints.');
+     'Gemini is set up for you by Mie. Claude uses an Anthropic API key (console.anthropic.com). ' +
+     'OpenAI-compatible works with OpenAI, OpenRouter, Ollama, LM Studio and similar endpoints.');
 
     /* Endpoint */
     var endpointInput = el('input', 'ai-setting-input');
@@ -878,7 +878,7 @@
     endpointInput.autocomplete = 'off';
     endpointInput.spellcheck = false;
     field('API endpoint (base URL)', endpointInput,
-      'Leave as the default unless your provider gave you a different base URL.');
+     'Leave as the default unless your provider gave you a different base URL.');
 
     /* Model: dropdown of sensible defaults + custom free text */
     var modelSelect = el('select', 'ai-setting-input');
@@ -890,7 +890,7 @@
     var modelBox = el('div', 'ai-model-box');
     modelBox.append(modelSelect, customModelInput);
     field('Model', modelBox,
-      'Handwriting recognition needs a vision-capable model. Pick “Custom model…” to type any model id your provider offers.');
+     'Handwriting recognition needs a vision-capable model. Pick “Custom model…” to type any model id your provider offers.');
     modelSelect.onchange = function () {
       customModelInput.classList.toggle('hidden', modelSelect.value !== '__custom__');
       if (modelSelect.value === '__custom__') customModelInput.focus();
@@ -903,7 +903,7 @@
     keyInput.type = 'password';
     keyInput.autocomplete = 'off';
     var keyHint = el('div', 'muted small',
-      'Stored only on this Mac. Leave blank to keep the saved key. Local endpoints (Ollama / LM Studio) usually need no key.');
+     'Stored only on this Mac. Leave blank to keep the saved key. Local endpoints (Ollama / LM Studio) usually need no key.');
     var keyField = field('API key', keyInput);
     keyField.appendChild(keyHint);
     keyInput.addEventListener('input', paintCurrentModel);
@@ -985,16 +985,16 @@
       var isSavedSelection = !!status && status.provider === provider &&
         status.model === model && !keyEntered;
       if (isSavedSelection && status.configured) {
-        modelCardSub.textContent = '✓ This is the model AI tools use' +
+        modelCardSub.textContent = ' This is the model AI tools use' +
           (status.hasKey ? ' — API key saved.' : ' — local endpoint, no key needed.');
       } else if (isSavedSelection) {
         modelCardSub.textContent = 'Selected model — add an API key below and press Save AI settings to turn AI on.';
       } else if (keyEntered) {
         modelCardSub.textContent = 'Key entered for ' + meta.label + ' — press Save AI settings ' +
-          'and AI tools will use ' + model + '.';
+         'and AI tools will use ' + model + '.';
       } else if (status && status.configured) {
         modelCardSub.textContent = 'Not saved yet — press Save AI settings to use this model. ' +
-          'Currently in use: ' + (status.providerLabel || 'Gemini') + ' · ' + status.model + '.';
+         'Currently in use: ' + (status.providerLabel || 'Gemini') + ' · ' + status.model + '.';
       } else {
         modelCardSub.textContent = 'Press Save AI settings to use this model' +
           (saved.hasKey ? ' (a key is already saved for ' + meta.label + ').'
@@ -1004,14 +1004,14 @@
     function paintStatusLine() {
       if (!status) return;
       if (status.configured) {
-        statusLine.textContent = 'AI is set up ✓ (' + (status.providerLabel || 'Gemini') + ' · ' +
+        statusLine.textContent = 'AI is set up  (' + (status.providerLabel || 'Gemini') + ' · ' +
           status.model + ') — you don’t need to do anything here.';
       } else if (status.configProblem === 'unreadable' || status.configProblem === 'empty') {
-        statusLine.textContent = '⚠️ Found an ai-config.json on this Mac but could not read a key from it — ask Mie to check it, or paste a key below.';
+        statusLine.textContent = ' Found an ai-config.json on this Mac but could not read a key from it — ask Mie to check it, or paste a key below.';
       } else if (status.configProblem === 'no-key') {
-        statusLine.textContent = '⚠️ Found AI settings on this Mac but no API key in them — ask Mie to set it up, or paste a key below.';
+        statusLine.textContent = ' Found AI settings on this Mac but no API key in them — ask Mie to set it up, or paste a key below.';
       } else {
-        statusLine.textContent = 'AI isn’t set up yet — ask Mie to set it up for you, or add an API key below 🌸';
+        statusLine.textContent = 'AI isn’t set up yet — ask Mie to set it up for you, or add an API key below ';
       }
     }
     function applyStatus(next) {
@@ -1020,7 +1020,7 @@
       paintStatusLine();
     }
     callAi('status').then(applyStatus).catch(function (err) {
-      statusLine.textContent = '⚠️ ' + (err.message || String(err));
+      statusLine.textContent = ' ' + (err.message || String(err));
       selectProvider('gemini', false);
     });
     selectProvider('gemini', false);
@@ -1043,7 +1043,7 @@
         });
         applyStatus(next);
         deps.toast(next && next.configured
-          ? 'AI settings saved ✓ (' + next.providerLabel + ' · ' + next.model + ')'
+          ? 'AI settings saved  (' + next.providerLabel + ' · ' + next.model + ')'
           : 'AI settings saved — add an API key to turn AI on');
       } catch (err) {
         deps.toast(err.message || String(err));
@@ -1053,7 +1053,7 @@
     };
     removeBtn.onclick = async function () {
       if (!window.confirm('Remove the saved ' + providers()[provider].label +
-        ' API key from this Mac? AI tools will stop working until a key is added again.')) return;
+       ' API key from this Mac? AI tools will stop working until a key is added again.')) return;
       removeBtn.disabled = true;
       try {
         var next = await callAi('setSettings', {

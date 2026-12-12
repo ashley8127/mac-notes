@@ -9,7 +9,7 @@
    deps injected by app.js ({el, openModal, closeModal, toast,
    onChange}). */
 (function () {
-  'use strict';
+ 'use strict';
 
   var STORAGE_KEY = 'macnotes-pen-settings';
   var FALLBACK_DEFAULTS = { smoothness: 30, pressure: 100, minWidth: 40, maxWidth: 100 };
@@ -163,8 +163,8 @@
     deps = deps || {};
     var el = deps.el;
     var settings = load();
-    var modal = deps.openModal('🖊️ Pen settings',
-      'For the pen, pencil and ink pen. Changes save automatically and apply to new strokes — old strokes keep the feel they were drawn with.');
+    var modal = deps.openModal(' Pen settings',
+     'For the pen, pencil and ink pen. Changes save automatically and apply to new strokes — old strokes keep the feel they were drawn with.');
 
     var previewWrap = el('div', 'pen-preview-wrap');
     var canvas = document.createElement('canvas');
@@ -173,7 +173,7 @@
     canvas.setAttribute('aria-label', 'Preview stroke with the current pen settings');
     previewWrap.appendChild(canvas);
     previewWrap.appendChild(el('div', 'muted small',
-      'Preview — the faint line is your raw hand movement; the pink line is what gets drawn.'));
+     'Preview — the faint line is your raw hand movement; the pink line is what gets drawn.'));
     modal.body.appendChild(previewWrap);
 
     var rows = {};
@@ -218,7 +218,7 @@
     reset.onclick = function () {
       settings = defaults();
       commit();
-      if (deps.toast) deps.toast('Pen settings reset 🖊️');
+      if (deps.toast) deps.toast('Pen settings reset ');
     };
     var done = el('button', 'pill-btn solid', 'Done');
     done.onclick = deps.closeModal;

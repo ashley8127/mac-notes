@@ -69,7 +69,7 @@ const page = (id, title) => ({
     { id: id + '-t2', x: 80, y: 122, w: 620, text: 'Sorting, searching, trees and hash tables',
       fontSize: 17, color: '#9A7386' },
   ],
-  images: [], stickers: [{ id: id + '-s1', kind: 'sticker', content: '🌸',
+  images: [], stickers: [{ id: id + '-s1', kind: 'sticker', content: '',
     x: 660, y: 60, w: 64, h: 64, rotation: 0 }],
 });
 contextBridge.exposeInMainWorld('macNotes', {

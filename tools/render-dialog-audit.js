@@ -503,7 +503,7 @@ async function shot(name) {
   console.log('SHOT ' + name + ' "' + audit.title + '" ' +
     img.getSize().width + 'x' + img.getSize().height +
     (audit.issues.length ? ' ISSUES ' + audit.issues.length : ' ok'));
-  audit.issues.forEach((i) => { console.log('  ! ' + i); failures++; });
+  audit.issues.forEach((i) => { console.log(' ! ' + i); failures++; });
 }
 async function shotPlain(name) {
   await sleep(420);
@@ -595,7 +595,7 @@ app.whenReady().then(async () => {
   // ---- light: bookcase options + its child dialogs
   await clickZone('bc:bc1');
   await shot('bookcase-options-light');
-  await clickText('✎ Edit');
+  await clickText('Edit');
   await shot('edit-notebook-light-top');
   await scrollModal(1);
   await shot('edit-notebook-light-bottom');
@@ -605,11 +605,11 @@ app.whenReady().then(async () => {
   await shot('new-notebook-light');
   await clickText('Cancel');
   await clickZone('bc:bc1');
-  await clickText('🔒 Lock');
+  await clickText('Lock');
   await shot('lock-notebook-light');
   await clickText('Cancel');
   await clickZone('bc:bc1');
-  await clickText('✎ Rename & palette');
+  await clickText('Rename & palette');
   await shot('edit-bookcase-light');
   await clickText('Cancel');
   await clickZone('new-bookcase');
@@ -667,7 +667,7 @@ app.whenReady().then(async () => {
   await js("document.getElementById('btn-ai').click()");
   await sleep(700);
   await shot('ai-tools-light');
-  await clickText('💬 Ask a question');
+  await clickText(' Ask a question');
   await js(\`(function () {
     var input = document.querySelector('.ai-chat-input');
     input.value = 'Explain Big-O simply';
@@ -675,11 +675,11 @@ app.whenReady().then(async () => {
   })()\`);
   await sleep(700);
   await shot('ai-chat-light');
-  await clickText('🃏 Flashcards & quiz');
-  await clickText('🃏 Make flashcards & quiz');
+  await clickText(' Flashcards & quiz');
+  await clickText(' Make flashcards & quiz');
   await sleep(700);
   await shot('ai-flashcards-light');
-  await clickText('🎯 Quiz');
+  await clickText(' Quiz');
   await shot('ai-quiz-light');
   await clickText('Close');
   await js("document.getElementById('btn-back-library').click()");
@@ -700,7 +700,7 @@ app.whenReady().then(async () => {
   await clickText('Cancel');
   await clickZone('bc:bc1');
   await shot('bookcase-options-dark');
-  await clickText('✎ Edit');
+  await clickText('Edit');
   await shot('edit-notebook-dark');
   await clickText('Cancel');
   await clickZone('calendar');
@@ -719,7 +719,7 @@ app.whenReady().then(async () => {
   await clickText('Cancel');
   await clickZone('bc:bc1');
   await shot('bookcase-options-narrow');
-  await clickText('✎ Edit');
+  await clickText('Edit');
   await shot('edit-notebook-narrow');
   await scrollModal(1);
   await shot('edit-notebook-narrow-bottom');

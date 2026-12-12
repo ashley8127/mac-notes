@@ -74,7 +74,7 @@ const notebook = {
   pages: [
     { id: 'p1', kind: 'blank', template: 'custom', paperCustom: pinkLines,
       strokes: inkLines(230, 8), images: [], stickers: [{ id: 's1', kind: 'sticker',
-        content: '🌸', x: 640, y: 90, w: 70, h: 70, rotation: 8 }],
+        content: '', x: 640, y: 90, w: 70, h: 70, rotation: 8 }],
       texts: [{ id: 't1', x: 110, y: 110, w: 560, text: 'Sorting algorithms',
         fontSize: 34, color: '#C65D7B' }],
       aiText: 'Sorting algorithms. Quicksort: pick a pivot, partition, recurse.' },

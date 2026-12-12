@@ -3806,7 +3806,7 @@ async function extrasChecks() {
     assert(appJs.includes('customPaperEditorModal') &&
       appJs.includes('New custom paper') && appJs.includes('paper-choice-edit'),
       'custom paper picker/editor missing');
-    assert(appJs.includes('✍️ Handwriting'),
+    assert(appJs.includes('Handwriting'),
       'handwriting search label missing');
     return 'present button/overlay/keys, Drive section, paper editor, search label';
   });

@@ -18,7 +18,7 @@
    drifting clouds / twinkling stars, floating "Z"s. The loop throttles
    and pauses when the home view is hidden. */
 (function () {
-  'use strict';
+ 'use strict';
   var W = 480, H = 300;
 
   var SS = 4; // backing-store supersample: 480x300 scene -> 1920x1200 canvas
@@ -340,7 +340,7 @@
           tip: 'Open “' + s.nb.title + '”' +
             (s.nb.locked ? ' · locked' : s.nb.kind === 'book' ? ' · PDF book'
               : s.nb.pageCount != null ? ' · ' + s.nb.pageCount + (s.nb.pageCount === 1 ? ' page' : ' pages') : '') +
-            ' · right-click for options',
+           ' · right-click for options',
           action: function () { cb.onNotebook && cb.onNotebook(bc, s.nb); } });
       });
       if (!lay.notebooks.length) {
@@ -1068,7 +1068,7 @@
     var exam = nearestExam(date);
     if (exam) {
       var bdy = liftFor('exam-badge', now);
-      pill(x + 58, top + 31 + bdy, '🎓 ' + countdownLabel(exam), '#FFFFFF',
+      pill(x + 58, top + 31 + bdy, ' ' + countdownLabel(exam), '#FFFFFF',
         { size: 8.5, weight: 800, maxW: 96, minSize: 6.5, padX: 12, h: 16,
           bg: exam.daysLeft <= 1 ? '#D6455B' : '#C65D7B', border: '#8A3A52' });
     }

@@ -1077,3 +1077,14 @@ h4.coffee-subhead{font-size:13px;font-family:var(--sans);font-weight:800}
 .event-form{display:flex;gap:8px}
 .event-form input{flex:1 1 auto;min-width:0}
 .cal-detail textarea{box-sizing:border-box;max-width:100%}
+
+/* hand-drawn icons (0.6.2): one line style everywhere, no emoji icons */
+.mn-ic{display:inline-flex;vertical-align:-0.18em;line-height:0}
+.mn-ic-svg{width:1.18em;height:1.18em;flex-shrink:0}
+.music-btn .mn-ic-svg{width:20px;height:20px}
+.music-btn-play .mn-ic-svg{width:24px;height:24px}
+.music-now-disc .mn-ic-svg{width:44px;height:44px}
+.music-disc .mn-ic-svg{width:24px;height:24px}
+.tool-btn .mn-ic-svg{width:19px;height:19px}
+.pin-empty-pin .mn-ic-svg{width:34px;height:34px;color:var(--accent)}
+h2 .mn-ic-svg,h3 .mn-ic-svg{width:1.05em;height:1.05em}

@@ -51,7 +51,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-tabs-'));
 const page = `<!doctype html>
 <html lang="en" data-theme="light"><head><meta charset="utf-8">
 <link rel="stylesheet" href="${path.join(repo, 'renderer', 'styles.css')}"></head><body>
-<div style="padding:20px"><h1>DSA</h1><button id="btn-ai" class="pill-btn">✨ AI</button></div>
+<div style="padding:20px"><h1>DSA</h1><button id="btn-ai" class="pill-btn"> AI</button></div>
 <div id="modal-root"></div>
 <script>
   window.__configured = true;
@@ -143,7 +143,7 @@ const path = require('path');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
 function assert(cond, label) {
-  console.log((cond ? 'PASS' : 'FAIL') + '  ' + label);
+  console.log((cond ? 'PASS' : 'FAIL') + ' ' + label);
   if (!cond) failures++;
 }
 app.disableHardwareAcceleration();

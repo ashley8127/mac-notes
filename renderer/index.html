@@ -33,8 +33,8 @@
           <div id="search-results" class="search-results hidden"></div>
         </div>
         <span id="status" class="status room-status">Ready</span>
-        <button id="btn-settings" class="pill-btn" title="Backup &amp; settings">⚙️ Settings<span id="settings-update-dot" class="settings-update-dot hidden" aria-hidden="true"></span></button>
-        <button id="theme-toggle" class="pill-btn" title="Switch between day and evening">🌙 Evening</button>
+        <button id="btn-settings" class="pill-btn" title="Backup &amp; settings"><span class="mn-ic" data-icon="gear"></span> Settings<span id="settings-update-dot" class="settings-update-dot hidden" aria-hidden="true"></span></button>
+        <button id="theme-toggle" class="pill-btn" title="Switch between day and evening"><span class="mn-ic" data-icon="moon"></span> Evening</button>
       </div>
     </header>
 
@@ -46,7 +46,7 @@
 
   <section class="card zone-panel zone-calendar hidden" id="zone-calendar" aria-label="Calendar panel">
     <div class="card-head">
-      <h2>🗓️ Calendar</h2>
+      <h2><span class="mn-ic" data-icon="calendar"></span> Calendar</h2>
       <div class="cal-nav">
         <button id="cal-prev" class="icon-btn" title="Previous month">‹</button>
         <span id="cal-title" class="cal-title"></span>
@@ -70,11 +70,11 @@
       </div>
       <div class="row-gap">
         <button id="btn-add-event" class="pill-btn solid">＋ Add event</button>
-        <button id="btn-add-reminder-from-cal" class="pill-btn">🔔 Remind me that day</button>
+        <button id="btn-add-reminder-from-cal" class="pill-btn"><span class="mn-ic" data-icon="bell"></span> Remind me that day</button>
       </div>
     </div>
     <div class="exam-box">
-      <h3>🎓 Exam countdown</h3>
+      <h3><span class="mn-ic" data-icon="grad"></span> Exam countdown</h3>
       <p class="muted small">The nearest exam shows on the desk calendar in the room, counting down every day.</p>
       <ul id="exam-list" class="exam-list"></ul>
       <div class="event-form">
@@ -89,7 +89,7 @@
 
   <section class="card card-pink-soft zone-panel zone-reminds hidden" id="zone-reminds" aria-label="Reminders panel">
     <div class="card-head">
-      <h2>🔔 Reminders</h2>
+      <h2><span class="mn-ic" data-icon="bell"></span> Reminders</h2>
       <button class="pill-btn panel-close" data-close-panel>← Back to room</button>
     </div>
     <div class="remind-form">
@@ -102,36 +102,36 @@
 
   <section class="card zone-panel zone-pinboard hidden" id="zone-pinboard" aria-label="Pinboard panel">
     <div class="card-head">
-      <h2>📌 Pinboard</h2>
+      <h2><span class="mn-ic" data-icon="pin"></span> Pinboard</h2>
       <div class="row-gap">
         <button id="btn-add-pin" class="pill-btn">＋ Sticky note</button>
-        <button id="btn-pin-picture" class="pill-btn">🖼️ Pin a picture</button>
+        <button id="btn-pin-picture" class="pill-btn"><span class="mn-ic" data-icon="image"></span> Pin a picture</button>
         <button class="pill-btn panel-close" data-close-panel>← Back to room</button>
       </div>
     </div>
     <div id="pinboard" class="pinboard"></div>
-    <p class="muted small">Drag to move · ✎ to draw on a note · double-click to edit its text</p>
+    <p class="muted small">Drag to move · the pencil to draw on a note · double-click to edit its text</p>
   </section>
 
   <section class="card card-pink-soft zone-panel zone-music hidden" id="zone-music" aria-label="Focus music panel">
     <div class="card-head">
-      <h2>🎵 Focus music</h2>
+      <h2><span class="mn-ic" data-icon="note"></span> Focus music</h2>
       <button class="pill-btn panel-close" data-close-panel>← Back to room</button>
     </div>
     <div class="music-now">
-      <span class="music-now-disc" id="music-now-disc" aria-hidden="true">◉</span>
+      <span class="music-now-disc" id="music-now-disc" aria-hidden="true"><span class="mn-ic" data-icon="disc"></span></span>
       <div class="grow">
         <b id="music-now-title">Nothing selected yet</b>
         <div class="muted small" id="music-now-sub">Add a music source to get started</div>
       </div>
     </div>
     <div class="music-transport">
-      <button id="music-shuffle" class="music-btn music-toggle" title="Shuffle off">🔀</button>
-      <button id="music-prev" class="music-btn" title="Previous track">⏮</button>
-      <button id="music-play" class="music-btn music-btn-play" title="Play">▶</button>
-      <button id="music-next" class="music-btn" title="Next track">⏭</button>
-      <button id="music-stop" class="music-btn" title="Stop">⏹</button>
-      <button id="music-loop" class="music-btn music-toggle" title="Loop off">🔁</button>
+      <button id="music-shuffle" class="music-btn music-toggle" title="Shuffle off"><span class="mn-ic" data-icon="shuffle"></span></button>
+      <button id="music-prev" class="music-btn" title="Previous track"><span class="mn-ic" data-icon="prev"></span></button>
+      <button id="music-play" class="music-btn music-btn-play" title="Play"><span class="mn-ic" data-icon="play"></span></button>
+      <button id="music-next" class="music-btn" title="Next track"><span class="mn-ic" data-icon="next"></span></button>
+      <button id="music-stop" class="music-btn" title="Stop"><span class="mn-ic" data-icon="stop"></span></button>
+      <button id="music-loop" class="music-btn music-toggle" title="Loop off"><span class="mn-ic" data-icon="repeat"></span></button>
     </div>
     <div class="music-progress-row">
       <span id="music-time-current" class="music-time">0:00</span>
@@ -139,7 +139,7 @@
       <span id="music-time-total" class="music-time">--:--</span>
     </div>
     <div class="music-volume-row">
-      <label for="music-volume">🔊 Volume</label>
+      <label for="music-volume"><span class="mn-ic" data-icon="volume"></span> Volume</label>
       <input id="music-volume" type="range" min="0" max="100" value="80" step="1">
       <span id="music-volume-label" class="music-time">80%</span>
     </div>
@@ -163,7 +163,7 @@
 
   <section class="card zone-panel zone-coffee hidden" id="zone-coffee" aria-label="Study stats and timer panel">
     <div class="card-head">
-      <h2>☕ Study corner</h2>
+      <h2><span class="mn-ic" data-icon="coffee"></span> Study corner</h2>
       <button class="pill-btn panel-close" data-close-panel>← Back to room</button>
     </div>
 
@@ -172,7 +172,7 @@
       <div class="timer-clock" id="timer-clock">30:00</div>
       <div class="timer-cycle muted small" id="timer-cycle"></div>
       <div class="row-gap timer-controls">
-        <button id="btn-timer-toggle" class="pill-btn solid big">▶ Start</button>
+        <button id="btn-timer-toggle" class="pill-btn solid big"><span class="mn-ic" data-icon="play"></span> Start</button>
         <button id="btn-timer-reset" class="pill-btn big">↺ Reset</button>
       </div>
       <label class="timer-pomodoro">
@@ -195,7 +195,7 @@
       <p class="muted small">The mug steams while the timer runs — close this panel and keep studying.</p>
     </div>
 
-    <h3 class="coffee-subhead">📊 Your study stats</h3>
+    <h3 class="coffee-subhead"><span class="mn-ic" data-icon="chart"></span> Your study stats</h3>
     <div class="stat-grid" id="stat-grid"></div>
     <h4 class="coffee-subhead small">Last 7 days · study minutes</h4>
     <div class="stat-bars" id="stat-bars"></div>
@@ -206,14 +206,14 @@
 
 <!-- focus-music mini player: body level so playback UI survives view changes -->
 <div id="music-mini" class="music-mini hidden" aria-label="Focus music mini player">
-  <span class="music-disc" id="music-mini-disc" aria-hidden="true">◉</span>
+  <span class="music-disc" id="music-mini-disc" aria-hidden="true"><span class="mn-ic" data-icon="disc"></span></span>
   <div class="grow">
     <b id="music-mini-title"></b>
     <div class="muted small" id="music-mini-sub">Focus music</div>
   </div>
-  <button id="music-mini-play" class="music-btn" title="Play">▶</button>
-  <button id="music-mini-next" class="music-btn" title="Next track">⏭</button>
-  <button id="music-mini-stop" class="music-btn" title="Stop">⏹</button>
+  <button id="music-mini-play" class="music-btn" title="Play"><span class="mn-ic" data-icon="play"></span></button>
+  <button id="music-mini-next" class="music-btn" title="Next track"><span class="mn-ic" data-icon="next"></span></button>
+  <button id="music-mini-stop" class="music-btn" title="Stop"><span class="mn-ic" data-icon="stop"></span></button>
   <button id="music-mini-open" class="pill-btn" title="Open the focus music player">Open</button>
 </div>
 
@@ -227,32 +227,32 @@
     </div>
     <button id="btn-page-prev" class="pill-btn" title="Previous page">‹ Prev</button>
     <button id="btn-page-next" class="pill-btn" title="Next page">Next ›</button>
-    <button id="btn-overview" class="pill-btn" title="View all pages">▦ Overview</button>
-    <button id="btn-toggle-sidebar" class="pill-btn" title="Show or hide the pages sidebar (⌘\)" aria-pressed="true">☰ Pages</button>
-    <button id="btn-spread" class="pill-btn" title="Two-page spread view, like an open book" aria-pressed="false">📖 Spread</button>
-    <button id="btn-present" class="pill-btn" title="Present this notebook fullscreen, page by page">▶ Present</button>
+    <button id="btn-overview" class="pill-btn" title="View all pages"><span class="mn-ic" data-icon="grid"></span> Overview</button>
+    <button id="btn-toggle-sidebar" class="pill-btn" title="Show or hide the pages sidebar (⌘\)" aria-pressed="true"><span class="mn-ic" data-icon="sidebar"></span> Pages</button>
+    <button id="btn-spread" class="pill-btn" title="Two-page spread view, like an open book" aria-pressed="false"><span class="mn-ic" data-icon="spread"></span> Spread</button>
+    <button id="btn-present" class="pill-btn" title="Present this notebook fullscreen, page by page"><span class="mn-ic" data-icon="present"></span> Present</button>
     <span id="nb-status" class="status">Saved</span>
-    <button id="btn-lock-notebook" class="pill-btn hidden" title="Lock this notebook again">🔒 Lock</button>
-    <button id="btn-ai" class="pill-btn" title="AI tools: recognize handwriting, summarize, ask, flashcards">✨ AI</button>
+    <button id="btn-lock-notebook" class="pill-btn hidden" title="Lock this notebook again"><span class="mn-ic" data-icon="lock"></span> Lock</button>
+    <button id="btn-ai" class="pill-btn" title="AI tools: recognize handwriting, summarize, ask, flashcards"><span class="mn-ic" data-icon="sparkles"></span> AI</button>
     <button id="btn-export-png" class="pill-btn">Export PNG</button>
     <button id="btn-export-pdf" class="pill-btn solid">Export PDF</button>
   </header>
 
   <div id="toolbar" class="toolbar">
     <div class="tool-group" id="tool-buttons">
-      <button class="tool-btn active" data-tool="pen" title="Ballpoint pen (P)">✒️<span>Pen</span></button>
-      <button class="tool-btn" data-tool="pencil" title="Pencil">✏️<span>Pencil</span></button>
-      <button class="tool-btn" data-tool="inkpen" title="Ink pen">🖋️<span>Ink</span></button>
-      <button class="tool-btn" data-tool="highlighter" title="Highlighter (H)">🖍️<span>Highlight</span></button>
-      <button class="tool-btn" data-tool="eraser" title="Eraser (E)">🧽<span>Eraser</span></button>
+      <button class="tool-btn active" data-tool="pen" title="Ballpoint pen (P)"><span class="mn-ic" data-icon="pen"></span><span>Pen</span></button>
+      <button class="tool-btn" data-tool="pencil" title="Pencil"><span class="mn-ic" data-icon="pencil"></span><span>Pencil</span></button>
+      <button class="tool-btn" data-tool="inkpen" title="Ink pen"><span class="mn-ic" data-icon="ink"></span><span>Ink</span></button>
+      <button class="tool-btn" data-tool="highlighter" title="Highlighter (H)"><span class="mn-ic" data-icon="highlight"></span><span>Highlight</span></button>
+      <button class="tool-btn" data-tool="eraser" title="Eraser (E)"><span class="mn-ic" data-icon="eraser"></span><span>Eraser</span></button>
       <button class="tool-btn" data-tool="text" title="Text box (T) — double-click the page">T<span>Text</span></button>
-      <button class="tool-btn" data-tool="image" title="Insert image (I)">🖼️<span>Image</span></button>
-      <button class="tool-btn" data-tool="shape-line" title="Straight line">╱<span>Line</span></button>
-      <button class="tool-btn" data-tool="shape-rect" title="Rectangle">▭<span>Rectangle</span></button>
-      <button class="tool-btn" data-tool="shape-circle" title="Circle">○<span>Circle</span></button>
-      <button class="tool-btn" data-tool="shape-triangle" title="Triangle">△<span>Triangle</span></button>
-      <button class="tool-btn" data-tool="lasso" title="Lasso — circle strokes to select">◌<span>Lasso</span></button>
-      <button class="tool-btn" data-tool="ruler" title="Ruler">📏<span>Ruler</span></button>
+      <button class="tool-btn" data-tool="image" title="Insert image (I)"><span class="mn-ic" data-icon="image"></span><span>Image</span></button>
+      <button class="tool-btn" data-tool="shape-line" title="Straight line"><span class="mn-ic" data-icon="line"></span><span>Line</span></button>
+      <button class="tool-btn" data-tool="shape-rect" title="Rectangle"><span class="mn-ic" data-icon="rect"></span><span>Rectangle</span></button>
+      <button class="tool-btn" data-tool="shape-circle" title="Circle"><span class="mn-ic" data-icon="circle"></span><span>Circle</span></button>
+      <button class="tool-btn" data-tool="shape-triangle" title="Triangle"><span class="mn-ic" data-icon="triangle"></span><span>Triangle</span></button>
+      <button class="tool-btn" data-tool="lasso" title="Lasso — circle strokes to select"><span class="mn-ic" data-icon="lasso"></span><span>Lasso</span></button>
+      <button class="tool-btn" data-tool="ruler" title="Ruler"><span class="mn-ic" data-icon="ruler"></span><span>Ruler</span></button>
     </div>
     <div class="tool-group">
       <button id="btn-undo" class="tool-btn" title="Undo (⌘Z)">↩</button>
@@ -264,11 +264,11 @@
     </div>
     <div class="tool-group" id="color-swatches"></div>
     <div class="tool-group">
-      <button id="btn-sticker" class="tool-btn" title="Sticker & washi tape">🌸<span>Sticker</span></button>
-      <button id="btn-page-template" class="tool-btn" title="This page's paper">▤<span>Paper</span></button>
-      <button id="btn-zoombox" class="tool-btn" title="Zoom box for writing small">🔍<span>Zoom box</span></button>
-      <button id="btn-versions" class="tool-btn" title="Page version history">🕘<span>History</span></button>
-      <button id="btn-scratch" class="tool-btn" title="Scratch paper for rough work — not saved" aria-pressed="false">📝<span>Scratch paper</span></button>
+      <button id="btn-sticker" class="tool-btn" title="Sticker & washi tape"><span class="mn-ic" data-icon="sakura"></span><span>Sticker</span></button>
+      <button id="btn-page-template" class="tool-btn" title="This page's paper"><span class="mn-ic" data-icon="paper"></span><span>Paper</span></button>
+      <button id="btn-zoombox" class="tool-btn" title="Zoom box for writing small"><span class="mn-ic" data-icon="search"></span><span>Zoom box</span></button>
+      <button id="btn-versions" class="tool-btn" title="Page version history"><span class="mn-ic" data-icon="history"></span><span>History</span></button>
+      <button id="btn-scratch" class="tool-btn" title="Scratch paper for rough work — not saved" aria-pressed="false"><span class="mn-ic" data-icon="note2"></span><span>Scratch paper</span></button>
     </div>
     <div class="tool-group">
       <button id="tool-zoom-out" class="tool-btn" title="Zoom out">−</button>
@@ -286,7 +286,7 @@
     </aside>
     <div id="stage">
       <div id="zoombox-panel" class="zoombox-panel hidden">
-        <div class="zoombox-head"><span>🔍 Write in this box — it appears enlarged on the page</span><button id="btn-zoombox-close" class="icon-btn">×</button></div>
+        <div class="zoombox-head"><span><span class="mn-ic" data-icon="search"></span> Write in this box — it appears enlarged on the page</span><button id="btn-zoombox-close" class="icon-btn">×</button></div>
         <canvas id="zoombox-canvas" width="640" height="190"></canvas>
       </div>
       <div id="page-row">
@@ -304,12 +304,12 @@
             <canvas id="pdf-canvas-r"></canvas>
             <canvas id="draw-canvas-r"></canvas>
             <div id="overlay-r"></div>
-            <div id="spread-end" class="spread-end hidden">🌸<span>End of notebook</span></div>
+            <div id="spread-end" class="spread-end hidden"><span class="mn-ic" data-icon="sakura"></span><span>End of notebook</span></div>
           </div>
         </div>
         <section id="scratch-panel" class="scratch-panel hidden" aria-label="Scratch paper">
           <div class="scratch-head">
-            <span>📝 Scratch paper</span>
+            <span><span class="mn-ic" data-icon="note2"></span> Scratch paper</span>
             <span class="scratch-note">rough work · not saved</span>
             <button id="btn-scratch-clear" class="pill-btn" title="Clear the scratch paper">Clear</button>
             <button id="btn-scratch-close" class="icon-btn" title="Close scratch paper">×</button>
@@ -325,22 +325,22 @@
 <div id="view-whiteboard" class="view hidden">
   <header class="nb-header">
     <button id="btn-wb-back" class="pill-btn">← Library</button>
-    <div class="titles"><h1>🎨 Whiteboard</h1><span class="muted">infinite canvas · scroll to zoom · pan with the hand tool / hold Space</span></div>
+    <div class="titles"><h1><span class="mn-ic" data-icon="palette"></span> Whiteboard</h1><span class="muted">infinite canvas · scroll to zoom · pan with the hand tool / hold Space</span></div>
     <span id="wb-status" class="status">Saved</span>
   </header>
   <div class="toolbar">
     <div class="tool-group" id="wb-tool-buttons">
-      <button class="tool-btn active" data-wb-tool="pen" title="Pen">✒️<span>Pen</span></button>
-      <button class="tool-btn" data-wb-tool="highlighter" title="Highlight">🖍️<span>Highlight</span></button>
-      <button class="tool-btn" data-wb-tool="eraser" title="Eraser">🧽<span>Eraser</span></button>
-      <button class="tool-btn" data-wb-tool="pan" title="Pan the canvas">✋<span>Pan</span></button>
+      <button class="tool-btn active" data-wb-tool="pen" title="Pen"><span class="mn-ic" data-icon="pen"></span><span>Pen</span></button>
+      <button class="tool-btn" data-wb-tool="highlighter" title="Highlight"><span class="mn-ic" data-icon="highlight"></span><span>Highlight</span></button>
+      <button class="tool-btn" data-wb-tool="eraser" title="Eraser"><span class="mn-ic" data-icon="eraser"></span><span>Eraser</span></button>
+      <button class="tool-btn" data-wb-tool="pan" title="Pan the canvas"><span class="mn-ic" data-icon="hand"></span><span>Pan</span></button>
       <button class="tool-btn" data-wb-tool="text" title="Text — click on the board">T<span>Text</span></button>
     </div>
     <div class="tool-group">
-      <button id="btn-wb-image" class="tool-btn" title="Insert image">🖼️<span>Image</span></button>
+      <button id="btn-wb-image" class="tool-btn" title="Insert image"><span class="mn-ic" data-icon="image"></span><span>Image</span></button>
       <button id="wb-undo" class="tool-btn" title="Undo">↩</button>
       <button id="wb-redo" class="tool-btn" title="Redo">↪</button>
-      <button id="wb-clear" class="tool-btn" title="Clear the whole board">🗑️</button>
+      <button id="wb-clear" class="tool-btn" title="Clear the whole board"><span class="mn-ic" data-icon="trash"></span></button>
     </div>
     <div class="tool-group">
       <label class="size-label" for="wb-size">Size</label>
@@ -377,6 +377,7 @@
   pdfjsLib.GlobalWorkerOptions.workerSrc = '../node_modules/pdfjs-dist/build/pdf.worker.min.mjs';
   window.pdfjsLib = pdfjsLib;
 </script>
+<script src="icons.js"></script>
 <script src="palettes.js"></script>
 <script src="paper.js"></script>
 <script src="draw.js"></script>

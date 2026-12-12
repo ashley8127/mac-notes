@@ -6,13 +6,13 @@
    Depends on: DrawEngine (draw.js), PDF (pdf.js), Store/Organizer
    (storage.js), MACNOTES_PALETTES (palettes.js), Paper (paper.js). */
 (function () {
-  'use strict';
+ 'use strict';
   const $ = (id) => document.getElementById(id);
   const PAGE_W = 794, PAGE_H = 1123;
   const TOOLS = ['pen', 'pencil', 'inkpen', 'highlighter', 'eraser', 'text', 'image',
-    'shape-line', 'shape-rect', 'shape-circle', 'shape-triangle', 'lasso', 'ruler'];
+   'shape-line', 'shape-rect', 'shape-circle', 'shape-triangle', 'lasso', 'ruler'];
   const INK_COLORS = ['#2B2135', '#C65D7B', '#E03131', '#F08C00', '#E9C46A', '#2F9E44',
-    '#1971C2', '#4E7AB1', '#7048E8', '#9B5FA6', '#8A6D4B', '#FFFFFF'];
+   '#1971C2', '#4E7AB1', '#7048E8', '#9B5FA6', '#8A6D4B', '#FFFFFF'];
   const PIN_COLORS = ['#FFE8A3', '#FFC9D6', '#C9E8D8', '#C5DBF5', '#E3D4F5', '#FFD9BE'];
   /* Pinned pictures always sit on white polaroid paper (older boards stored
      them yellow — normalize at render; text stickies keep their colour). */
@@ -24,14 +24,14 @@
   ];
   const BOOKMARK_COLORS = ['#E03131', '#F08C00', '#E9C46A', '#2F9E44', '#1971C2', '#9B5FA6', '#EFA8BE'];
   const STICKERS = ['🌸', '🌷', '🌻', '🍒', '🍓', '🧸', '🐰', '🐱', '⭐', '💖', '🎀', '☁️',
-    '🌙', '🍰', '🧁', '🍮', '🌿', '🍀', '🦋', '🐝', '📚', '✏️', '💡', '🎵', '☕', '🍩', '🌈', '💫', '🫧', '🍑', '🥐', '🎧'];
+   '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''];
   const WASHI = [
     { color: '#EFA8BE', pattern: 'dots' }, { color: '#A8DFCF', pattern: 'stripes' },
     { color: '#CEB5D4', pattern: 'stars' }, { color: '#F5E2AC', pattern: 'grid' },
     { color: '#B7D4EE', pattern: 'hearts' }, { color: '#F8CBA8', pattern: 'plain' },
   ];
   const PROFILE_ACCENTS = ['#C65D7B', '#E88CA0', '#9B5FA6', '#7048E8', '#4E7AB1',
-    '#1971C2', '#2F9E44', '#E9A13B', '#F08C00', '#8A6D4B'];
+   '#1971C2', '#2F9E44', '#E9A13B', '#F08C00', '#8A6D4B'];
   const SHORTCUT_ACTIONS = [
     ['undo', 'Undo'], ['redo', 'Redo'], ['pen', 'Pen'], ['pencil', 'Pencil'],
     ['inkpen', 'Ink pen'], ['highlighter', 'Highlighter'], ['eraser', 'Eraser'],
@@ -170,7 +170,7 @@
       const submit = () => {
         const text = input.value;
         if (!opts.allowEmpty && !text.trim()) {
-          toast('Write something first 📌');
+          toast('Write something first ');
           input.focus();
           return;
         }
@@ -206,7 +206,7 @@
   function applyTheme(theme) {
     document.documentElement.dataset.theme = theme;
     try { localStorage.setItem('macnotes-theme', theme); } catch (e) { /* private mode */ }
-    $('theme-toggle').textContent = theme === 'dark' ? '☀️ Day' : '🌙 Evening';
+    $('theme-toggle').innerHTML = window.MNIcon(theme === 'dark' ? 'sun' : 'moon') + (theme === 'dark' ? ' Day' : ' Evening');
     if (window.PixelHome) window.PixelHome.refresh();
   }
   function wireTheme() {
@@ -244,10 +244,10 @@
         results.slice(0, 30).forEach((r) => {
           const item = el('div', 'search-item');
           const where = r.match === 'handwriting'
-            ? '✍️ Handwriting' + (r.pageNumber ? ' · Page ' + r.pageNumber : '')
+            ? ' Handwriting' + (r.pageNumber ? ' · Page ' + r.pageNumber : '')
             : r.match === 'text'
-              ? '📝 Text' + (r.pageNumber ? ' · Page ' + r.pageNumber : '')
-              : r.match === 'bookcase' ? '📚 Bookcase' : '📓 Notebook';
+              ? ' Text' + (r.pageNumber ? ' · Page ' + r.pageNumber : '')
+              : r.match === 'bookcase' ? ' Bookcase' : ' Notebook';
           item.appendChild(el('b', null,
             (r.nbTitle || r.bcTitle || 'Notebook') +
             (r.nbTitle && r.bcTitle ? ' · ' + r.bcTitle : '')));
@@ -308,7 +308,7 @@
     const title = el('div', 'cover-title', nb.title);
     if (luminance(color) > 0.72) title.style.color = '#5A3A4A';
     c.appendChild(title);
-    const badge = el('span', 'cover-badge', nb.locked ? '🔒 Locked' : (nb.kind === 'book' ? '📕 PDF' : (nb.pageCount != null ? nb.pageCount + (nb.pageCount === 1 ? ' page' : ' pages') : 'Notebook')));
+    const badge = el('span', 'cover-badge', nb.locked ? ' Locked' : (nb.kind === 'book' ? ' PDF' : (nb.pageCount != null ? nb.pageCount + (nb.pageCount === 1 ? ' page' : ' pages') : 'Notebook')));
     c.appendChild(badge);
     return c;
   }
@@ -340,7 +340,7 @@
     const notebooks = state.notebooksByBc[bc.id] || [];
     const modal = openModal(bc.title,
       notebooks.length + (notebooks.length === 1 ? ' notebook' : ' notebooks') +
-      ' on this shelf. Drop a PDF onto the shelf to add it as a book.', true);
+     ' on this shelf. Drop a PDF onto the shelf to add it as a book.', true);
     const actions = el('div', 'row-gap');
     const mk = (label, fn, solid) => {
       const b = el('button', 'pill-btn' + (solid ? ' solid' : ''), label);
@@ -348,9 +348,9 @@
     };
     actions.append(
       mk('＋ New notebook', () => notebookModal(bc, null), true),
-      mk('📕 Add PDF book', async () => { closeModal(); await importPdfBookFlow(bc); }),
-      mk('✎ Rename & palette', () => bookcaseModal(bc)),
-      mk('🗑 Delete bookcase', async () => {
+      mk(' Add PDF book', async () => { closeModal(); await importPdfBookFlow(bc); }),
+      mk(' Rename & palette', () => bookcaseModal(bc)),
+      mk(' Delete bookcase', async () => {
         if (!window.confirm('Delete the bookcase “' + bc.title + '” and every notebook in it? This cannot be undone.')) return;
         await Store.deleteBookcase(bc.id);
         closeModal(); await refreshLibrary(); toast('Bookcase deleted');
@@ -358,7 +358,7 @@
     );
     modal.body.appendChild(actions);
     const list = el('div', 'bc-nb-list');
-    if (!notebooks.length) list.appendChild(el('p', 'muted', 'No notebooks yet — add your first one above. ♡'));
+    if (!notebooks.length) list.appendChild(el('p', 'muted', 'No notebooks yet — add your first one above. '));
     notebooks.forEach((nb, i) => {
       const palette = paletteOf(bc);
       const color = (nb.cover && nb.cover.color) || palette[(i + 1) % palette.length];
@@ -367,17 +367,17 @@
       const grow = el('div', 'grow');
       grow.appendChild(el('b', null, nb.title));
       grow.appendChild(el('small', null,
-        nb.locked ? '🔒 Locked' : nb.kind === 'book' ? '📕 PDF book' :
+        nb.locked ? ' Locked' : nb.kind === 'book' ? ' PDF book' :
         nb.pageCount != null ? nb.pageCount + (nb.pageCount === 1 ? ' page' : ' pages') : 'Notebook'));
       const open = el('button', null, 'Open');
       open.onclick = () => { closeModal(); openNotebook(bc.id, nb.id); };
-      const edit = el('button', null, '✎ Edit');
+      const edit = el('button', null, ' Edit');
       edit.title = 'Cover, paper & title';
       edit.onclick = () => notebookModal(bc, nb);
-      const lock = el('button', null, nb.locked ? '🔓 Unlock' : '🔒 Lock');
+      const lock = el('button', null, nb.locked ? ' Unlock' : ' Lock');
       lock.title = 'Password lock (privacy lock)';
       lock.onclick = () => lockNotebookFlow(bc, nb);
-      const del = el('button', null, '🗑 Delete');
+      const del = el('button', null, ' Delete');
       del.onclick = async () => {
         if (!window.confirm('Delete “' + nb.title + '”? This cannot be undone.')) return;
         await Store.deleteNotebook(bc.id, nb.id);
@@ -413,7 +413,7 @@
 
   function bookcaseModal(existing) {
     const modal = openModal(existing ? 'Edit bookcase' : 'New bookcase',
-      'Pick a palette — the notebook spines on this shelf will follow it.');
+     'Pick a palette — the notebook spines on this shelf will follow it.');
     const name = el('input'); name.type = 'text';
     name.value = existing ? existing.title : ''; name.placeholder = 'Bookcase name…';
     modal.body.appendChild(field('Bookcase name', name));
@@ -430,7 +430,7 @@
       } else {
         await Store.createBookcase(title, { paletteId: picked.id, palette: picked.colors });
       }
-      closeModal(); await refreshLibrary(); toast(existing ? 'Bookcase saved' : 'Bookcase created 🌸');
+      closeModal(); await refreshLibrary(); toast(existing ? 'Bookcase saved' : 'Bookcase created ');
     });
     name.focus();
   }
@@ -445,10 +445,10 @@
 
   /* Paper picker row. For kind 'template' the tiles are the built-in
      templates plus the owner's saved custom papers (value
-     'custom:<id>', onPick also receives the spec) and a
-     "＋ New custom paper" tile that opens the editor stacked on top;
+    'custom:<id>', onPick also receives the spec) and a
+    "＋ New custom paper" tile that opens the editor stacked on top;
      saving there selects the new paper in this row. Custom tiles get
-     a ✎ to edit/delete that template (pages already using it keep
+     a  to edit/delete that template (pages already using it keep
      their embedded snapshot either way). */
   function paperChoiceRow(kind, selected, onPick) {
     const wrap = el('div', 'paper-preview-row paper-preview-' + kind);
@@ -463,7 +463,7 @@
         onPick(value, customSpec || null);
       };
       if (customSpec) {
-        const edit = el('span', 'paper-choice-edit', '✎');
+        const edit = el('span', 'paper-choice-edit', '');
         edit.title = 'Edit or delete “' + name + '”';
         edit.onclick = (e) => {
           e.stopPropagation();
@@ -516,8 +516,8 @@
       marginTop: 48, marginBottom: 40,
     };
     const modal = openModal(existing ? 'Edit custom paper' : 'New custom paper',
-      'Design your own paper — it will appear in every paper picker. ' +
-      'Pages already using a template keep their copy if you edit or delete it.',
+     'Design your own paper — it will appear in every paper picker. ' +
+     'Pages already using a template keep their copy if you edit or delete it.',
       false, { stack: true });
     const layout = el('div', 'custom-paper-layout');
     const form = el('div', 'custom-paper-form');
@@ -576,10 +576,10 @@
     modal.body.appendChild(layout);
     redraw();
     if (existing && existing.id) {
-      const del = el('button', 'pill-btn danger', '🗑 Delete template');
+      const del = el('button', 'pill-btn danger', ' Delete template');
       del.onclick = async () => {
         if (!window.confirm('Delete the custom paper “' + spec.name +
-          '”? Pages already using it keep their copy.')) return;
+         '”? Pages already using it keep their copy.')) return;
         try {
           await Store.deleteCustomPaper(existing.id);
           closeModal(); toast('Custom paper deleted');
@@ -592,7 +592,7 @@
       spec.name = name.value.trim() || 'Custom paper';
       const saved = await Store.saveCustomPaper({ ...spec, id: existing ? existing.id : null });
       closeModal();
-      toast('Custom paper saved 🌸');
+      toast('Custom paper saved ');
       if (onDone) onDone(saved);
     });
     name.focus();
@@ -602,7 +602,7 @@
   function notebookModal(bc, existing) {
     const palette = paletteOf(bc);
     const modal = openModal(existing ? 'Edit notebook' : 'New notebook',
-      'Cover, colour and paper for a notebook on the “' + bc.title + '” shelf.', true);
+     'Cover, colour and paper for a notebook on the “' + bc.title + '” shelf.', true);
     const name = el('input'); name.type = 'text';
     name.value = existing ? existing.title : ''; name.placeholder = 'Notebook title…';
     modal.body.appendChild(field('Notebook title', name));
@@ -671,7 +671,7 @@
       } else {
         const meta = await Store.createNotebook(bc.id, title, { cover, paper });
         closeModal(); await refreshLibrary();
-        await openNotebook(bc.id, meta.id); toast('Notebook created 🌸'); return;
+        await openNotebook(bc.id, meta.id); toast('Notebook created '); return;
       }
       closeModal(); await refreshLibrary(); toast('Notebook saved');
     });
@@ -679,14 +679,14 @@
   }
 
   async function lockNotebookFlow(bc, nb) {
-    if (nb.locked) { unlockModal(bc.id, nb.id, nb.title, async () => { await refreshLibrary(); toast('Unlocked 🔓'); }); return; }
+    if (nb.locked) { unlockModal(bc.id, nb.id, nb.title, async () => { await refreshLibrary(); toast('Unlocked '); }); return; }
     const modal = openModal(nb.locked ? 'Change / remove notebook lock' : 'Lock notebook with a password',
-      'This is an in-app privacy lock (not file encryption). Leave blank and save to remove the lock.');
+     'This is an in-app privacy lock (not file encryption). Leave blank and save to remove the lock.');
     const pw = el('input'); pw.type = 'password'; pw.placeholder = 'New password…';
     modal.body.appendChild(field('Password', pw));
     modalButtons(modal, 'Save', async () => {
       await Store.setNotebookPassword(bc.id, nb.id, pw.value || null);
-      closeModal(); await refreshLibrary(); toast(pw.value ? 'Notebook locked 🔒' : 'Lock removed');
+      closeModal(); await refreshLibrary(); toast(pw.value ? 'Notebook locked ' : 'Lock removed');
     });
     pw.focus();
   }
@@ -700,14 +700,14 @@
   async function importPdfBookData(bc, title, dataBase64) {
     try {
       const book = await Store.importPdfBook(bc.id, title, dataBase64);
-      await refreshLibrary(); toast('Added the book “' + title + '” 📕');
+      await refreshLibrary(); toast('Added the book “' + title + '” ');
       if (book && book.id) await openNotebook(bc.id, book.id);
     } catch (e) {
       // Fallback (older backend): notebook + PDF pages, same visible result.
       const meta = await Store.createNotebook(bc.id, title, { cover: { style: 'classic', color: paletteOf(bc)[0] } });
       await addPdfPagesToNotebook(bc.id, meta.id, title + '.pdf', dataBase64);
       await refreshLibrary(); await openNotebook(bc.id, meta.id);
-      toast('Added the book “' + title + '” 📕');
+      toast('Added the book “' + title + '” ');
     }
   }
   async function addPdfPagesToNotebook(bcId, nbId, name, dataBase64) {
@@ -757,9 +757,9 @@
     const d = new Date(key + 'T00:00:00');
     $('cal-selected-label').textContent =
       ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][d.getDay()] +
-      ', ' + d.getDate() + ' ' +
+     ', ' + d.getDate() + ' ' +
       ['January','February','March','April','May','June','July','August','September','October','November','December'][d.getMonth()] +
-      ' ' + d.getFullYear();
+     ' ' + d.getFullYear();
     let note = state.calNotes[key] || '';
     try { note = (await Organizer.getDayNote(key)).text || ''; } catch (e) { /* noop */ }
     $('day-note-input').value = note;
@@ -790,14 +790,14 @@
       if (!title) { toast('Type an event name first'); return; }
       try {
         await Organizer.addEvent({ title, date: state.calSelected, start: $('event-start').value, end: $('event-end').value });
-        $('event-title').value = ''; await refreshCalendar(); toast('Event added 🗓️');
+        $('event-title').value = ''; await refreshCalendar(); toast('Event added ');
       } catch (e) { toast(e.message); }
     };
     $('btn-add-reminder-from-cal').onclick = async () => {
       const text = $('event-title').value.trim() || $('day-note-input').value.trim();
       if (!text) { toast('Type an event or note first'); return; }
       await Organizer.addReminder(text, state.calSelected + 'T' + ($('event-start').value || '09:00'));
-      $('event-title').value = ''; await refreshReminders(); toast('Reminder created 🔔');
+      $('event-title').value = ''; await refreshReminders(); toast('Reminder created ');
     };
   }
 
@@ -824,7 +824,7 @@
     const list = $('exam-list'); if (!list) return;
     list.innerHTML = '';
     if (!state.exams.length) {
-      list.appendChild(el('li', null, 'No exams yet — add one and it counts down on the desk 🎓'));
+      list.appendChild(el('li', null, 'No exams yet — add one and it counts down on the desk '));
       return;
     }
     state.exams.forEach((ex) => {
@@ -851,7 +851,7 @@
         await Organizer.addExam({ name, date });
         $('exam-name').value = '';
         await refreshExams(); renderCalendarGrid();
-        toast('Exam added — watch the desk calendar 🎓');
+        toast('Exam added — watch the desk calendar ');
       } catch (e) { toast(e.message); }
     };
     $('exam-name').addEventListener('keydown', (e) => {
@@ -915,13 +915,13 @@
     const target = timerTargetSec();
     const elapsed = timerElapsedSec();
     $('timer-clock').textContent = fmtClock(target == null ? elapsed : target - elapsed);
-    $('timer-phase').textContent = t.done ? 'Done — nice work 🌸'
-      : p.pomodoro ? (t.phase === 'break' ? '☕ Break time' : '🎯 Focus time')
-      : p.plainMode === 'stopwatch' ? '⏱️ Stopwatch' : '⏳ Countdown';
+    $('timer-phase').textContent = t.done ? 'Done — nice work '
+      : p.pomodoro ? (t.phase === 'break' ? ' Break time' : ' Focus time')
+      : p.plainMode === 'stopwatch' ? '⏱ Stopwatch' : '⏳ Countdown';
     $('timer-cycle').textContent = p.pomodoro
       ? 'Cycle ' + (t.cycle + 1) + ' · ' + p.focusMin + ' min focus / ' + p.breakMin + ' min break'
       : '';
-    $('btn-timer-toggle').textContent = t.running ? '⏸ Pause' : (elapsed > 0 && !t.done ? '▶ Resume' : '▶ Start');
+    $('btn-timer-toggle').innerHTML = window.MNIcon(t.running ? 'pause' : 'play') + (t.running ? ' Pause' : (elapsed > 0 && !t.done ? ' Resume' : ' Start'));
     $('timer-settings-pomodoro').classList.toggle('hidden', !p.pomodoro);
     $('timer-settings-plain').classList.toggle('hidden', p.pomodoro);
     $('timer-countdown-wrap').classList.toggle('hidden', p.plainMode !== 'countdown');
@@ -951,14 +951,14 @@
       if (!wasBreak) t.cycle++;
       t.phase = wasBreak ? 'focus' : 'break';
       t.segmentStartMs = Date.now(); // next phase starts right away
-      const msg = wasBreak ? 'Break over — back to focus 🎯' : 'Focus done — take a break ☕';
+      const msg = wasBreak ? 'Break over — back to focus ' : 'Focus done — take a break ';
       toast(msg);
       try { await Organizer.notify('MacNotes study timer', msg); } catch (e) { /* toast already shown */ }
       renderTimer();
     } else {
       t.done = true;
       setTimerRunning(false);
-      toast('Time is up — nice work 🌸');
+      toast('Time is up — nice work ');
       try { await Organizer.notify('MacNotes study timer', 'Time is up — nice work!'); }
       catch (e) { /* toast already shown */ }
     }
@@ -1021,7 +1021,7 @@
     $('btn-timer-toggle').onclick = toggleTimer;
     $('btn-timer-reset').onclick = resetTimer;
     ['timer-pomodoro', 'timer-focus-min', 'timer-break-min',
-      'timer-plain-mode', 'timer-countdown-min'].forEach((id) => {
+     'timer-plain-mode', 'timer-countdown-min'].forEach((id) => {
       $(id).addEventListener('change', saveStudyPrefsFromInputs);
     });
     renderTimer();
@@ -1038,7 +1038,7 @@
     if (stats.prefs) { state.studyPrefs = stats.prefs; applyStudyPrefsToInputs(); renderTimer(); }
     const cards = [
       [stats.notebooks, 'Notebooks'], [stats.pages, 'Pages'],
-      ['🔥 ' + stats.streakDays, stats.streakDays === 1 ? 'Day streak' : 'Days streak'],
+      [' ' + stats.streakDays, stats.streakDays === 1 ? 'Day streak' : 'Days streak'],
       [stats.pagesEditedToday, 'Pages edited today'],
       [stats.pagesEditedWeek, 'Pages edited this week'],
       [stats.flashcardSets, 'Flashcard sets made'],
@@ -1067,16 +1067,16 @@
       bars.appendChild(wrap);
     });
     if (!stats.recentSessions.length) {
-      list.appendChild(el('li', null, 'No sessions yet — start the timer above ☕'));
+      list.appendChild(el('li', null, 'No sessions yet — start the timer above '));
     }
     const modeLabels = {
-      'pomodoro-focus': '🎯 Focus', 'pomodoro-break': '☕ Break',
-      stopwatch: '⏱️ Stopwatch', countdown: '⏳ Countdown',
+     'pomodoro-focus': ' Focus', 'pomodoro-break': ' Break',
+      stopwatch: '⏱ Stopwatch', countdown: '⏳ Countdown',
     };
     stats.recentSessions.forEach((sess) => {
       const li = el('li');
       li.appendChild(el('b', null, modeLabels[sess.mode] || sess.mode));
-      li.appendChild(el('span', null, fmtDuration(sess.seconds) + (sess.completed ? ' ✓' : '')));
+      li.appendChild(el('span', null, fmtDuration(sess.seconds) + (sess.completed ? ' ' : '')));
       li.appendChild(el('span', 's-when',
         new Date(sess.endedAt).toLocaleString('en-GB',
           { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })));
@@ -1092,7 +1092,7 @@
     try { items = await Organizer.listReminders(); } catch (e) { /* noop */ }
     const openCount = items.filter((r) => !r.done).length;
     if (window.PixelHome) window.PixelHome.setData({ remindCount: openCount });
-    if (!items.length) { list.appendChild(el('li', null, 'No reminders yet — take it easy 🌿')); return; }
+    if (!items.length) { list.appendChild(el('li', null, 'No reminders yet — take it easy ')); return; }
     items.forEach((r) => {
       const li = el('li', (r.done ? 'done ' : '') + (!r.done && r.due && new Date(r.due) < new Date() ? 'overdue' : ''));
       const check = el('input'); check.type = 'checkbox'; check.checked = !!r.done;
@@ -1110,7 +1110,7 @@
       if (!text) { toast('Type something to remember first'); return; }
       await Organizer.addReminder(text, $('remind-due').value || null);
       $('remind-text').value = ''; $('remind-due').value = '';
-      await refreshReminders(); toast('Reminder added 🔔');
+      await refreshReminders(); toast('Reminder added ');
     };
     $('remind-text').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('btn-add-remind').click(); });
   }
@@ -1206,10 +1206,10 @@
     const board = $('pinboard'); board.innerHTML = '';
     if (!state.pinNotes.length) {
       const empty = el('div', 'pin-empty');
-      empty.appendChild(el('div', 'pin-empty-pin', '📌'));
+      var pinIc = el('div', 'pin-empty-pin'); pinIc.innerHTML = window.MNIcon('pin'); empty.appendChild(pinIc);
       empty.appendChild(el('div', 'pin-empty-title', 'Pin something lovely'));
       empty.appendChild(el('div', 'pin-empty-sub',
-        'Add a sticky note or pin a picture — drag notes around the board, ✎ to draw on one.'));
+       'Add a sticky note or pin a picture — drag notes around the board,  to draw on one.'));
       board.appendChild(empty);
     }
     state.pinNotes.forEach((note, idx) => {
@@ -1229,7 +1229,7 @@
         n.appendChild(cv);
       }
       const actions = el('div', 'pin-actions');
-      const drawBtn = el('button', null, '✎'); drawBtn.title = 'Draw on this note';
+      const drawBtn = el('button', null, ''); drawBtn.title = 'Draw on this note';
       drawBtn.setAttribute('aria-label', 'Draw on this note');
       drawBtn.onclick = (e) => { e.stopPropagation(); pinDrawModal(note); };
       const del = el('button', null, '×'); del.title = 'Remove note';
@@ -1295,7 +1295,7 @@
        line, because tools + dots + undo are wider than the dialog.) */
     const tools = el('div', 'pin-draw-tools');
     tools.setAttribute('role', 'group'); tools.setAttribute('aria-label', 'Drawing tools');
-    [['pen', '✒️ Pen'], ['highlighter', '🖍️ Highlight'], ['eraser', '🧽 Eraser']].forEach(([t, label]) => {
+    [['pen', ' Pen'], ['highlighter', ' Highlight'], ['eraser', ' Eraser']].forEach(([t, label]) => {
       const b = el('button', 'pill-btn' + (t === 'pen' ? ' active' : ''), label);
       b.type = 'button';
       b.onclick = () => {
@@ -1331,15 +1331,15 @@
     modal.body.appendChild(root);
     modalButtons(modal, 'Save drawing', async () => {
       await Organizer.updatePinNote(note.id, { strokes: engine.getStrokes() });
-      closeModal(); await refreshPinboard(); toast('Drawing saved 📌');
+      closeModal(); await refreshPinboard(); toast('Drawing saved ');
     });
   }
   function wirePinboard() {
     $('btn-add-pin').onclick = async () => {
       const text = await textPromptModal({
         title: 'New sticky note', label: 'Note text', multiline: true,
-        okLabel: 'Pin it 📌', placeholder: 'Write on the sticky note…',
-        sub: 'It lands on the corkboard — drag it anywhere, ✎ to draw on it.',
+        okLabel: 'Pin it ', placeholder: 'Write on the sticky note…',
+        sub: 'It lands on the corkboard — drag it anywhere,  to draw on it.',
       });
       if (text == null || !text.trim()) return;
       const i = state.pinNotes.length;
@@ -1358,7 +1358,7 @@
         state.pinNotes.push({ id: crypto.randomUUID(), text: '', color: PIN_PICTURE_COLOR, x, y, image: { dataUrl } });
         await Organizer.savePinboard({ notes: state.pinNotes });
       }
-      await refreshPinboard(); toast('Picture pinned 📌');
+      await refreshPinboard(); toast('Picture pinned ');
     };
   }
 
@@ -1385,7 +1385,7 @@
     wb.saveTimer = setTimeout(async () => {
       try {
         await Organizer.saveWhiteboard(wb.data);
-        $('wb-status').textContent = 'Saved ✓ ' + new Date().toLocaleTimeString('en-US');
+        $('wb-status').textContent = 'Saved ' + new Date().toLocaleTimeString('en-US');
       } catch (e) { $('wb-status').textContent = 'Save failed: ' + e.message; }
     }, 700);
   }
@@ -1654,13 +1654,13 @@
       for (const { idx } of visiblePages()) {
         await Store.savePage(state.currentBc, state.currentNb.meta.id, state.currentNb.pages[idx]);
       }
-      setStatus('Saved ✓ ' + new Date().toLocaleTimeString('en-US'));
+      setStatus('Saved ' + new Date().toLocaleTimeString('en-US'));
     } catch (e) { setStatus('Save failed: ' + e.message); }
   }
   function pageTitleText() {
     const page = currentPage(); if (!page) return '';
     const total = state.currentNb.pages.length;
-    const icon = page.kind === 'pdf' ? '📄 ' : '';
+    const icon = page.kind === 'pdf' ? ' ' : '';
     if (state.spread) {
       const [l, r] = window.SpreadView.spreadPages(state.currentPageIdx, total);
       return icon + (r == null
@@ -1684,7 +1684,7 @@
     drawZoombox();
   }
   function unlockModal(bcId, nbId, title, onUnlocked) {
-    const modal = openModal('🔒 Notebook is locked', '“' + (title || 'Notebook') + '” needs a password to open. This is a private in-app lock.');
+    const modal = openModal(' Notebook is locked', '“' + (title || 'Notebook') + '” needs a password to open. This is a private in-app lock.');
     const pw = el('input'); pw.type = 'password'; pw.placeholder = 'Password…';
     modal.body.appendChild(field('Password', pw));
     modalButtons(modal, 'Unlock', async () => {
@@ -2059,7 +2059,7 @@
     ctx.scale(cv.width / PAGE_W, cv.height / PAGE_H);
     if (page.kind === 'pdf') {
       ctx.fillStyle = '#FFF4E8'; ctx.fillRect(0, 0, PAGE_W, PAGE_H);
-      ctx.fillStyle = '#C65D7B'; ctx.font = '120px sans-serif'; ctx.fillText('📄', PAGE_W / 2 - 70, PAGE_H / 2);
+      ctx.fillStyle = '#C65D7B'; ctx.font = '120px sans-serif'; ctx.fillText('', PAGE_W / 2 - 70, PAGE_H / 2);
     } else {
       window.Paper.draw(ctx, PAGE_W, PAGE_H, pagePaper(page));
     }
@@ -2199,7 +2199,7 @@
       (versions || []).forEach((v) => {
         const row = el('div', 'v-row');
         const when = v.createdAt || v.savedAt || v.updatedAt || v.id;
-        row.appendChild(el('span', null, '🕘 ' + (isNaN(Date.parse(when)) ? when : new Date(when).toLocaleString('en-US'))));
+        row.appendChild(el('span', null, ' ' + (isNaN(Date.parse(when)) ? when : new Date(when).toLocaleString('en-US'))));
         const btn = el('button', 'pill-btn', 'Restore');
         btn.style.marginLeft = 'auto';
         btn.onclick = async () => {
@@ -2626,7 +2626,7 @@
     };
     $('btn-lock-notebook').onclick = async () => {
       try { await Store.lockNotebook(state.currentBc, state.currentNb.meta.id); } catch (e) { /* noop */ }
-      toast('Notebook locked 🔒');
+      toast('Notebook locked ');
       showView('home'); await refreshLibrary();
     };
     $('btn-add-page').onclick = () => insertPageAt(state.currentNb.pages.length);
@@ -2793,7 +2793,7 @@
     holder.appendChild(pres.cache.get(pres.idx));
     $('present-counter').textContent =
       state.currentNb.meta.title + ' · Page ' + (pres.idx + 1) +
-      ' / ' + state.currentNb.pages.length;
+     ' / ' + state.currentNb.pages.length;
     $('present-prev').disabled = pres.idx === 0;
     $('present-next').disabled = pres.idx === state.currentNb.pages.length - 1;
     const next = pres.idx + 1;
@@ -2993,7 +2993,7 @@
     const modal = openModal(
       existing ? 'Your profile' : 'Create your profile',
       firstRun
-        ? 'Welcome to your library 🌸 Add your name and it will sign your exported notebooks — “This notebook was created by you!” You can skip this and set it up later in Settings.'
+        ? 'Welcome to your library  Add your name and it will sign your exported notebooks — “This notebook was created by you!” You can skip this and set it up later in Settings.'
         : 'Your name signs exported notebooks — “This notebook was created by you!” — and your accent colour tints the app. Stored only on this Mac.',
       false);
     modal.box.classList.add('profile-modal');
@@ -3022,7 +3022,7 @@
     modal.body.appendChild(field('Name', nameInput));
 
     const photoRow = el('div', 'row-gap');
-    const pickBtn = el('button', 'pill-btn', '🖼️ Choose photo…');
+    const pickBtn = el('button', 'pill-btn', ' Choose photo…');
     pickBtn.type = 'button';
     pickBtn.onclick = async () => {
       try {
@@ -3059,7 +3059,7 @@
     renderColors();
 
     if (existing) {
-      const del = el('button', 'pill-btn danger', '🗑 Delete profile');
+      const del = el('button', 'pill-btn danger', ' Delete profile');
       del.type = 'button';
       del.onclick = async () => {
         if (!window.confirm('Delete your profile? Exported notebooks will no longer carry your name.')) return;
@@ -3084,11 +3084,11 @@
     const save = el('button', 'pill-btn solid', existing ? 'Save profile' : 'Create profile');
     save.type = 'button';
     save.onclick = async () => {
-      if (!name.trim()) { toast('Type your name first 🌸'); nameInput.focus(); return; }
+      if (!name.trim()) { toast('Type your name first '); nameInput.focus(); return; }
       try {
         await persistProfile({ name: name.trim(), avatarDataUrl, accent }, true);
         closeModal();
-        toast(existing ? 'Profile saved 🌸' : 'Welcome, ' + state.profile.name + ' 🌸');
+        toast(existing ? 'Profile saved ' : 'Welcome, ' + state.profile.name + ' ');
         if (onDone) onDone();
       } catch (e) { toast(e.message); }
     };
@@ -3256,21 +3256,21 @@
     if (u.installing) {
       statusBox.appendChild(el('b', null, 'Installing the update…'));
       statusBox.appendChild(el('div', null,
-        'MacNotes will restart by itself when it is done. Your library is not touched.'));
+       'MacNotes will restart by itself when it is done. Your library is not touched.'));
     } else if (u.busy) {
       statusBox.textContent = 'Checking GitHub for a newer version…';
     } else if (!check) {
       statusBox.textContent =
-        'Press “Check for updates” to see whether a newer MacNotes is out.';
+       'Press “Check for updates” to see whether a newer MacNotes is out.';
     } else if (check.status === 'up-to-date') {
       statusBox.appendChild(el('b', null, 'You are up to date.'));
       statusBox.appendChild(el('div', null,
-        'MacNotes ' + (check.latestVersion || u.currentVersion) + ' is the latest release.'));
+       'MacNotes ' + (check.latestVersion || u.currentVersion) + ' is the latest release.'));
     } else if (check.status === 'update-available') {
       statusBox.appendChild(el('b', null, 'MacNotes ' + check.latestVersion + ' is available.'));
       const detail = check.asset
         ? 'Download size: ' + formatBytes(check.asset.size) + '. Installing keeps a backup ' +
-          'of this version until the new one has launched successfully.'
+         'of this version until the new one has launched successfully.'
         : 'That release has no downloadable macOS zip, so it cannot be installed from here.';
       statusBox.appendChild(el('div', null, detail));
       if (check.notes) statusBox.appendChild(el('div', 'updater-notes', check.notes));
@@ -3285,7 +3285,7 @@
       updateBtn.classList.toggle('hidden', !showUpdate && !u.installing);
       updateBtn.disabled = u.busy || u.installing;
       updateBtn.textContent = check && check.latestVersion
-        ? '⬆ Update to ' + check.latestVersion : '⬆ Update';
+        ? ' Update to ' + check.latestVersion : ' Update';
     }
     // While installing, the dialog footer is inert too (the modal
     // itself is locked open so progress stays on screen).
@@ -3360,7 +3360,7 @@
     const checkBtn = el('button', 'pill-btn', 'Check for updates');
     checkBtn.id = 'updater-check-btn';
     checkBtn.onclick = runUpdaterCheck;
-    const updateBtn = el('button', 'pill-btn solid hidden', '⬆ Update');
+    const updateBtn = el('button', 'pill-btn solid hidden', ' Update');
     updateBtn.id = 'updater-update-btn';
     updateBtn.onclick = runUpdaterInstall;
     row.append(text, checkBtn, updateBtn);
@@ -3413,13 +3413,13 @@
       statusBox.textContent = d.busyMessage || 'Working…';
     } else if (!d.configured) {
       statusBox.textContent = 'Not set up yet. Create a Google OAuth client (Desktop app) ' +
-        'and paste its ID and secret below — the README has the step-by-step. ' +
-        'MacNotes only ever sees the backup folder it creates (drive.file scope).';
+       'and paste its ID and secret below — the README has the step-by-step. ' +
+       'MacNotes only ever sees the backup folder it creates (drive.file scope).';
     } else if (!d.connected) {
       statusBox.textContent = 'Ready to connect. “Connect Google Drive” opens your browser ' +
-        'for Google sign-in; you only do this once.';
+       'for Google sign-in; you only do this once.';
     } else {
-      const head = el('b', null, 'Connected' + (d.accountEmail ? ' as ' + d.accountEmail : '') + ' ✓');
+      const head = el('b', null, 'Connected' + (d.accountEmail ? ' as ' + d.accountEmail : '') + ' ');
       statusBox.appendChild(head);
       const detail = d.lastBackupAt
         ? ' Last backup: ' + (d.lastBackupName || 'library zip') + ' · ' +
@@ -3436,7 +3436,7 @@
     show('drive-backup-btn', d.connected);
     show('drive-list-btn', d.connected);
     for (const id of ['drive-save-btn', 'drive-connect-btn', 'drive-disconnect-btn',
-      'drive-backup-btn', 'drive-list-btn']) {
+     'drive-backup-btn', 'drive-list-btn']) {
       const b = $(id); if (b) b.disabled = !!d.busy;
     }
     const secret = $('drive-client-secret');
@@ -3462,10 +3462,10 @@
     const section = el('div', 'drive-section');
     const head = el('div', 'settings-row');
     const headText = el('div', 'grow');
-    headText.appendChild(el('b', null, '☁️ Google Drive backup'));
+    headText.appendChild(el('b', null, ' Google Drive backup'));
     headText.appendChild(el('div', 'muted small',
-      'Auto-upload your library zip to a Drive folder, and restore from it. ' +
-      'Credentials stay on this Mac and are never included in backups.'));
+     'Auto-upload your library zip to a Drive folder, and restore from it. ' +
+     'Credentials stay on this Mac and are never included in backups.'));
     head.appendChild(headText);
     section.appendChild(head);
     const statusBox = el('div', 'drive-status');
@@ -3490,7 +3490,7 @@
     autoCheck.checked = !!state.drive.autoBackup;
     autoCheck.style.cssText = 'width:20px;height:20px;accent-color:var(--accent)';
     autoRow.append(autoCheck, el('span', 'muted small',
-      'Auto-backup to Drive shortly after changes'));
+     'Auto-backup to Drive shortly after changes'));
     grid.appendChild(field('Automatic Drive backup', autoRow));
     section.appendChild(grid);
 
@@ -3520,7 +3520,7 @@
       b.id = id; b.onclick = fn; actions.appendChild(b); return b;
     };
     mkBtn('drive-save-btn', 'Save Drive settings', false, async () => {
-      try { await saveConfig(); toast('Drive settings saved ⚙️'); }
+      try { await saveConfig(); toast('Drive settings saved '); }
       catch (e) { toast(e.message); }
     });
     mkBtn('drive-connect-btn', 'Connect Google Drive', true, async () => {
@@ -3531,17 +3531,17 @@
         const res = await bridge.connect();
         if (res && res.error) throw new Error(res.error);
         applyDriveState(res);
-        toast('Google Drive connected 🌸');
+        toast('Google Drive connected ');
       } catch (e) { toast(e.message); }
       finally { setBusy(false); }
     });
-    mkBtn('drive-backup-btn', '⬆ Back up now', true, async () => {
+    mkBtn('drive-backup-btn', ' Back up now', true, async () => {
       const bridge = driveBridge(); if (!bridge) return;
       try {
         setBusy(true, 'Uploading your library backup to Google Drive…');
         const res = await bridge.backupNow();
         if (res && res.error) throw new Error(res.error);
-        toast('Backed up to Drive ✓ ' + (res.name || ''));
+        toast('Backed up to Drive ' + (res.name || ''));
         try { applyDriveState(await bridge.getStatus()); } catch (e) { /* noop */ }
       } catch (e) { toast(e.message); }
       finally { setBusy(false); }
@@ -3556,7 +3556,7 @@
         listBox.classList.remove('hidden');
         if (!backups.length) {
           listBox.appendChild(el('p', 'muted small',
-            'No backups in the Drive folder yet. Press “Back up now” first.'));
+           'No backups in the Drive folder yet. Press “Back up now” first.'));
         }
         backups.forEach((b) => {
           const row = el('div', 'drive-backup-row');
@@ -3568,14 +3568,14 @@
           const restore = el('button', 'pill-btn', 'Restore');
           restore.onclick = async () => {
             if (!window.confirm('Restore “' + b.name + '”? Your current library will be ' +
-              'replaced, and a safety copy (before-restore-….zip) is kept on this Mac.')) return;
+             'replaced, and a safety copy (before-restore-….zip) is kept on this Mac.')) return;
             try {
               setBusy(true, 'Downloading and restoring your library…');
               const res = await bridge.restore(b.id);
               if (res && res.error) throw new Error(res.error);
               closeModal();
               await refreshAfterRestore();
-              toast('Library restored from Drive ✓ Safety copy: ' + res.safetyBackup);
+              toast('Library restored from Drive  Safety copy: ' + res.safetyBackup);
             } catch (e) { toast(e.message); }
             finally { setBusy(false); }
           };
@@ -3588,7 +3588,7 @@
     mkBtn('drive-disconnect-btn', 'Disconnect', false, async () => {
       const bridge = driveBridge(); if (!bridge) return;
       if (!window.confirm('Disconnect Google Drive? Backups already in Drive stay there; ' +
-        'MacNotes just forgets the sign-in on this Mac.')) return;
+       'MacNotes just forgets the sign-in on this Mac.')) return;
       try {
         const res = await bridge.disconnect();
         if (res && res.error) throw new Error(res.error);
@@ -3602,7 +3602,7 @@
     autoCheck.onchange = async () => {
       try {
         await saveConfig();
-        toast(autoCheck.checked ? 'Drive auto-backup on ☁️' : 'Drive auto-backup off');
+        toast(autoCheck.checked ? 'Drive auto-backup on ' : 'Drive auto-backup off');
       } catch (e) { toast(e.message); }
     };
     section.append(actions, listBox);
@@ -3622,11 +3622,11 @@
     const backupText = el('div', 'grow');
     backupText.appendChild(el('b', null, 'Export library (.zip)'));
     backupText.appendChild(el('div', 'muted small', 'Packages all bookcases, notebooks, calendar, whiteboard, reminders, and pinboard.'));
-    const exportBtn = el('button', 'pill-btn solid', '⬇ Export zip');
+    const exportBtn = el('button', 'pill-btn solid', ' Export zip');
     exportBtn.onclick = async () => {
       try {
         const res = await Store.exportLibrary();
-        toast(res && res.canceled ? 'Export canceled' : 'Library exported ✓');
+        toast(res && res.canceled ? 'Export canceled' : 'Library exported ');
       } catch (e) { toast(e.message); }
     };
     backupRow.append(backupText, exportBtn);
@@ -3636,7 +3636,7 @@
     const autoText = el('div', 'grow');
     autoText.appendChild(el('b', null, 'Automatic backup'));
     autoText.appendChild(el('div', 'muted small',
-      'Backup folder: ' + (state.settings.backupFolder || '(app default)')));
+     'Backup folder: ' + (state.settings.backupFolder || '(app default)')));
     const autoCheck = el('input', 'settings-check'); autoCheck.type = 'checkbox';
     autoCheck.checked = !!state.settings.autoBackup;
     autoCheck.setAttribute('aria-label', 'Automatic backup');
@@ -3655,9 +3655,9 @@
       state.customPapers.length
         ? state.customPapers.length + ' saved (' +
           state.customPapers.map((x) => x.name).join(', ') +
-          ') — they appear in every paper picker.'
+         ') — they appear in every paper picker.'
         : 'Design your own paper (background, ruling, spacing, margins); ' +
-          'it appears in every paper picker.'));
+         'it appears in every paper picker.'));
     const paperBtn = el('button', 'pill-btn', '＋ New custom paper');
     paperBtn.onclick = () => customPaperEditorModal(null, async () => {
       await loadCustomPapers();
@@ -3706,7 +3706,7 @@
         backupFolder: state.settings.backupFolder || '',
         shortcuts: slots.map((s) => ({ key: s.key, action: s.select.value })).filter((s) => s.key),
       };
-      try { await Store.saveSettings(state.settings); toast('Settings saved ⚙️'); }
+      try { await Store.saveSettings(state.settings); toast('Settings saved '); }
       catch (e) { toast('Could not save settings — shortcuts apply for this session only'); }
       closeModal();
     });
@@ -3846,7 +3846,7 @@
       }
     } catch (e) { /* older backend: default timer settings */ }
     showView('home');
-    setStatus('Ready 🌸');
+    setStatus('Ready ');
     maybePromptProfile();
   }
   document.addEventListener('DOMContentLoaded', () => {
