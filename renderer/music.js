@@ -51,6 +51,14 @@
       title: 'Cozy Undertale Piano Music with Relaxing Rain',
       album: 'Piano · for studying, work & sleep',
       url: 'music/undertale-piano-rain.opus' },
+    { id: 'bundled-chinese-remix-cortis', bundled: true, duration: 4965,
+      title: 'Playlist nhạc Trung remix x CORTIS',
+      album: 'Chinese remix · CORTIS',
+      url: 'music/chinese-remix-cortis.opus' },
+    { id: 'bundled-calm-genshin', bundled: true, duration: 3785,
+      title: '1+ hour calm Genshin impact music OST',
+      album: 'Genshin Impact OST · calm compilation',
+      url: 'music/calm-genshin-ost.opus' },
   ];
   function classifySource(rawUrl) {
     var url = String(rawUrl || '').trim();

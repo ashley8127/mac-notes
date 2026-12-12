@@ -103,7 +103,7 @@ folder.
     disc, under the whiteboard beside the tulips; hover tooltip “Focus
     music”). A bundled soundtrack ships inside the app
     (`renderer/music/*.opus`, audio-only, ~80 kbps) and plays **fully
-    offline** — 6 tracks, 145.7 MB total:
+    offline** — 8 tracks, 238 MB total:
     1. Fountain of Belleau · Disc 1: Chanson of Justice and Impartiality
        (Genshin Impact · Fontaine OST, 61:49)
     2. Where Roads Are Pledged to Cross · Disc 1: Nordic Spring
@@ -114,7 +114,9 @@ folder.
        (Genshin Impact · Fontaine OST, 8:58)
     5. Realm of Tranquil Eternity · Disc 3: Battles of Inazuma
        (Genshin Impact · Inazuma OST, 17:14)
-    6. Cozy Undertale Piano Music with Relaxing Rain (79:22) Track list, play/pause, next/prev, stop, seek/progress, volume,
+    6. Cozy Undertale Piano Music with Relaxing Rain (79:22)
+    7. Playlist nhạc Trung remix x CORTIS (82:45)
+    8. 1+ hour calm Genshin impact music OST (63:05) Track list, play/pause, next/prev, stop, seek/progress, volume,
     shuffle and loop (off / playlist / one track); the vinyl disc spins
     in the panel, the mini player and the room while playing. Playback
     continues while navigating (mini player bar on every view). Extra

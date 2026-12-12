@@ -895,7 +895,7 @@
      tulip pot: colourful sleeves leaning in a low wooden crate, one
      black disc peeking out. Clicking it opens the focus-music player
      (renderer/music.js); while music plays, notes float up and the
-     disc label marker spins. */
+     platter disc visibly spins. */
   function musicNote(x, y, color) {
     ellipse(x, y, 3, 2, color);
     R(x + 3, y - 8, 1, 8, color);
@@ -903,12 +903,57 @@
     R(x + 5, y - 6, 2, 2, color);
   }
   /* Gramophone corner, far left; record stack tight to its right.
-     Clicking opens the focus-music player. */
-  function gramoCommon(P, dy, step, dark, bellX, bellY, discX, discY) {
+     Clicking opens the focus-music player. While music plays the
+     platter disc itself visibly rotates: the artwork's static disc
+     (centre ~33,246 in scene units, measured off gramophone.png) is
+     repainted with groove rings, a pink label and a bright shine
+     segment + label dot that orbit with time, and the leaning disc
+     in the stack gets orbiting markers too — a real spinning record,
+     not a 1px marker. Angle comes from `now` so rotation is smooth
+     at the room's ~14fps (one revolution ≈ 2.8s). */
+  function spinningPlatter(dy, now) {
     if (!data.musicPlaying) return;
-    var ang = (step % 12) * Math.PI / 6;
-    px(Math.round(discX + Math.cos(ang) * 12), Math.round(discY + dy + Math.sin(ang) * 3), '#FFF3E2');
-    px(Math.round(discX + Math.cos(ang + 2.4) * 8), Math.round(discY + dy + Math.sin(ang + 2.4) * 2), '#E8D9B0');
+    var cx = 33, cy = 246 + dy, ang = (now || 0) / 450;
+    ellipse(cx, cy + 1, 18, 5, '#171021');
+    ellipse(cx, cy, 18, 5, '#241A30');
+    ellipse(cx, cy, 15, 4, '#342845');
+    ellipse(cx, cy, 12, 3, '#241A30');
+    ellipse(cx, cy, 9, 3, '#3A2E47');
+    ellipse(cx, cy, 5, 2, '#C65D7B');
+    // bright shine segment sweeping round the grooves
+    for (var i = 0; i < 5; i++) {
+      var a = ang + i * 0.16;
+      R(Math.round(cx + Math.cos(a) * 14), Math.round(cy + Math.sin(a) * 4),
+        2, 1, i === 0 ? '#FFF3E2' : '#D8CBE8');
+    }
+    // label dot + opposite groove dot, orbiting with the disc
+    R(Math.round(cx + Math.cos(ang + 1.2) * 3.5),
+      Math.round(cy + Math.sin(ang + 1.2) * 1.4), 2, 1, '#FFE9D2');
+    R(Math.round(cx + Math.cos(ang + Math.PI) * 10),
+      Math.round(cy + Math.sin(ang + Math.PI) * 3), 2, 1, '#E8A13C');
+    px(cx, cy, '#FFF3E2');
+    // tonearm back over the spinning disc
+    line(17, 239 + dy, 27, 245 + dy, '#2B2135', 2);
+    circle(16, 238 + dy, 3, '#2B2135');
+    px(15, 237 + dy, '#8A7A9E');
+  }
+  function spinningLeaningDisc(dy, now) {
+    if (!data.musicPlaying) return;
+    var cx = 87, cy = 257 + dy, ang = (now || 0) / 450;
+    // groove ring highlight arc + orbiting label/groove dots on the
+    // front-facing leaning disc (r=11, drawn by recordStack)
+    for (var i = 0; i < 4; i++) {
+      var a = ang + i * 0.22;
+      R(Math.round(cx + Math.cos(a) * 8), Math.round(cy + Math.sin(a) * 8),
+        2, 2, i === 0 ? '#FFF3E2' : '#9E8AB5');
+    }
+    R(Math.round(cx + Math.cos(ang + 2.1) * 2.6),
+      Math.round(cy + Math.sin(ang + 2.1) * 2.6), 2, 2, '#7A3A52');
+    R(Math.round(cx + Math.cos(ang + Math.PI) * 6),
+      Math.round(cy + Math.sin(ang + Math.PI) * 6), 2, 2, '#E88CA0');
+  }
+  function gramoCommon(P, dy, step, dark, bellX, bellY) {
+    if (!data.musicPlaying) return;
     [0, 1, 2].forEach(function (i) {
       var phase = (step + i * 4) % 12;
       ctx.globalAlpha = Math.max(0, 0.95 - phase * 0.08);
@@ -942,8 +987,8 @@
 
   /* Owner-approved gramophone artwork (golden horn facing RIGHT),
      background removed, drawn as a pixel sprite far left; record
-     stack tight to its right. While playing the disc marker spins
-     and music notes stream from the bell. */
+     stack tight to its right. While playing the platter disc spins
+     (spinningPlatter) and music notes stream from the bell. */
   var gramoImg = null, gramoReady = false;
   try {
     gramoImg = new Image();
@@ -960,8 +1005,10 @@
       ctx.drawImage(gramoImg, 4 * SS, (188 + dy) * SS, 72 * SS, 96 * SS);
       ctx.restore();
     }
+    spinningPlatter(dy, now);
     recordStack(dy, 74);
-    gramoCommon(P, dy, step, dark, 76, 208, 28, 228);
+    spinningLeaningDisc(dy, now);
+    gramoCommon(P, dy, step, dark, 76, 208);
   }
 
   function drawLamp(P, step) {

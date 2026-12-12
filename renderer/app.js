@@ -2673,28 +2673,56 @@
      Drawn last (over paper/ink) on a soft white pill at the very
      bottom so it stays readable without hiding handwriting. No
      profile / no name -> no footer at all. Only exports ask for it;
-     the AI tools composite without it so recognition stays clean. */
-  function drawExportFooter(ctx) {
-    const name = state.profile && state.profile.name && state.profile.name.trim();
-    if (!name) return;
-    let text = 'This notebook was created by ' + name + '!';
+     the AI tools composite without it so recognition stays clean.
+     The name is resolved fresh from settings at export time (see
+     resolveExportProfileName) and passed in explicitly, so the
+     signature is always the real saved profile name — never a
+     stale in-memory copy and never the placeholder word "you". */
+  function exportFooterText(name) {
+    const clean = String(name || '').trim();
+    return clean ? 'This notebook was created by ' + clean + '!' : '';
+  }
+  function drawExportFooter(ctx, name) {
+    if (name === undefined) {
+      name = state.profile && state.profile.name;
+    }
+    let text = exportFooterText(name);
+    if (!text) return false;
     ctx.save();
-    ctx.font = 'italic 500 13px Georgia, "Times New Roman", serif';
+    ctx.font = 'italic 500 13.5px Georgia, "Times New Roman", serif';
     const maxW = PAGE_W - 96;
     while (ctx.measureText(text).width > maxW && text.length > 24) {
       text = text.slice(0, -2).trimEnd() + '…!';
     }
     const w = ctx.measureText(text).width;
-    const padX = 12, h = 22, x = (PAGE_W - w) / 2 - padX, y = PAGE_H - h - 10;
-    ctx.fillStyle = 'rgba(255, 251, 252, 0.78)';
+    const padX = 12, h = 23, x = (PAGE_W - w) / 2 - padX, y = PAGE_H - h - 14;
+    ctx.fillStyle = 'rgba(255, 251, 252, 0.88)';
     ctx.beginPath();
     if (ctx.roundRect) ctx.roundRect(x, y, w + padX * 2, h, h / 2);
     else ctx.rect(x, y, w + padX * 2, h);
     ctx.fill();
-    ctx.fillStyle = 'rgba(122, 74, 94, 0.92)';
+    ctx.fillStyle = 'rgba(122, 74, 94, 0.95)';
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillText(text, PAGE_W / 2, y + h / 2 + 0.5);
     ctx.restore();
+    return true;
+  }
+  /* Fresh profile name for an export: re-read settings.json (the
+     same source Settings displays) instead of trusting whatever
+     state.profile happened to hold, and refresh the in-memory
+     profile + chip from it. Falls back to the in-memory profile
+     only when the settings read itself fails. */
+  async function resolveExportProfileName() {
+    try {
+      const s = await Store.getSettings();
+      if (s && typeof s === 'object' && 'profile' in s) {
+        state.profile = (s.profile && s.profile.name) ? s.profile : null;
+        renderProfileChip();
+        return state.profile ? state.profile.name.trim() : '';
+      }
+    } catch (e) { /* fall through to the in-memory profile */ }
+    return state.profile && state.profile.name
+      ? state.profile.name.trim() : '';
   }
   /* PDF docs by asset path, so presentation/export can render a PDF
      page that is not the one on screen. Cleared per notebook open. */
@@ -2770,7 +2798,7 @@
       let y = t.y + (t.fontSize || 17);
       for (const line of (t.text || '').split('\n')) { ctx.fillText(line, t.x, y); y += (t.fontSize || 17) * 1.45; }
     }
-    if (opts && opts.footer) drawExportFooter(ctx);
+    if (opts && opts.footer) drawExportFooter(ctx, opts.footerName);
     return out;
   }
 
@@ -2853,7 +2881,9 @@
 
   async function exportCurrentPagePng() {
     await saveCurrentPage();
-    const canvas = await compositePageCanvas(currentPage(), { footer: true });
+    const footerName = await resolveExportProfileName();
+    const canvas = await compositePageCanvas(currentPage(),
+      { footer: true, footerName });
     const name = (state.currentNb.meta.title + '-page-' + (state.currentPageIdx + 1) + '.png').replace(/[\\/:*?"<>|]/g, '_');
     await window.macNotes.export.savePng(canvas.toDataURL('image/png'), name);
     toast('PNG exported');
@@ -2864,24 +2894,39 @@
     const keepIdx = state.currentPageIdx;
     const wasSpread = state.spread;
     if (wasSpread) await setSpread(false);
+    const footerName = await resolveExportProfileName();
+    if (!footerName) {
+      toast('No profile yet — this PDF will not be signed. ' +
+        'Create a profile in Settings to sign exported notebooks.');
+    }
     const imgs = [];
     for (let i = 0; i < pages.length; i++) {
       await selectPage(i, true);
-      imgs.push((await compositePageCanvas(pages[i], { footer: true })).toDataURL('image/png'));
+      imgs.push((await compositePageCanvas(pages[i],
+        { footer: true, footerName })).toDataURL('image/png'));
     }
     await selectPage(keepIdx, true);
     if (wasSpread) await setSpread(true);
     const printRoot = el('div'); printRoot.id = 'print-root';
     imgs.forEach((src, i) => {
       const im = document.createElement('img');
-      // A4 at 96dpi; no break after the last page (would add a blank page).
-      im.style.cssText = 'width:794px;height:1123px;display:block;' +
+      /* Exactly one A4 sheet per page image (210x297mm). Sizing in
+         px (794x1123) let Chromium's print layout scale/crop the
+         sheet — the footer at the very bottom was cut off and, with
+         the app body's overflow:hidden, multi-page exports clipped
+         to a single page. No break after the last page (would add
+         a blank page). */
+      im.style.cssText = 'width:210mm;height:297mm;display:block;' +
         (i < imgs.length - 1 ? 'page-break-after:always;' : '');
       im.src = src;
       printRoot.appendChild(im);
     });
     document.body.classList.add('printing');
     document.body.appendChild(printRoot);
+    /* printToPDF must not race image decoding, or a page can print
+       blank / without its footer. */
+    await Promise.all([...printRoot.querySelectorAll('img')]
+      .map((im) => im.decode().catch(() => {})));
     try {
       const name = (state.currentNb.meta.title + '.pdf').replace(/[\\/:*?"<>|]/g, '_');
       await window.macNotes.export.notebookPdf(name);
@@ -2993,8 +3038,8 @@
     const modal = openModal(
       existing ? 'Your profile' : 'Create your profile',
       firstRun
-        ? 'Welcome to your library  Add your name and it will sign your exported notebooks — “This notebook was created by you!” You can skip this and set it up later in Settings.'
-        : 'Your name signs exported notebooks — “This notebook was created by you!” — and your accent colour tints the app. Stored only on this Mac.',
+        ? 'Welcome to your library  Add your name and it will sign your exported notebooks — “This notebook was created by <your name>!” You can skip this and set it up later in Settings.'
+        : 'Your name signs exported notebooks — “This notebook was created by <your name>!” — and your accent colour tints the app. Stored only on this Mac.',
       false);
     modal.box.classList.add('profile-modal');
     let name = existing ? existing.name : '';
@@ -3111,7 +3156,7 @@
     text.appendChild(el('b', null, state.profile ? state.profile.name : 'No profile yet'));
     text.appendChild(el('div', 'muted small', state.profile
       ? 'Your profile signs exported notebooks: “This notebook was created by ' + state.profile.name + '!”'
-      : 'Create a profile and exported notebooks will be signed “This notebook was created by you!”'));
+      : 'Create a profile and exported notebooks will be signed with your name: “This notebook was created by <your name>!”'));
     const btn = el('button', 'pill-btn' + (state.profile ? '' : ' solid'),
       state.profile ? 'Edit profile' : 'Create profile');
     btn.id = 'profile-settings-btn';
@@ -3123,15 +3168,82 @@
     if (!state.settingsLoaded || state.profile || state.profilePromptDismissed) return;
     profileModal({ firstRun: true });
   }
+  /* Deco 640 shortcut combos. A combo is modifiers + ONE real key,
+     e.g. "Cmd+Shift+Z". The real key is named from e.code (physical
+     key) when available, so Shift+1 is "Shift+1" (not "Shift+!") and
+     Alt+B on macOS is "Alt+B" (not the composed character) — capture
+     and apply therefore always agree. A modifier-only press is NOT
+     a combo: comboOf returns '' for it, and the Settings capture
+     keeps listening until a real key arrives (the old capture
+     finished on the first keydown, which is the modifier itself,
+     so every slot ended up as just "Shift"). */
+  const MODIFIER_KEYS = ['Meta', 'Control', 'Alt', 'Shift'];
+  const CODE_KEY_NAMES = {
+    Space: 'Space', Enter: 'Enter', NumpadEnter: 'Enter', Tab: 'Tab',
+    Backspace: 'Backspace', Delete: 'Delete', Escape: 'Escape',
+    ArrowLeft: 'ArrowLeft', ArrowRight: 'ArrowRight',
+    ArrowUp: 'ArrowUp', ArrowDown: 'ArrowDown',
+    Home: 'Home', End: 'End', PageUp: 'PageUp', PageDown: 'PageDown',
+    Minus: '-', Equal: '=', BracketLeft: '[', BracketRight: ']',
+    Backslash: '\\', IntlBackslash: '\\', Semicolon: ';', Quote: "'",
+    Comma: ',', Period: '.', Slash: '/', Backquote: '`',
+  };
+  function isModifierEvent(e) {
+    return MODIFIER_KEYS.includes(e.key) ||
+      /^(Shift|Control|Alt|Meta)(Left|Right)$/.test(e.code || '');
+  }
+  function realKeyName(e) {
+    if (isModifierEvent(e)) return null;
+    const code = e.code || '';
+    let m = /^Key([A-Z])$/.exec(code) || /^Digit([0-9])$/.exec(code);
+    if (m) return m[1];
+    m = /^Numpad([0-9])$/.exec(code);
+    if (m) return 'Num' + m[1];
+    if (/^F([1-9]|1[0-9]|2[0-4])$/.test(code)) return code;
+    if (CODE_KEY_NAMES[code]) return CODE_KEY_NAMES[code];
+    if (!e.key || e.key === 'Dead' || e.key === 'Unidentified') return null;
+    if (e.key === ' ') return 'Space';
+    return e.key.length === 1 ? e.key.toUpperCase() : e.key;
+  }
   function comboOf(e) {
+    const key = realKeyName(e);
+    if (!key) return ''; // modifiers alone are not a combo
     const parts = [];
     if (e.metaKey) parts.push('Cmd');
     if (e.ctrlKey) parts.push('Ctrl');
     if (e.altKey) parts.push('Alt');
     if (e.shiftKey) parts.push('Shift');
-    const key = e.key.length === 1 ? e.key.toUpperCase() : e.key;
-    if (!['Meta', 'Control', 'Alt', 'Shift'].includes(e.key)) parts.push(key);
+    parts.push(key);
     return parts.join('+');
+  }
+  /* Canonicalise a saved combo so legacy spellings still match:
+     "shift+!" -> "Shift+1", "Command+z" -> "Cmd+Z", "Cmd+ " ->
+     "Cmd+Space". Modifier-only legacy slots ("Shift") canonicalise
+     to '' and simply never fire. */
+  function canonicalCombo(raw) {
+    const shifted = { '!': '1', '@': '2', '#': '3', '$': '4', '%': '5',
+      '^': '6', '&': '7', '*': '8', '(': '9', ')': '0', '_': '-',
+      '+': '=', '{': '[', '}': ']', '|': '\\', ':': ';', '"': "'",
+      '<': ',', '>': '.', '?': '/', '~': '`' };
+    const modNames = { cmd: 'Cmd', command: 'Cmd', meta: 'Cmd',
+      ctrl: 'Ctrl', control: 'Ctrl', alt: 'Alt', option: 'Alt',
+      shift: 'Shift' };
+    const keyNames = { '': 'Space', ' ': 'Space', spacebar: 'Space',
+      esc: 'Escape', return: 'Enter', del: 'Delete' };
+    const mods = [];
+    let key = null;
+    String(raw || '').split('+').forEach((part, i, all) => {
+      // a trailing '+' means the key itself is '+' (e.g. "Cmd++")
+      const p = part.trim();
+      if (modNames[p.toLowerCase()]) { mods.push(modNames[p.toLowerCase()]); return; }
+      if (p === '' && i < all.length - 1) return;
+      key = keyNames[p.toLowerCase()] || shifted[p] ||
+        (p.length === 1 ? p.toUpperCase() : p);
+    });
+    if (key === 'Space' && /\+\+$/.test(String(raw || '').trim())) key = '=';
+    if (!key || MODIFIER_KEYS.includes(key)) return '';
+    const order = ['Cmd', 'Ctrl', 'Alt', 'Shift'];
+    return order.filter((m) => mods.includes(m)).concat([key]).join('+');
   }
   function runShortcutAction(action) {
     if (TOOLS.includes(action)) { if (state.view === 'notebook') setTool(action); return; }
@@ -3160,6 +3272,19 @@
       }
       const typing = e.target.closest('input,textarea,select,[contenteditable="true"]');
       const mod = e.ctrlKey || e.metaKey;
+      if (typing) return;
+      /* Assigned Deco combos win over the built-in keys below, so a
+         hardware key mapped to e.g. Cmd+Z or a tool key does
+         exactly what Settings says. Never while a dialog is open
+         (assigning combos in Settings must not fire actions). */
+      if (!$('modal-root').firstChild) {
+        const combo = comboOf(e);
+        if (combo) {
+          const hit = (state.settings.shortcuts || [])
+            .find((s) => s.key && canonicalCombo(s.key) === combo);
+          if (hit) { e.preventDefault(); runShortcutAction(hit.action); return; }
+        }
+      }
       if (mod && e.key.toLowerCase() === 'z' && state.view === 'notebook' && activeEngine()) {
         e.preventDefault();
         if (e.shiftKey) activeEngine().redo(); else activeEngine().undo();
@@ -3168,10 +3293,6 @@
       if (mod && e.key === '\\' && state.view === 'notebook') {
         e.preventDefault(); setSidebar(!state.sidebar); return;
       }
-      if (typing) return;
-      const combo = comboOf(e);
-      const hit = (state.settings.shortcuts || []).find((s) => s.key && s.key === combo);
-      if (hit) { e.preventDefault(); runShortcutAction(hit.action); return; }
       if (state.view !== 'notebook') return;
       const keyMap = { p: 'pen', h: 'highlighter', e: 'eraser', t: 'text', l: 'lasso', r: 'ruler' };
       if (!mod && keyMap[e.key.toLowerCase()]) setTool(keyMap[e.key.toLowerCase()]);
@@ -3682,20 +3803,62 @@
         const opt = el('option', null, label); opt.value = value; select.appendChild(opt);
       });
       select.value = (existing[i] && existing[i].action) || SHORTCUT_ACTIONS[i % SHORTCUT_ACTIONS.length][0];
-      const keyBtn = el('button', 'shortcut-key', (existing[i] && existing[i].key) || 'Click to assign a key…');
-      const slot = { key: (existing[i] && existing[i].key) || '', select };
+      /* Canonicalise on the way in: legacy "shift+!" shows as
+         "Shift+1", and a broken modifier-only slot ("Shift", from
+         the old capture bug) shows as unassigned. */
+      const savedKey = canonicalCombo(existing[i] && existing[i].key);
+      const keyBtn = el('button', 'shortcut-key', savedKey || 'Click to assign a key…');
+      const slot = { key: savedKey, select };
       keyBtn.onclick = () => {
+        const previous = slot.key;
         keyBtn.textContent = 'Press a key combo… (Esc to clear)';
         keyBtn.classList.add('capturing');
-        const capture = (e) => {
-          e.preventDefault(); e.stopPropagation();
+        keyBtn.focus();
+        const finish = (combo) => {
           document.removeEventListener('keydown', capture, true);
+          document.removeEventListener('keyup', release, true);
           keyBtn.classList.remove('capturing');
-          slot.key = e.key === 'Escape' ? '' : comboOf(e);
+          slot.key = combo;
+          /* One combo, one key: stealing a combo clears the slot
+             that had it, so two hardware keys never fight. */
+          if (combo) {
+            slots.forEach((other) => {
+              if (other !== slot && canonicalCombo(other.key) === combo) {
+                other.key = '';
+                if (other.keyBtn) other.keyBtn.textContent = 'Click to assign a key…';
+              }
+            });
+          }
           keyBtn.textContent = slot.key || 'Click to assign a key…';
         };
+        const capture = (e) => {
+          e.preventDefault(); e.stopPropagation();
+          if (e.key === 'Escape') { finish(''); return; }
+          if (isModifierEvent(e)) {
+            /* Modifier pressed first (Shift, then the real key):
+               keep listening and show what is held so far. The old
+               capture finished here, saving just "Shift". */
+            const held = [];
+            if (e.metaKey) held.push('Cmd');
+            if (e.ctrlKey) held.push('Ctrl');
+            if (e.altKey) held.push('Alt');
+            if (e.shiftKey) held.push('Shift');
+            keyBtn.textContent = held.join('+') + '+… keep holding, press a key';
+            return;
+          }
+          const combo = comboOf(e);
+          if (combo) finish(combo);
+        };
+        const release = (e) => {
+          /* All modifiers let go without a real key: cancel and
+             keep the previous assignment. */
+          if (isModifierEvent(e) && !e.metaKey && !e.ctrlKey &&
+              !e.altKey && !e.shiftKey) finish(previous);
+        };
         document.addEventListener('keydown', capture, true);
+        document.addEventListener('keyup', release, true);
       };
+      slot.keyBtn = keyBtn;
       slots.push(slot);
       row.append(select, keyBtn);
       modal.body.appendChild(row);
@@ -3849,6 +4012,16 @@
     setStatus('Ready ');
     maybePromptProfile();
   }
+  /* Test/demo hooks (tools/test-pdf-footer.js, harness): the pure
+     combo + footer helpers, exercised without driving the whole UI. */
+  window.MacNotesApp = {
+    _comboOf: comboOf,
+    _canonicalCombo: canonicalCombo,
+    _isModifierEvent: isModifierEvent,
+    _exportFooterText: exportFooterText,
+    _drawExportFooter: drawExportFooter,
+    _resolveExportProfileName: resolveExportProfileName,
+  };
   document.addEventListener('DOMContentLoaded', () => {
     init().catch((e) => { setStatus('Startup error: ' + e.message); toast(e.message); });
   });
