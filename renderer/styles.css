@@ -1556,3 +1556,7 @@ html[data-theme="dark"] .mood-prompt{background:rgba(42,46,74,.94)}
 @media(max-width:1420px){.nb-header{gap:5px;padding-left:12px;padding-right:12px}.nb-header .pill-btn{padding:6px 7px;font-size:11.5px}.nb-header .titles{flex:1 1 60px}}
 
 @media(max-width:1420px){.nb-header .status{display:none}}
+
+/* page centred in the work area (owner screenshot: page pushed right) */
+#stage{align-items:center}
+#page-row{margin-left:auto;margin-right:auto;justify-content:center}
