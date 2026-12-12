@@ -8,7 +8,7 @@ Silicon (arm64) macOS. The zip is large (~260 MB) because 0.6.0 bundles a
 offline focus-music soundtrack (8 tracks, listed under Focus music
 below) — it plays with no network at all.
 
-A CollaNote-style, local-first note-taking app for macOS. Notebooks, handwriting
+A local-first note-taking app for macOS. Notebooks, handwriting
 with pen-tablet pressure support, PDF annotation, autosave — no account
 required, no cloud sync of your notes. Three optional features reach the
 network, only as described below: the AI tools send note content to your
