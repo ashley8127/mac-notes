@@ -821,6 +821,7 @@ function registerIpc() {
   ipcMain.handle('wellness:set-mood', safe((e, date, score, note) => Wellness.setMood(baseDir, date, score, note)));
   ipcMain.handle('wellness:mood-month', safe((e, yyyyMm) => Wellness.getMoodMonth(baseDir, yyyyMm)));
   ipcMain.handle('wellness:dismiss-mood-prompt', safe(() => Wellness.dismissMoodPrompt(baseDir)));
+  ipcMain.handle('ai:advisor', safe((e, input) => Ai.adviseStudy(baseDir, input)));
 
   ipcMain.handle('dialog:open-pdf', safe(async () => {
     const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {

@@ -303,6 +303,11 @@ folder.
   "How are you feeling today?" prompt appears in the room until today's
   check-in is saved. Screenshots: `docs/shots/journey-badges.png` /
   `mood-diary.png` / `room-decorations.png`.
+  notebook, flashcards + a short quiz, and a study advisor that builds
+  a revision plan from the notebook, exam dates and flashcards. Zero
+  setup for the owner (Mie provisions the key file; see "AI features"
+  below). Screenshots: `docs/shots/ai-panel.png` / `ai-flashcards.png` /
+  `ai-advisor.png`.
 - Settings: check for updates (see Updating MacNotes below; a quiet
   launch check only dots the Settings button when an update is waiting),
   **Google Drive backup** (connect once, auto-upload after changes,
@@ -370,6 +375,17 @@ Open any notebook and tap **✨ AI** (top right, next to Export PNG):
   drag to pan, scroll/buttons to zoom, click a branch node to fold it,
   **Export PNG**, or **Save into notebook** to place the map image on
   the current page.
+  explanations and a final score.
+- **🧭 Study advisor** — chat that suggests what to study and builds a
+  day-by-day revision plan from the notebook text (text boxes +
+  recognized handwriting), exam dates/countdown found in the calendar
+  (events, day notes, reminders) or notebook metadata, and flashcard
+  due counts / weak areas when a saved deck exists. Suggested prompts
+  ("Make me a 7-day revision plan", "What should I study today?", ...);
+  replies follow the language you write in (or of your notes), and any
+  plan can be copied, saved as a text box on the current page, or
+  pinned to the pinboard. Missing exam/flashcard data is stated, never
+  invented. Screenshot: `docs/shots/ai-advisor.png`.
 
 If a page/notebook has no text yet, Summarize / Ask / Flashcards / Mind map offer
 to **recognize the current page first** instead of failing. Every tool

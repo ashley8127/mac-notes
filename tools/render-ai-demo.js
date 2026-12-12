@@ -3,7 +3,8 @@
  * renderer/styles.css + renderer/ai.js over a notebook-ish backdrop,
  * with a MOCKED Gemini bridge (no network, no API key).
  * Usage: node tools/render-ai-demo.js [outDir]
- * Writes docs/shots/ai-panel.png (summary result) and
+ * Writes docs/shots/ai-panel.png (summary result),
+ * docs/shots/ai-advisor.png (study advisor plan) and
  * docs/shots/ai-flashcards.png (flip-card viewer).
  * Electron is taken from $ELECTRON_PATH, this repo's node_modules, or
  * the main checkout's (~/workspace/mac-notes). */
@@ -83,6 +84,16 @@ const page = `<!doctype html>
       '- **Heap sort** — build a max-heap and extract; O(n log n), in place, not stable.\\n' +
       '- Exam tip: stability matters when sorting records by several keys.' }),
     chat: async () => ({ text: 'Merge sort is the stable one.', model: 'gemini-3.5-flash' }),
+    advisor: async () => ({ model: 'gemini-3.5-flash', text:
+      '## Your 7-day revision plan\\n' +
+      'Your **DSA final exam** is in 7 days, and **AVL rotations** are your weakest area, so they come first.\\n' +
+      '- **Day 1 (today)** — AVL rotations + BST: 2 x 40 min, then clear your 12 due flashcards.\\n' +
+      '- **Day 2** — Sorting trade-offs (stability, space): one comparison table from memory.\\n' +
+      '- **Day 3** — Recursion + Big-O drills; redo every card you missed on Day 1.\\n' +
+      '- **Day 4** — Timed mock exam (60 min), then mark it and list the gaps.\\n' +
+      '- **Day 5** — Fix mock-exam gaps; flashcards for anything still shaky.\\n' +
+      '- **Day 6** — Light pass over your summary + cheat sheet. Early night.\\n' +
+      '- **Day 7** — Exam day: skim key formulas only. You have got this! \\uD83C\\uDF38' }),
     flashcards: async () => ({ model: 'gemini-3.5-flash',
       cards: [
         { front: 'What is the worst-case time of quicksort, and when does it happen?',
@@ -100,7 +111,23 @@ const page = `<!doctype html>
           answerIndex: 2, explanation: 'Bad pivots unbalance the partitions.' },
       ] }),
   } };
-  var notebook = { meta: { id: 'nb1', title: 'DSA' }, pages: [
+  function dateKey(offset) {
+    var d = new Date(); d.setDate(d.getDate() + offset);
+    function pad(n) { return (n < 10 ? '0' : '') + n; }
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+  }
+  window.Organizer = {
+    listEvents: async () => [{ id: 'ev1', title: 'DSA final exam', date: dateKey(7), start: '09:00' }],
+    listMonthNotes: async () => [],
+    listReminders: async () => [],
+    addPinNote: async () => ({}),
+  };
+  var notebook = { meta: { id: 'nb1', title: 'DSA' },
+    flashcards: Array.from({ length: 40 }, function (_, i) {
+      return { front: 'Card ' + i, topic: i < 3 ? 'AVL rotations' : 'Sorting',
+        dueAt: dateKey(i < 12 ? -1 : 5), lapses: i < 3 ? 3 : 0 };
+    }),
+    pages: [
     { id: 'p1', strokes: [{}], texts: [{ text: 'Big-O basics' }], aiText: '' },
     { id: 'p2', strokes: [{}], texts: [], aiText: 'Recursion: base case + smaller subproblem.' },
     { id: 'p3', strokes: [{}], texts: [], aiText: 'Sorting: quicksort, merge sort, heap sort.' },
@@ -162,6 +189,12 @@ const page = `<!doctype html>
     clickAction();
     await sleep(350);
   };
+  window.demoAdvisor = async function () {
+    clickByText('Study advisor');
+    await sleep(350);
+    clickByText('Make me a 7-day revision plan');
+    await sleep(450);
+  };
   window.demoCards = async function () {
     clickTab('flashcards');
     await sleep(100);
@@ -182,9 +215,13 @@ app.whenReady().then(async () => {
     width: ${W}, height: ${H}, show: false,
     webPreferences: { offscreen: true },
   });
+  win.webContents.on('console-message', (e, level, message) => {
+    if (level >= 2) console.error('renderer:', message);
+  });
   await win.loadFile(path.join(__dirname, 'page.html'));
   const shots = [
     ['demoPanel()', 'ai-panel.png'],
+    ['demoAdvisor()', 'ai-advisor.png'],
     ['demoCards()', 'ai-flashcards.png'],
   ];
   for (const [step, name] of shots) {

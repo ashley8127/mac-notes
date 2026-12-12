@@ -99,6 +99,7 @@ contextBridge.exposeInMainWorld('macNotes', {
     chat: (input) => ipcRenderer.invoke('ai:chat', input),
     flashcards: (input) => ipcRenderer.invoke('ai:flashcards', input),
     mindmap: (input) => ipcRenderer.invoke('ai:mindmap', input),
+    advisor: (input) => ipcRenderer.invoke('ai:advisor', input),
   },
   wellness: {
     summary: () => ipcRenderer.invoke('wellness:summary'),

@@ -1,5 +1,8 @@
 /* MacNotes AI panel (renderer) — Gemini / Claude / OpenAI-compatible.
    Handwriting recognition, summary, Q&A chat and flashcards/quiz for
+/* MacNotes AI panel (renderer) — Gemini features.
+   Handwriting recognition, summary, Q&A chat, flashcards/quiz and a
+   study-path advisor chat for
    the open notebook. All network + key handling lives in the main
    process (main/ai.js); this file only renders UI and passes note
    text / a page image over IPC when the owner presses an AI button.
@@ -18,6 +21,7 @@
   var busy = false;
   var panelCtx = null; // open dialog: selectTab/resultOf/isConfigured
   var chatByNotebook = {}; // nbId -> [{role:'user'|'model', text}]
+  var advisorByNotebook = {}; // nbId -> [{role:'user'|'model', text}]
 
   /* ---------------- bridge ---------------- */
   function bridge() {
@@ -1031,6 +1035,300 @@
   }
 
 
+
+  /* ---------------- d. study-path advisor ----------------
+     Chat that suggests what to study / builds a revision plan from
+     (a) notebook text (text boxes + recognized handwriting),
+     (b) exam dates + countdown when the calendar / notebook metadata
+         has them, and (c) flashcard due counts + weak areas when a
+         saved flashcard store exists on the notebook. Every source is
+     optional: missing context is reported to the model (and shown to
+     the student) instead of being invented. */
+  var EXAM_LIKE = /exam|final|midterm|quiz|test|deadline|\bthi\b|ki\u1ec3m tra/i;
+  var ADVISOR_SUGGESTIONS = [
+    'Make me a 7-day revision plan',
+    'What should I study today?',
+    'Which topics look weakest?',
+    'Plan my revision until my exam',
+  ];
+
+  function todayKey(now) {
+    var d = now || new Date();
+    function pad(n) { return (n < 10 ? '0' : '') + n; }
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+  }
+  function daysUntil(dateKey, fromKey) {
+    var a = Date.parse(String(fromKey) + 'T00:00:00Z');
+    var b = Date.parse(String(dateKey) + 'T00:00:00Z');
+    if (!isFinite(a) || !isFinite(b)) return null;
+    return Math.round((b - a) / 86400000);
+  }
+  function dateKeyOf(value) {
+    var m = String(value || '').match(/^\d{4}-\d{2}-\d{2}/);
+    return m ? m[0] : null;
+  }
+
+  /* Flashcard stores are not on main yet (cards are generated per
+     session); read them opportunistically so a future saved deck
+     (nb.flashcards / meta.flashcards / meta.study.flashcards) feeds
+     the advisor with no further wiring. */
+  function notebookFlashcards(nb) {
+    if (!nb) return null;
+    var candidates = [nb.flashcards, nb.meta && nb.meta.flashcards,
+      nb.meta && nb.meta.study && nb.meta.study.flashcards];
+    for (var i = 0; i < candidates.length; i++) {
+      if (Array.isArray(candidates[i]) && candidates[i].length) return candidates[i];
+    }
+    return null;
+  }
+  function summarizeFlashcards(cards, today) {
+    if (!Array.isArray(cards) || !cards.length) return null;
+    var due = 0;
+    var weakCounts = {};
+    cards.forEach(function (card) {
+      if (!card || typeof card !== 'object') return;
+      var dueKey = dateKeyOf(card.dueAt || card.nextReview || card.due);
+      if (!dueKey || daysUntil(dueKey, today) <= 0) due++;
+      var ease = typeof card.ease === 'number' ? card.ease
+        : (typeof card.easeFactor === 'number' ? card.easeFactor : null);
+      var weak = (card.lapses || 0) >= 2 || (card.wrongCount || 0) >= 2 ||
+        (ease != null && ease < 2.0) || card.weak === true;
+      if (weak) {
+        var topic = String(card.topic || (Array.isArray(card.tags) ? card.tags[0] : '') ||
+          card.front || 'Untitled card').trim().slice(0, 60);
+        if (topic) weakCounts[topic] = (weakCounts[topic] || 0) + 1;
+      }
+    });
+    var weakAreas = Object.keys(weakCounts)
+      .sort(function (a, b) { return weakCounts[b] - weakCounts[a]; })
+      .slice(0, 5)
+      .map(function (topic) {
+        return topic + ' (' + weakCounts[topic] + ' weak card' +
+          (weakCounts[topic] === 1 ? '' : 's') + ')';
+      });
+    return { total: cards.length, due: due, weakAreas: weakAreas };
+  }
+
+  function notebookExams(nb, today) {
+    var out = [];
+    var meta = (nb && nb.meta) || {};
+    var raw = [];
+    if (Array.isArray(meta.exams)) raw = raw.concat(meta.exams);
+    if (meta.exam) raw.push(meta.exam);
+    if (meta.examDate) raw.push({ title: notebookTitle(nb) + ' exam', date: meta.examDate });
+    raw.forEach(function (e) {
+      var date = e && dateKeyOf(e.date || e.examDate);
+      if (!date || daysUntil(date, today) < 0) return;
+      out.push({
+        title: String(e.title || notebookTitle(nb) + ' exam').trim(),
+        date: date, start: e.start || null, daysLeft: daysUntil(date, today),
+      });
+    });
+    return out;
+  }
+
+  /* Pure context builder (harness-tested): organizerData is
+     {events, dayNotes, reminders} as returned by window.Organizer. */
+  function buildAdvisorContext(nb, organizerData, today) {
+    today = today || todayKey();
+    var org = organizerData || {};
+    var exams = notebookExams(nb, today);
+    var upcoming = [];
+    function addDated(title, date, start) {
+      var clean = String(title || '').trim();
+      if (!clean || !date || daysUntil(date, today) < 0) return;
+      var item = { title: clean, date: date, start: start || null, daysLeft: daysUntil(date, today) };
+      if (EXAM_LIKE.test(clean)) exams.push(item); else upcoming.push(item);
+    }
+    (org.events || []).forEach(function (ev) {
+      if (ev) addDated(ev.title, dateKeyOf(ev.date), ev.start);
+    });
+    (org.dayNotes || []).forEach(function (note) {
+      if (note) addDated(note.text, dateKeyOf(note.date), null);
+    });
+    (org.reminders || []).forEach(function (r) {
+      if (r && !r.done) addDated(r.text, dateKeyOf(r.due), null);
+    });
+    var seen = {};
+    exams = exams.filter(function (e) {
+      var key = e.date + '|' + e.title.toLowerCase();
+      if (seen[key]) return false;
+      seen[key] = true; return true;
+    }).sort(function (a, b) { return a.date.localeCompare(b.date); }).slice(0, 8);
+    upcoming = upcoming
+      .sort(function (a, b) { return a.date.localeCompare(b.date); }).slice(0, 8);
+    return {
+      today: today, exams: exams, upcoming: upcoming,
+      flashcards: summarizeFlashcards(notebookFlashcards(nb), today),
+    };
+  }
+
+  /* Calendar lookahead: this month + the next two, so an exam a few
+     weeks out still shows its countdown. Every source is optional. */
+  async function fetchAdvisorContext(nb) {
+    var today = todayKey();
+    var org = { events: [], dayNotes: [], reminders: [] };
+    var organizer = window.Organizer;
+    if (organizer) {
+      var base = new Date();
+      for (var i = 0; i < 3; i++) {
+        var d = new Date(base.getFullYear(), base.getMonth() + i, 1);
+        var yyyyMm = d.getFullYear() + '-' + (d.getMonth() + 1 < 10 ? '0' : '') + (d.getMonth() + 1);
+        try { org.events = org.events.concat(await organizer.listEvents(yyyyMm)); } catch (e) { /* optional */ }
+        try { org.dayNotes = org.dayNotes.concat(await organizer.listMonthNotes(yyyyMm)); } catch (e) { /* optional */ }
+      }
+      try { org.reminders = await organizer.listReminders(); } catch (e) { /* optional */ }
+    }
+    return buildAdvisorContext(nb, org, today);
+  }
+
+  function advisorContextSummary(ctx) {
+    var bits = [];
+    if (ctx.exams.length) {
+      var next = ctx.exams[0];
+      bits.push('📅 Next exam: ' + next.title + ' on ' + next.date +
+        ' (' + next.daysLeft + ' day' + (next.daysLeft === 1 ? '' : 's') + ' left)');
+    } else {
+      bits.push('📅 No exam date found in your calendar yet — add one there and I will count down to it');
+    }
+    if (ctx.flashcards) {
+      bits.push('🃏 ' + ctx.flashcards.due + ' of ' + ctx.flashcards.total + ' flashcards due');
+      if (ctx.flashcards.weakAreas.length) {
+        bits.push('Weak areas: ' + ctx.flashcards.weakAreas.join('; '));
+      }
+    }
+    return bits.join(' · ');
+  }
+
+  function runAdvisor(result, actionBtns) {
+    var nb = notebook(); if (!nb) return;
+    deps.syncCurrentPage();
+    var nbId = nb.meta.id;
+    if (!advisorByNotebook[nbId]) advisorByNotebook[nbId] = [];
+    var history = advisorByNotebook[nbId];
+    var context = null;
+
+    result.innerHTML = '';
+    result.appendChild(el('h4', 'ai-heading', '🧭 Study advisor — “' + notebookTitle(nb) + '”'));
+    var contextLine = el('p', 'muted small ai-advisor-context', 'Checking your calendar and flashcards…');
+    result.appendChild(contextLine);
+    var suggestions = el('div', 'row-gap ai-actions ai-suggestions');
+    result.appendChild(suggestions);
+    var log = el('div', 'ai-chat-log');
+    result.appendChild(log);
+    var formRow = el('div', 'ai-chat-form');
+    var input = el('input', 'ai-chat-input');
+    input.type = 'text';
+    input.placeholder = 'Ask for a revision plan, or what to study next…';
+    var sendBtn = el('button', 'pill-btn solid', 'Send');
+    formRow.append(input, sendBtn);
+    result.appendChild(formRow);
+
+    function planActions(text) {
+      var row = el('div', 'row-gap ai-actions ai-plan-actions');
+      var copyBtn = el('button', 'pill-btn', '📋 Copy');
+      copyBtn.onclick = function () { copyText(text, 'Plan'); };
+      var saveBtn = el('button', 'pill-btn', '💾 Save to this page');
+      saveBtn.title = 'Insert this plan as a text box on the current page';
+      saveBtn.onclick = function () {
+        deps.insertTextBox(text);
+        deps.toast('Saved as a text box on this page ✓');
+      };
+      row.append(copyBtn, saveBtn);
+      if (window.Organizer && typeof window.Organizer.addPinNote === 'function') {
+        var pinBtn = el('button', 'pill-btn', '📌 Pin to pinboard');
+        pinBtn.onclick = async function () {
+          pinBtn.disabled = true;
+          try {
+            var pinned = '🧭 Study plan — ' + notebookTitle(nb) + '\n' +
+              (text.length > 700 ? text.slice(0, 700) + '…' : text);
+            await window.Organizer.addPinNote(pinned, '#FFC9D6', 24, 24);
+            deps.toast('Pinned to your pinboard 📌');
+          } catch (err) {
+            deps.toast('Could not pin: ' + (err.message || String(err)));
+            pinBtn.disabled = false;
+          }
+        };
+        row.appendChild(pinBtn);
+      }
+      return row;
+    }
+    function bubble(role, text) {
+      var b = el('div', 'ai-bubble ' + role);
+      if (role === 'model') {
+        renderRichText(b, text);
+        b.appendChild(planActions(text));
+      } else b.textContent = text;
+      log.appendChild(b);
+      log.scrollTop = log.scrollHeight;
+      return b;
+    }
+    if (!history.length) {
+      bubble('model', 'Hi! I can build you a revision plan from this notebook, ' +
+        'your exam dates and your flashcards. Tap a suggestion below or ask your own question. 🌸');
+    } else {
+      history.forEach(function (h) { bubble(h.role, h.text); });
+    }
+    ADVISOR_SUGGESTIONS.forEach(function (prompt) {
+      var chip = el('button', 'choice ai-suggestion', prompt);
+      chip.onclick = function () { send(prompt); };
+      suggestions.appendChild(chip);
+    });
+    fetchAdvisorContext(nb).then(function (ctx) {
+      context = ctx;
+      contextLine.textContent = advisorContextSummary(ctx);
+    }).catch(function () {
+      context = buildAdvisorContext(nb, null, todayKey());
+      contextLine.textContent = advisorContextSummary(context);
+    });
+
+    async function send(question) {
+      var q = String(question || input.value || '').trim();
+      if (!q || busy) return;
+      input.value = '';
+      bubble('user', q);
+      var thinking = el('div', 'ai-bubble model ai-thinking');
+      thinking.appendChild(el('span', 'ai-spinner'));
+      thinking.appendChild(el('span', null, ' Planning…'));
+      log.appendChild(thinking);
+      log.scrollTop = log.scrollHeight;
+      var chips = Array.prototype.slice.call(suggestions.children);
+      setBusy(true, actionBtns.concat([sendBtn], chips));
+      input.disabled = true;
+      try {
+        deps.syncCurrentPage();
+        if (!context) context = await fetchAdvisorContext(nb);
+        var out = await callAi('advisor', {
+          title: notebookTitle(nb),
+          text: collectNotebookText(nb),
+          context: context,
+          history: history.slice(-10),
+          question: q,
+        });
+        thinking.remove();
+        history.push({ role: 'user', text: q }, { role: 'model', text: out.text });
+        if (history.length > 40) history.splice(0, history.length - 40);
+        bubble('model', out.text);
+      } catch (err) {
+        thinking.remove();
+        var errBubble = el('div', 'ai-bubble model');
+        errBubble.appendChild(el('p', 'ai-para', '⚠️ ' + (err.message || String(err))));
+        var retryBtn = el('button', 'pill-btn', 'Try again');
+        retryBtn.onclick = function () { errBubble.remove(); send(q); };
+        errBubble.appendChild(retryBtn);
+        log.appendChild(errBubble);
+        log.scrollTop = log.scrollHeight;
+      } finally {
+        setBusy(false, actionBtns.concat([sendBtn], chips));
+        input.disabled = false;
+        input.focus();
+      }
+    }
+    sendBtn.onclick = function () { send(); };
+    input.addEventListener('keydown', function (e) { if (e.key === 'Enter') send(); });
+    input.focus();
+  }
+
   /* ---------------- AI panel ---------------- */
   async function openPanel() {
     var nb = notebook();
@@ -1166,6 +1464,8 @@
     var cardsBtn = el('button', 'pill-btn', '🃏 Flashcards & quiz');
     var mindBtn = el('button', 'pill-btn', '🗺️ Mind map');
     var actionBtns = [recognizeBtn, summarizeBtn, chatBtn, cardsBtn, mindBtn];
+    var advisorBtn = el('button', 'pill-btn', '🧭 Study advisor');
+    var actionBtns = [recognizeBtn, summarizeBtn, chatBtn, cardsBtn, advisorBtn];
     recognizeBtn.title = 'Transcribe the handwriting on the current page';
     recognizeBtn.onclick = function () { if (!busy) runRecognize(result, actionBtns); };
     summarizeBtn.onclick = function () { if (!busy) runSummarize(result, actionBtns); };
@@ -1177,6 +1477,12 @@
     modal.body.appendChild(actionRow);
     result.appendChild(el('p', 'muted',
       'Pick a tool above. Recognize works on the current page; Summarize, Flashcards and Mind map use the scope you picked; Ask chats about the whole notebook.'));
+    advisorBtn.title = 'Revision plan from your notes, exam dates and flashcards';
+    advisorBtn.onclick = function () { if (!busy) runAdvisor(result, actionBtns); };
+    actionRow.append(recognizeBtn, summarizeBtn, chatBtn, cardsBtn, advisorBtn);
+    modal.body.appendChild(actionRow);
+    result.appendChild(el('p', 'muted',
+      'Pick a tool above. Recognize works on the current page; Summarize and Flashcards use the scope you picked; Ask and Study advisor use the whole notebook (the advisor also checks your calendar and flashcards).'));
     modal.body.appendChild(result);
 
     var close = el('button', 'pill-btn', 'Close');
@@ -1500,6 +1806,10 @@
       FLASHCARD_STORAGE_KEY: FLASHCARD_STORAGE_KEY,
       layoutMindMap: layoutMindMap,
       renderMindMap: renderMindMap,
+      buildAdvisorContext: buildAdvisorContext,
+      summarizeFlashcards: summarizeFlashcards,
+      advisorContextSummary: advisorContextSummary,
+      ADVISOR_SUGGESTIONS: ADVISOR_SUGGESTIONS,
     },
   };
 })();
