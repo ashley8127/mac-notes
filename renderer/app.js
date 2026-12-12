@@ -2614,7 +2614,6 @@
       await renderPdfBackground(page, slot);
     }
     state.suppressPageCreditUntil = Date.now() + 700;
-    state.engine.loadStrokes(page.strokes || []);
     setTool(state.tool);
     applyZoom();
     drawZoombox();

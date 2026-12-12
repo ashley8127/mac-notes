@@ -812,7 +812,6 @@ function registerIpc() {
     clipboard.writeText(String(text || ''));
     return { ok: true };
   }));
-  ipcMain.handle('ai:flashcards', safe((e, input) => Ai.makeFlashcards(baseDir, input)));
   ipcMain.handle('ai:mindmap', safe((e, input) => Ai.makeMindMap(baseDir, input)));
 
   /* Achievements + mood diary (main/wellness.js): local wellness.json. */
