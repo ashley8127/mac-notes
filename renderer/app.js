@@ -2239,16 +2239,19 @@
     autoText.appendChild(el('b', null, 'Automatic backup'));
     autoText.appendChild(el('div', 'muted small',
       'Backup folder: ' + (state.settings.backupFolder || '(app default)')));
-    const autoCheck = el('input'); autoCheck.type = 'checkbox'; autoCheck.checked = !!state.settings.autoBackup;
-    autoCheck.style.cssText = 'width:20px;height:20px;accent-color:var(--accent)';
+    const autoCheck = el('input', 'settings-check'); autoCheck.type = 'checkbox';
+    autoCheck.checked = !!state.settings.autoBackup;
+    autoCheck.setAttribute('aria-label', 'Automatic backup');
     autoRow.append(autoText, autoCheck);
     modal.body.appendChild(autoRow);
 
     // AI status (zero setup for the owner; Mie provisions the key file)
     if (window.MacNotesAI) window.MacNotesAI.renderSettingsSection(modal.body);
 
-    modal.body.appendChild(field('Deco 640 shortcuts (8 hardware keys) — click a key box, then press a key combo',
-      el('div', 'muted small', 'Choose an action for each key; combos apply right away while you draw.')));
+    const shortcutsHead = field('Deco 640 shortcuts (8 hardware keys) — click a key box, then press a key combo',
+      el('div', 'muted small', 'Choose an action for each key; combos apply right away while you draw.'));
+    shortcutsHead.classList.add('settings-shortcuts-head');
+    modal.body.appendChild(shortcutsHead);
     const slots = [];
     const existing = state.settings.shortcuts || [];
     for (let i = 0; i < 8; i++) {
