@@ -241,6 +241,22 @@ const AUDIT_JS = `
     return r.width > 0 && r.height > 0 && cs.display !== 'none' &&
       cs.visibility !== 'hidden' && !el.classList.contains('hidden');
   }
+  // Two-column field grids (Drive settings, custom-paper margins):
+  // each field aligns to its column edges, not the full content width.
+  function expectedEdges(el) {
+    var grid = el.closest ? el.closest('.drive-grid, .margin-grid') : null;
+    var field = el.classList && el.classList.contains('field') ? el
+      : (el.closest ? el.closest('.field') : null);
+    if (!grid || !field || field.parentElement !== grid) {
+      return { left: contentLeft, right: contentRight };
+    }
+    var gr = grid.getBoundingClientRect();
+    var gap = 12;
+    var colW = (gr.width - gap) / 2;
+    var idx = Array.prototype.indexOf.call(grid.children, field);
+    var left = gr.left + (idx % 2) * (colW + gap);
+    return { left: left, right: left + colW };
+  }
   // Controls clipped by the dialog's horizontal edges.
   root.querySelectorAll('button, input, select, textarea').forEach(function (el) {
     if (!vis(el)) return;
@@ -293,11 +309,17 @@ const AUDIT_JS = `
           ', content right=' + r2(contentRight) + ' (delta ' + r2(last.right - contentRight) + ')');
       }
     }
-    // Checkbox: right edge on content edge, centred in the row.
+    // Checkbox: right edge on content edge (or left edge on its
+    // two-column field edge), centred in the row.
     ctrls.forEach(function (c, i) {
       if (c.type !== 'checkbox') return;
       var rowR = row.getBoundingClientRect();
-      if (Math.abs(rects[i].right - contentRight) > TOL) {
+      if (row.closest && row.closest('.drive-grid, .margin-grid')) {
+        if (Math.abs(rects[i].left - rowR.left) > TOL) {
+          issues.push('checkbox left edge off its field column: ' + r2(rects[i].left) +
+            ' vs field left ' + r2(rowR.left));
+        }
+      } else if (Math.abs(rects[i].right - contentRight) > TOL) {
         issues.push('checkbox right edge off: ' + r2(rects[i].right) +
           ' vs content right ' + r2(contentRight));
       }
@@ -311,9 +333,10 @@ const AUDIT_JS = `
       ' .ai-banner, .ai-result, .bc-nb-row, .v-row').forEach(function (el) {
     if (!vis(el)) return;
     var r = el.getBoundingClientRect();
-    if (Math.abs(r.left - contentLeft) > TOL || Math.abs(r.right - contentRight) > TOL) {
+    var exp = expectedEdges(el);
+    if (Math.abs(r.left - exp.left) > TOL || Math.abs(r.right - exp.right) > TOL) {
       issues.push('block edges off content edges: ' + name(el) + ' [' + r2(r.left) +
-        '..' + r2(r.right) + '] vs content [' + r2(contentLeft) + '..' + r2(contentRight) + ']');
+        '..' + r2(r.right) + '] vs content [' + r2(exp.left) + '..' + r2(exp.right) + ']');
     }
   });
   root.querySelectorAll('.modal-body .row-gap, .cal-detail .row-gap').forEach(function (row) {
@@ -322,19 +345,22 @@ const AUDIT_JS = `
     if (first && /^(BUTTON|INPUT|SELECT)$/.test(first.tagName) && vis(first) &&
         !row.classList.contains('ai-study-nav')) {
       var r = first.getBoundingClientRect();
-      // A row-gap inside the calendar detail follows the panel padding.
-      if (Math.abs(r.left - contentLeft) > TOL) {
+      // A row-gap inside the calendar detail follows the panel padding;
+      // inside a two-column field grid it follows its column edge.
+      var expLeft = expectedEdges(row).left;
+      if (Math.abs(r.left - expLeft) > TOL) {
         issues.push('row-gap first control left edge off: ' + name(first) +
-          ' left=' + r2(r.left) + ' vs content left ' + r2(contentLeft));
+          ' left=' + r2(r.left) + ' vs content left ' + r2(expLeft));
       }
     }
   });
   root.querySelectorAll('.field > input, .field > textarea').forEach(function (el) {
     if (!vis(el)) return;
     var r = el.getBoundingClientRect();
-    if (Math.abs(r.left - contentLeft) > TOL || Math.abs(r.right - contentRight) > TOL) {
+    var exp = expectedEdges(el);
+    if (Math.abs(r.left - exp.left) > TOL || Math.abs(r.right - exp.right) > TOL) {
       issues.push('field input edges off: ' + name(el) + ' [' + r2(r.left) + '..' +
-        r2(r.right) + '] vs content [' + r2(contentLeft) + '..' + r2(contentRight) + ']');
+        r2(r.right) + '] vs content [' + r2(exp.left) + '..' + r2(exp.right) + ']');
     }
   });
   // AI key row: input (inside .grow) vs Save/Remove buttons.

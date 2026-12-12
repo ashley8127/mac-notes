@@ -53,7 +53,12 @@
       segmentStartMs: null, cycle: 0, interval: null, done: false },
     pinNotes: [], settings: { autoBackup: false, backupFolder: '', shortcuts: [] },
     profile: null, profilePromptDismissed: false, settingsLoaded: false,
-    updater: { currentVersion: '', hasToken: false, lastCheck: null, busy: false, installing: false },
+    updater: { currentVersion: '', lastCheck: null, busy: false, installing: false },
+    customPapers: [],
+    drive: { configured: false, clientId: '', hasClientSecret: false, folderName: 'MacNotes Backups',
+      autoBackup: false, connected: false, accountEmail: null, lastBackupAt: null,
+      lastBackupName: null, lastError: null, busy: false },
+    presenting: null, // {idx, cache:Map} while presentation mode is on
     modalLocked: false, penSettings: null,
     zoombox: { on: false, region: { x: 90, y: 320, w: 320, h: 95 }, drawing: null },
   };
@@ -103,8 +108,12 @@
   }
 
   /* ---------------- modal ---------------- */
-  function openModal(title, sub, wide) {
-    closeModal();
+  function openModal(title, sub, wide, opts) {
+    // Default replaces any open dialog; {stack:true} layers a second
+    // dialog on top (custom-paper editor over the paper picker), and
+    // closeModal() then pops just the top one.
+    if (state.modalLocked && !(opts && opts.stack)) return { body: el('div'), actions: el('div'), box: el('div'), close: closeModal };
+    if (!(opts && opts.stack)) $('modal-root').innerHTML = '';
     const back = el('div', 'modal-backdrop');
     const box = el('div', 'modal' + (wide ? ' wide' : ''));
     box.appendChild(el('h2', null, title));
@@ -118,7 +127,8 @@
   }
   function closeModal() {
     if (state.modalLocked) return; // an update install is in progress
-    $('modal-root').innerHTML = '';
+    const root = $('modal-root');
+    if (root.lastChild) root.removeChild(root.lastChild);
   }
   function modalButtons(modal, okLabel, onOk) {
     const cancel = el('button', 'pill-btn', 'Cancel'); cancel.onclick = closeModal;
@@ -233,9 +243,24 @@
         if (!results.length) box.appendChild(el('div', 'search-item', 'No matches for “' + q + '”'));
         results.slice(0, 30).forEach((r) => {
           const item = el('div', 'search-item');
-          item.appendChild(el('b', null, (r.nbTitle || 'Notebook') + (r.bcTitle ? ' · ' + r.bcTitle : '')));
-          item.appendChild(el('span', null, r.snippet || r.match || ''));
-          item.onclick = () => { box.classList.add('hidden'); openNotebook(r.bcId, r.nbId, r.pageId); };
+          const where = r.match === 'handwriting'
+            ? '✍️ Handwriting' + (r.pageNumber ? ' · Page ' + r.pageNumber : '')
+            : r.match === 'text'
+              ? '📝 Text' + (r.pageNumber ? ' · Page ' + r.pageNumber : '')
+              : r.match === 'bookcase' ? '📚 Bookcase' : '📓 Notebook';
+          item.appendChild(el('b', null,
+            (r.nbTitle || r.bcTitle || 'Notebook') +
+            (r.nbTitle && r.bcTitle ? ' · ' + r.bcTitle : '')));
+          item.appendChild(el('small', 'search-where', where));
+          item.appendChild(el('span', null, r.snippet || ''));
+          item.onclick = () => {
+            box.classList.add('hidden');
+            if (r.nbId) openNotebook(r.bcId, r.nbId, r.pageId);
+            else {
+              const bc = state.bookcases.find((x) => x.id === r.bcId);
+              if (bc) bookcaseActionsModal(bc);
+            }
+          };
           box.appendChild(item);
         });
         box.classList.remove('hidden');
@@ -410,24 +435,168 @@
     name.focus();
   }
 
+  async function loadCustomPapers() {
+    try {
+      const list = await Store.listCustomPapers();
+      state.customPapers = Array.isArray(list) ? list : [];
+    } catch (e) { state.customPapers = []; }
+    return state.customPapers;
+  }
+
+  /* Paper picker row. For kind 'template' the tiles are the built-in
+     templates plus the owner's saved custom papers (value
+     'custom:<id>', onPick also receives the spec) and a
+     "＋ New custom paper" tile that opens the editor stacked on top;
+     saving there selects the new paper in this row. Custom tiles get
+     a ✎ to edit/delete that template (pages already using it keep
+     their embedded snapshot either way). */
   function paperChoiceRow(kind, selected, onPick) {
-    // kind: 'template' | 'pattern'
-    const items = kind === 'template' ? window.Paper.TEMPLATES : window.Paper.PATTERNS;
     const wrap = el('div', 'paper-preview-row paper-preview-' + kind);
-    items.forEach((item) => {
-      const btn = el('button', 'paper-choice' + (item.id === selected ? ' selected' : ''));
+    const tile = (value, name, paper, customSpec) => {
+      const btn = el('button', 'paper-choice' + (value === selected ? ' selected' : ''));
       btn.type = 'button';
       const cv = document.createElement('canvas'); cv.width = 296; cv.height = 416;
-      window.Paper.drawPreview(cv.getContext('2d'), cv.width, cv.height, kind === 'template'
-        ? { template: item.id, pattern: null } : { template: 'blank', pattern: item.id });
-      btn.append(cv, el('span', null, item.name));
+      window.Paper.drawPreview(cv.getContext('2d'), cv.width, cv.height, paper);
+      btn.append(cv, el('span', null, name));
       btn.onclick = () => {
         wrap.querySelectorAll('.paper-choice').forEach((x) => x.classList.toggle('selected', x === btn));
-        onPick(item.id);
+        onPick(value, customSpec || null);
       };
+      if (customSpec) {
+        const edit = el('span', 'paper-choice-edit', '✎');
+        edit.title = 'Edit or delete “' + name + '”';
+        edit.onclick = (e) => {
+          e.stopPropagation();
+          customPaperEditorModal(customSpec, async (saved) => {
+            await loadCustomPapers();
+            const fresh = paperChoiceRow(kind,
+              saved ? 'custom:' + saved.id : selected, onPick);
+            wrap.replaceWith(fresh);
+            if (saved) onPick('custom:' + saved.id, saved);
+          });
+        };
+        btn.appendChild(edit);
+      }
       wrap.appendChild(btn);
-    });
+      return btn;
+    };
+    if (kind === 'pattern') {
+      window.Paper.PATTERNS.forEach((item) =>
+        tile(item.id, item.name, { template: 'blank', pattern: item.id }));
+      return wrap;
+    }
+    window.Paper.TEMPLATES.forEach((item) =>
+      tile(item.id, item.name, { template: item.id, pattern: null }));
+    state.customPapers.forEach((spec) =>
+      tile('custom:' + spec.id, spec.name,
+        { template: 'custom', pattern: null, custom: spec }, spec));
+    const add = el('button', 'paper-choice paper-choice-new');
+    add.type = 'button';
+    add.append(el('span', 'paper-choice-plus', '＋'), el('span', null, 'New custom paper'));
+    add.onclick = () => {
+      customPaperEditorModal(null, async (saved) => {
+        if (!saved) return;
+        await loadCustomPapers();
+        wrap.replaceWith(paperChoiceRow(kind, 'custom:' + saved.id, onPick));
+        onPick('custom:' + saved.id, saved);
+      });
+    };
+    wrap.appendChild(add);
     return wrap;
+  }
+
+  /* Custom paper editor: name, background, ruling style, spacing,
+     line colour and margins, with a live preview. Saved templates
+     appear in every paper picker. onDone(savedSpec|null) fires after
+     save/delete (null = deleted or cancelled). */
+  function customPaperEditorModal(existing, onDone) {
+    const spec = window.Paper.normalizeCustom(existing) || {
+      id: null, name: 'My paper', bg: '#fff7fa', style: 'line', spacing: 34,
+      lineColor: '#d696af', marginLeft: 64, marginRight: 40,
+      marginTop: 48, marginBottom: 40,
+    };
+    const modal = openModal(existing ? 'Edit custom paper' : 'New custom paper',
+      'Design your own paper — it will appear in every paper picker. ' +
+      'Pages already using a template keep their copy if you edit or delete it.',
+      false, { stack: true });
+    const layout = el('div', 'custom-paper-layout');
+    const form = el('div', 'custom-paper-form');
+    const previewWrap = el('div', 'custom-paper-preview');
+    const preview = document.createElement('canvas');
+    preview.width = 296; preview.height = 416;
+    previewWrap.appendChild(preview);
+    const redraw = () => window.Paper.drawPreview(
+      preview.getContext('2d'), preview.width, preview.height,
+      { template: 'custom', pattern: null, custom: spec });
+    const name = el('input'); name.type = 'text'; name.value = spec.name;
+    name.maxLength = 40; name.placeholder = 'Paper name…';
+    name.oninput = () => { spec.name = name.value; };
+    form.appendChild(field('Name', name));
+    const colorField = (label, key) => {
+      const row = el('div', 'row-gap');
+      const input = el('input', 'swatch-input'); input.type = 'color';
+      input.value = spec[key]; input.title = label;
+      const hex = el('span', 'muted small', spec[key]);
+      input.oninput = () => { spec[key] = input.value; hex.textContent = input.value; redraw(); };
+      row.append(input, hex);
+      return field(label, row);
+    };
+    form.appendChild(colorField('Background colour', 'bg'));
+    const style = el('select');
+    [['line', 'Lined'], ['grid', 'Grid'], ['dot', 'Dotted'], ['blank', 'Blank']]
+      .forEach(([value, label]) => {
+        const opt = el('option', null, label); opt.value = value; style.appendChild(opt);
+      });
+    style.value = spec.style;
+    style.onchange = () => { spec.style = style.value; redraw(); };
+    form.appendChild(field('Ruling', style));
+    const spacing = el('input'); spacing.type = 'range';
+    spacing.min = '14'; spacing.max = '72'; spacing.step = '2'; spacing.value = spec.spacing;
+    const spacingLabel = el('span', 'muted small', spec.spacing + ' px');
+    spacing.oninput = () => {
+      spec.spacing = parseInt(spacing.value, 10);
+      spacingLabel.textContent = spec.spacing + ' px'; redraw();
+    };
+    const spacingRow = el('div', 'row-gap'); spacingRow.append(spacing, spacingLabel);
+    form.appendChild(field('Line / grid / dot spacing', spacingRow));
+    form.appendChild(colorField('Line colour', 'lineColor'));
+    const marginGrid = el('div', 'margin-grid');
+    [['marginLeft', 'Left'], ['marginRight', 'Right'],
+     ['marginTop', 'Top'], ['marginBottom', 'Bottom']].forEach(([key, label]) => {
+      const input = el('input'); input.type = 'number';
+      input.min = '0'; input.max = '240'; input.step = '4'; input.value = spec[key];
+      input.oninput = () => {
+        spec[key] = Math.max(0, Math.min(240, parseInt(input.value, 10) || 0));
+        redraw();
+      };
+      marginGrid.appendChild(field(label + ' margin', input));
+    });
+    form.appendChild(marginGrid);
+    layout.append(form, previewWrap);
+    modal.body.appendChild(layout);
+    redraw();
+    if (existing && existing.id) {
+      const del = el('button', 'pill-btn danger', '🗑 Delete template');
+      del.onclick = async () => {
+        if (!window.confirm('Delete the custom paper “' + spec.name +
+          '”? Pages already using it keep their copy.')) return;
+        try {
+          await Store.deleteCustomPaper(existing.id);
+          closeModal(); toast('Custom paper deleted');
+          if (onDone) onDone(null);
+        } catch (e) { toast(e.message); }
+      };
+      modal.actions.appendChild(del);
+    }
+    modalButtons(modal, existing ? 'Save paper' : 'Create paper', async () => {
+      spec.name = name.value.trim() || 'Custom paper';
+      const saved = await Store.saveCustomPaper({ ...spec, id: existing ? existing.id : null });
+      closeModal();
+      toast('Custom paper saved 🌸');
+      if (onDone) onDone(saved);
+    });
+    name.focus();
+    name.select();
   }
 
   function notebookModal(bc, existing) {
@@ -475,15 +644,20 @@
     modal.body.appendChild(field('Cover colour (from the shelf palette)', colorRow));
     renderColors();
 
-    let template = (existing && existing.paper && existing.paper.template) || 'grid';
+    let customSpec = (existing && existing.paper && existing.paper.custom) || null;
+    let template = customSpec ? 'custom:' + (customSpec.id || '')
+      : (existing && existing.paper && existing.paper.template) || 'grid';
     let pattern = (existing && existing.paper && existing.paper.pattern) || null;
-    modal.body.appendChild(field('Paper type', paperChoiceRow('template', template, (id) => { template = id; })));
+    modal.body.appendChild(field('Paper type', paperChoiceRow('template', template,
+      (id, spec) => { template = id; customSpec = spec; })));
     modal.body.appendChild(field('Page pattern (subtle, keeps handwriting clear)', paperChoiceRow('pattern', pattern, (id) => { pattern = id; })));
 
     modalButtons(modal, existing ? 'Save' : 'Create notebook', async () => {
       const title = name.value.trim() || 'New notebook';
       const cover = { style: coverStyle, color: coverColor };
-      const paper = { template, pattern };
+      const paper = customSpec
+        ? { template: 'custom', pattern, custom: customSpec }
+        : { template, pattern };
       if (existing) {
         if (title !== existing.title) await Store.renameNotebook(bc.id, existing.id, title);
         let warned = false;
@@ -1411,8 +1585,20 @@
   }
   function pagePaper(page) {
     const base = notebookPaper();
+    if (page && page.template === 'custom') {
+      return { template: 'custom', pattern: base.pattern,
+        custom: page.paperCustom || base.custom };
+    }
     if (page && page.template) return { template: page.template, pattern: base.pattern };
     return base;
+  }
+  /* Options for a new page in the current notebook (custom snapshot
+     included so the page keeps its paper on its own). */
+  function newPageOpts() {
+    const paper = notebookPaper();
+    return paper.template === 'custom'
+      ? { template: 'custom', custom: paper.custom }
+      : { template: paper.template };
   }
   function markDirty() {
     if (!state.currentNb) return;
@@ -1523,6 +1709,7 @@
       toast('Couldn’t open notebook: ' + e.message); return;
     }
     state.currentBc = bcId; state.currentNb = nb; state.currentNbListItem = listItem;
+    pdfDocCache.clear();
     // Book (PDF) with no pages yet: materialise one annotated page per PDF page.
     const kind = (nb.meta && nb.meta.kind) || (listItem && listItem.kind);
     if (kind === 'book' && (!nb.pages || !nb.pages.length)) {
@@ -1534,7 +1721,7 @@
       } catch (e) { toast('Couldn’t read PDF book: ' + e.message); }
     }
     if (!state.currentNb.pages.length) {
-      await Store.addPage(bcId, nbId, 'blank', null, { template: notebookPaper().template });
+      await Store.addPage(bcId, nbId, 'blank', null, newPageOpts());
       state.currentNb = await Store.getNotebook(bcId, nbId);
     }
     $('nb-title').textContent = state.currentNb.meta.title;
@@ -1890,9 +2077,9 @@
     const nbId = state.currentNb.meta.id;
     let page = null;
     try {
-      page = await Store.insertPage(state.currentBc, nbId, index, 'blank', null, { template: notebookPaper().template });
+      page = await Store.insertPage(state.currentBc, nbId, index, 'blank', null, newPageOpts());
     } catch (e) {
-      page = await Store.addPage(state.currentBc, nbId, 'blank', null, { template: notebookPaper().template });
+      page = await Store.addPage(state.currentBc, nbId, 'blank', null, newPageOpts());
       if (page && page.id) await Store.movePage(state.currentBc, nbId, page.id, index);
     }
     state.currentNb = await Store.getNotebook(state.currentBc, nbId);
@@ -1983,12 +2170,20 @@
   function pageTemplateModal() {
     const page = currentPage(); if (!page) return;
     const modal = openModal('This page’s paper', 'Only this page changes — other pages stay the same.');
-    let picked = page.template || notebookPaper().template;
-    modal.body.appendChild(field('Paper type', paperChoiceRow('template', picked, (id) => { picked = id; })));
+    let pickedSpec = page.template === 'custom'
+      ? (page.paperCustom || notebookPaper().custom) : null;
+    let picked = pickedSpec ? 'custom:' + (pickedSpec.id || '')
+      : page.template || notebookPaper().template;
+    modal.body.appendChild(field('Paper type', paperChoiceRow('template', picked,
+      (id, spec) => { picked = id; pickedSpec = spec; })));
     modalButtons(modal, 'Apply', async () => {
-      try { await Store.setPageTemplate(state.currentBc, state.currentNb.meta.id, page.id, picked); }
-      catch (e) { /* older backend */ }
-      page.template = picked;
+      const template = pickedSpec ? 'custom' : picked;
+      try {
+        await Store.setPageTemplate(state.currentBc, state.currentNb.meta.id,
+          page.id, template, pickedSpec);
+      } catch (e) { toast(e.message); return; }
+      page.template = template;
+      page.paperCustom = pickedSpec;
       closeModal(); renderPaper(); renderPageList(); markDirty();
       toast('Page paper updated');
     });
@@ -2501,22 +2696,52 @@
     ctx.fillText(text, PAGE_W / 2, y + h / 2 + 0.5);
     ctx.restore();
   }
-  async function compositePageCanvas(page, opts) {
-    const out = document.createElement('canvas');
-    out.width = PAGE_W; out.height = PAGE_H;
-    const ctx = out.getContext('2d');
-    const slotDoc = slotOfIdx(state.currentNb.pages.indexOf(page)) === 'r'
-      ? state.pdfDocR : state.pdfDoc;
-    if (page.kind === 'pdf' && slotDoc) {
-      ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, PAGE_W, PAGE_H);
-      const tmp = document.createElement('canvas');
-      const psize = await window.PDF.getPageSize(slotDoc, page.pdf.pageIndex || 0);
-      await window.PDF.renderPage(slotDoc, page.pdf.pageIndex || 0, tmp, PAGE_W / psize.width);
-      ctx.drawImage(tmp, 0, 0, PAGE_W, PAGE_H);
-    } else {
-      window.Paper.draw(ctx, PAGE_W, PAGE_H, pagePaper(page));
+  /* PDF docs by asset path, so presentation/export can render a PDF
+     page that is not the one on screen. Cleared per notebook open. */
+  const pdfDocCache = new Map();
+  async function pdfDocFor(page) {
+    if (!page.pdf || !page.pdf.file) return null;
+    const idx = state.currentNb ? state.currentNb.pages.indexOf(page) : -1;
+    if (idx >= 0 && slotOfIdx(idx) === 'r' && state.pdfDocR) return state.pdfDocR;
+    if (page === currentPage() && state.pdfDoc) return state.pdfDoc;
+    if (!pdfDocCache.has(page.pdf.file)) {
+      const b64 = await Store.readAsset(state.currentBc, state.currentNb.meta.id, page.pdf.file);
+      pdfDocCache.set(page.pdf.file, await window.PDF.load(b64ToBytes(b64)));
     }
-    ctx.drawImage(slotEls(slotOfIdx(state.currentNb.pages.indexOf(page))).draw, 0, 0, PAGE_W, PAGE_H);
+    return pdfDocCache.get(page.pdf.file);
+  }
+
+  /* Composite one page (paper/PDF + strokes + images + stickers +
+     texts) onto a fresh canvas. opts: {footer, scale} or a bare
+     scale number; scale 1 = 794x1123 (PNG/PDF export), presentation
+     renders at 2. Visible spread sheets are synced from their
+     engines first, so any page can be composited. The profile
+     footer is opt-in (exports only, never AI/presentation). */
+  async function compositePageCanvas(page, opts) {
+    if (typeof opts === 'number') opts = { scale: opts };
+    opts = opts || {};
+    const k = opts.scale || 1;
+    if (state.currentNb && state.view === 'notebook') syncVisibleIntoPages();
+    const out = document.createElement('canvas');
+    out.width = PAGE_W * k; out.height = PAGE_H * k;
+    const ctx = out.getContext('2d');
+    ctx.scale(k, k);
+    let drewPdf = false;
+    if (page.kind === 'pdf') {
+      try {
+        const doc = await pdfDocFor(page);
+        if (doc) {
+          ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, PAGE_W, PAGE_H);
+          const tmp = document.createElement('canvas');
+          const psize = await window.PDF.getPageSize(doc, page.pdf.pageIndex || 0);
+          await window.PDF.renderPage(doc, page.pdf.pageIndex || 0, tmp, PAGE_W * k / psize.width);
+          ctx.drawImage(tmp, 0, 0, PAGE_W, PAGE_H);
+          drewPdf = true;
+        }
+      } catch (e) { /* fall through to paper */ }
+    }
+    if (!drewPdf) window.Paper.draw(ctx, PAGE_W, PAGE_H, pagePaper(page));
+    renderStrokesTo(ctx, page.strokes || [], 1);
     for (const img of page.images || []) {
       try {
         const src = img.dataUrl || ('data:' + mimeFromName(img.src) + ';base64,' +
@@ -2548,6 +2773,84 @@
     if (opts && opts.footer) drawExportFooter(ctx);
     return out;
   }
+
+  /* ---------------- presentation mode ----------------
+     Fullscreen, one page at a time. Click the right/left side (or
+     use →/Space and ←) to move; Esc exits and lands back on the
+     last page shown. Pages are composited at 2x and cached, with
+     the next page pre-rendered. */
+  async function presentRender(idx) {
+    const pres = state.presenting;
+    if (!pres || !state.currentNb) return;
+    pres.idx = Math.max(0, Math.min(idx, state.currentNb.pages.length - 1));
+    const page = state.currentNb.pages[pres.idx];
+    if (!pres.cache.has(pres.idx)) {
+      pres.cache.set(pres.idx, await compositePageCanvas(page, 2));
+    }
+    if (!state.presenting) return; // exited while rendering
+    const holder = $('present-page');
+    holder.innerHTML = '';
+    holder.appendChild(pres.cache.get(pres.idx));
+    $('present-counter').textContent =
+      state.currentNb.meta.title + ' · Page ' + (pres.idx + 1) +
+      ' / ' + state.currentNb.pages.length;
+    $('present-prev').disabled = pres.idx === 0;
+    $('present-next').disabled = pres.idx === state.currentNb.pages.length - 1;
+    const next = pres.idx + 1;
+    if (next < state.currentNb.pages.length && !pres.cache.has(next)) {
+      compositePageCanvas(state.currentNb.pages[next], 2)
+        .then((cv) => { if (state.presenting) pres.cache.set(next, cv); })
+        .catch(() => {});
+    }
+  }
+  async function startPresentation() {
+    if (!state.currentNb || state.presenting) return;
+    await saveCurrentPage();
+    state.presenting = { idx: state.currentPageIdx, cache: new Map() };
+    $('present-overlay').classList.remove('hidden');
+    await presentRender(state.currentPageIdx);
+    const overlay = $('present-overlay');
+    if (overlay.requestFullscreen) {
+      try { await overlay.requestFullscreen(); } catch (e) { /* overlay alone still presents */ }
+    }
+  }
+  async function stopPresentation() {
+    const pres = state.presenting;
+    if (!pres) return;
+    state.presenting = null;
+    $('present-overlay').classList.add('hidden');
+    if (document.fullscreenElement) {
+      try { await document.exitFullscreen(); } catch (e) { /* noop */ }
+    }
+    if (pres.idx !== state.currentPageIdx) await selectPage(pres.idx);
+  }
+  function presentStep(dir) {
+    if (!state.presenting) return;
+    presentRender(state.presenting.idx + dir);
+  }
+  function wirePresentation() {
+    $('btn-present').onclick = startPresentation;
+    $('present-prev').onclick = (e) => { e.stopPropagation(); presentStep(-1); };
+    $('present-next').onclick = (e) => { e.stopPropagation(); presentStep(1); };
+    $('present-exit').onclick = (e) => { e.stopPropagation(); stopPresentation(); };
+    $('present-overlay').addEventListener('click', (e) => {
+      if (e.target.closest('.present-hud')) return;
+      presentStep(e.clientX > window.innerWidth / 2 ? 1 : -1);
+    });
+    // Esc in fullscreen leaves fullscreen natively; treat that as
+    // leaving the presentation too.
+    document.addEventListener('fullscreenchange', () => {
+      if (state.presenting && !document.fullscreenElement &&
+          !$('present-overlay').classList.contains('hidden') &&
+          state.presenting.wasFullscreen) {
+        stopPresentation();
+      }
+      if (state.presenting && document.fullscreenElement) {
+        state.presenting.wasFullscreen = true;
+      }
+    });
+  }
+
   async function exportCurrentPagePng() {
     await saveCurrentPage();
     const canvas = await compositePageCanvas(currentPage(), { footer: true });
@@ -2843,6 +3146,18 @@
   }
   function wireKeyboard() {
     document.addEventListener('keydown', (e) => {
+      if (state.presenting) {
+        if (e.key === 'Escape') { e.preventDefault(); stopPresentation(); }
+        else if (['ArrowRight', 'ArrowDown', 'PageDown', ' '].includes(e.key)) {
+          e.preventDefault(); presentStep(1);
+        } else if (['ArrowLeft', 'ArrowUp', 'PageUp'].includes(e.key)) {
+          e.preventDefault(); presentStep(-1);
+        } else if (e.key === 'Home') { e.preventDefault(); presentRender(0); }
+        else if (e.key === 'End') {
+          e.preventDefault(); presentRender(state.currentNb.pages.length - 1);
+        }
+        return;
+      }
       const typing = e.target.closest('input,textarea,select,[contenteditable="true"]');
       const mod = e.ctrlKey || e.metaKey;
       if (mod && e.key.toLowerCase() === 'z' && state.view === 'notebook' && activeEngine()) {
@@ -2866,10 +3181,10 @@
   }
   /* ---------------- settings: in-app updater ----------------
      The check/download/swap all happen in the main process
-     (main/updater.js); this section only renders state. The saved
-     GitHub token never comes back to the renderer — only whether
-     one exists. A quiet launch check in main puts a dot on the
-     Settings button when an update is waiting; no popup. */
+     (main/updater.js); this section only renders state. The repo
+     is public, so no GitHub token is needed. A quiet launch check
+     in main puts a dot on the Settings button when an update is
+     waiting; no popup. */
   function updaterBridge() {
     return (window.macNotes && window.macNotes.updater) || null;
   }
@@ -2893,7 +3208,6 @@
   function applyUpdaterState(s) {
     if (!s || typeof s !== 'object') return;
     if (s.currentVersion) state.updater.currentVersion = s.currentVersion;
-    if (typeof s.hasToken === 'boolean') state.updater.hasToken = s.hasToken;
     if ('lastCheck' in s) state.updater.lastCheck = s.lastCheck;
     renderSettingsBadge();
     renderUpdaterSection();
@@ -2946,10 +3260,8 @@
     } else if (u.busy) {
       statusBox.textContent = 'Checking GitHub for a newer version…';
     } else if (!check) {
-      statusBox.textContent = u.hasToken
-        ? 'Press “Check for updates” to see whether a newer MacNotes is out.'
-        : 'MacNotes releases live in a private GitHub repository, so checking ' +
-          'needs a GitHub token (below). Without one, GitHub hides the releases.';
+      statusBox.textContent =
+        'Press “Check for updates” to see whether a newer MacNotes is out.';
     } else if (check.status === 'up-to-date') {
       statusBox.appendChild(el('b', null, 'You are up to date.'));
       statusBox.appendChild(el('div', null,
@@ -2974,22 +3286,6 @@
       updateBtn.disabled = u.busy || u.installing;
       updateBtn.textContent = check && check.latestVersion
         ? '⬆ Update to ' + check.latestVersion : '⬆ Update';
-    }
-    const tokenInput = $('updater-token-input');
-    const clearBtn = $('updater-token-clear');
-    if (tokenInput) {
-      tokenInput.placeholder = u.hasToken
-        ? 'A token is saved on this Mac — paste a new one to replace it'
-        : 'Paste a GitHub token (Contents: read-only)';
-      tokenInput.disabled = u.busy || u.installing;
-    }
-    if (clearBtn) {
-      clearBtn.classList.toggle('hidden', !u.hasToken);
-      clearBtn.disabled = u.busy || u.installing;
-    }
-    for (const id of ['updater-token-save', 'updater-token-page']) {
-      const btn = $(id);
-      if (btn) btn.disabled = u.busy || u.installing;
     }
     // While installing, the dialog footer is inert too (the modal
     // itself is locked open so progress stays on screen).
@@ -3086,59 +3382,230 @@
     progress.append(track, label);
     section.appendChild(progress);
 
-    const tokenRow = el('div', 'updater-token-row');
-    const tokenInput = el('input');
-    tokenInput.id = 'updater-token-input';
-    tokenInput.type = 'password';
-    tokenInput.autocomplete = 'off';
-    tokenInput.spellcheck = false;
-    tokenInput.setAttribute('aria-label', 'GitHub token for update checks');
-    const saveBtn = el('button', 'pill-btn', 'Save token');
-    saveBtn.id = 'updater-token-save';
-    saveBtn.onclick = async () => {
-      const bridge = updaterBridge();
-      if (!bridge) return;
-      try {
-        const res = await bridge.setToken(tokenInput.value);
-        if (res && res.error) throw new Error(res.error);
-        applyUpdaterState(res);
-        tokenInput.value = '';
-        toast('Token saved on this Mac 🔑');
-        await runUpdaterCheck();
-      } catch (e) {
-        state.updater.lastCheck = { status: 'error', message: e.message || String(e) };
-        renderUpdaterSection();
+    return section;
+  }
+
+
+  /* ---------------- settings: Google Drive backup ----------------
+     OAuth + uploads happen in the main process (main/drive.js); the
+     client secret and tokens never come back here — only status. */
+  function driveBridge() {
+    return (window.macNotes && window.macNotes.drive) || null;
+  }
+  function applyDriveState(s) {
+    if (!s || typeof s !== 'object' || s.error) return;
+    Object.assign(state.drive, s);
+    renderDriveSection();
+  }
+  async function loadDrive() {
+    const bridge = driveBridge();
+    if (!bridge) return;
+    try { applyDriveState(await bridge.getStatus()); } catch (e) { /* older backend */ }
+    if (typeof bridge.onState === 'function') bridge.onState(applyDriveState);
+  }
+  function renderDriveSection() {
+    const statusBox = $('drive-status');
+    if (!statusBox) return; // Settings dialog not open
+    const d = state.drive;
+    statusBox.classList.toggle('is-error', !!d.lastError && !d.busy);
+    statusBox.innerHTML = '';
+    if (d.busy) {
+      statusBox.textContent = d.busyMessage || 'Working…';
+    } else if (!d.configured) {
+      statusBox.textContent = 'Not set up yet. Create a Google OAuth client (Desktop app) ' +
+        'and paste its ID and secret below — the README has the step-by-step. ' +
+        'MacNotes only ever sees the backup folder it creates (drive.file scope).';
+    } else if (!d.connected) {
+      statusBox.textContent = 'Ready to connect. “Connect Google Drive” opens your browser ' +
+        'for Google sign-in; you only do this once.';
+    } else {
+      const head = el('b', null, 'Connected' + (d.accountEmail ? ' as ' + d.accountEmail : '') + ' ✓');
+      statusBox.appendChild(head);
+      const detail = d.lastBackupAt
+        ? ' Last backup: ' + (d.lastBackupName || 'library zip') + ' · ' +
+          new Date(d.lastBackupAt).toLocaleString('en-US') + ' → Drive folder “' + d.folderName + '”.'
+        : ' No backup uploaded yet — press “Back up now”, or turn on auto-backup.';
+      statusBox.appendChild(el('span', null, detail));
+      if (d.lastError) {
+        statusBox.appendChild(el('div', null, 'Last attempt failed: ' + d.lastError));
       }
+    }
+    const show = (id, on) => { const b = $(id); if (b) b.classList.toggle('hidden', !on); };
+    show('drive-connect-btn', !d.connected);
+    show('drive-disconnect-btn', d.connected);
+    show('drive-backup-btn', d.connected);
+    show('drive-list-btn', d.connected);
+    for (const id of ['drive-save-btn', 'drive-connect-btn', 'drive-disconnect-btn',
+      'drive-backup-btn', 'drive-list-btn']) {
+      const b = $(id); if (b) b.disabled = !!d.busy;
+    }
+    const secret = $('drive-client-secret');
+    if (secret) {
+      secret.placeholder = d.hasClientSecret
+        ? 'A secret is saved on this Mac — paste a new one to replace it'
+        : 'Google OAuth client secret';
+    }
+  }
+  async function refreshAfterRestore() {
+    state.currentNb = null; state.currentBc = null; state.currentNbListItem = null;
+    state.currentPageIdx = 0;
+    await loadSettings();
+    await loadCustomPapers();
+    await refreshLibrary();
+    await refreshCalendar();
+    await refreshReminders();
+    await refreshPinboard();
+    await loadWhiteboard();
+    showView('home');
+  }
+  function driveSection() {
+    const section = el('div', 'drive-section');
+    const head = el('div', 'settings-row');
+    const headText = el('div', 'grow');
+    headText.appendChild(el('b', null, '☁️ Google Drive backup'));
+    headText.appendChild(el('div', 'muted small',
+      'Auto-upload your library zip to a Drive folder, and restore from it. ' +
+      'Credentials stay on this Mac and are never included in backups.'));
+    head.appendChild(headText);
+    section.appendChild(head);
+    const statusBox = el('div', 'drive-status');
+    statusBox.id = 'drive-status';
+    statusBox.setAttribute('aria-live', 'polite');
+    section.appendChild(statusBox);
+
+    const grid = el('div', 'drive-grid');
+    const clientId = el('input'); clientId.id = 'drive-client-id'; clientId.type = 'text';
+    clientId.value = state.drive.clientId || '';
+    clientId.placeholder = '…apps.googleusercontent.com';
+    clientId.autocomplete = 'off'; clientId.spellcheck = false;
+    grid.appendChild(field('Google OAuth client ID', clientId));
+    const secret = el('input'); secret.id = 'drive-client-secret'; secret.type = 'password';
+    secret.autocomplete = 'off'; secret.spellcheck = false;
+    grid.appendChild(field('Client secret', secret));
+    const folder = el('input'); folder.id = 'drive-folder'; folder.type = 'text';
+    folder.value = state.drive.folderName || 'MacNotes Backups';
+    grid.appendChild(field('Drive folder name', folder));
+    const autoRow = el('div', 'row-gap');
+    const autoCheck = el('input'); autoCheck.id = 'drive-auto'; autoCheck.type = 'checkbox';
+    autoCheck.checked = !!state.drive.autoBackup;
+    autoCheck.style.cssText = 'width:20px;height:20px;accent-color:var(--accent)';
+    autoRow.append(autoCheck, el('span', 'muted small',
+      'Auto-backup to Drive shortly after changes'));
+    grid.appendChild(field('Automatic Drive backup', autoRow));
+    section.appendChild(grid);
+
+    const listBox = el('div', 'drive-backup-list hidden');
+    listBox.id = 'drive-backup-list';
+    const setBusy = (busy, message) => {
+      state.drive.busy = busy;
+      state.drive.busyMessage = message || '';
+      renderDriveSection();
     };
-    const clearBtn = el('button', 'pill-btn danger hidden', 'Remove saved token');
-    clearBtn.id = 'updater-token-clear';
-    clearBtn.onclick = async () => {
-      const bridge = updaterBridge();
-      if (!bridge) return;
+    const saveConfig = async () => {
+      const bridge = driveBridge();
+      const res = await bridge.setConfig({
+        clientId: clientId.value,
+        clientSecret: secret.value,
+        folderName: folder.value,
+        autoBackup: autoCheck.checked,
+      });
+      if (res && res.error) throw new Error(res.error);
+      secret.value = '';
+      applyDriveState(res);
+      return res;
+    };
+    const actions = el('div', 'row-gap');
+    const mkBtn = (id, label, solid, fn) => {
+      const b = el('button', 'pill-btn' + (solid ? ' solid' : ''), label);
+      b.id = id; b.onclick = fn; actions.appendChild(b); return b;
+    };
+    mkBtn('drive-save-btn', 'Save Drive settings', false, async () => {
+      try { await saveConfig(); toast('Drive settings saved ⚙️'); }
+      catch (e) { toast(e.message); }
+    });
+    mkBtn('drive-connect-btn', 'Connect Google Drive', true, async () => {
+      const bridge = driveBridge(); if (!bridge) return;
       try {
-        const res = await bridge.clearToken();
+        await saveConfig();
+        setBusy(true, 'Waiting for Google sign-in in your browser…');
+        const res = await bridge.connect();
         if (res && res.error) throw new Error(res.error);
-        applyUpdaterState(res);
-        toast('Saved token removed');
+        applyDriveState(res);
+        toast('Google Drive connected 🌸');
+      } catch (e) { toast(e.message); }
+      finally { setBusy(false); }
+    });
+    mkBtn('drive-backup-btn', '⬆ Back up now', true, async () => {
+      const bridge = driveBridge(); if (!bridge) return;
+      try {
+        setBusy(true, 'Uploading your library backup to Google Drive…');
+        const res = await bridge.backupNow();
+        if (res && res.error) throw new Error(res.error);
+        toast('Backed up to Drive ✓ ' + (res.name || ''));
+        try { applyDriveState(await bridge.getStatus()); } catch (e) { /* noop */ }
+      } catch (e) { toast(e.message); }
+      finally { setBusy(false); }
+    });
+    mkBtn('drive-list-btn', 'Restore from Drive…', false, async () => {
+      const bridge = driveBridge(); if (!bridge) return;
+      try {
+        setBusy(true, 'Loading your Drive backups…');
+        const backups = await bridge.listBackups();
+        if (backups && backups.error) throw new Error(backups.error);
+        listBox.innerHTML = '';
+        listBox.classList.remove('hidden');
+        if (!backups.length) {
+          listBox.appendChild(el('p', 'muted small',
+            'No backups in the Drive folder yet. Press “Back up now” first.'));
+        }
+        backups.forEach((b) => {
+          const row = el('div', 'drive-backup-row');
+          const grow = el('div', 'grow');
+          grow.appendChild(el('b', null, b.name));
+          grow.appendChild(el('small', null,
+            (b.createdTime ? new Date(b.createdTime).toLocaleString('en-US') : '') +
+            (b.size ? ' · ' + formatBytes(b.size) : '')));
+          const restore = el('button', 'pill-btn', 'Restore');
+          restore.onclick = async () => {
+            if (!window.confirm('Restore “' + b.name + '”? Your current library will be ' +
+              'replaced, and a safety copy (before-restore-….zip) is kept on this Mac.')) return;
+            try {
+              setBusy(true, 'Downloading and restoring your library…');
+              const res = await bridge.restore(b.id);
+              if (res && res.error) throw new Error(res.error);
+              closeModal();
+              await refreshAfterRestore();
+              toast('Library restored from Drive ✓ Safety copy: ' + res.safetyBackup);
+            } catch (e) { toast(e.message); }
+            finally { setBusy(false); }
+          };
+          row.append(grow, restore);
+          listBox.appendChild(row);
+        });
+      } catch (e) { toast(e.message); }
+      finally { setBusy(false); }
+    });
+    mkBtn('drive-disconnect-btn', 'Disconnect', false, async () => {
+      const bridge = driveBridge(); if (!bridge) return;
+      if (!window.confirm('Disconnect Google Drive? Backups already in Drive stay there; ' +
+        'MacNotes just forgets the sign-in on this Mac.')) return;
+      try {
+        const res = await bridge.disconnect();
+        if (res && res.error) throw new Error(res.error);
+        listBox.classList.add('hidden');
+        applyDriveState(res);
+        toast('Google Drive disconnected');
+      } catch (e) { toast(e.message); }
+    });
+    // The auto-backup toggle saves right away, so it works even if
+    // the dialog is closed with the main "Save settings" button.
+    autoCheck.onchange = async () => {
+      try {
+        await saveConfig();
+        toast(autoCheck.checked ? 'Drive auto-backup on ☁️' : 'Drive auto-backup off');
       } catch (e) { toast(e.message); }
     };
-    tokenRow.append(tokenInput, saveBtn, clearBtn);
-    section.appendChild(tokenRow);
-
-    const help = el('div', 'muted small updater-help',
-      'The token is stored only on this Mac (in the macOS Keychain when available), ' +
-      'is never included in library backups, and is only sent to GitHub to read releases. ' +
-      'A fine-grained token limited to the ashley8127/mac-notes repository with ' +
-      'Contents: read-only is enough.');
-    const tokenPageBtn = el('button', 'pill-btn', 'Create a token on GitHub…');
-    tokenPageBtn.id = 'updater-token-page';
-    tokenPageBtn.onclick = async () => {
-      const bridge = updaterBridge();
-      if (bridge) { try { await bridge.openTokenPage(); } catch (e) { toast(e.message); } }
-    };
-    const helpRow = el('div', 'row-gap');
-    helpRow.appendChild(tokenPageBtn);
-    section.append(help, helpRow);
+    section.append(actions, listBox);
     return section;
   }
 
@@ -3147,7 +3614,7 @@
     modal.body.appendChild(profileSettingsSection());
     modal.body.appendChild(updaterSection());
     renderUpdaterSection();
-    // Refresh version/token/last-check in case the quiet launch
+    // Refresh version/last-check in case the quiet launch
     // check finished after this dialog was opened earlier.
     const bridge = updaterBridge();
     if (bridge) bridge.getState().then(applyUpdaterState).catch(() => {});
@@ -3175,6 +3642,28 @@
     autoCheck.setAttribute('aria-label', 'Automatic backup');
     autoRow.append(autoText, autoCheck);
     modal.body.appendChild(autoRow);
+
+    modal.body.appendChild(driveSection());
+    renderDriveSection();
+    const driveBridgeNow = driveBridge();
+    if (driveBridgeNow) driveBridgeNow.getStatus().then(applyDriveState).catch(() => {});
+
+    const paperRow = el('div', 'settings-row');
+    const paperText = el('div', 'grow');
+    paperText.appendChild(el('b', null, 'Custom paper templates'));
+    paperText.appendChild(el('div', 'muted small',
+      state.customPapers.length
+        ? state.customPapers.length + ' saved (' +
+          state.customPapers.map((x) => x.name).join(', ') +
+          ') — they appear in every paper picker.'
+        : 'Design your own paper (background, ruling, spacing, margins); ' +
+          'it appears in every paper picker.'));
+    const paperBtn = el('button', 'pill-btn', '＋ New custom paper');
+    paperBtn.onclick = () => customPaperEditorModal(null, async () => {
+      await loadCustomPapers();
+    });
+    paperRow.append(paperText, paperBtn);
+    modal.body.appendChild(paperRow);
 
     // AI status (zero setup for the owner; Mie provisions the key file)
     if (window.MacNotesAI) window.MacNotesAI.renderSettingsSection(modal.body);
@@ -3333,12 +3822,15 @@
     wirePinboard();
     wireWhiteboard();
     wireToolbar();
+    wirePresentation();
     wireZoombox();
     wireSpreadSidebar();
     wireScratch();
     wireKeyboard();
     setTool('pen');
     await loadSettings();
+    await loadCustomPapers();
+    await loadDrive();
     await loadUpdater();
     await refreshLibrary();
     await refreshExams();

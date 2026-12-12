@@ -638,9 +638,13 @@ Merged into `main` (0.5.0 @ 22ac30e) in this order, each branch
 harness-green on its own first: fix/pinboard-sticky, fix/settings-align,
 fix/buttons-icon, feat/profile, feat/vinyl-player, feat/scratch-spread,
 feat/room-zones, feat/ai-claude (incl. feat/ai-settings), fix/ai-dialog,
-feat/coffee-stats (109/109 on its own; pushed during integration and
-included). feat/extras was not pushed before packaging, so it is not in
-0.6.0.
+feat/coffee-stats (109/109 on its own) and feat/extras (121/121 on
+its own; Drive backup / presentation / handwriting search / custom
+paper) — both pushed during integration and included. The repo went
+public during integration, so the updater now checks/downloads
+unauthenticated: token UI/text removed, main passes no token, and a
+live unauthenticated check against GitHub returned up-to-date
+(latest v0.5.0 at check time).
 
 Conflicts resolved keeping all features: pill-button CSS union with the
 dialog-alignment column; harness check sections unioned (no check
@@ -667,7 +671,7 @@ dialog audit follows the new AI tab flow (tab -> Make flashcards ->
 Quiz).
 
 Verification on the merged tree:
-- QA harness **168/168 checks passed** (baseline main 101/101; +4 new
+- QA harness **188/188 checks passed** (baseline main 101/101; +4 new
   integration checks: shortcuts round-trip, legacy/junk sanitization,
   spread/scratch/zoombox pen glue, room zones + AI tabs/providers
   coexistence + hint bar stays removed).

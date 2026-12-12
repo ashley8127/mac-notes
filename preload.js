@@ -25,7 +25,10 @@ contextBridge.exposeInMainWorld('macNotes', {
     addPage: (bcId, notebookId, kind, pdfRef, opts) => ipcRenderer.invoke('storage:add-page', bcId, notebookId, kind, pdfRef, opts),
     insertPage: (bcId, nbId, index, kind, pdfRef, opts) => ipcRenderer.invoke('storage:insert-page', bcId, nbId, index, kind, pdfRef, opts),
     setPageBookmark: (bcId, nbId, pageId, color) => ipcRenderer.invoke('storage:set-page-bookmark', bcId, nbId, pageId, color),
-    setPageTemplate: (bcId, nbId, pageId, template) => ipcRenderer.invoke('storage:set-page-template', bcId, nbId, pageId, template),
+    setPageTemplate: (bcId, nbId, pageId, template, custom) => ipcRenderer.invoke('storage:set-page-template', bcId, nbId, pageId, template, custom),
+    listCustomPapers: () => ipcRenderer.invoke('storage:list-custom-papers'),
+    saveCustomPaper: (spec) => ipcRenderer.invoke('storage:save-custom-paper', spec),
+    deleteCustomPaper: (id) => ipcRenderer.invoke('storage:delete-custom-paper', id),
     listPageVersions: (bcId, nbId, pageId) => ipcRenderer.invoke('storage:list-page-versions', bcId, nbId, pageId),
     restorePageVersion: (bcId, nbId, pageId, date) => ipcRenderer.invoke('storage:restore-page-version', bcId, nbId, pageId, date),
     setNotebookPassword: (bcId, nbId, password) => ipcRenderer.invoke('storage:set-notebook-password', bcId, nbId, password),
@@ -76,6 +79,20 @@ contextBridge.exposeInMainWorld('macNotes', {
     chat: (input) => ipcRenderer.invoke('ai:chat', input),
     flashcards: (input) => ipcRenderer.invoke('ai:flashcards', input),
   },
+  drive: {
+    getStatus: () => ipcRenderer.invoke('drive:get-status'),
+    setConfig: (patch) => ipcRenderer.invoke('drive:set-config', patch),
+    connect: () => ipcRenderer.invoke('drive:connect'),
+    disconnect: () => ipcRenderer.invoke('drive:disconnect'),
+    backupNow: () => ipcRenderer.invoke('drive:backup-now'),
+    listBackups: () => ipcRenderer.invoke('drive:list-backups'),
+    restore: (fileId) => ipcRenderer.invoke('drive:restore', fileId),
+    onState: (cb) => {
+      const listener = (e, payload) => cb(payload);
+      ipcRenderer.on('drive:state', listener);
+      return () => ipcRenderer.removeListener('drive:state', listener);
+    },
+  },
   dialog: {
     openPdf: () => ipcRenderer.invoke('dialog:open-pdf'),
     openImage: () => ipcRenderer.invoke('dialog:open-image'),
@@ -86,11 +103,8 @@ contextBridge.exposeInMainWorld('macNotes', {
   },
   updater: {
     getState: () => ipcRenderer.invoke('updater:get-state'),
-    setToken: (token) => ipcRenderer.invoke('updater:set-token', token),
-    clearToken: () => ipcRenderer.invoke('updater:clear-token'),
     check: () => ipcRenderer.invoke('updater:check'),
     install: () => ipcRenderer.invoke('updater:install'),
-    openTokenPage: () => ipcRenderer.invoke('updater:open-token-page'),
     onProgress: (cb) => {
       const listener = (e, payload) => cb(payload);
       ipcRenderer.on('updater:progress', listener);

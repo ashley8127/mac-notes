@@ -84,6 +84,13 @@
  *       (direct audio vs YouTube/embed/playlist/invalid), and
  *       settings persistence (sources/volume/last track sanitized
  *       round-trip). No real audio or network.
+ *   (l) extras: Google Drive backup (main/drive.js, mocked fetch —
+ *       OAuth loopback+PKCE, token refresh, folder create, resumable
+ *       upload, list/download/restore with safety copy + zip-slip
+ *       rejection, offline errors, debounce/watcher filter),
+ *       presentation mode wiring, handwriting (aiText) search,
+ *       custom paper templates (storage CRUD + snapshots + renderer
+ *       draw in vm).
  */
 'use strict';
 
@@ -818,10 +825,13 @@ function a4Checks() {
   });
 
   check('a4: PNG export composites at 794x1123 (A4 ratio)', () => {
-    const fn = appSrc.match(/async function compositePageCanvas\(page(?:, opts)?\) \{([\s\S]*?)\n  \}/);
+    const fn = appSrc.match(/async function compositePageCanvas\(page, opts\) \{([\s\S]*?)\n  \}/);
     assert(fn, 'compositePageCanvas not found in app.js');
-    assert(/out\.width = PAGE_W; out\.height = PAGE_H;/.test(fn[1]),
-      'composite canvas is not sized PAGE_W x PAGE_H');
+    assert(/const k = opts\.scale \|\| 1;/.test(fn[1]) &&
+      /out\.width = PAGE_W \* k; out\.height = PAGE_H \* k;/.test(fn[1]),
+      'composite canvas is not PAGE_W x PAGE_H at scale 1 (export default)');
+    assert(/compositePageCanvas\(page, 2\)/.test(appSrc),
+      'presentation mode does not composite at 2x');
     assert(/exportCurrentPagePng[\s\S]*?compositePageCanvas\(currentPage\(\), \{ footer: true \}\)/.test(appSrc),
       'exportCurrentPagePng does not export the composite canvas (with profile footer)');
     // 794x1123 px at 96dpi = 210.0x297.0mm; ratio checked in check 1 above.
@@ -2425,7 +2435,7 @@ async function updaterChecks() {
     return 'v0.4.5 and v0.4.4 both up-to-date against 0.4.5';
   });
 
-  await check('updater: private-repo 404 without token explains the token', async () => {
+  await check('updater: public repo — unauthenticated check, 404 needs no token', async () => {
     let sentAuth = 'unset';
     const err = await expectUpdateError(Updater.checkForUpdates({
       fetchImpl: async (url, opts) => {
@@ -2433,25 +2443,25 @@ async function updaterChecks() {
         return mockResponse({ status: 404, json: { message: 'Not Found' } });
       },
       token: null, currentVersion: '0.4.5',
-    }), 'private-repo');
-    assert(/private/i.test(err.message) && /token/i.test(err.message),
-      'message does not explain: ' + err.message);
+    }), 'not-found');
+    assert(!/token/i.test(err.message),
+      '404 message must not ask for a token (public repo): ' + err.message);
     assert(sentAuth === undefined, 'Authorization sent without a token');
-    return '404 + no token -> private-repo, actionable message, no auth header';
+    return 'unauthenticated (no Authorization header); 404 -> not-found, no token ask';
   });
 
-  await check('updater: token/access/rate-limit error states are distinct', async () => {
+  await check('updater: http error states are distinct', async () => {
     const mk = (status, headers) => Updater.checkForUpdates({
       fetchImpl: async () => mockResponse({ status, headers, json: {} }),
       token: 'github_pat_TESTTOKEN1234567890', currentVersion: '0.4.5',
     });
-    await expectUpdateError(mk(404), 'token-access');
-    await expectUpdateError(mk(401), 'token-rejected');
+    await expectUpdateError(mk(404), 'not-found');
+    await expectUpdateError(mk(401), 'unauthorized');
     await expectUpdateError(mk(403, { 'x-ratelimit-remaining': '0' }), 'rate-limited');
     await expectUpdateError(mk(429), 'rate-limited');
     await expectUpdateError(mk(403, { 'x-ratelimit-remaining': '59' }), 'forbidden');
     await expectUpdateError(mk(500), 'http-500');
-    return '404/token, 401, 403+0, 429, 403, 500 mapped';
+    return '404, 401, 403+0, 429, 403, 500 mapped';
   });
 
   await check('updater: network failure and bad release tag are clear errors', async () => {
@@ -2785,8 +2795,11 @@ async function updaterChecks() {
     const css = readRepo('renderer/styles.css');
     assert(html.includes('id="settings-update-dot"'), 'badge dot missing from Settings button');
     assert(css.includes('.settings-update-dot{'), 'badge dot CSS missing');
-    assert(appJs.includes("'Check for updates'") && appJs.includes('updater-token-input') &&
+    assert(appJs.includes("'Check for updates'") &&
       appJs.includes('renderSettingsBadge'), 'Settings updater section missing');
+    assert(!appJs.includes('updater-token-input') && !appJs.includes('Save token'),
+      'token UI must be gone (public repo, unauthenticated updates)');
+    assert(mainJs.includes('token: null'), 'main must check/download unauthenticated');
     assert(mainJs.includes('scheduleQuietUpdateCheck') &&
       mainJs.includes('runUpdateCheck(true)'), 'quiet launch check missing');
     assert(!/lastCheck:\s*lastUpdateCheck\b/.test(mainJs),
@@ -3153,6 +3166,652 @@ function integrationChecks() {
   });
 }
 
+// ------------------------------------------------- (l) extras: Drive,
+// presentation, handwriting search, custom paper. Drive network is
+// fully mocked; the only real HTTP is the OAuth loopback callback on
+// 127.0.0.1, driven exactly like the system browser would.
+function driveMockResponse({ status = 200, json = null, headers = {}, bytes = null } = {}) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    headers: mockHeaders(headers),
+    json: async () => json,
+    arrayBuffer: async () => (bytes
+      ? bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)
+      : new ArrayBuffer(0)),
+  };
+}
+
+async function extrasChecks() {
+  const storage = require(path.join(repoRoot, 'main', 'storage.js'));
+  const Drive = require(path.join(repoRoot, 'main', 'drive.js'));
+
+  // ---- handwriting search ----
+  check('search: recognized handwriting (aiText) found with page + context', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-search-'));
+    try {
+      const bc = storage.createBookcase(tmp, 'Study');
+      const nb = storage.createNotebook(tmp, bc.id, 'DSA');
+      const got = storage.getNotebook(tmp, bc.id, nb.id);
+      const page = got.pages[0];
+      page.texts = [{ id: 't1', x: 1, y: 1, text: 'typed note about sorting' }];
+      page.aiText = 'Today we covered ' + 'recursion and '.repeat(12) +
+        'the QUICKSORT partition step in detail, then heaps.';
+      storage.savePage(tmp, bc.id, nb.id, page);
+      const hits = storage.searchLibrary(tmp, 'quicksort');
+      assert(hits.length === 1 && hits[0].match === 'handwriting',
+        'expected one handwriting hit: ' + JSON.stringify(hits));
+      assert(hits[0].pageId === page.id && hits[0].pageNumber === 1 &&
+        hits[0].nbTitle === 'DSA' && hits[0].bcTitle === 'Study',
+        'hit does not jump to the page: ' + JSON.stringify(hits[0]));
+      assert(/QUICKSORT/.test(hits[0].snippet) && hits[0].snippet.length <= 124 &&
+        hits[0].snippet.startsWith('…'), 'snippet lacks context: ' + hits[0].snippet);
+      const typed = storage.searchLibrary(tmp, 'sorting');
+      assert(typed.some((h) => h.match === 'text' && h.pageNumber === 1),
+        'text-box search regressed: ' + JSON.stringify(typed));
+      return 'aiText hit labelled handwriting, page 1, centred snippet; text search intact';
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  check('search: locked notebook handwriting never leaks', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-search-'));
+    try {
+      const bc = storage.createBookcase(tmp, 'Private');
+      const nb = storage.createNotebook(tmp, bc.id, 'Diary');
+      const page = storage.getNotebook(tmp, bc.id, nb.id).pages[0];
+      page.aiText = 'secretword in handwriting';
+      storage.savePage(tmp, bc.id, nb.id, page);
+      storage.setNotebookPassword(tmp, bc.id, nb.id, 'hunter2');
+      storage.lockNotebook(tmp, bc.id, nb.id);
+      const hits = storage.searchLibrary(tmp, 'secretword');
+      assert(hits.length === 0, 'locked aiText leaked: ' + JSON.stringify(hits));
+      return 'locked notebook contributes no page content to search';
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  // ---- custom paper ----
+  check('custom paper: save/list/update/delete + validation', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-paper-'));
+    try {
+      const saved = storage.saveCustomPaper(tmp, {
+        name: '  Pink lines ', bg: '#fff7fa', style: 'line', spacing: 500,
+        lineColor: '#d696af', marginLeft: 64, marginRight: -5,
+        marginTop: 48, marginBottom: 40,
+      });
+      assert(saved.id && saved.name === 'Pink lines', 'name not trimmed: ' + JSON.stringify(saved));
+      assert(saved.spacing === 80 && saved.marginRight === 0,
+        'spacing/margins not clamped: ' + JSON.stringify(saved));
+      assert(storage.listCustomPapers(tmp).length === 1, 'saved paper not listed');
+      const updated = storage.saveCustomPaper(tmp, { ...saved, style: 'dot', spacing: 28 });
+      assert(updated.style === 'dot' && storage.listCustomPapers(tmp).length === 1,
+        'update duplicated the paper');
+      for (const bad of [{ bg: 'pink' }, { style: 'zigzag' }, { lineColor: '#12' }, null]) {
+        let threw = null;
+        try { storage.saveCustomPaper(tmp, bad); } catch (err) { threw = err; }
+        assert(threw, 'accepted bad custom paper: ' + JSON.stringify(bad));
+      }
+      storage.deleteCustomPaper(tmp, saved.id);
+      assert(storage.listCustomPapers(tmp).length === 0, 'delete did not remove');
+      return 'CRUD round-trip, clamps applied, bad colours/styles rejected';
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  check('custom paper: notebook + page snapshots survive template deletion', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-paper-'));
+    try {
+      const spec = storage.saveCustomPaper(tmp, {
+        name: 'Mint grid', bg: '#f2fbf6', style: 'grid', spacing: 26,
+        lineColor: '#7fb69e', marginLeft: 36, marginRight: 36,
+        marginTop: 36, marginBottom: 36,
+      });
+      const bc = storage.createBookcase(tmp, 'Study');
+      const nb = storage.createNotebook(tmp, bc.id, 'Bio', {
+        paper: { template: 'custom', pattern: null, custom: spec },
+      });
+      let got = storage.getNotebook(tmp, bc.id, nb.id);
+      assert(got.meta.paper.template === 'custom' &&
+        got.meta.paper.custom.name === 'Mint grid',
+        'notebook paper snapshot lost: ' + JSON.stringify(got.meta.paper));
+      assert(got.pages[0].template === 'custom' &&
+        got.pages[0].paperCustom && got.pages[0].paperCustom.bg === '#f2fbf6',
+        'seed page has no custom snapshot: ' + JSON.stringify(got.pages[0]));
+      const page2 = storage.addPage(tmp, bc.id, nb.id, 'blank', null);
+      assert(page2.template === 'custom' && page2.paperCustom.name === 'Mint grid',
+        'new page did not inherit custom paper');
+      storage.setPageTemplate(tmp, bc.id, nb.id, page2.id, 'line');
+      got = storage.getNotebook(tmp, bc.id, nb.id);
+      const back = got.pages.find((x) => x.id === page2.id);
+      assert(back.template === 'line' && back.paperCustom === null,
+        'switching back to a built-in kept a stale snapshot');
+      storage.deleteCustomPaper(tmp, spec.id);
+      got = storage.getNotebook(tmp, bc.id, nb.id);
+      assert(got.meta.paper.custom.name === 'Mint grid' &&
+        got.pages[0].paperCustom.name === 'Mint grid',
+        'deleting the template broke pages using it');
+      // Built-in planner templates are valid notebook paper too.
+      const nb2 = storage.createNotebook(tmp, bc.id, 'Planner', {
+        paper: { template: 'cornell', pattern: null },
+      });
+      assert(storage.getNotebook(tmp, bc.id, nb2.id).meta.paper.template === 'cornell',
+        'cornell notebook paper rejected');
+      return 'snapshots embedded; deletion safe; cornell notebook paper ok';
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  check('custom paper: renderer normalize + draw + preview (vm)', () => {
+    const src = fs.readFileSync(path.join(repoRoot, 'renderer', 'paper.js'), 'utf8');
+    const sandbox = { window: {}, console };
+    sandbox.window.window = sandbox.window;
+    vm.createContext(sandbox);
+    vm.runInContext(src, sandbox, { filename: 'renderer/paper.js' });
+    const Paper = sandbox.window.Paper;
+    const spec = {
+      id: 'x', name: 'Dots', bg: '#fff7fa', style: 'dot', spacing: 30,
+      lineColor: '#c65d7b', marginLeft: 50, marginRight: 40,
+      marginTop: 40, marginBottom: 40,
+    };
+    const norm = Paper.normalize({ template: 'custom', pattern: 'stars', custom: spec });
+    assert(norm.template === 'custom' && norm.custom.bg === '#fff7fa' &&
+      norm.pattern === 'stars', 'normalize dropped custom: ' + JSON.stringify(norm));
+    assert(Paper.normalize({ template: 'custom', custom: null }).template === 'grid',
+      'custom without spec should fall back to grid');
+    const calls = { fillRect: [], arc: 0, scale: [] };
+    const ctx = {
+      save() {}, restore() {}, beginPath() {}, moveTo() {}, lineTo() {},
+      stroke() {}, fill() {}, closePath() {}, bezierCurveTo() {},
+      quadraticCurveTo() {}, fillText() {},
+      fillRect(x, y, w, h) { calls.fillRect.push([this.fillStyle, x, y, w, h]); },
+      arc() { calls.arc += 1; },
+      scale(x, y) { calls.scale.push([x, y]); },
+    };
+    Paper.draw(ctx, 794, 1123, { template: 'custom', pattern: null, custom: spec });
+    assert(calls.fillRect.some((c) => c[0] === '#fff7fa' && c[3] === 794 && c[4] === 1123),
+      'custom background not painted: ' + JSON.stringify(calls.fillRect));
+    assert(calls.arc > 100, 'dot ruling not painted, arcs=' + calls.arc);
+    Paper.drawPreview(ctx, 296, 416, { template: 'custom', pattern: null, custom: spec });
+    assert(calls.scale.length === 1, 'preview did not scale from A4');
+    return 'normalize/draw/preview handle custom paper; junk falls back';
+  });
+
+  // ---- Drive config / status ----
+  check('drive: config + status hide the secret, files are 0600', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-drive-'));
+    try {
+      let status = Drive.getDriveStatus(tmp);
+      assert(status.configured === false && status.connected === false, 'fresh status wrong');
+      status = Drive.setDriveConfig(tmp, {
+        clientId: ' abc.apps.googleusercontent.com ',
+        clientSecret: 'GOCSPX-TESTSECRET',
+        folderName: 'MacNotes Backups',
+        autoBackup: true,
+      });
+      assert(status.configured && status.hasClientSecret &&
+        status.clientId === 'abc.apps.googleusercontent.com' && status.autoBackup,
+        'status wrong: ' + JSON.stringify(status));
+      assert(!JSON.stringify(status).includes('GOCSPX-TESTSECRET'),
+        'client secret leaked into status');
+      // Empty secret on re-save keeps the saved one (renderer never sees it).
+      status = Drive.setDriveConfig(tmp, { clientId: 'abc.apps.googleusercontent.com', clientSecret: '' });
+      assert(status.hasClientSecret, 'empty secret wiped the saved secret');
+      if (process.platform !== 'win32') {
+        const mode = fs.statSync(path.join(tmp, 'drive-config.json')).mode & 0o777;
+        assert(mode === 0o600, 'drive-config.json mode = ' + mode.toString(8) + ', want 600');
+      }
+      let threw = null;
+      try { Drive.setDriveConfig(tmp, { folderName: 'a/b' }); } catch (err) { threw = err; }
+      assert(threw && threw.code === 'bad-config', 'slash folder name accepted');
+      return 'configured without exposing secret; keep-on-empty; 0600';
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  check('drive: auth URL carries drive.file scope, state and PKCE', () => {
+    const url = new URL(Drive.buildAuthUrl({
+      clientId: 'cid', redirectUri: 'http://127.0.0.1:9999/oauth2callback',
+      state: 'STATE', codeChallenge: 'CHALLENGE',
+    }));
+    assert(url.origin + url.pathname === 'https://accounts.google.com/o/oauth2/v2/auth', url.href);
+    assert(url.searchParams.get('scope').includes('auth/drive.file'), 'scope missing drive.file');
+    assert(!url.searchParams.get('scope').includes('auth/drive '), 'scope broader than drive.file');
+    assert(url.searchParams.get('state') === 'STATE' &&
+      url.searchParams.get('code_challenge') === 'CHALLENGE' &&
+      url.searchParams.get('code_challenge_method') === 'S256' &&
+      url.searchParams.get('access_type') === 'offline' &&
+      url.searchParams.get('prompt') === 'consent', 'auth params incomplete');
+    return 'least-privilege scope + PKCE + offline refresh token';
+  });
+
+  await check('drive: OAuth loopback connect stores tokens 0600 (mocked Google)', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-drive-'));
+    try {
+      Drive.setDriveConfig(tmp, {
+        clientId: 'cid.apps.googleusercontent.com', clientSecret: 'GOCSPX-TESTSECRET',
+      });
+      const tokenForms = [];
+      const fetchImpl = async (url, opts) => {
+        if (url === 'https://oauth2.googleapis.com/token') {
+          tokenForms.push(new URLSearchParams(opts.body));
+          return driveMockResponse({
+            json: {
+              access_token: 'ACCESS1', refresh_token: 'REFRESH1',
+              expires_in: 3600, scope: 'drive.file',
+            },
+          });
+        }
+        if (url.includes('userinfo')) {
+          assert(opts.headers.Authorization === 'Bearer ACCESS1', 'userinfo auth missing');
+          return driveMockResponse({ json: { email: 'owner@example.com' } });
+        }
+        throw new Error('unexpected fetch: ' + url);
+      };
+      const status = await Drive.connectDrive(tmp, {
+        fetchImpl,
+        openExternal: async (authUrl) => {
+          const u = new URL(authUrl);
+          const redirect = u.searchParams.get('redirect_uri');
+          const state = u.searchParams.get('state');
+          assert(/^http:\/\/127\.0\.0\.1:\d+\/oauth2callback$/.test(redirect),
+            'redirect is not loopback: ' + redirect);
+          const res = await fetch(redirect + '?code=AUTHCODE&state=' +
+            encodeURIComponent(state));
+          assert(res.ok && (await res.text()).includes('Connected'),
+            'callback page did not confirm');
+        },
+      });
+      assert(status.connected && status.accountEmail === 'owner@example.com',
+        'not connected: ' + JSON.stringify(status));
+      assert(!JSON.stringify(status).includes('ACCESS1') &&
+        !JSON.stringify(status).includes('REFRESH1'), 'tokens leaked into status');
+      const form = tokenForms[0];
+      assert(form.get('code') === 'AUTHCODE' &&
+        form.get('grant_type') === 'authorization_code' &&
+        form.get('code_verifier') && form.get('client_secret') === 'GOCSPX-TESTSECRET',
+        'token exchange form wrong');
+      if (process.platform !== 'win32') {
+        const mode = fs.statSync(path.join(tmp, 'drive-tokens.json')).mode & 0o777;
+        assert(mode === 0o600, 'drive-tokens.json mode = ' + mode.toString(8) + ', want 600');
+      }
+      return 'browser consent -> loopback -> tokens saved, email labelled';
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  await check('drive: connect rejects a forged state and a denied consent', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-drive-'));
+    try {
+      Drive.setDriveConfig(tmp, { clientId: 'cid', clientSecret: 'secret' });
+      const attempt = (query) => Drive.connectDrive(tmp, {
+        fetchImpl: async () => { throw new Error('token endpoint must not be called'); },
+        openExternal: async (authUrl) => {
+          const redirect = new URL(authUrl).searchParams.get('redirect_uri');
+          await fetch(redirect + query);
+        },
+      });
+      let err = null;
+      try { await attempt('?code=X&state=FORGED'); } catch (e) { err = e; }
+      assert(err && err.code === 'bad-state', 'forged state accepted: ' + err);
+      err = null;
+      try { await attempt('?error=access_denied&state=whatever'); } catch (e) { err = e; }
+      assert(err && err.code === 'consent-denied', 'denied consent mishandled: ' + err);
+      assert(!fs.existsSync(path.join(tmp, 'drive-tokens.json')), 'tokens written on failure');
+      return 'state checked before exchange; denial is a clear error';
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  // Helper: a connected tmp library.
+  const connectedTmp = () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-drive-'));
+    Drive.setDriveConfig(tmp, {
+      clientId: 'cid', clientSecret: 'GOCSPX-TESTSECRET', autoBackup: true,
+    });
+    fs.writeFileSync(path.join(tmp, 'drive-tokens.json'), JSON.stringify({
+      accessToken: 'ACCESS1', refreshToken: 'REFRESH1',
+      expiresAt: Date.now() + 3600 * 1000, accountEmail: 'owner@example.com',
+    }), { mode: 0o600 });
+    return tmp;
+  };
+
+  await check('drive: backup creates folder + resumable upload (mocked)', async () => {
+    const tmp = connectedTmp();
+    try {
+      const calls = [];
+      const fetchImpl = async (url, opts) => {
+        calls.push({ url, method: (opts && opts.method) || 'GET', opts });
+        assert(!url.includes('GOCSPX'), 'secret in URL');
+        if (url.includes('/drive/v3/files?q=')) {
+          return driveMockResponse({ json: { files: [] } }); // folder missing
+        }
+        if (url.endsWith('/drive/v3/files?fields=id,name')) {
+          const body = JSON.parse(opts.body);
+          assert(body.name === 'MacNotes Backups' &&
+            body.mimeType === 'application/vnd.google-apps.folder', 'folder create body wrong');
+          assert(opts.headers.Authorization === 'Bearer ACCESS1', 'auth missing');
+          return driveMockResponse({ json: { id: 'FOLDER1', name: body.name } });
+        }
+        if (url.includes('uploadType=resumable')) {
+          const body = JSON.parse(opts.body);
+          assert(/^macnotes-backup-\d{4}-\d{2}-\d{2}-\d{6}\.zip$/.test(body.name),
+            'backup name wrong: ' + body.name);
+          assert(body.parents[0] === 'FOLDER1', 'upload not into the folder');
+          assert(opts.headers['X-Upload-Content-Length'] === '5', 'length header wrong');
+          return driveMockResponse({ headers: { location: 'https://upload.example/session1' } });
+        }
+        if (url === 'https://upload.example/session1') {
+          assert(Buffer.from(opts.body).toString() === 'ZIPBY', 'zip bytes not uploaded');
+          return driveMockResponse({
+            json: { id: 'FILE1', name: 'macnotes-backup-x.zip', size: '5', createdTime: '2026-12-13T00:00:00Z' },
+          });
+        }
+        throw new Error('unexpected fetch: ' + url);
+      };
+      const result = await Drive.backupNow(tmp, {
+        fetchImpl, createZip: async () => Buffer.from('ZIPBY'),
+      });
+      assert(result.id === 'FILE1' && result.folderName === 'MacNotes Backups',
+        'upload result wrong: ' + JSON.stringify(result));
+      const status = Drive.getDriveStatus(tmp);
+      assert(status.lastBackupAt && status.lastError === null, 'last backup not recorded');
+      assert(calls.length === 4, 'expected find+create+session+put, got ' + calls.length);
+      return 'folder auto-created, resumable session, bytes PUT, status recorded';
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  await check('drive: real backup zip excludes Drive credentials', async () => {
+    const tmp = connectedTmp();
+    try {
+      const bc = storage.createBookcase(tmp, 'Study');
+      storage.createNotebook(tmp, bc.id, 'DSA');
+      storage.saveCustomPaper(tmp, { name: 'Pink', bg: '#fff7fa', style: 'line' });
+      let uploaded = null;
+      const fetchImpl = async (url, opts) => {
+        if (url.includes('/drive/v3/files?q=')) {
+          return driveMockResponse({ json: { files: [{ id: 'F1', name: 'MacNotes Backups' }] } });
+        }
+        if (url.includes('uploadType=resumable')) {
+          return driveMockResponse({ headers: { location: 'https://upload.example/s' } });
+        }
+        uploaded = Buffer.from(opts.body);
+        return driveMockResponse({ json: { id: 'F2', name: 'b.zip', size: String(uploaded.length) } });
+      };
+      await Drive.backupNow(tmp, { fetchImpl });
+      const zipPath = path.join(tmp, 'check.zip');
+      fs.writeFileSync(zipPath, uploaded);
+      const listing = execFileSync('unzip', ['-l', zipPath], { encoding: 'utf8' });
+      assert(listing.includes('bookcases/'), 'library missing from Drive backup');
+      assert(listing.includes('custom-papers.json'), 'custom papers missing from backup');
+      assert(!listing.includes('drive-config.json'), 'DRIVE CONFIG LEAKED INTO BACKUP');
+      assert(!listing.includes('drive-tokens.json'), 'DRIVE TOKENS LEAKED INTO BACKUP');
+      return 'uploaded zip has library + custom papers, no credentials';
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  await check('drive: expired access token refreshes; invalid_grant disconnects', async () => {
+    const tmp = connectedTmp();
+    try {
+      const expire = () => {
+        const f = path.join(tmp, 'drive-tokens.json');
+        const t = JSON.parse(fs.readFileSync(f, 'utf8'));
+        t.expiresAt = Date.now() - 1000;
+        fs.writeFileSync(f, JSON.stringify(t));
+      };
+      expire();
+      const token = await Drive.ensureAccessToken(tmp, async (url, opts) => {
+        const form = new URLSearchParams(opts.body);
+        assert(form.get('grant_type') === 'refresh_token' &&
+          form.get('refresh_token') === 'REFRESH1', 'refresh form wrong');
+        return driveMockResponse({ json: { access_token: 'ACCESS2', expires_in: 3600 } });
+      });
+      assert(token === 'ACCESS2', 'refresh did not return the new token');
+      const saved = JSON.parse(fs.readFileSync(path.join(tmp, 'drive-tokens.json'), 'utf8'));
+      assert(saved.accessToken === 'ACCESS2' && saved.refreshToken === 'REFRESH1',
+        'refresh token not preserved');
+      expire();
+      let err = null;
+      try {
+        await Drive.ensureAccessToken(tmp, async () => driveMockResponse({
+          status: 400, json: { error: 'invalid_grant' },
+        }));
+      } catch (e) { err = e; }
+      assert(err && err.code === 'not-connected', 'invalid_grant mishandled: ' + err);
+      assert(!fs.existsSync(path.join(tmp, 'drive-tokens.json')),
+        'dead tokens kept after invalid_grant');
+      return 'refresh persists + keeps refresh token; revoked grant clears tokens';
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  await check('drive: offline backup fails gracefully and records lastError', async () => {
+    const tmp = connectedTmp();
+    try {
+      let err = null;
+      try {
+        await Drive.backupNow(tmp, {
+          fetchImpl: async () => { throw new Error('getaddrinfo ENOTFOUND'); },
+          createZip: async () => Buffer.from('x'),
+        });
+      } catch (e) { err = e; }
+      assert(err && err.code === 'network' && /internet connection/.test(err.message),
+        'offline error unclear: ' + err);
+      assert(/internet connection/.test(Drive.getDriveStatus(tmp).lastError || ''),
+        'lastError not recorded for Settings');
+      return 'network error is friendly + visible in status, nothing crashes';
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  await check('drive: list + restore swaps library, keeps secrets + safety copy', async () => {
+    const src = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-drive-src-'));
+    const tmp = connectedTmp();
+    try {
+      const bc = storage.createBookcase(src, 'Restored Shelf');
+      storage.createNotebook(src, bc.id, 'From Drive');
+      const zipPath = path.join(src, 'backup.zip');
+      storage.exportLibraryZip(src, zipPath);
+      const zipBytes = fs.readFileSync(zipPath);
+
+      const oldBc = storage.createBookcase(tmp, 'Old Shelf');
+      storage.createNotebook(tmp, oldBc.id, 'Will Be Replaced');
+      fs.writeFileSync(path.join(tmp, 'ai-config.json'), '{"geminiApiKey":"KEEPME"}');
+
+      const fetchImpl = async (url) => {
+        if (url.includes('/drive/v3/files?q=') && url.includes('in%20parents')) {
+          return driveMockResponse({
+            json: {
+              files: [
+                { id: 'FILE9', name: 'macnotes-backup-2026-12-13-010203.zip', size: String(zipBytes.length), createdTime: '2026-12-13T01:02:03Z' },
+                { id: 'FILE8', name: 'notes.txt', size: '3', createdTime: '2026-12-12T00:00:00Z' },
+              ],
+            },
+          });
+        }
+        if (url.includes('/drive/v3/files?q=')) {
+          return driveMockResponse({ json: { files: [{ id: 'F1', name: 'MacNotes Backups' }] } });
+        }
+        if (url.includes('/files/FILE9?alt=media')) {
+          return driveMockResponse({ bytes: zipBytes });
+        }
+        throw new Error('unexpected fetch: ' + url);
+      };
+      const list = await Drive.listBackups(tmp, { fetchImpl });
+      assert(list.length === 1 && list[0].id === 'FILE9',
+        'list should show zips only: ' + JSON.stringify(list));
+      const result = await Drive.restoreBackup(tmp, 'FILE9', { fetchImpl });
+      const shelves = storage.listBookcases(tmp).map((b) => b.title);
+      assert(JSON.stringify(shelves) === JSON.stringify(['Restored Shelf']),
+        'library not swapped: ' + shelves);
+      assert(fs.readFileSync(path.join(tmp, 'ai-config.json'), 'utf8').includes('KEEPME'),
+        'restore clobbered the AI key');
+      assert(fs.existsSync(path.join(tmp, 'drive-tokens.json')),
+        'restore clobbered Drive tokens');
+      assert(/^before-restore-.*\.zip$/.test(result.safetyBackup) &&
+        fs.existsSync(path.join(tmp, result.safetyBackup)),
+        'safety copy missing: ' + result.safetyBackup);
+      const nextZip = path.join(tmp, 'next.zip');
+      storage.exportLibraryZip(tmp, nextZip);
+      const listing = execFileSync('unzip', ['-l', nextZip], { encoding: 'utf8' });
+      assert(!listing.includes('before-restore-'), 'safety copy nested into next backup');
+      return 'restore swaps library only; secrets + safety copy preserved';
+    } finally {
+      fs.rmSync(src, { recursive: true, force: true });
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  check('drive: restore rejects zip-slip and non-MacNotes zips', () => {
+    const tmp = connectedTmp();
+    try {
+      const mkZip = (entries) => {
+        const zipPath = path.join(tmp, 'crafted.zip');
+        const script = 'import zipfile,sys\n' +
+          'z=zipfile.ZipFile(sys.argv[1],"w")\n' +
+          'for name in sys.argv[2:]: z.writestr(name,"x")\n' +
+          'z.close()\n';
+        execFileSync('python3', ['-c', script, zipPath, ...entries]);
+        return fs.readFileSync(zipPath);
+      };
+      let err = null;
+      try {
+        Drive.restoreFromZipBytes(tmp, mkZip(['bookcases/a/meta.json', '../evil.txt']));
+      } catch (e) { err = e; }
+      assert(err && err.code === 'bad-zip', 'zip-slip accepted: ' + err);
+      assert(!fs.existsSync(path.join(path.dirname(tmp), 'evil.txt')), 'evil.txt escaped');
+      err = null;
+      try {
+        Drive.restoreFromZipBytes(tmp, mkZip(['random/file.txt']));
+      } catch (e) { err = e; }
+      assert(err && err.code === 'bad-zip' && /does not look like/.test(err.message),
+        'non-MacNotes zip accepted: ' + err);
+      err = null;
+      try {
+        Drive.restoreFromZipBytes(tmp, Buffer.from('not a zip at all'));
+      } catch (e) { err = e; }
+      assert(err && err.code === 'bad-zip', 'garbage accepted: ' + err);
+      return 'traversal, foreign and corrupt zips all refused before touching the library';
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  check('drive: debounce collapses changes; watcher filter stops loops', () => {
+    let scheduled = null;
+    const timers = {
+      setTimeout: (fn, ms) => { scheduled = { fn, ms }; return { unref() {} }; },
+      clearTimeout: () => { scheduled = null; },
+    };
+    let runs = 0;
+    const debouncer = Drive.createDebouncer(() => { runs += 1; }, 45000, timers);
+    debouncer.schedule();
+    const first = scheduled;
+    debouncer.schedule();
+    debouncer.schedule();
+    assert(scheduled !== first && scheduled.ms === 45000, 'debounce did not reset');
+    scheduled.fn();
+    assert(runs === 1, 'burst should collapse to one backup, ran ' + runs);
+    debouncer.schedule();
+    debouncer.cancel();
+    assert(!debouncer.pending(), 'cancel did not clear the timer');
+    for (const rel of ['drive-config.json', 'drive-tokens.json', 'ai-config.json',
+      'updater-token.json', 'before-restore-2026-01-01-000000.zip',
+      'bookcases/x/meta.json.tmp-123']) {
+      assert(Drive.isLibraryChange(rel) === false, rel + ' would retrigger backup');
+    }
+    for (const rel of ['bookcases/x/notebooks/y/pages/z.json', 'settings.json',
+      'custom-papers.json', 'pinboard.json']) {
+      assert(Drive.isLibraryChange(rel) === true, rel + ' should trigger backup');
+    }
+    return 'one upload per burst; credential/status writes never loop';
+  });
+
+  check('drive: needsBackup tracks changes since last upload', () => {
+    const tmp = connectedTmp();
+    try {
+      assert(Drive.needsBackup(tmp) === true, 'never backed up should need backup');
+      Drive.setDriveConfig(tmp, { autoBackup: false });
+      assert(Drive.needsBackup(tmp) === false, 'auto off should not need backup');
+      Drive.setDriveConfig(tmp, { autoBackup: true });
+      const cfgFile = path.join(tmp, 'drive-config.json');
+      const cfg = JSON.parse(fs.readFileSync(cfgFile, 'utf8'));
+      cfg.lastBackupAt = new Date(Date.now() + 60000).toISOString();
+      fs.writeFileSync(cfgFile, JSON.stringify(cfg));
+      assert(Drive.needsBackup(tmp) === false, 'fresh backup should be enough');
+      const pageFile = path.join(tmp, 'pinboard.json');
+      fs.writeFileSync(pageFile, '{}');
+      const future = new Date(Date.now() + 120000);
+      fs.utimesSync(pageFile, future, future);
+      assert(Drive.needsBackup(tmp) === true, 'newer library change missed');
+      return 'launch catch-up only when the library actually changed';
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  await check('drive: disconnect revokes and forgets tokens', async () => {
+    const tmp = connectedTmp();
+    try {
+      let revoked = null;
+      const status = await Drive.disconnectDrive(tmp, {
+        fetchImpl: async (url, opts) => {
+          revoked = { url, body: new URLSearchParams(opts.body).get('token') };
+          return driveMockResponse({ json: {} });
+        },
+      });
+      assert(status.connected === false, 'still connected after disconnect');
+      assert(revoked && revoked.url.includes('/revoke') && revoked.body === 'REFRESH1',
+        'refresh token not revoked');
+      assert(!fs.existsSync(path.join(tmp, 'drive-tokens.json')), 'tokens file kept');
+      return 'revoke called, local tokens removed';
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  // ---- UI wiring (static) ----
+  check('extras: presentation + Drive + custom paper UI wiring', () => {
+    const html = readRepo('renderer/index.html');
+    const appJs = readRepo('renderer/app.js');
+    const mainJs = readRepo('main.js');
+    const css = readRepo('renderer/styles.css');
+    for (const id of ['btn-present', 'present-overlay', 'present-page',
+      'present-prev', 'present-next', 'present-exit', 'present-counter']) {
+      assert(html.includes('id="' + id + '"'), 'presentation element missing: ' + id);
+    }
+    assert(appJs.includes('requestFullscreen') && appJs.includes('stopPresentation') &&
+      appJs.includes("e.key === 'Escape'") && appJs.includes('presentStep'),
+      'presentation navigation/exit missing');
+    assert(css.includes('.present-overlay{'), 'presentation CSS missing');
+    assert(appJs.includes('driveSection') && appJs.includes('drive-connect-btn') &&
+      appJs.includes('Back up now') && appJs.includes('Restore from Drive'),
+      'Drive Settings section missing');
+    assert(mainJs.includes('startDriveWatcher') && mainJs.includes('DRIVE_DEBOUNCE_MS') &&
+      mainJs.includes("shell.openExternal(url)"),
+      'Drive watcher/debounce/browser wiring missing in main');
+    assert(appJs.includes('customPaperEditorModal') &&
+      appJs.includes('New custom paper') && appJs.includes('paper-choice-edit'),
+      'custom paper picker/editor missing');
+    assert(appJs.includes('✍️ Handwriting'),
+      'handwriting search label missing');
+    return 'present button/overlay/keys, Drive section, paper editor, search label';
+  });
+}
+
 // ------------------------------------------------------------------- main
 async function main() {
   console.log(`MacNotes QA harness — repo: ${repoRoot}`);
@@ -3176,6 +3835,7 @@ async function main() {
   await updaterChecks();
   profileChecks();
   integrationChecks();
+  await extrasChecks();
 
   const passed = results.filter((r) => r.status === 'PASS').length;
   const skipped = results.filter((r) => r.status === 'SKIP').length;
