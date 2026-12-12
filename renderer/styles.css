@@ -68,6 +68,7 @@ html[data-theme="dark"] .pill-btn.solid{color:#2A1830}
 .pill-btn.danger:hover{background:#FFE3E8;color:var(--danger);border-color:var(--danger)}
 .icon-btn{width:32px;height:32px;border:none;border-radius:50%;background:var(--card);color:var(--accent-strong);
   font-size:16px;line-height:1;box-shadow:var(--shadow-sm);flex-shrink:0;
+  appearance:none;-webkit-appearance:none;margin:0;
   display:inline-flex;align-items:center;justify-content:center;padding:0}
 .icon-btn:hover{background:var(--accent-soft)}
 .status{font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
@@ -173,6 +174,7 @@ html[data-theme="dark"] .music-now-disc,html[data-theme="dark"] .music-disc{colo
 .music-transport{display:flex;justify-content:center;align-items:center;gap:10px;margin:14px 0 8px}
 .music-btn{width:42px;height:42px;border-radius:50%;border:1.5px solid var(--border);
   background:var(--card);color:var(--accent-strong);font-size:16px;flex-shrink:0;
+  appearance:none;-webkit-appearance:none;margin:0;padding:0;line-height:0;
   display:inline-flex;align-items:center;justify-content:center;transition:.15s}
 .music-btn:hover{transform:translateY(-1px);border-color:var(--accent);background:var(--accent-soft)}
 .music-btn-play{width:54px;height:54px;font-size:20px;color:#fff;
@@ -239,7 +241,7 @@ html[data-theme="dark"] .bc-nb-row button{background:rgba(42,46,74,.92)}
 .cover .cover-actions{position:absolute;top:4px;right:4px;display:none;gap:3px}
 .cover:hover .cover-actions{display:flex}
 .cover .cover-actions button{width:21px;height:21px;border:none;border-radius:50%;background:rgba(255,255,255,.94);
-  font-size:11px;line-height:1;padding:0}
+  font-size:11px;line-height:1;padding:0;display:inline-flex;align-items:center;justify-content:center}
 .cover.style-classic{background-image:linear-gradient(90deg,rgba(0,0,0,.28) 0 8px,transparent 8px),linear-gradient(180deg,rgba(255,255,255,.28),transparent 42%)}
 .cover.style-minimal{background-image:linear-gradient(90deg,rgba(0,0,0,.22) 0 6px,transparent 6px)}
 .cover.style-minimal .cover-title{top:auto;bottom:30px;font-family:var(--sans);font-size:11px;letter-spacing:.04em}
@@ -378,7 +380,7 @@ html[data-theme="dark"] .bc-nb-row button{background:rgba(42,46,74,.92)}
 .pin-note:hover .pin-actions,.pin-note:focus-within .pin-actions{opacity:1;transform:none}
 .pin-note .pin-actions button{width:23px;height:23px;border:1px solid rgba(198,93,123,.24);
   border-radius:50%;background:rgba(255,255,255,.95);color:#A63D57;font-size:11px;line-height:1;
-  padding:0;box-shadow:0 2px 6px rgba(60,35,10,.28)}
+  padding:0;box-shadow:0 2px 6px rgba(60,35,10,.28);display:inline-flex;align-items:center;justify-content:center}
 .pin-note .pin-actions button:hover{background:#FBE3EC;transform:translateY(-1px)}
 .pin-note .pin-actions button:focus-visible{outline:2.5px solid var(--accent);outline-offset:1px}
 /* empty board */
@@ -488,8 +490,9 @@ html[data-theme="dark"] .pill-btn.active{color:#2A1830}
 .img-box{position:absolute;cursor:move}
 .img-box img{border-radius:6px}
 .box-del{position:absolute;top:-11px;right:-11px;width:22px;height:22px;border:none;border-radius:50%;
-  background:var(--danger);color:#fff;font-size:14px;line-height:1;display:none;z-index:5}
-.text-box:hover .box-del,.img-box:hover .box-del,.sticker-box:hover .box-del{display:block}
+  background:var(--danger);color:#fff;font-size:14px;line-height:1;display:none;z-index:5;padding:0;
+  align-items:center;justify-content:center}
+.text-box:hover .box-del,.img-box:hover .box-del,.sticker-box:hover .box-del{display:inline-flex}
 .sticker-box{position:absolute;cursor:grab;user-select:none;transform-origin:center}
 .sticker-box .sticker-emoji{font-size:52px;line-height:1;display:block;text-align:center;pointer-events:none;
   filter:drop-shadow(0 3px 4px rgba(0,0,0,.22))}
@@ -601,7 +604,8 @@ html[data-theme="dark"] .pill-btn.active{color:#2A1830}
 .bookmark-row button{width:19px;height:19px;border-radius:50%;border:2px solid var(--border);padding:0}
 .bookmark-row button.selected{outline:2.5px solid var(--accent)}
 .overview-insert{position:absolute;right:-9px;top:66px;width:24px;height:24px;border-radius:50%;border:none;z-index:3;
-  background:var(--accent);color:#fff;font-weight:800;opacity:0}
+  background:var(--accent);color:#fff;font-weight:800;opacity:0;padding:0;line-height:1;
+  display:inline-flex;align-items:center;justify-content:center}
 .overview-cell:hover .overview-insert{opacity:1}
 .sticker-grid{display:grid;grid-template-columns:repeat(8,1fr);gap:7px}
 .sticker-grid button{font-size:29px;border:2px solid var(--border);background:var(--input);border-radius:14px;padding:0;aspect-ratio:1;display:flex;align-items:center;justify-content:center;line-height:1}
@@ -628,8 +632,16 @@ html[data-theme="dark"] .pill-btn.active{color:#2A1830}
 .version-list .v-row .pill-btn{min-height:32px;padding:4px 12px}
 .bc-nb-list p,.version-list p{margin:4px 0;line-height:1.5}
 @media print{
+  /* PDF export (printToPDF): the app shell is height:100% +
+     overflow:hidden, which clipped the print root to a single
+     page and cropped the signature footer at the sheet's bottom
+     edge. In print, let the document flow at natural height on
+     white, one 210x297mm page image per A4 sheet. */
+  @page{size:A4;margin:0}
+  html,body{height:auto!important;overflow:visible!important;background:#fff!important}
   body>*{display:none!important}
   body.printing #print-root{display:block!important}
+  #print-root img{width:210mm;height:297mm;display:block;page-break-inside:avoid}
 }
 #print-root{display:none}
 

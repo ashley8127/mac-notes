@@ -857,7 +857,7 @@ function a4Checks() {
       'composite canvas is not PAGE_W x PAGE_H at scale 1 (export default)');
     assert(/compositePageCanvas\(page, 2\)/.test(appSrc),
       'presentation mode does not composite at 2x');
-    assert(/exportCurrentPagePng[\s\S]*?compositePageCanvas\(currentPage\(\), \{ footer: true \}\)/.test(appSrc),
+    assert(/exportCurrentPagePng[\s\S]*?resolveExportProfileName[\s\S]*?compositePageCanvas\(currentPage\(\),\s*\{ footer: true, footerName \}\)/.test(appSrc),
       'exportCurrentPagePng does not export the composite canvas (with profile footer)');
     // 794x1123 px at 96dpi = 210.0x297.0mm; ratio checked in check 1 above.
     return 'PNG is exactly 794x1123 px (A4 @ 96dpi)';
@@ -869,8 +869,15 @@ function a4Checks() {
     assert(/pageSize:\s*'A4'/.test(m[1]), "printToPDF pageSize is not 'A4': " + m[1].trim());
     assert(/marginType:\s*'none'/.test(m[1]),
       'printToPDF margins not none — default margins clip the full-bleed A4 image');
-    assert(/width:794px;height:1123px/.test(appSrc),
-      'PDF export page images are not styled 794x1123px in app.js');
+    assert(/width:210mm;height:297mm/.test(appSrc),
+      'PDF export page images are not styled 210x297mm in app.js ' +
+      '(px sizing let print layout crop the footer / clip pages)');
+    const css = readRepo('renderer/styles.css');
+    assert(/@media print\{[\s\S]*?html,body\{height:auto!important;overflow:visible!important/.test(css),
+      'print CSS must un-clip html/body (overflow:hidden clipped the ' +
+      'print root to one page and cropped the footer)');
+    assert(appSrc.includes('im.decode()'),
+      'PDF export must await image decode before printToPDF');
     // A4 in points: 210mm/25.4*72 = 595.3, 297mm/25.4*72 = 841.9.
     // The 794x1123px images at 96dpi are 595.5x842.3pt — A4 within
     // rounding, so they fill the printToPDF A4 page edge to edge.
@@ -878,7 +885,7 @@ function a4Checks() {
     const ptH = A4_H / 96 * 72;
     assert(Math.abs(ptW - 595.3) < 1 && Math.abs(ptH - 841.9) < 1,
       `image size ${ptW}x${ptH}pt is not A4`);
-    return `pageSize 'A4' (=595x842pt), margins none, images 794x1123px ` +
+    return `pageSize 'A4' (=595x842pt), margins none, images 210x297mm ` +
       `(=${ptW.toFixed(1)}x${ptH.toFixed(1)}pt @96dpi)`;
   });
 }
@@ -987,6 +994,9 @@ function englishUiChecks() {
   // strings, and README lines. Excludes this harness itself (it holds
   // Vietnamese test patterns) and docs/TEST-REPORT.md (historical).
   check('english-ui: no Vietnamese diacritics in UI/default/demo strings + README', () => {
+    /* One narrow exemption: the owner's bundled playlist title is a
+       proper name (like user data), not UI copy. */
+    const OWNER_TRACK_TITLE = 'Playlist nhạc Trung remix x CORTIS';
     const offenders = [];
     for (const s of htmlStrings(readRepo('renderer/index.html'))) {
       if (hasVietnameseDiacritics(s.text)) {
@@ -1004,12 +1014,14 @@ function englishUiChecks() {
     ];
     for (const file of jsFiles) {
       for (const s of jsStringLiterals(readRepo(file))) {
+        if (s.text === OWNER_TRACK_TITLE) continue;
         if (hasVietnameseDiacritics(s.text)) {
           offenders.push(`${file}:${s.line}: ${JSON.stringify(s.text)}`);
         }
       }
     }
     readRepo('README.md').split('\n').forEach((line, i) => {
+      if (line.includes(OWNER_TRACK_TITLE)) return;
       if (hasVietnameseDiacritics(line)) {
         offenders.push(`README.md:${i + 1}: ${JSON.stringify(line.trim())}`);
       }
@@ -1851,7 +1863,7 @@ function musicChecks() {
     }
   });
 
-  check('music: bundled soundtrack on disk, offline, under the 150MB cap', () => {
+  check('music: bundled soundtrack on disk, offline, unique, under the 260MB cap', () => {
     const tracks = music._bundledTracks;
     assert(Array.isArray(tracks) && tracks.length >= 4, 'bundled track list too small');
     let total = 0;
@@ -1863,8 +1875,18 @@ function musicChecks() {
       total += size;
       assert(t.duration > 0 && t.title && t.album, 'bundled track metadata incomplete: ' + t.id);
     }
-    assert(total <= 150 * 1024 * 1024,
-      'bundled audio ' + (total / 1048576).toFixed(1) + 'MB exceeds the 150MB cap');
+    assert(total <= 260 * 1024 * 1024,
+      'bundled audio ' + (total / 1048576).toFixed(1) + 'MB exceeds the 260MB cap');
+    const ids = tracks.map((t) => t.id);
+    const urls = tracks.map((t) => t.url);
+    const titles = tracks.map((t) => t.title);
+    assert(new Set(ids).size === ids.length &&
+      new Set(urls).size === urls.length &&
+      new Set(titles).size === titles.length,
+      'duplicate bundled track id/url/title');
+    assert(ids.includes('bundled-chinese-remix-cortis') &&
+      ids.includes('bundled-calm-genshin'),
+      'owner-added bundled tracks missing');
     return tracks.length + ' bundled tracks, ' + (total / 1048576).toFixed(1) + 'MB total';
   });
 
@@ -1879,6 +1901,15 @@ function musicChecks() {
       'spinning disc toggle missing');
     assert(cssSrc.includes('.music-now-disc.spinning'), 'panel disc spin CSS missing');
     assert(pixelSrc.includes('data.musicPlaying'), 'room playing indicator missing');
+    assert(pixelSrc.includes('function spinningPlatter') &&
+      pixelSrc.includes('function spinningLeaningDisc') &&
+      pixelSrc.includes('spinningPlatter(dy, now)'),
+      'room gramophone platter must visibly spin while playing');
+    const iconsSrc = readRepo('renderer/icons.js');
+    assert(iconsSrc.includes('M8.8 5.5v13l11-6.5z'),
+      'play icon must be optically centred (ink centroid ~12.4)');
+    assert(/\.music-btn\{[^}]*padding:0/.test(cssSrc),
+      'round music buttons must reset padding so icons centre');
     return 'shuffle, loop off/all/one, spinning disc in panel/mini/room';
   });
 
@@ -3199,14 +3230,17 @@ function profileChecks() {
       'Settings profile section (create/edit/delete) missing');
     assert(html.includes('id="profile-chip"') && css.includes('.profile-avatar{'),
       'profile chip/avatar missing from home header');
-    assert(appJs.includes("'This notebook was created by ' + name + '!'"),
+    assert(appJs.includes("'This notebook was created by ' + clean + '!'"),
       'export footer text missing');
-    assert(/exportNotebookPdf[\s\S]*?compositePageCanvas\(pages\[i\], \{ footer: true \}\)/.test(appJs),
-      'PDF export does not request the footer on every page');
-    assert(/if \(opts && opts\.footer\) drawExportFooter\(ctx\);/.test(appJs),
+    assert(!appJs.includes('created by you'),
+      'placeholder "created by you" must never be presented as the signature');
+    assert(/exportNotebookPdf[\s\S]*?resolveExportProfileName[\s\S]*?compositePageCanvas\(pages\[i\],\s*\{ footer: true, footerName \}\)/.test(appJs),
+      'PDF export does not request the footer (fresh profile name) on every page');
+    assert(/if \(opts && opts\.footer\) drawExportFooter\(ctx, opts\.footerName\);/.test(appJs),
       'footer is not opt-in per composite (AI recognition would get it too)');
-    assert(/const name = state\.profile && state\.profile\.name/.test(appJs),
-      'footer does not guard on a profile name (no profile must mean no footer)');
+    assert(appJs.includes('async function resolveExportProfileName') &&
+      appJs.includes('Store.getSettings()'),
+      'export must resolve the profile name fresh from settings');
     return 'prompt + Settings CRUD + chip + opt-in export footer wired';
   });
 }
@@ -3336,6 +3370,22 @@ function integrationChecks() {
       assert(threw, 'non-object shortcuts must throw');
       return 'legacy object migrated; junk dropped; string refused';
     } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+  });
+
+  check('settings: Deco combo capture waits for a real key', () => {
+    const appJs = readRepo('renderer/app.js');
+    assert(appJs.includes('function comboOf') &&
+      appJs.includes('function canonicalCombo') &&
+      appJs.includes('isModifierEvent(e)'),
+      'combo helpers missing');
+    assert(appJs.includes('keep holding, press a key'),
+      'capture must keep listening through modifier keydowns ' +
+      '(old capture saved just "Shift")');
+    assert(appJs.includes("canonicalCombo(s.key) === combo"),
+      'apply must canonicalise saved combos before matching');
+    assert(!/slot\.key = e\.key === 'Escape' \? '' : comboOf\(e\);/.test(appJs),
+      'old first-keydown capture still present');
+    return 'modifier-first capture, e.code naming, canonical matching';
   });
 
   check('integration: spread engines, scratch/zoombox honour pen settings', () => {
