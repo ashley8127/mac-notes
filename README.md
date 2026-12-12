@@ -117,7 +117,11 @@ features, lecture audio recording.
   same width and height); smaller palette dots under shelves; floor
   plant is now a pot of tulips and the shelf decor vase is a glass vase
   with lilies; no heart motif on spines (tiny diamond instead); brand
-  line reads "your cozy workspace". Harness 56/56; screenshots
+  line reads "your cozy workspace"; highlighter is lighter and
+  perfectly even — strokes paint opaque on a per-colour layer composited
+  once at fixed alpha (multiply), so overlaps never darken and text
+  underneath stays readable, on screen and in PNG/PDF export.
+  Harness 56/56; screenshots
   `docs/shots/pixel-home-{light,dark}.png`, `topbar-{light,dark}.png`.
 - Packaged build: `MacNotes-0.4.1-arm64-mac.zip` (macOS arm64, unsigned).
 
