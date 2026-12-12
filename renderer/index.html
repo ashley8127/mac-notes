@@ -435,68 +435,68 @@
 <!-- ================= NOTEBOOK / BOOK ================= -->
 <div id="view-notebook" class="view hidden">
   <header class="nb-header">
-    <button id="btn-back-library" class="pill-btn">← Thư viện</button>
+    <button id="btn-back-library" class="pill-btn">← Library</button>
     <div class="titles">
-      <h1 id="nb-title">Sổ tay</h1>
+      <h1 id="nb-title">Notebook</h1>
       <span id="page-title" class="muted"></span>
     </div>
-    <button id="btn-page-prev" class="pill-btn" title="Trang trước">‹ Trước</button>
-    <button id="btn-page-next" class="pill-btn" title="Trang sau">Sau ›</button>
-    <button id="btn-overview" class="pill-btn" title="Xem tất cả trang">▦ Tổng quan</button>
-    <span id="nb-status" class="status">Đã lưu</span>
-    <button id="btn-lock-notebook" class="pill-btn hidden" title="Khoá lại sổ này">🔒 Khoá lại</button>
-    <button id="btn-export-png" class="pill-btn">Xuất PNG</button>
-    <button id="btn-export-pdf" class="pill-btn solid">Xuất PDF</button>
+    <button id="btn-page-prev" class="pill-btn" title="Previous page">‹ Prev</button>
+    <button id="btn-page-next" class="pill-btn" title="Next page">Next ›</button>
+    <button id="btn-overview" class="pill-btn" title="View all pages">▦ Overview</button>
+    <span id="nb-status" class="status">Saved</span>
+    <button id="btn-lock-notebook" class="pill-btn hidden" title="Lock this notebook again">🔒 Lock</button>
+    <button id="btn-export-png" class="pill-btn">Export PNG</button>
+    <button id="btn-export-pdf" class="pill-btn solid">Export PDF</button>
   </header>
 
   <div id="toolbar" class="toolbar">
     <div class="tool-group" id="tool-buttons">
-      <button class="tool-btn active" data-tool="pen" title="Bút bi (P)">✒️<span>Bút</span></button>
-      <button class="tool-btn" data-tool="pencil" title="Bút chì">✏️<span>Chì</span></button>
-      <button class="tool-btn" data-tool="inkpen" title="Bút mực">🖋️<span>Mực</span></button>
-      <button class="tool-btn" data-tool="highlighter" title="Bút highlight (H)">🖍️<span>Highlight</span></button>
-      <button class="tool-btn" data-tool="eraser" title="Tẩy (E)">🧽<span>Tẩy</span></button>
-      <button class="tool-btn" data-tool="text" title="Hộp văn bản (T) — bấm đúp lên trang">T<span>Chữ</span></button>
-      <button class="tool-btn" data-tool="image" title="Chèn ảnh (I)">🖼️<span>Ảnh</span></button>
-      <button class="tool-btn" data-tool="shape-line" title="Đường thẳng">╱<span>Thẳng</span></button>
-      <button class="tool-btn" data-tool="shape-rect" title="Hình chữ nhật">▭<span>Chữ nhật</span></button>
-      <button class="tool-btn" data-tool="shape-circle" title="Hình tròn">○<span>Tròn</span></button>
-      <button class="tool-btn" data-tool="shape-triangle" title="Hình tam giác">△<span>Tam giác</span></button>
-      <button class="tool-btn" data-tool="lasso" title="Lasso — khoanh chọn nét">◌<span>Lasso</span></button>
-      <button class="tool-btn" data-tool="ruler" title="Thước kẻ">📏<span>Thước</span></button>
+      <button class="tool-btn active" data-tool="pen" title="Ballpoint pen (P)">✒️<span>Pen</span></button>
+      <button class="tool-btn" data-tool="pencil" title="Pencil">✏️<span>Pencil</span></button>
+      <button class="tool-btn" data-tool="inkpen" title="Ink pen">🖋️<span>Ink</span></button>
+      <button class="tool-btn" data-tool="highlighter" title="Highlighter (H)">🖍️<span>Highlight</span></button>
+      <button class="tool-btn" data-tool="eraser" title="Eraser (E)">🧽<span>Eraser</span></button>
+      <button class="tool-btn" data-tool="text" title="Text box (T) — double-click the page">T<span>Text</span></button>
+      <button class="tool-btn" data-tool="image" title="Insert image (I)">🖼️<span>Image</span></button>
+      <button class="tool-btn" data-tool="shape-line" title="Straight line">╱<span>Line</span></button>
+      <button class="tool-btn" data-tool="shape-rect" title="Rectangle">▭<span>Rectangle</span></button>
+      <button class="tool-btn" data-tool="shape-circle" title="Circle">○<span>Circle</span></button>
+      <button class="tool-btn" data-tool="shape-triangle" title="Triangle">△<span>Triangle</span></button>
+      <button class="tool-btn" data-tool="lasso" title="Lasso — circle strokes to select">◌<span>Lasso</span></button>
+      <button class="tool-btn" data-tool="ruler" title="Ruler">📏<span>Ruler</span></button>
     </div>
     <div class="tool-group">
-      <button id="btn-undo" class="tool-btn" title="Hoàn tác (⌘Z)">↩</button>
-      <button id="btn-redo" class="tool-btn" title="Làm lại (⌘⇧Z)">↪</button>
+      <button id="btn-undo" class="tool-btn" title="Undo (⌘Z)">↩</button>
+      <button id="btn-redo" class="tool-btn" title="Redo (⌘⇧Z)">↪</button>
     </div>
     <div class="tool-group">
-      <label class="size-label" for="size-range">Cỡ <span id="size-label">3</span></label>
+      <label class="size-label" for="size-range">Size <span id="size-label">3</span></label>
       <input id="size-range" type="range" min="1" max="20" value="3" step="1">
     </div>
     <div class="tool-group" id="color-swatches"></div>
     <div class="tool-group">
       <button id="btn-sticker" class="tool-btn" title="Sticker & washi tape">🌸<span>Sticker</span></button>
-      <button id="btn-page-template" class="tool-btn" title="Mẫu giấy của trang này">▤<span>Mẫu trang</span></button>
-      <button id="btn-zoombox" class="tool-btn" title="Hộp phóng to để viết nhỏ">🔍<span>Zoom box</span></button>
-      <button id="btn-versions" class="tool-btn" title="Lịch sử phiên bản trang">🕘<span>Phiên bản</span></button>
+      <button id="btn-page-template" class="tool-btn" title="This page's paper">▤<span>Paper</span></button>
+      <button id="btn-zoombox" class="tool-btn" title="Zoom box for writing small">🔍<span>Zoom box</span></button>
+      <button id="btn-versions" class="tool-btn" title="Page version history">🕘<span>History</span></button>
     </div>
     <div class="tool-group">
-      <button id="tool-zoom-out" class="tool-btn" title="Thu nhỏ">−</button>
+      <button id="tool-zoom-out" class="tool-btn" title="Zoom out">−</button>
       <span id="zoom-label" class="zoom-label">100%</span>
-      <button id="tool-zoom-in" class="tool-btn" title="Phóng to">＋</button>
+      <button id="tool-zoom-in" class="tool-btn" title="Zoom in">＋</button>
     </div>
   </div>
 
   <div class="nb-body">
     <aside class="page-strip">
-      <div class="card-head"><h3>Trang</h3><button id="btn-add-page" class="icon-btn" title="Thêm trang">＋</button></div>
+      <div class="card-head"><h3>Pages</h3><button id="btn-add-page" class="icon-btn" title="Add page">＋</button></div>
       <div id="page-list" class="page-list"></div>
-      <button id="btn-add-page-pdf" class="pill-btn">＋ Trang từ PDF</button>
-      <button id="btn-delete-page" class="pill-btn danger">Xoá trang này</button>
+      <button id="btn-add-page-pdf" class="pill-btn">＋ Page from PDF</button>
+      <button id="btn-delete-page" class="pill-btn danger">Delete this page</button>
     </aside>
     <div id="stage">
       <div id="zoombox-panel" class="zoombox-panel hidden">
-        <div class="zoombox-head"><span>🔍 Viết trong hộp này — nét hiện phóng to trên trang</span><button id="btn-zoombox-close" class="icon-btn">×</button></div>
+        <div class="zoombox-head"><span>🔍 Write in this box — it appears enlarged on the page</span><button id="btn-zoombox-close" class="icon-btn">×</button></div>
         <canvas id="zoombox-canvas" width="640" height="190"></canvas>
       </div>
       <div id="page-scaler">
@@ -514,34 +514,34 @@
 <!-- ================= WHITEBOARD (infinite canvas) ================= -->
 <div id="view-whiteboard" class="view hidden">
   <header class="nb-header">
-    <button id="btn-wb-back" class="pill-btn">← Thư viện</button>
-    <div class="titles"><h1>🎨 Bảng trắng</h1><span class="muted">canvas vô hạn · lăn chuột để zoom · kéo bằng công cụ bàn tay / giữ Space</span></div>
-    <span id="wb-status" class="status">Đã lưu</span>
+    <button id="btn-wb-back" class="pill-btn">← Library</button>
+    <div class="titles"><h1>🎨 Whiteboard</h1><span class="muted">infinite canvas · scroll to zoom · pan with the hand tool / hold Space</span></div>
+    <span id="wb-status" class="status">Saved</span>
   </header>
   <div class="toolbar">
     <div class="tool-group" id="wb-tool-buttons">
-      <button class="tool-btn active" data-wb-tool="pen" title="Bút">✒️<span>Bút</span></button>
+      <button class="tool-btn active" data-wb-tool="pen" title="Pen">✒️<span>Pen</span></button>
       <button class="tool-btn" data-wb-tool="highlighter" title="Highlight">🖍️<span>Highlight</span></button>
-      <button class="tool-btn" data-wb-tool="eraser" title="Tẩy nét">🧽<span>Tẩy</span></button>
-      <button class="tool-btn" data-wb-tool="pan" title="Di chuyển canvas">✋<span>Kéo</span></button>
-      <button class="tool-btn" data-wb-tool="text" title="Chữ — bấm lên bảng">T<span>Chữ</span></button>
+      <button class="tool-btn" data-wb-tool="eraser" title="Erase strokes">🧽<span>Eraser</span></button>
+      <button class="tool-btn" data-wb-tool="pan" title="Pan the canvas">✋<span>Pan</span></button>
+      <button class="tool-btn" data-wb-tool="text" title="Text — click on the board">T<span>Text</span></button>
     </div>
     <div class="tool-group">
-      <button id="btn-wb-image" class="tool-btn" title="Chèn ảnh">🖼️<span>Ảnh</span></button>
-      <button id="wb-undo" class="tool-btn" title="Hoàn tác">↩</button>
-      <button id="wb-redo" class="tool-btn" title="Làm lại">↪</button>
-      <button id="wb-clear" class="tool-btn" title="Xoá toàn bộ bảng">🗑️</button>
+      <button id="btn-wb-image" class="tool-btn" title="Insert image">🖼️<span>Image</span></button>
+      <button id="wb-undo" class="tool-btn" title="Undo">↩</button>
+      <button id="wb-redo" class="tool-btn" title="Redo">↪</button>
+      <button id="wb-clear" class="tool-btn" title="Clear the whole board">🗑️</button>
     </div>
     <div class="tool-group">
-      <label class="size-label" for="wb-size">Cỡ</label>
+      <label class="size-label" for="wb-size">Size</label>
       <input id="wb-size" type="range" min="1" max="24" value="4" step="1">
     </div>
     <div class="tool-group" id="wb-colors"></div>
     <div class="tool-group">
-      <button id="wb-zoom-out" class="tool-btn" title="Thu nhỏ">−</button>
+      <button id="wb-zoom-out" class="tool-btn" title="Zoom out">−</button>
       <span id="wb-zoom-label" class="zoom-label">100%</span>
-      <button id="wb-zoom-in" class="tool-btn" title="Phóng to">＋</button>
-      <button id="wb-reset" class="tool-btn" title="Về gốc">⌂</button>
+      <button id="wb-zoom-in" class="tool-btn" title="Zoom in">＋</button>
+      <button id="wb-reset" class="tool-btn" title="Back to origin">⌂</button>
     </div>
   </div>
   <div id="wb-stage"><canvas id="wb-canvas"></canvas></div>

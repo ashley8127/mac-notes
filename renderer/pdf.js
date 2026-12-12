@@ -60,7 +60,7 @@
           waited += POLL_INTERVAL_MS;
           if (waited >= POLL_TIMEOUT_MS) {
             clearInterval(timer);
-            reject(new Error('PDF.js chưa tải xong'));
+            reject(new Error('PDF.js hasn’t finished loading'));
           }
         }
       }, POLL_INTERVAL_MS);
@@ -69,7 +69,7 @@
 
   function assertValidPageIndex(doc, pageIndex) {
     if (!Number.isInteger(pageIndex) || pageIndex < 0 || pageIndex >= doc.numPages) {
-      throw new Error('Trang PDF không hợp lệ: ' + pageIndex);
+      throw new Error('Invalid PDF page: ' + pageIndex);
     }
   }
 
@@ -88,11 +88,11 @@
 
   // data: Uint8Array (decoded from base64 by the caller).
   // Returns an opaque doc handle (the PDF.js PDFDocumentProxy).
-  // Throws Error('Không mở được file PDF: ...') on invalid data.
+  // Throws Error('Couldn’t open PDF file: ...') on invalid data.
   async function load(data) {
     var pdfjsLib = await waitForPdfjs();
     if (!(data instanceof Uint8Array) || data.length === 0) {
-      throw new Error('Không mở được file PDF: dữ liệu trống hoặc không hợp lệ.');
+      throw new Error('Couldn’t open PDF file: empty or invalid data.');
     }
     var doc;
     try {
@@ -100,7 +100,7 @@
       var loadingTask = pdfjsLib.getDocument({ data: data });
       doc = await loadingTask.promise;
     } catch (err) {
-      throw new Error('Không mở được file PDF: ' + (err && err.message ? err.message : err));
+      throw new Error('Couldn’t open PDF file: ' + (err && err.message ? err.message : err));
     }
     // Fresh doc -> fresh cache.
     renderCache.set(doc, new Map());
@@ -109,7 +109,7 @@
 
   async function pageCount(doc) {
     if (!doc || typeof doc.numPages !== 'number') {
-      throw new Error('Không mở được file PDF: tài liệu chưa được tải.');
+      throw new Error('Couldn’t open PDF file: document hasn’t been loaded.');
     }
     return doc.numPages;
   }
@@ -135,10 +135,10 @@
   async function renderPage(doc, pageIndex, canvas, scale) {
     assertValidPageIndex(doc, pageIndex);
     if (!canvas || typeof canvas.getContext !== 'function') {
-      throw new Error('renderPage: canvas không hợp lệ.');
+      throw new Error('renderPage: invalid canvas.');
     }
     if (typeof scale !== 'number' || !(scale > 0)) {
-      throw new Error('renderPage: scale không hợp lệ: ' + scale);
+      throw new Error('renderPage: invalid scale: ' + scale);
     }
 
     var page = await doc.getPage(pageIndex + 1); // PDF.js is 1-based
@@ -171,7 +171,7 @@
   async function renderPageToDataUrl(doc, pageIndex, scale) {
     assertValidPageIndex(doc, pageIndex);
     if (typeof scale !== 'number' || !(scale > 0)) {
-      throw new Error('renderPageToDataUrl: scale không hợp lệ: ' + scale);
+      throw new Error('renderPageToDataUrl: invalid scale: ' + scale);
     }
     var page = await doc.getPage(pageIndex + 1); // PDF.js is 1-based
     var viewport = page.getViewport({ scale: scale, rotation: page.rotate });

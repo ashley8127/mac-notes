@@ -27,10 +27,10 @@
     { color: '#B7D4EE', pattern: 'hearts' }, { color: '#F8CBA8', pattern: 'plain' },
   ];
   const SHORTCUT_ACTIONS = [
-    ['undo', 'Hoàn tác'], ['redo', 'Làm lại'], ['pen', 'Bút'], ['pencil', 'Bút chì'],
-    ['inkpen', 'Bút mực'], ['highlighter', 'Highlight'], ['eraser', 'Tẩy'],
-    ['lasso', 'Lasso'], ['ruler', 'Thước'], ['text', 'Chữ'], ['new-page', 'Trang mới'],
-    ['prev-page', 'Trang trước'], ['next-page', 'Trang sau'], ['overview', 'Tổng quan trang'],
+    ['undo', 'Undo'], ['redo', 'Redo'], ['pen', 'Pen'], ['pencil', 'Pencil'],
+    ['inkpen', 'Ink pen'], ['highlighter', 'Highlighter'], ['eraser', 'Eraser'],
+    ['lasso', 'Lasso'], ['ruler', 'Ruler'], ['text', 'Text'], ['new-page', 'New page'],
+    ['prev-page', 'Previous page'], ['next-page', 'Next page'], ['overview', 'Page overview'],
   ];
 
   const state = {
@@ -187,7 +187,7 @@
     const title = el('div', 'cover-title', nb.title);
     if (luminance(color) > 0.72) title.style.color = '#5A3A4A';
     c.appendChild(title);
-    const badge = el('span', 'cover-badge', nb.locked ? '🔒 Locked' : (nb.kind === 'book' ? '📕 PDF' : (nb.pageCount != null ? nb.pageCount + ' pages' : 'Notebook')));
+    const badge = el('span', 'cover-badge', nb.locked ? '🔒 Locked' : (nb.kind === 'book' ? '📕 PDF' : (nb.pageCount != null ? nb.pageCount + (nb.pageCount === 1 ? ' page' : ' pages') : 'Notebook')));
     c.appendChild(badge);
     return c;
   }
@@ -276,7 +276,7 @@
       class: 'spine', tabindex: '0', role: 'button',
       'aria-label': 'Open notebook ' + nb.title,
       'data-tip': 'Open “' + nb.title + '”' +
-        (nb.locked ? ' · locked' : nb.kind === 'book' ? ' · PDF book' : nb.pageCount != null ? ' · ' + nb.pageCount + ' pages' : '') +
+        (nb.locked ? ' · locked' : nb.kind === 'book' ? ' · PDF book' : nb.pageCount != null ? ' · ' + nb.pageCount + (nb.pageCount === 1 ? ' page' : ' pages') : '') +
         ' · right-click for options',
     });
     g.appendChild(svgEl('title', null, nb.title));
@@ -557,7 +557,7 @@
       grow.appendChild(el('b', null, nb.title));
       grow.appendChild(el('small', null,
         nb.locked ? '🔒 Locked' : nb.kind === 'book' ? '📕 PDF book' :
-        nb.pageCount != null ? nb.pageCount + ' pages' : 'Notebook'));
+        nb.pageCount != null ? nb.pageCount + (nb.pageCount === 1 ? ' page' : ' pages') : 'Notebook'));
       const open = el('button', null, 'Open');
       open.onclick = () => { closeModal(); openNotebook(bc.id, nb.id); };
       const edit = el('button', null, '✎ Edit');
@@ -1062,13 +1062,13 @@
     drawWhiteboard(); wbMarkDirty();
   }
   function wbMarkDirty() {
-    $('wb-status').textContent = 'Đang lưu…';
+    $('wb-status').textContent = 'Saving…';
     clearTimeout(wb.saveTimer);
     wb.saveTimer = setTimeout(async () => {
       try {
         await Organizer.saveWhiteboard(wb.data);
-        $('wb-status').textContent = 'Đã lưu ✓ ' + new Date().toLocaleTimeString('vi-VN');
-      } catch (e) { $('wb-status').textContent = 'Lỗi lưu: ' + e.message; }
+        $('wb-status').textContent = 'Saved ✓ ' + new Date().toLocaleTimeString('en-US');
+      } catch (e) { $('wb-status').textContent = 'Save failed: ' + e.message; }
     }, 700);
   }
   async function loadWhiteboard() {
@@ -1145,7 +1145,7 @@
     $('wb-undo').onclick = () => { if (wb.historyIdx > 0) { wb.historyIdx--; wbRestore(wb.history[wb.historyIdx]); } };
     $('wb-redo').onclick = () => { if (wb.historyIdx < wb.history.length - 1) { wb.historyIdx++; wbRestore(wb.history[wb.historyIdx]); } };
     $('wb-clear').onclick = () => {
-      if (!window.confirm('Xoá toàn bộ bảng trắng?')) return;
+      if (!window.confirm('Clear the whole whiteboard?')) return;
       wb.data.strokes = []; wb.data.texts = []; wb.data.images = [];
       wbSnapshot(); drawWhiteboard(); wbMarkDirty();
     };
@@ -1192,7 +1192,7 @@
         return;
       }
       if (wb.tool === 'text') {
-        const text = window.prompt('Chữ trên bảng trắng:', '');
+        const text = window.prompt('Text for the whiteboard:', '');
         if (text && text.trim()) {
           wb.data.texts.push({ id: crypto.randomUUID(), x: pos.x, y: pos.y, text: text.trim(), color: wb.color, fontSize: 24 });
           wbSnapshot(); drawWhiteboard(); wbMarkDirty();
@@ -1244,7 +1244,7 @@
   }
   function markDirty() {
     if (!state.currentNb) return;
-    setStatus('Đang lưu…');
+    setStatus('Saving…');
     clearTimeout(state.saveTimer);
     state.saveTimer = setTimeout(saveCurrentPage, 800);
   }
@@ -1255,16 +1255,16 @@
     collectOverlayIntoPage(page);
     try {
       await Store.savePage(state.currentBc, state.currentNb.meta.id, page);
-      setStatus('Đã lưu ✓ ' + new Date().toLocaleTimeString('vi-VN'));
-    } catch (e) { setStatus('Lỗi lưu: ' + e.message); }
+      setStatus('Saved ✓ ' + new Date().toLocaleTimeString('en-US'));
+    } catch (e) { setStatus('Save failed: ' + e.message); }
   }
   function unlockModal(bcId, nbId, title, onUnlocked) {
-    const modal = openModal('🔒 Sổ đang khoá', '“' + (title || 'Sổ tay') + '” cần mật khẩu để mở. Đây là khoá riêng tư trong app.');
-    const pw = el('input'); pw.type = 'password'; pw.placeholder = 'Mật khẩu…';
+    const modal = openModal('🔒 Notebook is locked', '“' + (title || 'Notebook') + '” needs a password to open. This is a private in-app lock.');
+    const pw = el('input'); pw.type = 'password'; pw.placeholder = 'Password…';
     modal.body.appendChild(field('Password', pw));
-    modalButtons(modal, 'Mở khoá', async () => {
+    modalButtons(modal, 'Unlock', async () => {
       const ok = await Store.unlockNotebook(bcId, nbId, pw.value);
-      if (ok === false) throw new Error('Mật khẩu chưa đúng');
+      if (ok === false) throw new Error('Incorrect password');
       closeModal(); await onUnlocked();
     });
     pw.addEventListener('keydown', (e) => { if (e.key === 'Enter') modal.actions.lastChild.click(); });
@@ -1277,22 +1277,22 @@
     try {
       nb = await Store.getNotebook(bcId, nbId);
     } catch (e) {
-      if (/đang khóa|đang khoá/i.test(e.message) || (listItem && listItem.locked)) {
+      if (/locked/i.test(e.message) || (listItem && listItem.locked)) {
         unlockModal(bcId, nbId, listItem && listItem.title, () => openNotebook(bcId, nbId, pageId));
         return;
       }
-      toast('Không mở được sổ: ' + e.message); return;
+      toast('Couldn’t open notebook: ' + e.message); return;
     }
     state.currentBc = bcId; state.currentNb = nb; state.currentNbListItem = listItem;
     // Book (PDF) with no pages yet: materialise one annotated page per PDF page.
     const kind = (nb.meta && nb.meta.kind) || (listItem && listItem.kind);
     if (kind === 'book' && (!nb.pages || !nb.pages.length)) {
       try {
-        setStatus('Đang mở sách PDF…');
+        setStatus('Opening PDF book…');
         const book = await Store.getBookPdf(bcId, nbId);
         await addPdfPagesToNotebook(bcId, nbId, book.name || (nb.meta.title + '.pdf'), book.dataBase64);
         state.currentNb = await Store.getNotebook(bcId, nbId);
-      } catch (e) { toast('Không đọc được sách PDF: ' + e.message); }
+      } catch (e) { toast('Couldn’t read PDF book: ' + e.message); }
     }
     if (!state.currentNb.pages.length) {
       await Store.addPage(bcId, nbId, 'blank', null, { template: notebookPaper().template });
@@ -1305,7 +1305,7 @@
     state.currentPageIdx = idx >= 0 ? idx : 0;
     renderPageList();
     await selectPage(state.currentPageIdx, true);
-    setStatus('Sẵn sàng');
+    setStatus('Ready');
   }
   async function reloadNotebookKeepPage(pageId) {
     state.currentNb = await Store.getNotebook(state.currentBc, state.currentNb.meta.id);
@@ -1325,7 +1325,7 @@
     if (!state.currentNb || !state.currentNb.pages[idx]) return;
     state.currentPageIdx = idx;
     const page = currentPage();
-    $('page-title').textContent = (page.kind === 'pdf' ? '📄 ' : '') + (page.title || ('Trang ' + (idx + 1))) +
+    $('page-title').textContent = (page.kind === 'pdf' ? '📄 ' : '') + (page.title || ('Page ' + (idx + 1))) +
       ' / ' + state.currentNb.pages.length;
     renderPageList();
     ensureEngine();
@@ -1357,7 +1357,7 @@
       const size = await window.PDF.getPageSize(doc, page.pdf.pageIndex || 0);
       await window.PDF.renderPage(doc, page.pdf.pageIndex || 0, cv, PAGE_W / size.width);
       cv.style.width = PAGE_W + 'px'; cv.style.height = PAGE_H + 'px';
-    } catch (e) { setStatus('Không mở được PDF: ' + e.message); }
+    } catch (e) { setStatus('Couldn’t open PDF: ' + e.message); }
   }
   function applyZoom() {
     const z = state.zoom;
@@ -1414,7 +1414,7 @@
       const tab = el('span', 'bookmark-tab'); tab.style.background = page.bookmark;
       wrap.appendChild(tab);
     }
-    wrap.appendChild(el('div', 'thumb-label', 'Trang ' + (idx + 1)));
+    wrap.appendChild(el('div', 'thumb-label', 'Page ' + (idx + 1)));
     return wrap;
   }
   async function insertPageAt(index) {
@@ -1431,14 +1431,14 @@
     const idx = page && page.id ? state.currentNb.pages.findIndex((p) => p.id === page.id) : index;
     renderPageList();
     await selectPage(idx >= 0 ? idx : index, true);
-    toast('Đã chèn trang mới');
+    toast('New page inserted');
   }
   function renderPageList() {
     const list = $('page-list'); if (!list || !state.currentNb) return;
     list.innerHTML = '';
     const mkInsert = (index) => {
-      const b = el('button', 'insert-between', '＋ chèn trang');
-      b.title = 'Chèn trang vào đây';
+      const b = el('button', 'insert-between', '＋ insert page');
+      b.title = 'Insert page here';
       b.onclick = () => insertPageAt(index);
       return b;
     };
@@ -1465,7 +1465,7 @@
     if (active) active.scrollIntoView({ block: 'nearest' });
   }
   function overviewModal() {
-    const modal = openModal('Tổng quan trang', 'Bấm để nhảy tới trang · kéo để đổi thứ tự · chọn màu tab đánh dấu · ＋ để chèn trang.', true);
+    const modal = openModal('Page overview', 'Click to jump to a page · drag to reorder · pick a bookmark tab color · ＋ to insert a page.', true);
     const grid = el('div', 'overview-grid');
     const render = () => {
       grid.innerHTML = '';
@@ -1490,7 +1490,7 @@
         const bookmarks = el('div', 'bookmark-row');
         BOOKMARK_COLORS.forEach((hex) => {
           const b = el('button', page.bookmark === hex ? 'selected' : '');
-          b.style.background = hex; b.title = 'Tab màu ' + hex;
+          b.style.background = hex; b.title = 'Bookmark tab ' + hex;
           b.onclick = async () => {
             const next = page.bookmark === hex ? null : hex;
             try { await Store.setPageBookmark(state.currentBc, state.currentNb.meta.id, page.id, next); }
@@ -1501,7 +1501,7 @@
         });
         cell.appendChild(bookmarks);
         const ins = el('button', 'overview-insert', '＋');
-        ins.title = 'Chèn trang sau trang này';
+        ins.title = 'Insert page after this one';
         ins.onclick = async () => { closeModal(); await insertPageAt(i + 1); };
         cell.appendChild(ins);
         grid.appendChild(cell);
@@ -1509,49 +1509,49 @@
     };
     render();
     modal.body.appendChild(grid);
-    const close = el('button', 'pill-btn solid', 'Đóng'); close.onclick = closeModal;
+    const close = el('button', 'pill-btn solid', 'Close'); close.onclick = closeModal;
     modal.actions.appendChild(close);
   }
   function pageTemplateModal() {
     const page = currentPage(); if (!page) return;
-    const modal = openModal('Mẫu giấy của trang này', 'Chỉ đổi trang hiện tại — các trang khác giữ nguyên.');
+    const modal = openModal('This page’s paper', 'Only this page changes — other pages stay the same.');
     let picked = page.template || notebookPaper().template;
     modal.body.appendChild(field('Paper type', paperChoiceRow('template', picked, (id) => { picked = id; })));
-    modalButtons(modal, 'Áp dụng', async () => {
+    modalButtons(modal, 'Apply', async () => {
       try { await Store.setPageTemplate(state.currentBc, state.currentNb.meta.id, page.id, picked); }
       catch (e) { /* older backend */ }
       page.template = picked;
       closeModal(); renderPaper(); renderPageList(); markDirty();
-      toast('Đã đổi mẫu trang');
+      toast('Page paper updated');
     });
   }
   async function versionsModal() {
     const page = currentPage(); if (!page) return;
-    const modal = openModal('Lịch sử phiên bản', 'Trang ' + (state.currentPageIdx + 1) + ' — khôi phục bản cũ nếu lỡ tay.');
+    const modal = openModal('Version history', 'Page ' + (state.currentPageIdx + 1) + ' — restore an older version if something went wrong.');
     const list = el('div', 'version-list');
     modal.body.appendChild(list);
     try {
       const versions = await Store.listPageVersions(state.currentBc, state.currentNb.meta.id, page.id);
-      if (!versions || !versions.length) list.appendChild(el('p', 'muted', 'Chưa có phiên bản nào được lưu.'));
+      if (!versions || !versions.length) list.appendChild(el('p', 'muted', 'No saved versions yet.'));
       (versions || []).forEach((v) => {
         const row = el('div', 'v-row');
         const when = v.createdAt || v.savedAt || v.updatedAt || v.id;
-        row.appendChild(el('span', null, '🕘 ' + (isNaN(Date.parse(when)) ? when : new Date(when).toLocaleString('vi-VN'))));
-        const btn = el('button', 'pill-btn', 'Khôi phục');
+        row.appendChild(el('span', null, '🕘 ' + (isNaN(Date.parse(when)) ? when : new Date(when).toLocaleString('en-US'))));
+        const btn = el('button', 'pill-btn', 'Restore');
         btn.style.marginLeft = 'auto';
         btn.onclick = async () => {
-          if (!window.confirm('Khôi phục phiên bản này? Bản hiện tại sẽ được thay thế.')) return;
+          if (!window.confirm('Restore this version? The current one will be replaced.')) return;
           await Store.restorePageVersion(state.currentBc, state.currentNb.meta.id, page.id, v.id || v.versionId);
           closeModal();
           await reloadNotebookKeepPage(page.id);
-          toast('Đã khôi phục phiên bản');
+          toast('Version restored');
         };
         row.appendChild(btn); list.appendChild(row);
       });
     } catch (e) {
-      list.appendChild(el('p', 'muted', 'Lịch sử phiên bản chưa khả dụng: ' + e.message));
+      list.appendChild(el('p', 'muted', 'Version history isn’t available: ' + e.message));
     }
-    const close = el('button', 'pill-btn solid', 'Đóng'); close.onclick = closeModal;
+    const close = el('button', 'pill-btn solid', 'Close'); close.onclick = closeModal;
     modal.actions.appendChild(close);
   }
 
@@ -1652,8 +1652,8 @@
       renderOverlay(page); markDirty();
     };
     box.appendChild(del);
-    const rotate = el('span', 'handle rotate', '↻'); rotate.title = 'Kéo để xoay';
-    const resize = el('span', 'handle resize', '⤡'); resize.title = 'Kéo để đổi cỡ';
+    const rotate = el('span', 'handle rotate', '↻'); rotate.title = 'Drag to rotate';
+    const resize = el('span', 'handle resize', '⤡'); resize.title = 'Drag to resize';
     box.append(rotate, resize);
     makeDraggable(box, st, (e) => e.target.closest('.handle,.box-del'), place);
     rotate.addEventListener('pointerdown', (e) => {
@@ -1700,7 +1700,7 @@
   }
   function stickerModal() {
     const page = currentPage(); if (!page) return;
-    const modal = openModal('Sticker & washi tape', 'Bấm để dán lên trang — kéo để di chuyển, ↻ xoay, ⤡ đổi cỡ.');
+    const modal = openModal('Stickers & washi tape', 'Click to stick one on the page — drag to move, ↻ to rotate, ⤡ to resize.');
     const grid = el('div', 'sticker-grid');
     STICKERS.forEach((emoji) => {
       const b = el('button', null, emoji);
@@ -1712,7 +1712,7 @@
       };
       grid.appendChild(b);
     });
-    modal.body.appendChild(field('Sticker', grid));
+    modal.body.appendChild(field('Stickers', grid));
     const washiRow = el('div', 'washi-row');
     WASHI.forEach((w) => {
       const b = el('button', 'washi-choice');
@@ -1727,7 +1727,7 @@
       washiRow.appendChild(b);
     });
     modal.body.appendChild(field('Washi tape', washiRow));
-    const close = el('button', 'pill-btn', 'Đóng'); close.onclick = closeModal;
+    const close = el('button', 'pill-btn', 'Close'); close.onclick = closeModal;
     modal.actions.appendChild(close);
   }
 
@@ -1740,7 +1740,7 @@
       box.style.width = r.w + 'px'; box.style.height = r.h + 'px';
     };
     place();
-    box.title = 'Vùng đang phóng to — kéo để di chuyển';
+    box.title = 'Zoomed area — drag to move';
     box.addEventListener('pointerdown', (e) => {
       e.preventDefault(); e.stopPropagation();
       const startX = e.clientX, startY = e.clientY, ox = r.x, oy = r.y;
@@ -1854,7 +1854,7 @@
           return;
         }
         setTool(tool);
-        if (tool === 'text') toast('Bấm đúp lên trang để thêm hộp chữ');
+        if (tool === 'text') toast('Double-click the page to add a text box');
       };
     });
     const colors = $('color-swatches');
@@ -1923,7 +1923,7 @@
     };
     $('btn-lock-notebook').onclick = async () => {
       try { await Store.lockNotebook(state.currentBc, state.currentNb.meta.id); } catch (e) { /* noop */ }
-      toast('Đã khoá lại sổ 🔒');
+      toast('Notebook locked 🔒');
       showView('home'); await refreshLibrary();
     };
     $('btn-add-page').onclick = () => insertPageAt(state.currentNb.pages.length);
@@ -1934,11 +1934,11 @@
       state.currentNb = await Store.getNotebook(state.currentBc, state.currentNb.meta.id);
       renderPageList();
       await selectPage(state.currentNb.pages.length - n, true);
-      toast('Đã thêm PDF ' + n + ' trang');
+      toast('Added PDF — ' + n + (n === 1 ? ' page' : ' pages'));
     };
     $('btn-delete-page').onclick = async () => {
       const page = currentPage(); if (!page) return;
-      if (!window.confirm('Xoá trang này?')) return;
+      if (!window.confirm('Delete this page?')) return;
       try {
         await Store.deletePage(state.currentBc, state.currentNb.meta.id, page.id);
         state.currentNb = await Store.getNotebook(state.currentBc, state.currentNb.meta.id);
@@ -1957,7 +1957,7 @@
         if (/\.pdf$/i.test(file.name)) {
           const n = await addPdfPagesToNotebook(state.currentBc, state.currentNb.meta.id, file.name, await fileToBase64(file));
           state.currentNb = await Store.getNotebook(state.currentBc, state.currentNb.meta.id);
-          renderPageList(); toast('Đã thêm ' + n + ' trang PDF');
+          renderPageList(); toast('Added ' + n + ' PDF ' + (n === 1 ? 'page' : 'pages'));
         } else if (/^image\//.test(file.type)) {
           await insertImageOnPage(file.name, await fileToBase64(file));
         }
@@ -2013,9 +2013,9 @@
   async function exportCurrentPagePng() {
     await saveCurrentPage();
     const canvas = await compositePageCanvas(currentPage());
-    const name = (state.currentNb.meta.title + '-trang-' + (state.currentPageIdx + 1) + '.png').replace(/[\\/:*?"<>|]/g, '_');
+    const name = (state.currentNb.meta.title + '-page-' + (state.currentPageIdx + 1) + '.png').replace(/[\\/:*?"<>|]/g, '_');
     await window.macNotes.export.savePng(canvas.toDataURL('image/png'), name);
-    toast('Đã xuất PNG');
+    toast('PNG exported');
   }
   async function exportNotebookPdf() {
     await saveCurrentPage();
@@ -2041,7 +2041,7 @@
     try {
       const name = (state.currentNb.meta.title + '.pdf').replace(/[\\/:*?"<>|]/g, '_');
       await window.macNotes.export.notebookPdf(name);
-      toast('Đã xuất PDF');
+      toast('PDF exported');
     } finally {
       printRoot.remove();
       document.body.classList.remove('printing');
@@ -2103,16 +2103,16 @@
     });
   }
   function settingsModal() {
-    const modal = openModal('Cài đặt & sao lưu', 'Xuất toàn bộ thư viện, sao lưu tự động và phím tắt cho 8 phím cứng của Deco 640.', true);
+    const modal = openModal('Settings & backup', 'Export your whole library, set up automatic backups, and map shortcuts for the Deco 640’s 8 hardware keys.', true);
     const backupRow = el('div', 'settings-row');
     const backupText = el('div', 'grow');
-    backupText.appendChild(el('b', null, 'Xuất thư viện (.zip)'));
-    backupText.appendChild(el('div', 'muted small', 'Gói toàn bộ giá sách, sổ, lịch, bảng trắng, nhắc việc, bảng ghim.'));
-    const exportBtn = el('button', 'pill-btn solid', '⬇ Xuất zip');
+    backupText.appendChild(el('b', null, 'Export library (.zip)'));
+    backupText.appendChild(el('div', 'muted small', 'Packages all bookcases, notebooks, calendar, whiteboard, reminders, and pinboard.'));
+    const exportBtn = el('button', 'pill-btn solid', '⬇ Export zip');
     exportBtn.onclick = async () => {
       try {
         const res = await Store.exportLibrary();
-        toast(res && res.canceled ? 'Đã huỷ xuất' : 'Đã xuất thư viện ✓');
+        toast(res && res.canceled ? 'Export canceled' : 'Library exported ✓');
       } catch (e) { toast(e.message); }
     };
     backupRow.append(backupText, exportBtn);
@@ -2120,37 +2120,37 @@
 
     const autoRow = el('div', 'settings-row');
     const autoText = el('div', 'grow');
-    autoText.appendChild(el('b', null, 'Sao lưu tự động'));
+    autoText.appendChild(el('b', null, 'Automatic backup'));
     autoText.appendChild(el('div', 'muted small',
-      'Thư mục sao lưu: ' + (state.settings.backupFolder || '(mặc định của app)')));
+      'Backup folder: ' + (state.settings.backupFolder || '(app default)')));
     const autoCheck = el('input'); autoCheck.type = 'checkbox'; autoCheck.checked = !!state.settings.autoBackup;
     autoCheck.style.cssText = 'width:20px;height:20px;accent-color:var(--accent)';
     autoRow.append(autoText, autoCheck);
     modal.body.appendChild(autoRow);
 
-    modal.body.appendChild(field('Phím tắt Deco 640 (8 phím cứng) — bấm ô phím rồi nhấn tổ hợp phím',
-      el('div', 'muted small', 'Chọn hành động cho từng phím; tổ hợp phím được áp dụng ngay khi vẽ.')));
+    modal.body.appendChild(field('Deco 640 shortcuts (8 hardware keys) — click a key box, then press a key combo',
+      el('div', 'muted small', 'Choose an action for each key; combos apply right away while you draw.')));
     const slots = [];
     const existing = state.settings.shortcuts || [];
     for (let i = 0; i < 8; i++) {
       const row = el('div', 'shortcut-slot');
-      row.appendChild(el('b', null, 'Phím ' + (i + 1)));
+      row.appendChild(el('b', null, 'Key ' + (i + 1)));
       const select = el('select');
       SHORTCUT_ACTIONS.forEach(([value, label]) => {
         const opt = el('option', null, label); opt.value = value; select.appendChild(opt);
       });
       select.value = (existing[i] && existing[i].action) || SHORTCUT_ACTIONS[i % SHORTCUT_ACTIONS.length][0];
-      const keyBtn = el('button', 'shortcut-key', (existing[i] && existing[i].key) || 'Bấm để gán phím…');
+      const keyBtn = el('button', 'shortcut-key', (existing[i] && existing[i].key) || 'Click to assign a key…');
       const slot = { key: (existing[i] && existing[i].key) || '', select };
       keyBtn.onclick = () => {
-        keyBtn.textContent = 'Nhấn tổ hợp phím… (Esc để xoá)';
+        keyBtn.textContent = 'Press a key combo… (Esc to clear)';
         keyBtn.classList.add('capturing');
         const capture = (e) => {
           e.preventDefault(); e.stopPropagation();
           document.removeEventListener('keydown', capture, true);
           keyBtn.classList.remove('capturing');
           slot.key = e.key === 'Escape' ? '' : comboOf(e);
-          keyBtn.textContent = slot.key || 'Bấm để gán phím…';
+          keyBtn.textContent = slot.key || 'Click to assign a key…';
         };
         document.addEventListener('keydown', capture, true);
       };
@@ -2158,14 +2158,14 @@
       row.append(select, keyBtn);
       modal.body.appendChild(row);
     }
-    modalButtons(modal, 'Lưu cài đặt', async () => {
+    modalButtons(modal, 'Save settings', async () => {
       state.settings = {
         autoBackup: autoCheck.checked,
         backupFolder: state.settings.backupFolder || '',
         shortcuts: slots.map((s) => ({ key: s.key, action: s.select.value })).filter((s) => s.key),
       };
-      try { await Store.saveSettings(state.settings); toast('Đã lưu cài đặt ⚙️'); }
-      catch (e) { toast('Phím tắt áp dụng trong phiên này; lưu bền cần backend mới'); }
+      try { await Store.saveSettings(state.settings); toast('Settings saved ⚙️'); }
+      catch (e) { toast('Shortcuts apply for this session; saving them needs a newer backend'); }
       closeModal();
     });
   }
