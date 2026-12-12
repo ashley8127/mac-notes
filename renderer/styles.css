@@ -1538,7 +1538,7 @@ html[data-theme="dark"] .mood-prompt{background:rgba(42,46,74,.94)}
 
 /* 0.7.1 round 3: both headers fit one row at the 1280px default window */
 @media(max-width:1500px){
-  .brand-pill span{display:none}
+  .brand-pill>span{display:none}
   .header-actions{gap:6px}
   .header-actions>*{width:104px;flex-basis:104px}
   .header-actions .search-box{flex-basis:104px;min-width:104px}
@@ -1550,3 +1550,7 @@ html[data-theme="dark"] .mood-prompt{background:rgba(42,46,74,.94)}
 .nb-header .pill-btn{padding:7px 10px;font-size:12.5px;white-space:nowrap}
 .nb-header .titles{flex:1 1 120px;min-width:0}
 @media(max-width:1420px){.nb-header{flex-wrap:nowrap}}
+
+/* 0.7.1 round 4: notebook header buttons shrink, Export never cut */
+.nb-header .pill-btn{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+@media(max-width:1420px){.nb-header{gap:5px;padding-left:12px;padding-right:12px}.nb-header .pill-btn{padding:6px 7px;font-size:11.5px}.nb-header .titles{flex:1 1 60px}}

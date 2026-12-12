@@ -1620,12 +1620,12 @@
       ellipse(122 + sway2, 231, 4, 2, '#8FC48E');
     }
     if (hasItem('monstera')) {
-      ellipse(115, 292, 17, 3, 'rgba(90,45,30,0.28)');
-      R(104, 272, 23, 5, '#8B7BC0'); outline(104, 272, 23, 5, '#6C5B9E');
-      for (var r2 = 0; r2 < 15; r2++) R(105 + Math.floor(r2 / 5), 277 + r2, 21 - Math.floor(r2 / 3), 1, '#7E6BB0');
+      ellipse(329, 292, 17, 3, 'rgba(90,45,30,0.28)');
+      R(318, 272, 23, 5, '#8B7BC0'); outline(318, 272, 23, 5, '#6C5B9E');
+      for (var r2 = 0; r2 < 15; r2++) R(319 + Math.floor(r2 / 5), 277 + r2, 21 - Math.floor(r2 / 3), 1, '#7E6BB0');
       var sway3 = (step % 8 < 4) ? 0 : 1;
-      [[103, 252], [111, 242], [121, 246], [127, 258], [115, 256]].forEach(function (leaf, i) {
-        line(115, 274, leaf[0] + sway3, leaf[1] + 6, '#4E7A52');
+      [[317, 252], [325, 242], [335, 246], [341, 258], [329, 256]].forEach(function (leaf, i) {
+        line(329, 274, leaf[0] + sway3, leaf[1] + 6, '#4E7A52');
         ellipse(leaf[0] + sway3, leaf[1], 7, 5, i % 2 ? '#63996B' : '#5B8A5E');
         px(leaf[0] - 3 + sway3, leaf[1], '#F9E3EC'); px(leaf[0] + 3 + sway3, leaf[1] - 2, '#F9E3EC');
       });

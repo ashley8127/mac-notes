@@ -649,7 +649,7 @@
         onPick(value, customSpec || null);
       };
       if (customSpec) {
-        const edit = el('span', 'paper-choice-edit', '');
+        const edit = el('span', 'paper-choice-edit'); edit.innerHTML = window.MNIcon('edit');
         edit.title = 'Edit or delete “' + name + '”';
         edit.onclick = (e) => {
           e.stopPropagation();
@@ -1446,7 +1446,7 @@
         n.appendChild(cv);
       }
       const actions = el('div', 'pin-actions');
-      const drawBtn = el('button', null, ''); drawBtn.title = 'Draw on this note';
+      const drawBtn = el('button', null); drawBtn.innerHTML = window.MNIcon('pen'); drawBtn.title = 'Draw on this note';
       drawBtn.setAttribute('aria-label', 'Draw on this note');
       drawBtn.onclick = (e) => { e.stopPropagation(); pinDrawModal(note); };
       const del = el('button', null, '×'); del.title = 'Remove note';
