@@ -9,7 +9,8 @@
  * Checks:
  *   (a) node --check on every .js file under main/ and renderer/
  *       (plus root main.js / preload.js)
- *   (b) storage round-trip via main/storage.js in a temp dir
+ *   (b) storage round-trip via main/storage.js (bookcase API) + organizer
+ *       round-trip via main/organizer.js, each in a temp dir
  *   (c) DrawEngine smoke test in a vm context with stubbed DOM/canvas
  *   (d) pdfjs-dist loads a hand-built minimal 1-page PDF (Node build)
  *   (e) IPC surface cross-check (static): renderer calls vs preload
@@ -91,68 +92,148 @@ function syntaxChecks() {
 function storageChecks() {
   const storage = require(path.join(repoRoot, 'main', 'storage.js'));
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-'));
-  const baseDir = path.join(tmp, 'notebooks');
+  const baseDir = tmp; // userData root: bookcases/<bc>/notebooks/<nb>/...
   const stroke = {
     tool: 'pen', color: '#111111', size: 3,
     points: [{ x: 10, y: 10, p: 0.5 }, { x: 20, y: 20, p: 0.8 }, { x: 30, y: 15, p: 0.6 }],
   };
   const textBox = { x: 50, y: 60, text: 'hello QA', size: 16, color: '#111111' };
-  let nb; let page2;
+  let bc; let nb; let page2;
   try {
-    check('storage: listNotebooks starts empty', () => {
-      assert(JSON.stringify(storage.listNotebooks(baseDir)) === '[]', 'expected []');
+    check('storage: listBookcases starts empty', () => {
+      assert(JSON.stringify(storage.listBookcases(baseDir)) === '[]', 'expected []');
+    });
+    check('storage: createBookcase', () => {
+      bc = storage.createBookcase(baseDir, 'QA Bookcase');
+      assert(bc && bc.id && bc.title === 'QA Bookcase', 'bad bookcase: ' + JSON.stringify(bc));
+      assert(JSON.stringify(storage.listBookcases(baseDir).map((b) => b.id)) === JSON.stringify([bc.id]), 'bookcase not listed');
+    });
+    check('storage: listNotebooks starts empty in new bookcase', () => {
+      assert(JSON.stringify(storage.listNotebooks(baseDir, bc.id)) === '[]', 'expected []');
     });
     check('storage: createNotebook', () => {
-      nb = storage.createNotebook(baseDir, 'QA Notebook');
+      nb = storage.createNotebook(baseDir, bc.id, 'QA Notebook');
       assert(nb && nb.id && nb.title === 'QA Notebook', 'bad notebook: ' + JSON.stringify(nb));
       assert((nb.pageOrder || []).length === 1, 'createNotebook should seed 1 page');
     });
     check('storage: addPage', () => {
-      page2 = storage.addPage(baseDir, nb.id, 'blank', null);
+      page2 = storage.addPage(baseDir, bc.id, nb.id, 'blank', null);
       assert(page2 && page2.id, 'addPage returned no id');
     });
     check('storage: savePage stroke+text round-trip', () => {
-      const got = storage.getNotebook(baseDir, nb.id);
+      const got = storage.getNotebook(baseDir, bc.id, nb.id);
       const page = got.pages.find((p) => p.id === got.meta.pageOrder[0]);
       page.strokes = [stroke];
       page.texts = [textBox];
-      storage.savePage(baseDir, nb.id, page);
-      const again = storage.getNotebook(baseDir, nb.id);
+      storage.savePage(baseDir, bc.id, nb.id, page);
+      const again = storage.getNotebook(baseDir, bc.id, nb.id);
       const back = again.pages.find((p) => p.id === page.id);
       assert(JSON.stringify(back.strokes) === JSON.stringify([stroke]), 'stroke did not round-trip');
       assert(JSON.stringify(back.texts) === JSON.stringify([textBox]), 'text box did not round-trip');
     });
     check('storage: movePage reorder', () => {
-      storage.movePage(baseDir, nb.id, page2.id, 0);
-      const got = storage.getNotebook(baseDir, nb.id);
+      storage.movePage(baseDir, bc.id, nb.id, page2.id, 0);
+      const got = storage.getNotebook(baseDir, bc.id, nb.id);
       assert(got.meta.pageOrder[0] === page2.id, 'page2 not first after move: ' + got.meta.pageOrder);
     });
-    check('storage: saveAsset + read back', () => {
-      // NOTE: main/storage.js exports saveAsset but NO readAsset; the asset
-      // bytes are verified here by reading the returned path off disk.
-      // The missing readAsset bridge method is caught by the IPC check (e).
-      const rel = storage.saveAsset(baseDir, nb.id, 'hello.txt', Buffer.from('hello').toString('base64'));
+    check('storage: saveAsset + readAsset round-trip', () => {
+      const rel = storage.saveAsset(baseDir, bc.id, nb.id, 'hello.txt', Buffer.from('hello').toString('base64'));
       assert(typeof rel === 'string' && rel.startsWith('assets/'), 'unexpected saveAsset return: ' + rel);
-      const onDisk = fs.readFileSync(path.join(baseDir, nb.id, rel), 'utf8');
+      const onDisk = fs.readFileSync(path.join(baseDir, 'bookcases', bc.id, 'notebooks', nb.id, rel), 'utf8');
       assert(onDisk === 'hello', 'asset bytes mismatch: ' + JSON.stringify(onDisk));
-      return 'read via fs at ' + rel + ' (no readAsset export in storage.js)';
+      const back = storage.readAsset(baseDir, bc.id, nb.id, rel);
+      assert(Buffer.from(back, 'base64').toString('utf8') === 'hello', 'readAsset mismatch');
+      return 'assets/hello.txt via fs + readAsset';
     });
     check('storage: deletePage refuses the last page', () => {
-      storage.deletePage(baseDir, nb.id, page2.id); // 2 pages -> 1, ok
+      storage.deletePage(baseDir, bc.id, nb.id, page2.id); // 2 pages -> 1, ok
       let threw = null;
       try {
-        const last = storage.getNotebook(baseDir, nb.id).meta.pageOrder[0];
-        storage.deletePage(baseDir, nb.id, last);
+        const last = storage.getNotebook(baseDir, bc.id, nb.id).meta.pageOrder[0];
+        storage.deletePage(baseDir, bc.id, nb.id, last);
       } catch (err) { threw = err; }
       assert(threw && /cuối cùng/.test(threw.message), 'expected last-page refusal, got: ' + (threw && threw.message));
     });
     check('storage: renameNotebook', () => {
-      const renamed = storage.renameNotebook(baseDir, nb.id, 'QA Renamed');
+      const renamed = storage.renameNotebook(baseDir, bc.id, nb.id, 'QA Renamed');
       assert(renamed.title === 'QA Renamed', 'title not renamed: ' + renamed.title);
     });
+    check('storage: renameBookcase', () => {
+      const renamed = storage.renameBookcase(baseDir, bc.id, 'QA BC Renamed');
+      assert(renamed.title === 'QA BC Renamed', 'bookcase title not renamed: ' + renamed.title);
+    });
     check('storage: deleteNotebook + list empty again', () => {
-      storage.deleteNotebook(baseDir, nb.id);
-      assert(JSON.stringify(storage.listNotebooks(baseDir)) === '[]', 'list not empty after delete');
+      storage.deleteNotebook(baseDir, bc.id, nb.id);
+      assert(JSON.stringify(storage.listNotebooks(baseDir, bc.id)) === '[]', 'list not empty after delete');
+    });
+    check('storage: deleteBookcase + list empty again', () => {
+      storage.deleteBookcase(baseDir, bc.id);
+      assert(JSON.stringify(storage.listBookcases(baseDir)) === '[]', 'bookcases not empty after delete');
+    });
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+// ----------------------------------------------------------- (b2) organizer
+function organizerChecks() {
+  const org = require(path.join(repoRoot, 'main', 'organizer.js'));
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-org-'));
+  const baseDir = tmp;
+  try {
+    check('organizer: calendar saveDayNote + getDayNote round-trip', () => {
+      org.saveDayNote(baseDir, '2026-12-13', 'Thi ESP 09:00');
+      const got = org.getDayNote(baseDir, '2026-12-13');
+      assert(got && got.text === 'Thi ESP 09:00' && got.date === '2026-12-13', 'day note mismatch: ' + JSON.stringify(got));
+      assert(org.getDayNote(baseDir, '2026-12-14').text === '', 'empty day should return empty text');
+    });
+    check('organizer: calendar listMonthNotes', () => {
+      org.saveDayNote(baseDir, '2026-12-20', 'Thi OS 09:00');
+      const list = org.listMonthNotes(baseDir, '2026-12');
+      assert(list.length === 2 && list.some((n) => n.date === '2026-12-13') && list.some((n) => n.date === '2026-12-20'),
+        'month list wrong: ' + JSON.stringify(list));
+      assert(org.listMonthNotes(baseDir, '2027-01').length === 0, 'other month should be empty');
+    });
+    check('organizer: calendar rejects bad date', () => {
+      let threw = null;
+      try { org.saveDayNote(baseDir, '13-12-2026', 'x'); } catch (err) { threw = err; }
+      assert(threw, 'expected bad-date error');
+    });
+    check('organizer: whiteboard save/get round-trip', () => {
+      const wb = { strokes: [{ tool: 'pen', color: '#111', size: 2, points: [{ x: 1, y: 2, p: 0.5 }] }], texts: [{ x: 5, y: 5, text: 'hi' }], images: [] };
+      org.saveWhiteboard(baseDir, wb);
+      const got = org.getWhiteboard(baseDir);
+      // saveWhiteboard stamps updatedAt, so compare content fields only.
+      assert(JSON.stringify(got.strokes) === JSON.stringify(wb.strokes), 'whiteboard strokes mismatch');
+      assert(JSON.stringify(got.texts) === JSON.stringify(wb.texts), 'whiteboard texts mismatch');
+      assert(JSON.stringify(got.images) === JSON.stringify(wb.images), 'whiteboard images mismatch');
+      assert(typeof got.updatedAt === 'string', 'whiteboard updatedAt missing');
+    });
+    check('organizer: reminders add/list/toggle/delete', () => {
+      const r = org.addReminder(baseDir, 'Nop bai', '2026-12-14T09:00:00');
+      assert(r && r.id && r.done === false, 'bad reminder: ' + JSON.stringify(r));
+      assert(org.listReminders(baseDir).length === 1, 'list should have 1 reminder');
+      const toggled = org.toggleReminder(baseDir, r.id, true);
+      assert(toggled.done === true, 'toggle failed');
+      org.deleteReminder(baseDir, r.id);
+      assert(org.listReminders(baseDir).length === 0, 'list should be empty after delete');
+    });
+    check('organizer: pinboard add/update/move/delete', () => {
+      const n = org.addPinNote(baseDir, 'mua giay', '#ffd166', 10, 20);
+      assert(n && n.id && n.text === 'mua giay' && n.color === '#ffd166' && n.x === 10 && n.y === 20, 'bad pin note: ' + JSON.stringify(n));
+      const moved = org.updatePinNote(baseDir, n.id, { x: 100, y: 200, text: 'mua giay A4' });
+      assert(moved.x === 100 && moved.y === 200 && moved.text === 'mua giay A4', 'update failed: ' + JSON.stringify(moved));
+      assert(org.getPinboard(baseDir).notes.length === 1, 'pinboard should have 1 note');
+      org.deletePinNote(baseDir, n.id);
+      assert(org.getPinboard(baseDir).notes.length === 0, 'pinboard should be empty after delete');
+    });
+    check('organizer: pinboard save/get whole board', () => {
+      const board = { notes: [{ id: 'n1', text: 'a', color: '#fff', x: 0, y: 0, createdAt: '2026-12-12T00:00:00.000Z' }] };
+      org.savePinboard(baseDir, board);
+      const got = org.getPinboard(baseDir);
+      // savePinboard stamps updatedAt, so compare notes only.
+      assert(JSON.stringify(got.notes) === JSON.stringify(board.notes), 'pinboard notes did not round-trip');
+      assert(typeof got.updatedAt === 'string', 'pinboard updatedAt missing');
     });
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
@@ -312,7 +393,9 @@ function ipcChecks() {
   const called = new Set();
   for (const x of appSrc.matchAll(/window\.macNotes\.(\w+)\.(\w+)/g)) called.add(`${x[1]}.${x[2]}`);
   for (const x of appSrc.matchAll(/(?<![\w$.])Store\.(\w+)/g)) called.add(`storage.${x[1]}`);
+  for (const x of appSrc.matchAll(/(?<![\w$.])Organizer\.(\w+)/g)) called.add(`organizer.${x[1]}`);
   for (const x of storeSrc.matchAll(/bridge\(\)\.(\w+)/g)) called.add(`storage.${x[1]}`);
+  for (const x of storeSrc.matchAll(/orgBridge\(\)\.(\w+)/g)) called.add(`organizer.${x[1]}`);
 
   check('ipc: every renderer call has preload exposure + main handler', () => {
     const bad = [];
@@ -374,6 +457,7 @@ async function main() {
   console.log(`MacNotes QA harness — repo: ${repoRoot}`);
   syntaxChecks();
   storageChecks();
+  organizerChecks();
   drawChecks();
   await pdfChecks();
   ipcChecks();
