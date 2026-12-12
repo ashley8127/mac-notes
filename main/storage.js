@@ -44,7 +44,7 @@ const PAGE_TEMPLATES = ['blank', 'grid', 'line', 'dot', 'cornell', 'timetable', 
 
 function validatePageTemplate(template) {
   if (!PAGE_TEMPLATES.includes(template)) {
-    throw new Error('Page template không hợp lệ (cần ' + PAGE_TEMPLATES.join('|') + '): ' + template);
+    throw new Error('Invalid page template (needs ' + PAGE_TEMPLATES.join('|') + '): ' + template);
   }
   return template;
 }
@@ -89,26 +89,26 @@ function isValidPalette(palette) {
 }
 
 function validatePalette(palette) {
-  if (!isValidPalette(palette)) throw new Error('Palette không hợp lệ (cần mảng màu hex, vd ["#102B53", ...])');
+  if (!isValidPalette(palette)) throw new Error('Invalid palette (needs an array of hex colors, e.g. ["#102B53", ...])');
   return [...palette];
 }
 
 function validatePaletteId(paletteId) {
-  if (typeof paletteId !== 'string' || !paletteId.trim()) throw new Error('paletteId không hợp lệ: ' + paletteId);
+  if (typeof paletteId !== 'string' || !paletteId.trim()) throw new Error('Invalid paletteId: ' + paletteId);
   return paletteId;
 }
 
 /* Merge a (possibly partial) cover over `base`; throws on bad types. */
 function validateCover(cover, base) {
   if (cover == null) return { ...(base || DEFAULT_COVER) };
-  if (typeof cover !== 'object' || Array.isArray(cover)) throw new Error('Cover không hợp lệ (cần {style, color})');
+  if (typeof cover !== 'object' || Array.isArray(cover)) throw new Error('Invalid cover (needs {style, color})');
   const out = { ...(base || DEFAULT_COVER) };
   if (cover.style != null) {
-    if (typeof cover.style !== 'string' || !cover.style.trim()) throw new Error('Cover style không hợp lệ: ' + cover.style);
+    if (typeof cover.style !== 'string' || !cover.style.trim()) throw new Error('Invalid cover style: ' + cover.style);
     out.style = cover.style;
   }
   if (cover.color != null) {
-    if (typeof cover.color !== 'string' || !HEX_RE.test(cover.color)) throw new Error('Cover color không hợp lệ (cần màu hex): ' + cover.color);
+    if (typeof cover.color !== 'string' || !HEX_RE.test(cover.color)) throw new Error('Invalid cover color (needs a hex color): ' + cover.color);
     out.color = cover.color;
   }
   return out;
@@ -118,17 +118,17 @@ function validateCover(cover, base) {
    null explicitly to clear the decorative motif. */
 function validatePaper(paper, base) {
   if (paper == null) return { ...(base || DEFAULT_PAPER) };
-  if (typeof paper !== 'object' || Array.isArray(paper)) throw new Error('Paper không hợp lệ (cần {template, pattern})');
+  if (typeof paper !== 'object' || Array.isArray(paper)) throw new Error('Invalid paper (needs {template, pattern})');
   const out = { ...(base || DEFAULT_PAPER) };
   if (paper.template != null) {
     if (!PAPER_TEMPLATES.includes(paper.template)) {
-      throw new Error('Paper template không hợp lệ (cần grid|line|dot|blank): ' + paper.template);
+      throw new Error('Invalid paper template (needs grid|line|dot|blank): ' + paper.template);
     }
     out.template = paper.template;
   }
   if ('pattern' in paper) {
     if (paper.pattern !== null && typeof paper.pattern !== 'string') {
-      throw new Error('Paper pattern không hợp lệ (cần chuỗi hoặc null): ' + paper.pattern);
+      throw new Error('Invalid paper pattern (needs a string or null): ' + paper.pattern);
     }
     out.pattern = paper.pattern;
   }
@@ -178,19 +178,19 @@ function isUnlocked(bcId, nbId, meta) {
   return !meta.lock || unlockedNotebooks.has(unlockKey(bcId, nbId));
 }
 function requireUnlocked(bcId, nbId, meta) {
-  if (!isUnlocked(bcId, nbId, meta)) throw new Error('Notebook đang khóa');
+  if (!isUnlocked(bcId, nbId, meta)) throw new Error('Notebook is locked');
 }
 
 function requireBookcase(baseDir, bcId) {
   const meta = readJson(bcMetaPath(baseDir, bcId), null);
-  if (!meta || !meta.id) throw new Error('Bookcase không tồn tại: ' + bcId);
+  if (!meta || !meta.id) throw new Error('Bookcase not found: ' + bcId);
   return normalizeBookcaseMeta(meta);
 }
 
 function requireNotebook(baseDir, bcId, nbId) {
   requireBookcase(baseDir, bcId);
   const meta = readJson(nbMetaPath(baseDir, bcId, nbId), null);
-  if (!meta || !meta.id) throw new Error('Notebook không tồn tại: ' + nbId);
+  if (!meta || !meta.id) throw new Error('Notebook not found: ' + nbId);
   return normalizeNotebookMeta(meta);
 }
 
@@ -219,7 +219,7 @@ function createBookcase(baseDir, title, opts) {
   const palette = opts.palette != null ? validatePalette(opts.palette) : [...DEFAULT_PALETTE];
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
-  const meta = { id, title: (title || '').trim() || 'Bookcase mới', createdAt: now, updatedAt: now, paletteId, palette };
+  const meta = { id, title: (title || '').trim() || 'New bookcase', createdAt: now, updatedAt: now, paletteId, palette };
   fs.mkdirSync(path.join(bcDir(baseDir, id), 'notebooks'), { recursive: true });
   writeJsonAtomic(bcMetaPath(baseDir, id), meta);
   return meta;
@@ -274,7 +274,7 @@ function createNotebook(baseDir, bcId, title, opts) {
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
   const meta = {
-    id, title: (title || '').trim() || 'Notebook mới', createdAt: now, updatedAt: now,
+    id, title: (title || '').trim() || 'New notebook', createdAt: now, updatedAt: now,
     pageOrder: [], cover, paper, kind: 'notebook', lock: null,
   };
   fs.mkdirSync(path.join(nbDir(baseDir, bcId, id), 'pages'), { recursive: true });
@@ -301,11 +301,11 @@ function setNotebookPaper(baseDir, bcId, nbId, paper) {
    (addPage kind 'pdf') on first open. */
 function importPdfBook(baseDir, bcId, title, dataBase64) {
   requireBookcase(baseDir, bcId);
-  if (typeof dataBase64 !== 'string' || !dataBase64) throw new Error('PDF data không hợp lệ (cần base64)');
+  if (typeof dataBase64 !== 'string' || !dataBase64) throw new Error('Invalid PDF data (needs base64)');
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
   const meta = {
-    id, title: (title || '').trim() || 'Sách mới', createdAt: now, updatedAt: now,
+    id, title: (title || '').trim() || 'New book', createdAt: now, updatedAt: now,
     pageOrder: [], cover: { ...DEFAULT_COVER }, paper: { ...DEFAULT_PAPER },
     kind: 'book', pdfFile: 'assets/book.pdf', lock: null,
   };
@@ -319,11 +319,11 @@ function importPdfBook(baseDir, bcId, title, dataBase64) {
 function getBookPdf(baseDir, bcId, nbId) {
   const meta = requireNotebook(baseDir, bcId, nbId);
   requireUnlocked(bcId, nbId, meta);
-  if (!meta.pdfFile) throw new Error('Notebook không phải sách PDF: ' + nbId);
+  if (!meta.pdfFile) throw new Error('Notebook is not a PDF book: ' + nbId);
   const rel = String(meta.pdfFile).replace(/^assets\//, '');
-  if (!rel || rel.includes('..') || path.isAbsolute(rel)) throw new Error('PDF path không hợp lệ: ' + meta.pdfFile);
+  if (!rel || rel.includes('..') || path.isAbsolute(rel)) throw new Error('Invalid PDF path: ' + meta.pdfFile);
   const file = path.join(nbDir(baseDir, bcId, nbId), 'assets', rel);
-  if (!fs.existsSync(file)) throw new Error('File PDF không tồn tại: ' + meta.pdfFile);
+  if (!fs.existsSync(file)) throw new Error('PDF file not found: ' + meta.pdfFile);
   return { name: path.basename(rel), dataBase64: fs.readFileSync(file).toString('base64') };
 }
 
@@ -360,7 +360,7 @@ function setNotebookPassword(baseDir, bcId, nbId, password) {
     meta.lock = null;
     unlockedNotebooks.delete(unlockKey(bcId, nbId));
   } else {
-    if (typeof password !== 'string' || !password) throw new Error('Mật khẩu không hợp lệ');
+    if (typeof password !== 'string' || !password) throw new Error('Invalid password');
     const salt = crypto.randomBytes(16).toString('hex');
     const hash = crypto.scryptSync(password, salt, 64).toString('hex');
     meta.lock = { salt, hash };
@@ -427,9 +427,9 @@ function listPageVersions(baseDir, bcId, nbId, pageId) {
 function restorePageVersion(baseDir, bcId, nbId, pageId, date) {
   const meta = requireNotebook(baseDir, bcId, nbId);
   requireUnlocked(bcId, nbId, meta);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date || ''))) throw new Error('Ngày phiên bản không hợp lệ: ' + date);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date || ''))) throw new Error('Invalid version date: ' + date);
   const snapshot = readJson(path.join(historyDir(baseDir, bcId, nbId, pageId), date + '.json'), null);
-  if (!snapshot) throw new Error('Không có phiên bản ngày ' + date + ' cho trang ' + pageId);
+  if (!snapshot) throw new Error('No version dated ' + date + ' for page ' + pageId);
   snapshotPage(baseDir, bcId, nbId, pageId); // current becomes today's snapshot (undo path)
   const restored = normalizePage({ ...snapshot, id: pageId }, meta);
   writeJsonAtomic(pagePath(baseDir, bcId, nbId, pageId), restored);
@@ -441,14 +441,14 @@ function restorePageVersion(baseDir, bcId, nbId, pageId, date) {
 }
 
 function savePage(baseDir, bcId, notebookId, page) {
-  if (!page || !page.id) throw new Error('Page không có id');
+  if (!page || !page.id) throw new Error('Page has no id');
   const meta = requireNotebook(baseDir, bcId, notebookId);
   requireUnlocked(bcId, notebookId, meta);
   if (page.template != null) validatePageTemplate(page.template);
   if (page.bookmark != null && (typeof page.bookmark !== 'string' || !HEX_RE.test(page.bookmark))) {
-    throw new Error('Bookmark color không hợp lệ (cần màu hex hoặc null): ' + page.bookmark);
+    throw new Error('Invalid bookmark color (needs a hex color or null): ' + page.bookmark);
   }
-  if (page.stickers != null && !Array.isArray(page.stickers)) throw new Error('Stickers không hợp lệ (cần mảng)');
+  if (page.stickers != null && !Array.isArray(page.stickers)) throw new Error('Invalid stickers (needs an array)');
   /* Whole page object is written as-is (no field whitelist): stickers,
      bookmark, template and any unknown fields round-trip. Missing
      round-2 fields get defaults. */
@@ -492,13 +492,13 @@ function requirePage(baseDir, bcId, nbId, pageId) {
   const meta = requireNotebook(baseDir, bcId, nbId);
   requireUnlocked(bcId, nbId, meta);
   const page = readJson(pagePath(baseDir, bcId, nbId, pageId), null);
-  if (!page) throw new Error('Trang không tồn tại: ' + pageId);
+  if (!page) throw new Error('Page not found: ' + pageId);
   return { meta, page: normalizePage(page, meta) };
 }
 
 function setPageBookmark(baseDir, bcId, nbId, pageId, color) {
   if (color != null && (typeof color !== 'string' || !HEX_RE.test(color))) {
-    throw new Error('Bookmark color không hợp lệ (cần màu hex hoặc null): ' + color);
+    throw new Error('Invalid bookmark color (needs a hex color or null): ' + color);
   }
   const { meta, page } = requirePage(baseDir, bcId, nbId, pageId);
   page.bookmark = color == null ? null : color;
@@ -519,7 +519,7 @@ function setPageTemplate(baseDir, bcId, nbId, pageId, template) {
 function deletePage(baseDir, bcId, notebookId, pageId) {
   const meta = requireNotebook(baseDir, bcId, notebookId);
   requireUnlocked(bcId, notebookId, meta);
-  if ((meta.pageOrder || []).length <= 1) throw new Error('Không xóa được trang cuối cùng');
+  if ((meta.pageOrder || []).length <= 1) throw new Error('Can’t delete the last page');
   fs.rmSync(pagePath(baseDir, bcId, notebookId, pageId), { force: true });
   fs.rmSync(historyDir(baseDir, bcId, notebookId, pageId), { recursive: true, force: true });
   meta.pageOrder = (meta.pageOrder || []).filter((x) => x !== pageId);
@@ -532,7 +532,7 @@ function movePage(baseDir, bcId, notebookId, pageId, newIndex) {
   requireUnlocked(bcId, notebookId, meta);
   const order = [...(meta.pageOrder || [])];
   const old = order.indexOf(pageId);
-  if (old === -1) throw new Error('Trang không tồn tại: ' + pageId);
+  if (old === -1) throw new Error('Page not found: ' + pageId);
   order.splice(old, 1);
   const idx = Math.max(0, Math.min(newIndex | 0, order.length));
   order.splice(idx, 0, pageId);
@@ -612,9 +612,9 @@ function saveAsset(baseDir, bcId, notebookId, name, dataBase64) {
 function readAsset(baseDir, bcId, notebookId, relPath) {
   requireUnlocked(bcId, notebookId, requireNotebook(baseDir, bcId, notebookId));
   const rel = String(relPath || '').replace(/^assets\//, '');
-  if (!rel || rel.includes('..') || path.isAbsolute(rel)) throw new Error('Asset path không hợp lệ: ' + relPath);
+  if (!rel || rel.includes('..') || path.isAbsolute(rel)) throw new Error('Invalid asset path: ' + relPath);
   const file = path.join(nbDir(baseDir, bcId, notebookId), 'assets', rel);
-  if (!fs.existsSync(file)) throw new Error('Asset không tồn tại: ' + relPath);
+  if (!fs.existsSync(file)) throw new Error('Asset not found: ' + relPath);
   return fs.readFileSync(file).toString('base64');
 }
 
@@ -637,14 +637,14 @@ function saveSettings(baseDir, patch) {
   const settings = getSettings(baseDir);
   if ('backupFolder' in patch) {
     if (patch.backupFolder !== null && typeof patch.backupFolder !== 'string') {
-      throw new Error('backupFolder không hợp lệ (cần chuỗi hoặc null)');
+      throw new Error('Invalid backupFolder (needs a string or null)');
     }
     settings.backupFolder = patch.backupFolder || null;
   }
   if ('autoBackup' in patch) settings.autoBackup = !!patch.autoBackup;
   if ('shortcuts' in patch) {
     if (!patch.shortcuts || typeof patch.shortcuts !== 'object' || Array.isArray(patch.shortcuts)) {
-      throw new Error('shortcuts không hợp lệ (cần object)');
+      throw new Error('Invalid shortcuts (needs an object)');
     }
     settings.shortcuts = patch.shortcuts;
   }
@@ -657,7 +657,7 @@ function saveSettings(baseDir, patch) {
    An existing destPath is replaced so deleted files don't linger in
    the archive; a destPath inside baseDir is excluded from itself. */
 function exportLibraryZip(baseDir, destPath) {
-  if (typeof destPath !== 'string' || !destPath) throw new Error('Đường dẫn backup không hợp lệ');
+  if (typeof destPath !== 'string' || !destPath) throw new Error('Invalid backup path');
   fs.mkdirSync(baseDir, { recursive: true });
   fs.mkdirSync(path.dirname(path.resolve(destPath)), { recursive: true });
   fs.rmSync(destPath, { force: true });
@@ -668,9 +668,9 @@ function exportLibraryZip(baseDir, destPath) {
   try {
     execFileSync('zip', args, { cwd: baseDir, stdio: ['ignore', 'pipe', 'pipe'] });
   } catch (err) {
-    if (err.code === 'ENOENT') throw new Error('Không tìm thấy lệnh zip trên máy này — không tạo được backup');
+    if (err.code === 'ENOENT') throw new Error('Couldn’t find the zip command on this machine — can’t create a backup');
     const detail = err.stderr ? String(err.stderr).trim() : err.message;
-    throw new Error('Tạo backup zip thất bại: ' + detail);
+    throw new Error('Backup zip failed: ' + detail);
   }
   return { path: destPath, bytes: fs.statSync(destPath).size };
 }

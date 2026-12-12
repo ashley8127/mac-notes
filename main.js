@@ -21,7 +21,7 @@ let Organizer = null;
 function org() {
   if (!Organizer) {
     try { Organizer = require('./main/organizer.js'); }
-    catch (e) { throw new Error('Organizer chưa sẵn sàng: ' + e.message); }
+    catch (e) { throw new Error('Organizer isn’t ready: ' + e.message); }
   }
   return Organizer;
 }
@@ -49,7 +49,7 @@ function fireReminder(id) {
     if (!r || r.done || r.notifiedAt || !r.due) return;
     const dueMs = Date.parse(r.due);
     if (Number.isNaN(dueMs) || dueMs > Date.now() + 500) return; // not due yet
-    new Notification({ title: 'MacNotes nhắc việc', body: r.text }).show();
+    new Notification({ title: 'MacNotes reminder', body: r.text }).show();
     org().markReminderNotified(baseDir, r.id);
   } catch (err) {
     console.error('Reminder notification failed:', err);

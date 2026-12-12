@@ -16,7 +16,7 @@
   function opt(getBridge, name, args) {
     var b = getBridge();
     if (typeof b[name] !== 'function') {
-      return Promise.reject(new Error('Tính năng cần bản backend mới (' + name + ')'));
+      return Promise.reject(new Error('This feature needs a newer backend (' + name + ')'));
     }
     return b[name].apply(b, args);
   }

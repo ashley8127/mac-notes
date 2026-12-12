@@ -14,9 +14,9 @@
     '#1971C2', '#4E7AB1', '#7048E8', '#9B5FA6', '#8A6D4B', '#FFFFFF'];
   const PIN_COLORS = ['#FFE8A3', '#FFC9D6', '#C9E8D8', '#C5DBF5', '#E3D4F5', '#FFD9BE'];
   const COVER_STYLES = [
-    { id: 'classic', name: 'Cổ điển' }, { id: 'minimal', name: 'Tối giản' },
-    { id: 'floral', name: 'Hoa' }, { id: 'stripes', name: 'Sọc' },
-    { id: 'dots', name: 'Chấm bi' }, { id: 'plain', name: 'Trơn' },
+    { id: 'classic', name: 'Classic' }, { id: 'minimal', name: 'Minimal' },
+    { id: 'floral', name: 'Floral' }, { id: 'stripes', name: 'Stripes' },
+    { id: 'dots', name: 'Polka dots' }, { id: 'plain', name: 'Plain' },
   ];
   const BOOKMARK_COLORS = ['#E03131', '#F08C00', '#E9C46A', '#2F9E44', '#1971C2', '#9B5FA6', '#EFA8BE'];
   const STICKERS = ['🌸', '🌷', '🌻', '🍒', '🍓', '🧸', '🐰', '🐱', '⭐', '💖', '🎀', '☁️',
@@ -27,10 +27,10 @@
     { color: '#B7D4EE', pattern: 'hearts' }, { color: '#F8CBA8', pattern: 'plain' },
   ];
   const SHORTCUT_ACTIONS = [
-    ['undo', 'Hoàn tác'], ['redo', 'Làm lại'], ['pen', 'Bút'], ['pencil', 'Bút chì'],
-    ['inkpen', 'Bút mực'], ['highlighter', 'Highlight'], ['eraser', 'Tẩy'],
-    ['lasso', 'Lasso'], ['ruler', 'Thước'], ['text', 'Chữ'], ['new-page', 'Trang mới'],
-    ['prev-page', 'Trang trước'], ['next-page', 'Trang sau'], ['overview', 'Tổng quan trang'],
+    ['undo', 'Undo'], ['redo', 'Redo'], ['pen', 'Pen'], ['pencil', 'Pencil'],
+    ['inkpen', 'Ink pen'], ['highlighter', 'Highlighter'], ['eraser', 'Eraser'],
+    ['lasso', 'Lasso'], ['ruler', 'Ruler'], ['text', 'Text'], ['new-page', 'New page'],
+    ['prev-page', 'Previous page'], ['next-page', 'Next page'], ['overview', 'Page overview'],
   ];
 
   const state = {
@@ -91,7 +91,7 @@
   }
   function closeModal() { $('modal-root').innerHTML = ''; }
   function modalButtons(modal, okLabel, onOk) {
-    const cancel = el('button', 'pill-btn', 'Huỷ'); cancel.onclick = closeModal;
+    const cancel = el('button', 'pill-btn', 'Cancel'); cancel.onclick = closeModal;
     const ok = el('button', 'pill-btn solid', okLabel);
     ok.onclick = async () => { try { await onOk(); } catch (e) { toast(e.message); } };
     modal.actions.append(cancel, ok);
@@ -105,7 +105,7 @@
   function applyTheme(theme) {
     document.documentElement.dataset.theme = theme;
     try { localStorage.setItem('macnotes-theme', theme); } catch (e) { /* private mode */ }
-    $('theme-toggle').textContent = theme === 'dark' ? '☀️ Sáng' : '🌙 Tối';
+    $('theme-toggle').textContent = theme === 'dark' ? '☀️ Light' : '🌙 Dark';
   }
   function wireTheme() {
     let saved = 'light';
@@ -137,10 +137,10 @@
         try { results = await Store.search(q); }
         catch (e) { results = localTitleSearch(q); }
         box.innerHTML = '';
-        if (!results.length) box.appendChild(el('div', 'search-item', 'Không tìm thấy “' + q + '”'));
+        if (!results.length) box.appendChild(el('div', 'search-item', 'No results for “' + q + '”'));
         results.slice(0, 30).forEach((r) => {
           const item = el('div', 'search-item');
-          item.appendChild(el('b', null, (r.nbTitle || 'Sổ tay') + (r.bcTitle ? ' · ' + r.bcTitle : '')));
+          item.appendChild(el('b', null, (r.nbTitle || 'Notebook') + (r.bcTitle ? ' · ' + r.bcTitle : '')));
           item.appendChild(el('span', null, r.snippet || r.match || ''));
           item.onclick = () => { box.classList.add('hidden'); openNotebook(r.bcId, r.nbId, r.pageId); };
           box.appendChild(item);
@@ -182,22 +182,22 @@
     const style = COVER_STYLES.some((s) => s.id === cover.style) ? cover.style : 'classic';
     const c = el('div', 'cover style-' + style);
     c.style.backgroundColor = color;
-    c.title = nb.title + (nb.kind === 'book' ? ' (sách PDF)' : '');
+    c.title = nb.title + (nb.kind === 'book' ? ' (PDF book)' : '');
     const title = el('div', 'cover-title', nb.title);
     if (luminance(color) > 0.72) title.style.color = '#5A3A4A';
     c.appendChild(title);
-    const badge = el('span', 'cover-badge', nb.locked ? '🔒 Khoá' : (nb.kind === 'book' ? '📕 PDF' : (nb.pageCount != null ? nb.pageCount + ' trang' : 'Sổ tay')));
+    const badge = el('span', 'cover-badge', nb.locked ? '🔒 Locked' : (nb.kind === 'book' ? '📕 PDF' : (nb.pageCount != null ? nb.pageCount + (nb.pageCount === 1 ? ' page' : ' pages') : 'Notebook')));
     c.appendChild(badge);
     const actions = el('div', 'cover-actions');
-    const edit = el('button', null, '✎'); edit.title = 'Sửa bìa / giấy / tên';
+    const edit = el('button', null, '✎'); edit.title = 'Edit cover / paper / name';
     edit.onclick = (e) => { e.stopPropagation(); notebookModal(bc, nb); };
-    const lock = el('button', null, nb.locked ? '🔓' : '🔒'); lock.title = 'Khoá mật khẩu (khoá riêng tư)';
+    const lock = el('button', null, nb.locked ? '🔓' : '🔒'); lock.title = 'Password lock (private lock)';
     lock.onclick = (e) => { e.stopPropagation(); lockNotebookFlow(bc, nb); };
-    const del = el('button', null, '🗑'); del.title = 'Xoá sổ';
+    const del = el('button', null, '🗑'); del.title = 'Delete notebook';
     del.onclick = async (e) => {
       e.stopPropagation();
-      if (!window.confirm('Xoá “' + nb.title + '”? Không khôi phục được.')) return;
-      await Store.deleteNotebook(bc.id, nb.id); await refreshLibrary(); toast('Đã xoá sổ');
+      if (!window.confirm('Delete “' + nb.title + '”? This can’t be undone.')) return;
+      await Store.deleteNotebook(bc.id, nb.id); await refreshLibrary(); toast('Notebook deleted');
     };
     actions.append(edit, lock, del);
     c.appendChild(actions);
@@ -208,7 +208,7 @@
     c.addEventListener('drop', async (e) => {
       e.preventDefault(); e.stopPropagation(); c.style.outline = '';
       const file = [...e.dataTransfer.files].find((f) => /\.pdf$/i.test(f.name));
-      if (file) { await addPdfPagesToNotebook(bc.id, nb.id, file.name, await fileToBase64(file)); toast('Đã thêm trang PDF vào “' + nb.title + '”'); await refreshLibrary(); }
+      if (file) { await addPdfPagesToNotebook(bc.id, nb.id, file.name, await fileToBase64(file)); toast('Added PDF pages to “' + nb.title + '”'); await refreshLibrary(); }
     });
     return c;
   }
@@ -216,7 +216,7 @@
   function renderShelves() {
     const list = $('bookcase-list'); list.innerHTML = '';
     if (!state.bookcases.length) {
-      const empty = el('div', 'shelf-empty', 'Chưa có giá sách nào — bấm “＋ Giá sách mới” để bắt đầu 🌸');
+      const empty = el('div', 'shelf-empty', 'No bookcases yet — click “＋ New bookcase” to get started 🌸');
       empty.style.color = 'var(--muted)'; empty.style.textShadow = 'none';
       list.appendChild(empty); return;
     }
@@ -232,13 +232,13 @@
       const actions = el('div', 'shelf-actions');
       const mk = (label, fn) => { const b = el('button', null, label); b.onclick = fn; return b; };
       actions.append(
-        mk('＋ Sổ tay', () => notebookModal(bc, null)),
-        mk('📕 Sách PDF', () => importPdfBookFlow(bc)),
-        mk('🎨 Bảng màu', () => bookcaseModal(bc)),
-        mk('✎ Đổi tên', () => bookcaseModal(bc)),
-        mk('🗑 Xoá giá', async () => {
-          if (!window.confirm('Xoá giá sách “' + bc.title + '” và toàn bộ sổ bên trong? Không khôi phục được.')) return;
-          await Store.deleteBookcase(bc.id); await refreshLibrary(); toast('Đã xoá giá sách');
+        mk('＋ Notebook', () => notebookModal(bc, null)),
+        mk('📕 PDF book', () => importPdfBookFlow(bc)),
+        mk('🎨 Palette', () => bookcaseModal(bc)),
+        mk('✎ Rename', () => bookcaseModal(bc)),
+        mk('🗑 Delete bookcase', async () => {
+          if (!window.confirm('Delete bookcase “' + bc.title + '” and all notebooks inside? This can’t be undone.')) return;
+          await Store.deleteBookcase(bc.id); await refreshLibrary(); toast('Bookcase deleted');
         }),
       );
       unit.appendChild(actions);
@@ -251,7 +251,7 @@
       rows.forEach((rowNbs) => {
         const row = el('div', 'shelf-row');
         rowNbs.forEach((nb, i) => row.appendChild(coverElement(bc, nb, notebooks.indexOf(nb) + i * 0)));
-        if (!rowNbs.length) row.appendChild(el('div', 'shelf-empty', 'Giá trống — thêm sổ tay đầu tiên nhé ♡'));
+        if (!rowNbs.length) row.appendChild(el('div', 'shelf-empty', 'Empty shelf — add your first notebook ♡'));
         unit.appendChild(row);
         unit.appendChild(el('div', 'shelf-plank'));
       });
@@ -286,25 +286,25 @@
   }
 
   function bookcaseModal(existing) {
-    const modal = openModal(existing ? 'Sửa giá sách' : 'Giá sách mới',
-      'Chọn bảng màu 5 sắc — bìa sổ trên giá sẽ theo màu này.');
+    const modal = openModal(existing ? 'Edit bookcase' : 'New bookcase',
+      'Pick a 5-color palette — notebook covers on this shelf will use these colors.');
     const name = el('input'); name.type = 'text';
-    name.value = existing ? existing.title : ''; name.placeholder = 'Tên giá sách…';
-    modal.body.appendChild(field('Tên giá sách', name));
+    name.value = existing ? existing.title : ''; name.placeholder = 'Bookcase name…';
+    modal.body.appendChild(field('Bookcase name', name));
     let picked = existing
       ? (window.MACNOTES_PALETTES.find((p) => p.id === existing.paletteId) || { id: null, colors: paletteOf(existing) })
       : window.MACNOTES_PALETTES[1];
-    modal.body.appendChild(field('Bảng màu', palettePicker(picked.id, (p) => { picked = p; })));
-    modalButtons(modal, existing ? 'Lưu' : 'Tạo giá sách', async () => {
-      const title = name.value.trim() || 'Giá sách mới';
+    modal.body.appendChild(field('Palette', palettePicker(picked.id, (p) => { picked = p; })));
+    modalButtons(modal, existing ? 'Save' : 'Create bookcase', async () => {
+      const title = name.value.trim() || 'New bookcase';
       if (existing) {
         if (title !== existing.title) await Store.renameBookcase(existing.id, title);
         try { await Store.setBookcasePalette(existing.id, picked.id, picked.colors); }
-        catch (e) { toast('Đã đổi tên; bảng màu cần bản backend mới để lưu'); }
+        catch (e) { toast('Renamed; saving the palette needs a newer backend'); }
       } else {
         await Store.createBookcase(title, { paletteId: picked.id, palette: picked.colors });
       }
-      closeModal(); await refreshLibrary(); toast(existing ? 'Đã lưu giá sách' : 'Đã tạo giá sách 🌸');
+      closeModal(); await refreshLibrary(); toast(existing ? 'Bookcase saved' : 'Bookcase created 🌸');
     });
     name.focus();
   }
@@ -332,11 +332,11 @@
 
   function notebookModal(bc, existing) {
     const palette = paletteOf(bc);
-    const modal = openModal(existing ? 'Sửa sổ tay' : 'Sổ tay mới',
-      'Bìa, màu và loại giấy cho sổ trên giá “' + bc.title + '”.', true);
+    const modal = openModal(existing ? 'Edit notebook' : 'New notebook',
+      'Cover, color, and paper for a notebook on the “' + bc.title + '” shelf.', true);
     const name = el('input'); name.type = 'text';
-    name.value = existing ? existing.title : ''; name.placeholder = 'Tên sổ tay…';
-    modal.body.appendChild(field('Tên sổ tay', name));
+    name.value = existing ? existing.title : ''; name.placeholder = 'Notebook name…';
+    modal.body.appendChild(field('Notebook name', name));
 
     let coverStyle = (existing && existing.cover && existing.cover.style) || 'classic';
     let coverColor = (existing && existing.cover && existing.cover.color) || palette[1] || palette[0];
@@ -346,7 +346,7 @@
       COVER_STYLES.forEach((s) => {
         const btn = el('button', 'cover-choice' + (s.id === coverStyle ? ' selected' : ''));
         btn.type = 'button'; btn.title = s.name;
-        const fake = { title: name.value.trim() || 'Sổ tay', cover: { style: s.id, color: coverColor }, kind: 'notebook' };
+        const fake = { title: name.value.trim() || 'Notebook', cover: { style: s.id, color: coverColor }, kind: 'notebook' };
         const preview = coverElement(bc, fake, 0);
         preview.onclick = null; preview.style.pointerEvents = 'none';
         btn.appendChild(preview);
@@ -355,7 +355,7 @@
       });
     };
     name.addEventListener('input', renderPreviews);
-    modal.body.appendChild(field('Kiểu bìa', previewRow));
+    modal.body.appendChild(field('Cover style', previewRow));
     renderPreviews();
 
     const colorRow = el('div', 'color-row');
@@ -368,20 +368,20 @@
         colorRow.appendChild(b);
       });
       const custom = el('input', 'swatch-input'); custom.type = 'color'; custom.value = coverColor;
-      custom.title = 'Màu tuỳ chọn';
+      custom.title = 'Custom color';
       custom.oninput = () => { coverColor = custom.value; renderPreviews(); };
       colorRow.appendChild(custom);
     };
-    modal.body.appendChild(field('Màu bìa (từ bảng màu của giá)', colorRow));
+    modal.body.appendChild(field('Cover color (from the shelf palette)', colorRow));
     renderColors();
 
     let template = (existing && existing.paper && existing.paper.template) || 'grid';
     let pattern = (existing && existing.paper && existing.paper.pattern) || null;
-    modal.body.appendChild(field('Loại giấy', paperChoiceRow('template', template, (id) => { template = id; })));
-    modal.body.appendChild(field('Họa tiết trang (nhẹ, không rối nét chữ)', paperChoiceRow('pattern', pattern, (id) => { pattern = id; })));
+    modal.body.appendChild(field('Paper type', paperChoiceRow('template', template, (id) => { template = id; })));
+    modal.body.appendChild(field('Page pattern (subtle, won’t clutter your writing)', paperChoiceRow('pattern', pattern, (id) => { pattern = id; })));
 
-    modalButtons(modal, existing ? 'Lưu' : 'Tạo sổ tay', async () => {
-      const title = name.value.trim() || 'Sổ tay mới';
+    modalButtons(modal, existing ? 'Save' : 'Create notebook', async () => {
+      const title = name.value.trim() || 'New notebook';
       const cover = { style: coverStyle, color: coverColor };
       const paper = { template, pattern };
       if (existing) {
@@ -389,7 +389,7 @@
         let warned = false;
         try { await Store.setNotebookCover(bc.id, existing.id, cover); } catch (e) { warned = true; }
         try { await Store.setNotebookPaper(bc.id, existing.id, paper); } catch (e) { warned = true; }
-        if (warned) toast('Đã đổi tên; bìa/giấy cần bản backend mới để lưu');
+        if (warned) toast('Renamed; saving cover/paper needs a newer backend');
         if (state.currentNb && state.currentNb.meta.id === existing.id) {
           state.currentNb.meta.cover = cover; state.currentNb.meta.paper = paper;
           state.currentNb.meta.title = title; $('nb-title').textContent = title; renderPaper();
@@ -397,22 +397,22 @@
       } else {
         const meta = await Store.createNotebook(bc.id, title, { cover, paper });
         closeModal(); await refreshLibrary();
-        await openNotebook(bc.id, meta.id); toast('Đã tạo sổ tay 🌸'); return;
+        await openNotebook(bc.id, meta.id); toast('Notebook created 🌸'); return;
       }
-      closeModal(); await refreshLibrary(); toast('Đã lưu sổ tay');
+      closeModal(); await refreshLibrary(); toast('Notebook saved');
     });
     name.focus();
   }
 
   async function lockNotebookFlow(bc, nb) {
-    if (nb.locked) { unlockModal(bc.id, nb.id, nb.title, async () => { await refreshLibrary(); toast('Đã mở khoá 🔓'); }); return; }
-    const modal = openModal(nb.locked ? 'Đổi / gỡ khoá sổ' : 'Khoá sổ bằng mật khẩu',
-      'Đây là khoá riêng tư trong app (không phải mã hoá file). Để trống + Lưu để gỡ khoá.');
-    const pw = el('input'); pw.type = 'password'; pw.placeholder = 'Mật khẩu mới…';
-    modal.body.appendChild(field('Mật khẩu', pw));
-    modalButtons(modal, 'Lưu', async () => {
+    if (nb.locked) { unlockModal(bc.id, nb.id, nb.title, async () => { await refreshLibrary(); toast('Unlocked 🔓'); }); return; }
+    const modal = openModal(nb.locked ? 'Change / remove notebook lock' : 'Lock notebook with a password',
+      'This is a private in-app lock (not file encryption). Leave blank + Save to remove the lock.');
+    const pw = el('input'); pw.type = 'password'; pw.placeholder = 'New password…';
+    modal.body.appendChild(field('Password', pw));
+    modalButtons(modal, 'Save', async () => {
       await Store.setNotebookPassword(bc.id, nb.id, pw.value || null);
-      closeModal(); await refreshLibrary(); toast(pw.value ? 'Đã khoá sổ 🔒' : 'Đã gỡ khoá');
+      closeModal(); await refreshLibrary(); toast(pw.value ? 'Notebook locked 🔒' : 'Lock removed');
     });
     pw.focus();
   }
@@ -426,14 +426,14 @@
   async function importPdfBookData(bc, title, dataBase64) {
     try {
       const book = await Store.importPdfBook(bc.id, title, dataBase64);
-      await refreshLibrary(); toast('Đã thêm sách “' + title + '” 📕');
+      await refreshLibrary(); toast('Added “' + title + '” 📕');
       if (book && book.id) await openNotebook(bc.id, book.id);
     } catch (e) {
       // Fallback (older backend): notebook + PDF pages, same visible result.
       const meta = await Store.createNotebook(bc.id, title, { cover: { style: 'classic', color: paletteOf(bc)[0] } });
       await addPdfPagesToNotebook(bc.id, meta.id, title + '.pdf', dataBase64);
       await refreshLibrary(); await openNotebook(bc.id, meta.id);
-      toast('Đã thêm sách “' + title + '” 📕');
+      toast('Added “' + title + '” 📕');
     }
   }
   async function addPdfPagesToNotebook(bcId, nbId, name, dataBase64) {
@@ -448,7 +448,7 @@
   async function refreshCalendar() {
     const cursor = state.calCursor;
     const yyyyMm = cursor.getFullYear() + '-' + pad(cursor.getMonth() + 1);
-    $('cal-title').textContent = 'Tháng ' + (cursor.getMonth() + 1) + ' · ' + cursor.getFullYear();
+    $('cal-title').textContent = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'][cursor.getMonth()] + ' ' + cursor.getFullYear();
     state.calNotes = {};
     try {
       (await Organizer.listMonthNotes(yyyyMm)).forEach((n) => { state.calNotes[n.date] = n.text; });
@@ -481,8 +481,9 @@
     const key = state.calSelected;
     const d = new Date(key + 'T00:00:00');
     $('cal-selected-label').textContent =
-      ['Chủ nhật', 'Thứ 2', 'Thứ 3', 'Thứ 4', 'Thứ 5', 'Thứ 6', 'Thứ 7'][d.getDay()] +
-      ', ' + d.getDate() + '/' + (d.getMonth() + 1) + '/' + d.getFullYear();
+      ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][d.getDay()] +
+      ', ' + ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'][d.getMonth()] +
+      ' ' + d.getDate() + ', ' + d.getFullYear();
     let note = state.calNotes[key] || '';
     try { note = (await Organizer.getDayNote(key)).text || ''; } catch (e) { /* noop */ }
     $('day-note-input').value = note;
@@ -493,7 +494,7 @@
         const li = el('li');
         li.appendChild(el('b', null, (ev.start || '') + (ev.end ? '–' + ev.end : '')));
         li.appendChild(el('span', null, ev.title));
-        const del = el('button', null, '×'); del.title = 'Xoá sự kiện';
+        const del = el('button', null, '×'); del.title = 'Delete event';
         del.onclick = async () => { await Organizer.deleteEvent(ev.id); await refreshCalendar(); };
         li.appendChild(del); list.appendChild(li);
       });
@@ -506,21 +507,21 @@
     $('cal-next').onclick = async () => { state.calCursor.setMonth(state.calCursor.getMonth() + 1); await refreshCalendar(); };
     $('btn-save-day-note').onclick = async () => {
       await Organizer.saveDayNote(state.calSelected, $('day-note-input').value);
-      toast('Đã lưu ghi chú ngày'); await refreshCalendar();
+      toast('Day note saved'); await refreshCalendar();
     };
     $('btn-add-event').onclick = async () => {
       const title = $('event-title').value.trim();
-      if (!title) { toast('Nhập tên sự kiện trước nhé'); return; }
+      if (!title) { toast('Enter an event name first'); return; }
       try {
         await Organizer.addEvent({ title, date: state.calSelected, start: $('event-start').value, end: $('event-end').value });
-        $('event-title').value = ''; await refreshCalendar(); toast('Đã thêm sự kiện 🗓️');
+        $('event-title').value = ''; await refreshCalendar(); toast('Event added 🗓️');
       } catch (e) { toast(e.message); }
     };
     $('btn-add-reminder-from-cal').onclick = async () => {
       const text = $('event-title').value.trim() || $('day-note-input').value.trim();
-      if (!text) { toast('Nhập nội dung sự kiện/ghi chú trước nhé'); return; }
+      if (!text) { toast('Enter an event or note first'); return; }
       await Organizer.addReminder(text, state.calSelected + 'T' + ($('event-start').value || '09:00'));
-      $('event-title').value = ''; await refreshReminders(); toast('Đã tạo nhắc việc 🔔');
+      $('event-title').value = ''; await refreshReminders(); toast('Reminder created 🔔');
     };
   }
 
@@ -529,14 +530,14 @@
     const list = $('remind-list'); list.innerHTML = '';
     let items = [];
     try { items = await Organizer.listReminders(); } catch (e) { /* noop */ }
-    if (!items.length) { list.appendChild(el('li', null, 'Chưa có nhắc việc nào — thong thả 🌿')); return; }
+    if (!items.length) { list.appendChild(el('li', null, 'No reminders yet — take it easy 🌿')); return; }
     items.forEach((r) => {
       const li = el('li', (r.done ? 'done ' : '') + (!r.done && r.due && new Date(r.due) < new Date() ? 'overdue' : ''));
       const check = el('input'); check.type = 'checkbox'; check.checked = !!r.done;
       check.onchange = async () => { await Organizer.toggleReminder(r.id, check.checked); await refreshReminders(); };
       const body = el('span', 'r-text', r.text);
-      if (r.due) body.appendChild(el('span', 'r-due', '⏰ ' + new Date(r.due).toLocaleString('vi-VN')));
-      const del = el('button', null, '×'); del.title = 'Xoá';
+      if (r.due) body.appendChild(el('span', 'r-due', '⏰ ' + new Date(r.due).toLocaleString('en-US')));
+      const del = el('button', null, '×'); del.title = 'Delete';
       del.onclick = async () => { await Organizer.deleteReminder(r.id); await refreshReminders(); };
       li.append(check, body, del); list.appendChild(li);
     });
@@ -544,10 +545,10 @@
   function wireReminders() {
     $('btn-add-remind').onclick = async () => {
       const text = $('remind-text').value.trim();
-      if (!text) { toast('Nhập việc cần nhớ trước nhé'); return; }
+      if (!text) { toast('Enter something to remember first'); return; }
       await Organizer.addReminder(text, $('remind-due').value || null);
       $('remind-text').value = ''; $('remind-due').value = '';
-      await refreshReminders(); toast('Đã thêm nhắc việc 🔔');
+      await refreshReminders(); toast('Reminder added 🔔');
     };
     $('remind-text').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('btn-add-remind').click(); });
   }
@@ -583,7 +584,7 @@
       n.style.background = note.color || PIN_COLORS[idx % PIN_COLORS.length];
       n.style.transform = 'rotate(' + (((idx * 37) % 5) - 2) + 'deg)';
       if (note.image && note.image.dataUrl) {
-        const img = document.createElement('img'); img.src = note.image.dataUrl; img.alt = 'Ảnh ghim';
+        const img = document.createElement('img'); img.src = note.image.dataUrl; img.alt = 'Pinned picture';
         n.appendChild(img);
       }
       if (note.text) n.appendChild(el('div', 'pin-text', note.text));
@@ -593,13 +594,13 @@
         n.appendChild(cv);
       }
       const actions = el('div', 'pin-actions');
-      const drawBtn = el('button', null, '✎'); drawBtn.title = 'Vẽ lên giấy nhớ';
+      const drawBtn = el('button', null, '✎'); drawBtn.title = 'Draw on sticky note';
       drawBtn.onclick = (e) => { e.stopPropagation(); pinDrawModal(note); };
-      const del = el('button', null, '×'); del.title = 'Gỡ giấy';
+      const del = el('button', null, '×'); del.title = 'Remove note';
       del.onclick = async (e) => { e.stopPropagation(); await Organizer.deletePinNote(note.id); await refreshPinboard(); };
       actions.append(drawBtn, del); n.appendChild(actions);
       n.addEventListener('dblclick', async () => {
-        const text = window.prompt('Sửa chữ trên giấy nhớ:', note.text || '');
+        const text = window.prompt('Edit sticky note text:', note.text || '');
         if (text == null) return;
         await Organizer.updatePinNote(note.id, { text }); await refreshPinboard();
       });
@@ -627,7 +628,7 @@
     });
   }
   function pinDrawModal(note) {
-    const modal = openModal('Vẽ lên giấy nhớ', 'Vẽ tự do — nét vẽ được lưu ngay trên giấy ghim.');
+    const modal = openModal('Draw on sticky note', 'Draw freely — your drawing is saved right on the pinned note.');
     const wrap = el('div');
     wrap.style.cssText = 'position:relative;width:480px;height:360px;max-width:100%;border-radius:12px;overflow:hidden;box-shadow:var(--shadow-sm)';
     wrap.style.background = note.color || '#FFE8A3';
@@ -644,7 +645,7 @@
     const engine = new DrawEngine(cv, { onChange: () => {} });
     engine.resize(480, 360); engine.setTool('pen'); engine.setColor(state.color); engine.setSize(3);
     engine.loadStrokes(note.strokes || []);
-    [['pen', '✒️ Bút'], ['highlighter', '🖍️ Highlight'], ['eraser', '🧽 Tẩy']].forEach(([t, label]) => {
+    [['pen', '✒️ Pen'], ['highlighter', '🖍️ Highlighter'], ['eraser', '🧽 Eraser']].forEach(([t, label]) => {
       const b = el('button', 'pill-btn', label); b.onclick = () => engine.setTool(t); tools.appendChild(b);
     });
     INK_COLORS.slice(0, 8).forEach((hex) => {
@@ -653,14 +654,14 @@
     });
     const undo = el('button', 'pill-btn', '↩'); undo.onclick = () => engine.undo(); tools.appendChild(undo);
     modal.body.appendChild(tools);
-    modalButtons(modal, 'Lưu nét vẽ', async () => {
+    modalButtons(modal, 'Save drawing', async () => {
       await Organizer.updatePinNote(note.id, { strokes: engine.getStrokes() });
-      closeModal(); await refreshPinboard(); toast('Đã lưu nét vẽ 📌');
+      closeModal(); await refreshPinboard(); toast('Drawing saved 📌');
     });
   }
   function wirePinboard() {
     $('btn-add-pin').onclick = async () => {
-      const text = window.prompt('Chữ trên giấy nhớ:', '');
+      const text = window.prompt('Sticky note text:', '');
       if (text == null || !text.trim()) return;
       const i = state.pinNotes.length;
       await Organizer.addPinNote(text.trim(), PIN_COLORS[i % PIN_COLORS.length],
@@ -678,7 +679,7 @@
         state.pinNotes.push({ id: crypto.randomUUID(), text: '', color: '#FFF9FB', x, y, image: { dataUrl } });
         await Organizer.savePinboard({ notes: state.pinNotes });
       }
-      await refreshPinboard(); toast('Đã ghim ảnh 📌');
+      await refreshPinboard(); toast('Picture pinned 📌');
     };
   }
 
@@ -700,21 +701,21 @@
     drawWhiteboard(); wbMarkDirty();
   }
   function wbMarkDirty() {
-    $('wb-status').textContent = 'Đang lưu…';
+    $('wb-status').textContent = 'Saving…';
     clearTimeout(wb.saveTimer);
     wb.saveTimer = setTimeout(async () => {
       try {
         await Organizer.saveWhiteboard(wb.data);
-        $('wb-status').textContent = 'Đã lưu ✓ ' + new Date().toLocaleTimeString('vi-VN');
+        $('wb-status').textContent = 'Saved ✓ ' + new Date().toLocaleTimeString('en-US');
         updateWbEntryInfo();
-      } catch (e) { $('wb-status').textContent = 'Lỗi lưu: ' + e.message; }
+      } catch (e) { $('wb-status').textContent = 'Save failed: ' + e.message; }
     }, 700);
   }
   function updateWbEntryInfo() {
     const n = wb.data.strokes.length;
     $('wb-entry-info').textContent = n
-      ? 'Đang có ' + n + ' nét vẽ trên bảng — mở ra vẽ tiếp nhé.'
-      : 'Canvas vô hạn — vẽ, kéo, phóng to thoải mái.';
+      ? n + (n === 1 ? ' stroke' : ' strokes') + ' on the board — open it and keep drawing.'
+      : 'Infinite canvas — draw, pan, and zoom freely.';
   }
   async function loadWhiteboard() {
     try {
@@ -791,7 +792,7 @@
     $('wb-undo').onclick = () => { if (wb.historyIdx > 0) { wb.historyIdx--; wbRestore(wb.history[wb.historyIdx]); } };
     $('wb-redo').onclick = () => { if (wb.historyIdx < wb.history.length - 1) { wb.historyIdx++; wbRestore(wb.history[wb.historyIdx]); } };
     $('wb-clear').onclick = () => {
-      if (!window.confirm('Xoá toàn bộ bảng trắng?')) return;
+      if (!window.confirm('Clear the whole whiteboard?')) return;
       wb.data.strokes = []; wb.data.texts = []; wb.data.images = [];
       wbSnapshot(); drawWhiteboard(); wbMarkDirty();
     };
@@ -839,7 +840,7 @@
         return;
       }
       if (wb.tool === 'text') {
-        const text = window.prompt('Chữ trên bảng trắng:', '');
+        const text = window.prompt('Text for the whiteboard:', '');
         if (text && text.trim()) {
           wb.data.texts.push({ id: crypto.randomUUID(), x: pos.x, y: pos.y, text: text.trim(), color: wb.color, fontSize: 24 });
           wbSnapshot(); drawWhiteboard(); wbMarkDirty();
@@ -891,7 +892,7 @@
   }
   function markDirty() {
     if (!state.currentNb) return;
-    setStatus('Đang lưu…');
+    setStatus('Saving…');
     clearTimeout(state.saveTimer);
     state.saveTimer = setTimeout(saveCurrentPage, 800);
   }
@@ -902,16 +903,16 @@
     collectOverlayIntoPage(page);
     try {
       await Store.savePage(state.currentBc, state.currentNb.meta.id, page);
-      setStatus('Đã lưu ✓ ' + new Date().toLocaleTimeString('vi-VN'));
-    } catch (e) { setStatus('Lỗi lưu: ' + e.message); }
+      setStatus('Saved ✓ ' + new Date().toLocaleTimeString('en-US'));
+    } catch (e) { setStatus('Save failed: ' + e.message); }
   }
   function unlockModal(bcId, nbId, title, onUnlocked) {
-    const modal = openModal('🔒 Sổ đang khoá', '“' + (title || 'Sổ tay') + '” cần mật khẩu để mở. Đây là khoá riêng tư trong app.');
-    const pw = el('input'); pw.type = 'password'; pw.placeholder = 'Mật khẩu…';
-    modal.body.appendChild(field('Mật khẩu', pw));
-    modalButtons(modal, 'Mở khoá', async () => {
+    const modal = openModal('🔒 Notebook is locked', '“' + (title || 'Notebook') + '” needs a password to open. This is a private in-app lock.');
+    const pw = el('input'); pw.type = 'password'; pw.placeholder = 'Password…';
+    modal.body.appendChild(field('Password', pw));
+    modalButtons(modal, 'Unlock', async () => {
       const ok = await Store.unlockNotebook(bcId, nbId, pw.value);
-      if (ok === false) throw new Error('Mật khẩu chưa đúng');
+      if (ok === false) throw new Error('Incorrect password');
       closeModal(); await onUnlocked();
     });
     pw.addEventListener('keydown', (e) => { if (e.key === 'Enter') modal.actions.lastChild.click(); });
@@ -924,22 +925,22 @@
     try {
       nb = await Store.getNotebook(bcId, nbId);
     } catch (e) {
-      if (/đang khóa|đang khoá/i.test(e.message) || (listItem && listItem.locked)) {
+      if (/locked/i.test(e.message) || (listItem && listItem.locked)) {
         unlockModal(bcId, nbId, listItem && listItem.title, () => openNotebook(bcId, nbId, pageId));
         return;
       }
-      toast('Không mở được sổ: ' + e.message); return;
+      toast('Couldn’t open notebook: ' + e.message); return;
     }
     state.currentBc = bcId; state.currentNb = nb; state.currentNbListItem = listItem;
     // Book (PDF) with no pages yet: materialise one annotated page per PDF page.
     const kind = (nb.meta && nb.meta.kind) || (listItem && listItem.kind);
     if (kind === 'book' && (!nb.pages || !nb.pages.length)) {
       try {
-        setStatus('Đang mở sách PDF…');
+        setStatus('Opening PDF book…');
         const book = await Store.getBookPdf(bcId, nbId);
         await addPdfPagesToNotebook(bcId, nbId, book.name || (nb.meta.title + '.pdf'), book.dataBase64);
         state.currentNb = await Store.getNotebook(bcId, nbId);
-      } catch (e) { toast('Không đọc được sách PDF: ' + e.message); }
+      } catch (e) { toast('Couldn’t read PDF book: ' + e.message); }
     }
     if (!state.currentNb.pages.length) {
       await Store.addPage(bcId, nbId, 'blank', null, { template: notebookPaper().template });
@@ -952,7 +953,7 @@
     state.currentPageIdx = idx >= 0 ? idx : 0;
     renderPageList();
     await selectPage(state.currentPageIdx, true);
-    setStatus('Sẵn sàng');
+    setStatus('Ready');
   }
   async function reloadNotebookKeepPage(pageId) {
     state.currentNb = await Store.getNotebook(state.currentBc, state.currentNb.meta.id);
@@ -972,7 +973,7 @@
     if (!state.currentNb || !state.currentNb.pages[idx]) return;
     state.currentPageIdx = idx;
     const page = currentPage();
-    $('page-title').textContent = (page.kind === 'pdf' ? '📄 ' : '') + (page.title || ('Trang ' + (idx + 1))) +
+    $('page-title').textContent = (page.kind === 'pdf' ? '📄 ' : '') + (page.title || ('Page ' + (idx + 1))) +
       ' / ' + state.currentNb.pages.length;
     renderPageList();
     ensureEngine();
@@ -1004,7 +1005,7 @@
       const size = await window.PDF.getPageSize(doc, page.pdf.pageIndex || 0);
       await window.PDF.renderPage(doc, page.pdf.pageIndex || 0, cv, PAGE_W / size.width);
       cv.style.width = PAGE_W + 'px'; cv.style.height = PAGE_H + 'px';
-    } catch (e) { setStatus('Không mở được PDF: ' + e.message); }
+    } catch (e) { setStatus('Couldn’t open PDF: ' + e.message); }
   }
   function applyZoom() {
     const z = state.zoom;
@@ -1061,7 +1062,7 @@
       const tab = el('span', 'bookmark-tab'); tab.style.background = page.bookmark;
       wrap.appendChild(tab);
     }
-    wrap.appendChild(el('div', 'thumb-label', 'Trang ' + (idx + 1)));
+    wrap.appendChild(el('div', 'thumb-label', 'Page ' + (idx + 1)));
     return wrap;
   }
   async function insertPageAt(index) {
@@ -1078,14 +1079,14 @@
     const idx = page && page.id ? state.currentNb.pages.findIndex((p) => p.id === page.id) : index;
     renderPageList();
     await selectPage(idx >= 0 ? idx : index, true);
-    toast('Đã chèn trang mới');
+    toast('New page inserted');
   }
   function renderPageList() {
     const list = $('page-list'); if (!list || !state.currentNb) return;
     list.innerHTML = '';
     const mkInsert = (index) => {
-      const b = el('button', 'insert-between', '＋ chèn trang');
-      b.title = 'Chèn trang vào đây';
+      const b = el('button', 'insert-between', '＋ insert page');
+      b.title = 'Insert page here';
       b.onclick = () => insertPageAt(index);
       return b;
     };
@@ -1112,7 +1113,7 @@
     if (active) active.scrollIntoView({ block: 'nearest' });
   }
   function overviewModal() {
-    const modal = openModal('Tổng quan trang', 'Bấm để nhảy tới trang · kéo để đổi thứ tự · chọn màu tab đánh dấu · ＋ để chèn trang.', true);
+    const modal = openModal('Page overview', 'Click to jump to a page · drag to reorder · pick a bookmark tab color · ＋ to insert a page.', true);
     const grid = el('div', 'overview-grid');
     const render = () => {
       grid.innerHTML = '';
@@ -1137,7 +1138,7 @@
         const bookmarks = el('div', 'bookmark-row');
         BOOKMARK_COLORS.forEach((hex) => {
           const b = el('button', page.bookmark === hex ? 'selected' : '');
-          b.style.background = hex; b.title = 'Tab màu ' + hex;
+          b.style.background = hex; b.title = 'Bookmark tab ' + hex;
           b.onclick = async () => {
             const next = page.bookmark === hex ? null : hex;
             try { await Store.setPageBookmark(state.currentBc, state.currentNb.meta.id, page.id, next); }
@@ -1148,7 +1149,7 @@
         });
         cell.appendChild(bookmarks);
         const ins = el('button', 'overview-insert', '＋');
-        ins.title = 'Chèn trang sau trang này';
+        ins.title = 'Insert page after this one';
         ins.onclick = async () => { closeModal(); await insertPageAt(i + 1); };
         cell.appendChild(ins);
         grid.appendChild(cell);
@@ -1156,49 +1157,49 @@
     };
     render();
     modal.body.appendChild(grid);
-    const close = el('button', 'pill-btn solid', 'Đóng'); close.onclick = closeModal;
+    const close = el('button', 'pill-btn solid', 'Close'); close.onclick = closeModal;
     modal.actions.appendChild(close);
   }
   function pageTemplateModal() {
     const page = currentPage(); if (!page) return;
-    const modal = openModal('Mẫu giấy của trang này', 'Chỉ đổi trang hiện tại — các trang khác giữ nguyên.');
+    const modal = openModal('This page’s paper', 'Only this page changes — other pages stay the same.');
     let picked = page.template || notebookPaper().template;
-    modal.body.appendChild(field('Loại giấy', paperChoiceRow('template', picked, (id) => { picked = id; })));
-    modalButtons(modal, 'Áp dụng', async () => {
+    modal.body.appendChild(field('Paper type', paperChoiceRow('template', picked, (id) => { picked = id; })));
+    modalButtons(modal, 'Apply', async () => {
       try { await Store.setPageTemplate(state.currentBc, state.currentNb.meta.id, page.id, picked); }
       catch (e) { /* older backend */ }
       page.template = picked;
       closeModal(); renderPaper(); renderPageList(); markDirty();
-      toast('Đã đổi mẫu trang');
+      toast('Page paper updated');
     });
   }
   async function versionsModal() {
     const page = currentPage(); if (!page) return;
-    const modal = openModal('Lịch sử phiên bản', 'Trang ' + (state.currentPageIdx + 1) + ' — khôi phục bản cũ nếu lỡ tay.');
+    const modal = openModal('Version history', 'Page ' + (state.currentPageIdx + 1) + ' — restore an older version if something went wrong.');
     const list = el('div', 'version-list');
     modal.body.appendChild(list);
     try {
       const versions = await Store.listPageVersions(state.currentBc, state.currentNb.meta.id, page.id);
-      if (!versions || !versions.length) list.appendChild(el('p', 'muted', 'Chưa có phiên bản nào được lưu.'));
+      if (!versions || !versions.length) list.appendChild(el('p', 'muted', 'No saved versions yet.'));
       (versions || []).forEach((v) => {
         const row = el('div', 'v-row');
         const when = v.createdAt || v.savedAt || v.updatedAt || v.id;
-        row.appendChild(el('span', null, '🕘 ' + (isNaN(Date.parse(when)) ? when : new Date(when).toLocaleString('vi-VN'))));
-        const btn = el('button', 'pill-btn', 'Khôi phục');
+        row.appendChild(el('span', null, '🕘 ' + (isNaN(Date.parse(when)) ? when : new Date(when).toLocaleString('en-US'))));
+        const btn = el('button', 'pill-btn', 'Restore');
         btn.style.marginLeft = 'auto';
         btn.onclick = async () => {
-          if (!window.confirm('Khôi phục phiên bản này? Bản hiện tại sẽ được thay thế.')) return;
+          if (!window.confirm('Restore this version? The current one will be replaced.')) return;
           await Store.restorePageVersion(state.currentBc, state.currentNb.meta.id, page.id, v.id || v.versionId);
           closeModal();
           await reloadNotebookKeepPage(page.id);
-          toast('Đã khôi phục phiên bản');
+          toast('Version restored');
         };
         row.appendChild(btn); list.appendChild(row);
       });
     } catch (e) {
-      list.appendChild(el('p', 'muted', 'Lịch sử phiên bản chưa khả dụng: ' + e.message));
+      list.appendChild(el('p', 'muted', 'Version history isn’t available: ' + e.message));
     }
-    const close = el('button', 'pill-btn solid', 'Đóng'); close.onclick = closeModal;
+    const close = el('button', 'pill-btn solid', 'Close'); close.onclick = closeModal;
     modal.actions.appendChild(close);
   }
 
@@ -1299,8 +1300,8 @@
       renderOverlay(page); markDirty();
     };
     box.appendChild(del);
-    const rotate = el('span', 'handle rotate', '↻'); rotate.title = 'Kéo để xoay';
-    const resize = el('span', 'handle resize', '⤡'); resize.title = 'Kéo để đổi cỡ';
+    const rotate = el('span', 'handle rotate', '↻'); rotate.title = 'Drag to rotate';
+    const resize = el('span', 'handle resize', '⤡'); resize.title = 'Drag to resize';
     box.append(rotate, resize);
     makeDraggable(box, st, (e) => e.target.closest('.handle,.box-del'), place);
     rotate.addEventListener('pointerdown', (e) => {
@@ -1347,7 +1348,7 @@
   }
   function stickerModal() {
     const page = currentPage(); if (!page) return;
-    const modal = openModal('Sticker & washi tape', 'Bấm để dán lên trang — kéo để di chuyển, ↻ xoay, ⤡ đổi cỡ.');
+    const modal = openModal('Stickers & washi tape', 'Click to stick one on the page — drag to move, ↻ to rotate, ⤡ to resize.');
     const grid = el('div', 'sticker-grid');
     STICKERS.forEach((emoji) => {
       const b = el('button', null, emoji);
@@ -1359,7 +1360,7 @@
       };
       grid.appendChild(b);
     });
-    modal.body.appendChild(field('Sticker', grid));
+    modal.body.appendChild(field('Stickers', grid));
     const washiRow = el('div', 'washi-row');
     WASHI.forEach((w) => {
       const b = el('button', 'washi-choice');
@@ -1374,7 +1375,7 @@
       washiRow.appendChild(b);
     });
     modal.body.appendChild(field('Washi tape', washiRow));
-    const close = el('button', 'pill-btn', 'Đóng'); close.onclick = closeModal;
+    const close = el('button', 'pill-btn', 'Close'); close.onclick = closeModal;
     modal.actions.appendChild(close);
   }
 
@@ -1387,7 +1388,7 @@
       box.style.width = r.w + 'px'; box.style.height = r.h + 'px';
     };
     place();
-    box.title = 'Vùng đang phóng to — kéo để di chuyển';
+    box.title = 'Zoomed area — drag to move';
     box.addEventListener('pointerdown', (e) => {
       e.preventDefault(); e.stopPropagation();
       const startX = e.clientX, startY = e.clientY, ox = r.x, oy = r.y;
@@ -1501,7 +1502,7 @@
           return;
         }
         setTool(tool);
-        if (tool === 'text') toast('Bấm đúp lên trang để thêm hộp chữ');
+        if (tool === 'text') toast('Double-click the page to add a text box');
       };
     });
     const colors = $('color-swatches');
@@ -1516,7 +1517,7 @@
       colors.appendChild(b);
     });
     const custom = el('input', 'swatch-input'); custom.type = 'color'; custom.value = '#C65D7B';
-    custom.title = 'Màu tuỳ chọn';
+    custom.title = 'Custom color';
     custom.oninput = () => { state.color = custom.value; if (state.engine) state.engine.setColor(custom.value); };
     colors.appendChild(custom);
 
@@ -1570,7 +1571,7 @@
     };
     $('btn-lock-notebook').onclick = async () => {
       try { await Store.lockNotebook(state.currentBc, state.currentNb.meta.id); } catch (e) { /* noop */ }
-      toast('Đã khoá lại sổ 🔒');
+      toast('Notebook locked 🔒');
       showView('home'); await refreshLibrary();
     };
     $('btn-add-page').onclick = () => insertPageAt(state.currentNb.pages.length);
@@ -1581,11 +1582,11 @@
       state.currentNb = await Store.getNotebook(state.currentBc, state.currentNb.meta.id);
       renderPageList();
       await selectPage(state.currentNb.pages.length - n, true);
-      toast('Đã thêm PDF ' + n + ' trang');
+      toast('Added PDF — ' + n + (n === 1 ? ' page' : ' pages'));
     };
     $('btn-delete-page').onclick = async () => {
       const page = currentPage(); if (!page) return;
-      if (!window.confirm('Xoá trang này?')) return;
+      if (!window.confirm('Delete this page?')) return;
       try {
         await Store.deletePage(state.currentBc, state.currentNb.meta.id, page.id);
         state.currentNb = await Store.getNotebook(state.currentBc, state.currentNb.meta.id);
@@ -1604,7 +1605,7 @@
         if (/\.pdf$/i.test(file.name)) {
           const n = await addPdfPagesToNotebook(state.currentBc, state.currentNb.meta.id, file.name, await fileToBase64(file));
           state.currentNb = await Store.getNotebook(state.currentBc, state.currentNb.meta.id);
-          renderPageList(); toast('Đã thêm ' + n + ' trang PDF');
+          renderPageList(); toast('Added ' + n + ' PDF ' + (n === 1 ? 'page' : 'pages'));
         } else if (/^image\//.test(file.type)) {
           await insertImageOnPage(file.name, await fileToBase64(file));
         }
@@ -1660,9 +1661,9 @@
   async function exportCurrentPagePng() {
     await saveCurrentPage();
     const canvas = await compositePageCanvas(currentPage());
-    const name = (state.currentNb.meta.title + '-trang-' + (state.currentPageIdx + 1) + '.png').replace(/[\\/:*?"<>|]/g, '_');
+    const name = (state.currentNb.meta.title + '-page-' + (state.currentPageIdx + 1) + '.png').replace(/[\\/:*?"<>|]/g, '_');
     await window.macNotes.export.savePng(canvas.toDataURL('image/png'), name);
-    toast('Đã xuất PNG');
+    toast('PNG exported');
   }
   async function exportNotebookPdf() {
     await saveCurrentPage();
@@ -1685,7 +1686,7 @@
     try {
       const name = (state.currentNb.meta.title + '.pdf').replace(/[\\/:*?"<>|]/g, '_');
       await window.macNotes.export.notebookPdf(name);
-      toast('Đã xuất PDF');
+      toast('PDF exported');
     } finally {
       printRoot.remove();
       document.body.classList.remove('printing');
@@ -1747,16 +1748,16 @@
     });
   }
   function settingsModal() {
-    const modal = openModal('Cài đặt & sao lưu', 'Xuất toàn bộ thư viện, sao lưu tự động và phím tắt cho 8 phím cứng của Deco 640.', true);
+    const modal = openModal('Settings & backup', 'Export your whole library, set up automatic backups, and map shortcuts for the Deco 640’s 8 hardware keys.', true);
     const backupRow = el('div', 'settings-row');
     const backupText = el('div', 'grow');
-    backupText.appendChild(el('b', null, 'Xuất thư viện (.zip)'));
-    backupText.appendChild(el('div', 'muted small', 'Gói toàn bộ giá sách, sổ, lịch, bảng trắng, nhắc việc, bảng ghim.'));
-    const exportBtn = el('button', 'pill-btn solid', '⬇ Xuất zip');
+    backupText.appendChild(el('b', null, 'Export library (.zip)'));
+    backupText.appendChild(el('div', 'muted small', 'Packages all bookcases, notebooks, calendar, whiteboard, reminders, and pinboard.'));
+    const exportBtn = el('button', 'pill-btn solid', '⬇ Export zip');
     exportBtn.onclick = async () => {
       try {
         const res = await Store.exportLibrary();
-        toast(res && res.canceled ? 'Đã huỷ xuất' : 'Đã xuất thư viện ✓');
+        toast(res && res.canceled ? 'Export canceled' : 'Library exported ✓');
       } catch (e) { toast(e.message); }
     };
     backupRow.append(backupText, exportBtn);
@@ -1764,37 +1765,37 @@
 
     const autoRow = el('div', 'settings-row');
     const autoText = el('div', 'grow');
-    autoText.appendChild(el('b', null, 'Sao lưu tự động'));
+    autoText.appendChild(el('b', null, 'Automatic backup'));
     autoText.appendChild(el('div', 'muted small',
-      'Thư mục sao lưu: ' + (state.settings.backupFolder || '(mặc định của app)')));
+      'Backup folder: ' + (state.settings.backupFolder || '(app default)')));
     const autoCheck = el('input'); autoCheck.type = 'checkbox'; autoCheck.checked = !!state.settings.autoBackup;
     autoCheck.style.cssText = 'width:20px;height:20px;accent-color:var(--accent)';
     autoRow.append(autoText, autoCheck);
     modal.body.appendChild(autoRow);
 
-    modal.body.appendChild(field('Phím tắt Deco 640 (8 phím cứng) — bấm ô phím rồi nhấn tổ hợp phím',
-      el('div', 'muted small', 'Chọn hành động cho từng phím; tổ hợp phím được áp dụng ngay khi vẽ.')));
+    modal.body.appendChild(field('Deco 640 shortcuts (8 hardware keys) — click a key box, then press a key combo',
+      el('div', 'muted small', 'Choose an action for each key; combos apply right away while you draw.')));
     const slots = [];
     const existing = state.settings.shortcuts || [];
     for (let i = 0; i < 8; i++) {
       const row = el('div', 'shortcut-slot');
-      row.appendChild(el('b', null, 'Phím ' + (i + 1)));
+      row.appendChild(el('b', null, 'Key ' + (i + 1)));
       const select = el('select');
       SHORTCUT_ACTIONS.forEach(([value, label]) => {
         const opt = el('option', null, label); opt.value = value; select.appendChild(opt);
       });
       select.value = (existing[i] && existing[i].action) || SHORTCUT_ACTIONS[i % SHORTCUT_ACTIONS.length][0];
-      const keyBtn = el('button', 'shortcut-key', (existing[i] && existing[i].key) || 'Bấm để gán phím…');
+      const keyBtn = el('button', 'shortcut-key', (existing[i] && existing[i].key) || 'Click to assign a key…');
       const slot = { key: (existing[i] && existing[i].key) || '', select };
       keyBtn.onclick = () => {
-        keyBtn.textContent = 'Nhấn tổ hợp phím… (Esc để xoá)';
+        keyBtn.textContent = 'Press a key combo… (Esc to clear)';
         keyBtn.classList.add('capturing');
         const capture = (e) => {
           e.preventDefault(); e.stopPropagation();
           document.removeEventListener('keydown', capture, true);
           keyBtn.classList.remove('capturing');
           slot.key = e.key === 'Escape' ? '' : comboOf(e);
-          keyBtn.textContent = slot.key || 'Bấm để gán phím…';
+          keyBtn.textContent = slot.key || 'Click to assign a key…';
         };
         document.addEventListener('keydown', capture, true);
       };
@@ -1802,14 +1803,14 @@
       row.append(select, keyBtn);
       modal.body.appendChild(row);
     }
-    modalButtons(modal, 'Lưu cài đặt', async () => {
+    modalButtons(modal, 'Save settings', async () => {
       state.settings = {
         autoBackup: autoCheck.checked,
         backupFolder: state.settings.backupFolder || '',
         shortcuts: slots.map((s) => ({ key: s.key, action: s.select.value })).filter((s) => s.key),
       };
-      try { await Store.saveSettings(state.settings); toast('Đã lưu cài đặt ⚙️'); }
-      catch (e) { toast('Phím tắt áp dụng trong phiên này; lưu bền cần backend mới'); }
+      try { await Store.saveSettings(state.settings); toast('Settings saved ⚙️'); }
+      catch (e) { toast('Shortcuts apply for this session; saving them needs a newer backend'); }
       closeModal();
     });
   }
@@ -1842,9 +1843,9 @@
     await loadSettings();
     await refreshLibrary();
     if (!state.bookcases.length) {
-      const bc = await Store.createBookcase('Giá sách của tôi',
+      const bc = await Store.createBookcase('My bookcase',
         { paletteId: 'pastel-pink', palette: window.MACNOTES_PALETTE_BY_ID('pastel-pink').colors });
-      await Store.createNotebook(bc.id, 'Sổ tay đầu tiên',
+      await Store.createNotebook(bc.id, 'My first notebook',
         { cover: { style: 'floral', color: '#EFA8BE' }, paper: { template: 'grid', pattern: 'stars' } });
       await refreshLibrary();
     }
@@ -1853,9 +1854,9 @@
     await refreshPinboard();
     await loadWhiteboard();
     showView('home');
-    setStatus('Sẵn sàng 🌸');
+    setStatus('Ready 🌸');
   }
   document.addEventListener('DOMContentLoaded', () => {
-    init().catch((e) => { setStatus('Lỗi khởi động: ' + e.message); toast(e.message); });
+    init().catch((e) => { setStatus('Startup error: ' + e.message); toast(e.message); });
   });
 })();

@@ -28,7 +28,7 @@ function nowIso() { return new Date().toISOString(); }
 /* ---------------- Calendar ---------------- */
 
 function checkDate(date) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date || ''))) throw new Error('Ngày không hợp lệ (cần yyyy-mm-dd): ' + date);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date || ''))) throw new Error('Invalid date (needs yyyy-mm-dd): ' + date);
   return String(date);
 }
 
@@ -54,7 +54,7 @@ function saveDayNote(baseDir, date, text) {
 }
 
 function listMonthNotes(baseDir, yyyyMm) {
-  if (!/^\d{4}-\d{2}$/.test(String(yyyyMm || ''))) throw new Error('Tháng không hợp lệ (cần yyyy-mm): ' + yyyyMm);
+  if (!/^\d{4}-\d{2}$/.test(String(yyyyMm || ''))) throw new Error('Invalid month (needs yyyy-mm): ' + yyyyMm);
   const dir = path.join(baseDir, 'calendar');
   if (!fs.existsSync(dir)) return [];
   const out = [];
@@ -85,7 +85,7 @@ function checkEventDate(date) {
   const [y, m, d] = String(date).split('-').map(Number);
   const dt = new Date(Date.UTC(y, m - 1, d));
   if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) {
-    throw new Error('Ngày không hợp lệ (cần yyyy-mm-dd): ' + date);
+    throw new Error('Invalid date (needs yyyy-mm-dd): ' + date);
   }
   return String(date);
 }
@@ -93,19 +93,19 @@ function checkEventDate(date) {
 function checkEventTime(time, field) {
   if (time == null) return null;
   if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(String(time))) {
-    throw new Error('Giờ ' + field + ' không hợp lệ (cần HH:MM): ' + time);
+    throw new Error('Invalid ' + field + ' time (needs HH:MM): ' + time);
   }
   return String(time);
 }
 
 function checkEventTitle(title) {
   const clean = String(title == null ? '' : title).trim();
-  if (!clean) throw new Error('Sự kiện cần có tiêu đề');
+  if (!clean) throw new Error('Event needs a title');
   return clean;
 }
 
 function listEvents(baseDir, yyyyMm) {
-  if (!/^\d{4}-\d{2}$/.test(String(yyyyMm || ''))) throw new Error('Tháng không hợp lệ (cần yyyy-mm): ' + yyyyMm);
+  if (!/^\d{4}-\d{2}$/.test(String(yyyyMm || ''))) throw new Error('Invalid month (needs yyyy-mm): ' + yyyyMm);
   return readEvents(baseDir)
     .filter((ev) => ev && typeof ev.date === 'string' && ev.date.startsWith(String(yyyyMm)))
     .sort((a, b) =>
@@ -120,8 +120,8 @@ function addEvent(baseDir, event) {
     id: crypto.randomUUID(),
     title: checkEventTitle(event.title),
     date: checkEventDate(event.date),
-    start: checkEventTime(event.start, 'bắt đầu'),
-    end: checkEventTime(event.end, 'kết thúc'),
+    start: checkEventTime(event.start, 'start'),
+    end: checkEventTime(event.end, 'end'),
     createdAt: nowIso(),
   };
   const list = readEvents(baseDir);
@@ -133,19 +133,19 @@ function addEvent(baseDir, event) {
 function updateEvent(baseDir, id, patch) {
   const list = readEvents(baseDir);
   const ev = list.find((x) => x.id === id);
-  if (!ev) throw new Error('Sự kiện không tồn tại: ' + id);
+  if (!ev) throw new Error('Event not found: ' + id);
   patch = patch || {};
   if ('title' in patch) ev.title = checkEventTitle(patch.title);
   if ('date' in patch) ev.date = checkEventDate(patch.date);
-  if ('start' in patch) ev.start = checkEventTime(patch.start, 'bắt đầu');
-  if ('end' in patch) ev.end = checkEventTime(patch.end, 'kết thúc');
+  if ('start' in patch) ev.start = checkEventTime(patch.start, 'start');
+  if ('end' in patch) ev.end = checkEventTime(patch.end, 'end');
   writeEvents(baseDir, list);
   return ev;
 }
 
 function deleteEvent(baseDir, id) {
   const list = readEvents(baseDir);
-  if (!list.some((x) => x.id === id)) throw new Error('Sự kiện không tồn tại: ' + id);
+  if (!list.some((x) => x.id === id)) throw new Error('Event not found: ' + id);
   writeEvents(baseDir, list.filter((x) => x.id !== id));
   return { ok: true };
 }
@@ -179,7 +179,7 @@ function getWhiteboard(baseDir) {
 }
 
 function saveWhiteboard(baseDir, data) {
-  if (!data || typeof data !== 'object') throw new Error('Whiteboard data không hợp lệ');
+  if (!data || typeof data !== 'object') throw new Error('Invalid whiteboard data');
   const clean = {
     ...data, // no field stripping: persist camera and any extra fields
     strokes: Array.isArray(data.strokes) ? data.strokes : [],
@@ -219,7 +219,7 @@ function listReminders(baseDir) {
 
 function addReminder(baseDir, text, due) {
   const clean = String(text == null ? '' : text).trim();
-  if (!clean) throw new Error('Nhắc việc cần có nội dung');
+  if (!clean) throw new Error('Reminder needs some text');
   const list = readReminders(baseDir);
   const r = { id: crypto.randomUUID(), text: clean, due: due || null, done: false, createdAt: nowIso(), notifiedAt: null };
   list.push(r);
@@ -230,7 +230,7 @@ function addReminder(baseDir, text, due) {
 function toggleReminder(baseDir, id, done) {
   const list = readReminders(baseDir);
   const r = list.find((x) => x.id === id);
-  if (!r) throw new Error('Nhắc việc không tồn tại: ' + id);
+  if (!r) throw new Error('Reminder not found: ' + id);
   r.done = !!done;
   writeReminders(baseDir, list);
   return r;
@@ -238,7 +238,7 @@ function toggleReminder(baseDir, id, done) {
 
 function deleteReminder(baseDir, id) {
   const list = readReminders(baseDir);
-  if (!list.some((x) => x.id === id)) throw new Error('Nhắc việc không tồn tại: ' + id);
+  if (!list.some((x) => x.id === id)) throw new Error('Reminder not found: ' + id);
   writeReminders(baseDir, list.filter((x) => x.id !== id));
   return { ok: true };
 }
@@ -248,7 +248,7 @@ function deleteReminder(baseDir, id) {
 function markReminderNotified(baseDir, id) {
   const list = readReminders(baseDir);
   const r = list.find((x) => x.id === id);
-  if (!r) throw new Error('Nhắc việc không tồn tại: ' + id);
+  if (!r) throw new Error('Reminder not found: ' + id);
   r.notifiedAt = nowIso();
   writeReminders(baseDir, list);
   return r;
@@ -272,14 +272,14 @@ const MAX_PIN_IMAGE_BYTES = 5 * 1024 * 1024; // ~5MB dataUrl cap
 function checkPinImage(image) {
   if (image == null) return null;
   if (typeof image !== 'object' || typeof image.dataUrl !== 'string' || !image.dataUrl) {
-    throw new Error('Ảnh pin không hợp lệ (cần {dataUrl})');
+    throw new Error('Invalid pinned image (needs {dataUrl})');
   }
-  if (image.dataUrl.length > MAX_PIN_IMAGE_BYTES) throw new Error('Ảnh pin quá lớn (tối đa ~5MB)');
+  if (image.dataUrl.length > MAX_PIN_IMAGE_BYTES) throw new Error('Pinned image is too large (max ~5MB)');
   return { ...image };
 }
 
 function savePinboard(baseDir, data) {
-  if (!data || typeof data !== 'object') throw new Error('Pinboard data không hợp lệ');
+  if (!data || typeof data !== 'object') throw new Error('Invalid pinboard data');
   const notes = (Array.isArray(data.notes) ? data.notes : []).map((n) => {
     /* Spread first: strokes/image (and any extra fields) survive a
        whole-board save; old notes without them round-trip unchanged. */
@@ -303,7 +303,7 @@ function savePinboard(baseDir, data) {
 
 function addPinNote(baseDir, text, color, x, y) {
   const clean = String(text == null ? '' : text).trim();
-  if (!clean) throw new Error('Sticky note cần có nội dung');
+  if (!clean) throw new Error('Sticky note needs some text');
   const board = getPinboard(baseDir);
   const note = {
     id: crypto.randomUUID(), text: clean, color: String(color || '#ffd43b'),
@@ -329,14 +329,14 @@ function addPinPicture(baseDir, dataUrl, x, y) {
 function updatePinNote(baseDir, id, patch) {
   const board = getPinboard(baseDir);
   const note = board.notes.find((x) => x.id === id);
-  if (!note) throw new Error('Sticky note không tồn tại: ' + id);
+  if (!note) throw new Error('Sticky note not found: ' + id);
   patch = patch || {};
   if (patch.text != null) note.text = String(patch.text);
   if (patch.color != null) note.color = String(patch.color);
   if (patch.x != null && isFinite(Number(patch.x))) note.x = Number(patch.x);
   if (patch.y != null && isFinite(Number(patch.y))) note.y = Number(patch.y);
   if ('strokes' in patch) {
-    if (!Array.isArray(patch.strokes)) throw new Error('Strokes không hợp lệ (cần mảng)');
+    if (!Array.isArray(patch.strokes)) throw new Error('Invalid strokes (needs an array)');
     note.strokes = patch.strokes;
   }
   if ('image' in patch) note.image = checkPinImage(patch.image);
@@ -349,7 +349,7 @@ function updatePinNote(baseDir, id, patch) {
 
 function deletePinNote(baseDir, id) {
   const board = getPinboard(baseDir);
-  if (!board.notes.some((x) => x.id === id)) throw new Error('Sticky note không tồn tại: ' + id);
+  if (!board.notes.some((x) => x.id === id)) throw new Error('Sticky note not found: ' + id);
   board.notes = board.notes.filter((x) => x.id !== id);
   savePinboard(baseDir, board);
   return { ok: true };

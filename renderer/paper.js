@@ -9,23 +9,23 @@
   'use strict';
 
   var TEMPLATES = [
-    { id: 'grid', name: 'Ô vuông' },
-    { id: 'line', name: 'Kẻ dòng' },
-    { id: 'dot', name: 'Chấm bi' },
-    { id: 'blank', name: 'Trơn' },
+    { id: 'grid', name: 'Grid' },
+    { id: 'line', name: 'Lined' },
+    { id: 'dot', name: 'Dotted' },
+    { id: 'blank', name: 'Blank' },
     { id: 'cornell', name: 'Cornell' },
-    { id: 'timetable', name: 'Thời khóa biểu' },
-    { id: 'todo', name: 'Việc cần làm' },
-    { id: 'weekly', name: 'Kế hoạch tuần' },
+    { id: 'timetable', name: 'Timetable' },
+    { id: 'todo', name: 'To-do list' },
+    { id: 'weekly', name: 'Weekly planner' },
   ];
   var PATTERNS = [
-    { id: null, name: 'Không họa tiết' },
-    { id: 'stars', name: 'Sao nhỏ' },
-    { id: 'hearts', name: 'Trái tim' },
-    { id: 'flowers', name: 'Hoa nhỏ' },
-    { id: 'clouds', name: 'Mây' },
-    { id: 'cherries', name: 'Anh đào' },
-    { id: 'bows', name: 'Nơ' },
+    { id: null, name: 'No pattern' },
+    { id: 'stars', name: 'Tiny stars' },
+    { id: 'hearts', name: 'Hearts' },
+    { id: 'flowers', name: 'Tiny flowers' },
+    { id: 'clouds', name: 'Clouds' },
+    { id: 'cherries', name: 'Cherries' },
+    { id: 'bows', name: 'Bows' },
   ];
 
   function normalize(paper) {
@@ -139,24 +139,24 @@
       ctx.stroke();
       ctx.fillStyle = 'rgba(198,93,123,0.75)';
       ctx.font = '600 17px sans-serif';
-      ctx.fillText('Từ khóa / câu hỏi', 44, 52);
-      ctx.fillText('Ghi chép', w * 0.3 + 22, 52);
-      ctx.fillText('Tóm tắt', 44, h - 158);
+      ctx.fillText('Keywords / questions', 44, 52);
+      ctx.fillText('Notes', w * 0.3 + 22, 52);
+      ctx.fillText('Summary', 44, h - 158);
     } else if (p.template === 'timetable') {
-      var days = ['T2','T3','T4','T5','T6','T7','CN'];
+      var days = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
       var x0 = 76, y0 = 84, cw = (w - x0 - 36) / 7, ch = (h - y0 - 60) / 12;
       ctx.font = '600 16px sans-serif'; ctx.fillStyle = 'rgba(198,93,123,0.8)';
-      ctx.fillText('Thời khóa biểu', 44, 50);
+      ctx.fillText('Timetable', 44, 50);
       days.forEach(function (d, i) { ctx.fillText(d, x0 + i * cw + cw / 2 - 10, y0 - 14); });
       ctx.font = '13px sans-serif'; ctx.fillStyle = 'rgba(120,120,140,0.8)';
-      for (var hr = 0; hr < 12; hr++) ctx.fillText(String(7 + hr) + 'h', 38, y0 + hr * ch + ch / 2 + 5);
+      for (var hr = 0; hr < 12; hr++) ctx.fillText(String(7 + hr) + ':00', 38, y0 + hr * ch + ch / 2 + 5);
       ctx.strokeStyle = 'rgba(214,150,175,0.5)'; ctx.lineWidth = 1; ctx.beginPath();
       for (var vx = 0; vx <= 7; vx++) { ctx.moveTo(x0 + vx * cw, y0); ctx.lineTo(x0 + vx * cw, y0 + 12 * ch); }
       for (var hy = 0; hy <= 12; hy++) { ctx.moveTo(x0, y0 + hy * ch); ctx.lineTo(x0 + 7 * cw, y0 + hy * ch); }
       ctx.stroke();
     } else if (p.template === 'todo') {
       ctx.fillStyle = 'rgba(198,93,123,0.8)'; ctx.font = '600 20px sans-serif';
-      ctx.fillText('Việc cần làm', 56, 62);
+      ctx.fillText('To-do list', 56, 62);
       ctx.strokeStyle = 'rgba(198,93,123,0.65)'; ctx.lineWidth = 1.6;
       ctx.beginPath();
       for (var ty = 108; ty < h - 70; ty += 52) ctx.rect(56, ty - 20, 24, 24);
@@ -165,9 +165,9 @@
       for (var tl = 108; tl < h - 70; tl += 52) { ctx.moveTo(100, tl + 6); ctx.lineTo(w - 56, tl + 6); }
       ctx.stroke();
     } else if (p.template === 'weekly') {
-      var wdays = ['Thứ 2','Thứ 3','Thứ 4','Thứ 5','Thứ 6','Thứ 7','Chủ nhật'];
+      var wdays = ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
       ctx.fillStyle = 'rgba(198,93,123,0.85)'; ctx.font = '600 20px sans-serif';
-      ctx.fillText('Kế hoạch tuần', 48, 54);
+      ctx.fillText('Weekly planner', 48, 54);
       var bx = 48, bw = w - 96, bh = (h - 130) / 7;
       wdays.forEach(function (d, i) {
         var by = 78 + i * bh;
