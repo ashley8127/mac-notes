@@ -78,9 +78,21 @@ new releases.
   notebook PDF (template + stickers composited).
 - **AI tools (Gemini)** — the **✨ AI** button in a notebook opens a panel
   with handwriting recognition, page/notebook summary, Q&A chat about the
-  notebook, and flashcards + a short quiz. Zero setup for the owner (Mie
-  provisions the key file; see "AI features" below). Screenshots:
-  `docs/shots/ai-panel.png` / `ai-flashcards.png`.
+  notebook, flashcards + a short quiz, and a visual mind map. Zero setup
+  for the owner (Mie provisions the key file; see "AI features" below).
+  Screenshots: `docs/shots/ai-panel.png` / `ai-flashcards.png` /
+  `ai-mindmap.png`.
+- **🏆 Journey (badges + mood diary)** — the **Journey** button in the
+  room header opens achievement badges (study streaks/days, pages,
+  flashcards reviewed, focus-timer hours, mood check-ins) with progress
+  bars; each unlocked badge places a pixel decoration in the library
+  room (sprout, monstera, star rug, pink lamp shade, wall art, cat toy,
+  fairy lights, ...). The same panel holds a focus timer (15/25/45 min)
+  and a **mood diary**: daily smiley check-in with an optional note and
+  a month calendar with mood colors/faces. A gentle, dismissible
+  "How are you feeling today?" prompt appears in the room until today's
+  check-in is saved. Screenshots: `docs/shots/journey-badges.png` /
+  `mood-diary.png` / `room-decorations.png`.
 - Settings: check for updates (see Updating MacNotes below; a quiet
   launch check only dots the Settings button when an update is waiting),
   export library zip, auto-backup toggle + folder display,
@@ -113,9 +125,15 @@ Open any notebook and tap **✨ AI** (top right, next to Export PNG):
   notebook's content.
 - **🃏 Flashcards & quiz** — flip-card viewer (click to flip, prev/next,
   shuffle) plus a short multiple-choice quiz with answer reveal,
-  explanations and a final score.
+  explanations and a final score. Flipping a card counts toward the
+  Journey flashcard badges.
+- **🗺️ Mind map** — turns the page/notebook into a structured mind map
+  (AI returns a validated node tree): interactive radial or tree layout,
+  drag to pan, scroll/buttons to zoom, click a branch node to fold it,
+  **Export PNG**, or **Save into notebook** to place the map image on
+  the current page.
 
-If a page/notebook has no text yet, Summarize / Ask / Flashcards offer
+If a page/notebook has no text yet, Summarize / Ask / Flashcards / Mind map offer
 to **recognize the current page first** instead of failing. Every tool
 has loading and error states (rate limit, offline, bad key, ...).
 
@@ -145,8 +163,9 @@ chmod 600 ~/Library/Application\ Support/MacNotes/ai-config.json
 The model is `gemini-3.5-flash`, with an automatic fallback chain
 (`gemini-2.5-flash`, then `gemini-2.0-flash`) if a model returns 404.
 An optional `"model"` field in `ai-config.json` overrides the head of
-the chain. Screenshots regenerate with `node tools/render-ai-demo.js`
-(mocked Gemini — no network, no key).
+the chain. Screenshots regenerate with `node tools/render-ai-demo.js` and
+`node tools/render-achieve-demo.js` (mocked Gemini/wellness — no
+network, no key).
 
 ## Status (2026-12-12)
 - **Backend v1: done.** Data layer + IPC for all 5 library zones

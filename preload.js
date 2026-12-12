@@ -67,6 +67,14 @@ contextBridge.exposeInMainWorld('macNotes', {
     summarize: (input) => ipcRenderer.invoke('ai:summarize', input),
     chat: (input) => ipcRenderer.invoke('ai:chat', input),
     flashcards: (input) => ipcRenderer.invoke('ai:flashcards', input),
+    mindmap: (input) => ipcRenderer.invoke('ai:mindmap', input),
+  },
+  wellness: {
+    summary: () => ipcRenderer.invoke('wellness:summary'),
+    record: (kind, value) => ipcRenderer.invoke('wellness:record', kind, value),
+    setMood: (date, score, note) => ipcRenderer.invoke('wellness:set-mood', date, score, note),
+    moodMonth: (yyyyMm) => ipcRenderer.invoke('wellness:mood-month', yyyyMm),
+    dismissMoodPrompt: () => ipcRenderer.invoke('wellness:dismiss-mood-prompt'),
   },
   dialog: {
     openPdf: () => ipcRenderer.invoke('dialog:open-pdf'),

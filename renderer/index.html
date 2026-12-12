@@ -32,11 +32,13 @@
           <div id="search-results" class="search-results hidden"></div>
         </div>
         <span id="status" class="status room-status">Ready</span>
+        <button id="btn-journey" class="pill-btn" title="Achievement badges and mood diary">🏆 Journey</button>
         <button id="btn-settings" class="pill-btn" title="Backup &amp; settings">⚙️ Settings<span id="settings-update-dot" class="settings-update-dot hidden" aria-hidden="true"></span></button>
         <button id="theme-toggle" class="pill-btn" title="Switch between day and evening">🌙 Evening</button>
       </div>
     </header>
 
+    <div id="mood-prompt" class="mood-prompt hidden" role="group" aria-label="Daily mood check-in"></div>
     <p class="room-hint">Click a spine to open it · nameplate for options · drop a PDF on a shelf</p>
     <div id="room-tooltip" class="room-tooltip hidden" role="tooltip"></div>
   </div>
@@ -86,6 +88,14 @@
       <button id="btn-add-remind" class="pill-btn solid">＋ Add</button>
     </div>
     <ul id="remind-list" class="remind-list"></ul>
+  </section>
+
+  <section class="card zone-panel zone-journey hidden" id="zone-journey" aria-label="Journey panel: badges and mood diary">
+    <div class="card-head">
+      <h2>🏆 Journey</h2>
+      <button class="pill-btn panel-close" data-close-panel>← Back to room</button>
+    </div>
+    <div id="journey-body"></div>
   </section>
 
   <section class="card zone-panel zone-pinboard hidden" id="zone-pinboard" aria-label="Pinboard panel">
@@ -233,6 +243,7 @@
 <script src="storage.js"></script>
 <script src="pixel-home.js"></script>
 <script src="ai.js"></script>
+<script src="wellness.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

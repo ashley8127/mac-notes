@@ -373,7 +373,11 @@
       back.appendChild(el('p', null, card.back));
       inner.append(front, back);
       flip.appendChild(inner);
-      flip.onclick = function () { flipped = !flipped; flip.classList.toggle('flipped', flipped); };
+      flip.onclick = function () {
+        flipped = !flipped;
+        flip.classList.toggle('flipped', flipped);
+        if (flipped && deps.onActivity) deps.onActivity('flashcard', 1);
+      };
       stage.appendChild(flip);
 
       var nav = el('div', 'row-gap ai-actions ai-study-nav');
@@ -450,6 +454,354 @@
     render();
   }
 
+  /* ---------------- d. mind map ----------------
+     AI returns a validated tree (main/ai.js parseMindMap); here it is
+     laid out radially (default) or as a left-to-right tree, rendered
+     as SVG with pan/zoom, click-to-collapse branches, PNG export and
+     optional save into the notebook as a page image. */
+  var BRANCH_COLORS = ['#C65D7B', '#7E6BB0', '#2F9E44', '#E08A2E',
+    '#1971C2', '#D6455B', '#0E9594', '#9B5FA6'];
+
+  function countLeaves(node, collapsed) {
+    if (!node.children || !node.children.length || collapsed.has(node)) return 1;
+    return node.children.reduce(function (sum, c) { return sum + countLeaves(c, collapsed); }, 0);
+  }
+
+  /* Pure layout (also used by the harness): returns positioned nodes
+     [{node,label,detail,x,y,depth,branch,parent,hasChildren,collapsed}]
+     plus edges [{from,to,branch}] referencing node indexes. */
+  function layoutMindMap(map, mode, collapsed) {
+    collapsed = collapsed || new Set();
+    var nodes = [];
+    var edges = [];
+    var root = { label: map.title, children: map.children || [] };
+    function add(node, x, y, depth, branch, parentIdx) {
+      var idx = nodes.length;
+      nodes.push({
+        node: node, label: node.label, detail: node.detail || '',
+        x: x, y: y, depth: depth, branch: branch, parent: parentIdx,
+        hasChildren: !!(node.children && node.children.length),
+        collapsed: collapsed.has(node),
+      });
+      if (parentIdx >= 0) edges.push({ from: parentIdx, to: idx, branch: branch });
+      return idx;
+    }
+    var rootIdx = add(root, 0, 0, 0, -1, -1);
+    var branches = root.children;
+    if (!branches.length) return { nodes: nodes, edges: edges };
+
+    if (mode === 'tree') {
+      var rowH = 64, colW = 230;
+      var totalLeaves = branches.reduce(function (sum, b) { return sum + countLeaves(b, collapsed); }, 0);
+      var cursor = -(totalLeaves - 1) * rowH / 2;
+      function placeTree(node, depth, branch, parentIdx) {
+        var kids = (node.children && !collapsed.has(node)) ? node.children : [];
+        var startCursor = cursor;
+        var childIdxs = kids.map(function (kid) { return placeTree(kid, depth + 1, branch, -2); });
+        var y;
+        if (kids.length) {
+          y = (nodes[childIdxs[0]].y + nodes[childIdxs[childIdxs.length - 1]].y) / 2;
+        } else {
+          y = cursor;
+          cursor += rowH;
+        }
+        var idx = add(node, depth * colW, y, depth, branch, parentIdx);
+        childIdxs.forEach(function (ci) {
+          nodes[ci].parent = idx;
+          edges.push({ from: idx, to: ci, branch: branch });
+        });
+        void startCursor;
+        return idx;
+      }
+      branches.forEach(function (branchNode, i) { placeTree(branchNode, 1, i, rootIdx); });
+      return { nodes: nodes, edges: edges };
+    }
+
+    /* radial: each branch owns an angular sector sized by leaf count */
+    var total = branches.reduce(function (sum, b) { return sum + countLeaves(b, collapsed); }, 0);
+    var radii = [0, 215, 400, 560, 700];
+    function placeRadial(node, depth, branch, parentIdx, a0, a1) {
+      var angle = (a0 + a1) / 2;
+      var r = radii[Math.min(depth, radii.length - 1)];
+      var idx = add(node, Math.cos(angle) * r, Math.sin(angle) * r * 0.82, depth, branch, parentIdx);
+      var kids = (node.children && !collapsed.has(node)) ? node.children : [];
+      if (!kids.length) return idx;
+      var kidTotal = kids.reduce(function (sum, c) { return sum + countLeaves(c, collapsed); }, 0);
+      var cursorA = a0;
+      kids.forEach(function (kid) {
+        var span = (a1 - a0) * countLeaves(kid, collapsed) / kidTotal;
+        placeRadial(kid, depth + 1, branch, idx, cursorA, cursorA + span);
+        cursorA += span;
+      });
+      return idx;
+    }
+    var start = -Math.PI / 2;
+    branches.forEach(function (branchNode, i) {
+      var span = Math.PI * 2 * countLeaves(branchNode, collapsed) / total;
+      placeRadial(branchNode, 1, i, rootIdx, start, start + span);
+      start += span;
+    });
+    return { nodes: nodes, edges: edges };
+  }
+
+  function wrapLabel(text, maxChars) {
+    var words = String(text || '').split(/\s+/).filter(Boolean);
+    var lines = [];
+    var line = '';
+    words.forEach(function (w) {
+      if ((line + ' ' + w).trim().length > maxChars && line) { lines.push(line); line = w; }
+      else line = (line + ' ' + w).trim();
+    });
+    if (line) lines.push(line);
+    return lines.slice(0, 3);
+  }
+
+  async function runMindMap(result, actionBtns) {
+    var nb = notebook(); if (!nb) return;
+    deps.syncCurrentPage();
+    var text = collectScopeText(nb, deps.getPageIndex());
+    if (!text) { showNoText(result, actionBtns, function () { runMindMap(result, actionBtns); }); return; }
+    setBusy(true, actionBtns);
+    showLoading(result, 'Drawing a mind map of your ' + scope + '…');
+    try {
+      var out = await callAi('mindmap', { scope: scope, title: notebookTitle(nb), text: text });
+      renderMindMap(result, out.map);
+    } catch (err) {
+      showError(result, err, function () { runMindMap(result, actionBtns); });
+    } finally {
+      setBusy(false, actionBtns);
+    }
+  }
+
+  function renderMindMap(result, map) {
+    var mode = 'radial';
+    var collapsed = new Set();
+    var view = { x: 0, y: 0, scale: 0.52 };
+    var layout = null;
+
+    result.innerHTML = '';
+    result.appendChild(el('h4', 'ai-heading', '🗺️ Mind map — ' + map.title));
+    result.appendChild(el('p', 'muted small',
+      'Drag to pan, scroll to zoom, click a node with ＋/− to fold its branch.'));
+
+    var toolbar = el('div', 'row-gap ai-actions');
+    var radialBtn = el('button', 'choice selected', '◎ Radial');
+    var treeBtn = el('button', 'choice', '🌳 Tree');
+    var zoomOut = el('button', 'pill-btn', '−');
+    var zoomIn = el('button', 'pill-btn', '＋');
+    var reset = el('button', 'pill-btn', 'Reset view');
+    var exportBtn = el('button', 'pill-btn', '📷 Export PNG');
+    var saveBtn = el('button', 'pill-btn solid', 'Save into notebook');
+    toolbar.append(radialBtn, treeBtn, zoomOut, zoomIn, reset, exportBtn, saveBtn);
+    result.appendChild(toolbar);
+
+    var viewport = el('div', 'mindmap-viewport');
+    var svgNS = 'http://www.w3.org/2000/svg';
+    var svg = document.createElementNS(svgNS, 'svg');
+    svg.setAttribute('class', 'mindmap-svg');
+    var world = document.createElementNS(svgNS, 'g');
+    svg.appendChild(world);
+    viewport.appendChild(svg);
+    result.appendChild(viewport);
+
+    function nodeSize(n) {
+      var lines = wrapLabel(n.label, n.depth === 0 ? 20 : 19);
+      var w = Math.max(86, Math.min(196, 34 + Math.max.apply(null, lines.map(function (l) { return l.length; })) * 8.2));
+      var h = 30 + lines.length * 17 + (n.detail ? 15 : 0);
+      return { w: w, h: h, lines: lines };
+    }
+
+    function draw() {
+      layout = layoutMindMap(map, mode, collapsed);
+      world.innerHTML = '';
+      world.setAttribute('transform',
+        'translate(' + view.x + ' ' + view.y + ') scale(' + view.scale + ')');
+      layout.edges.forEach(function (e) {
+        var a = layout.nodes[e.from], b = layout.nodes[e.to];
+        var path = document.createElementNS(svgNS, 'path');
+        var mx = (a.x + b.x) / 2;
+        path.setAttribute('d', 'M ' + a.x + ' ' + a.y +
+          ' C ' + mx + ' ' + a.y + ', ' + mx + ' ' + b.y + ', ' + b.x + ' ' + b.y);
+        path.setAttribute('class', 'mindmap-edge');
+        path.setAttribute('stroke', BRANCH_COLORS[e.branch % BRANCH_COLORS.length]);
+        world.appendChild(path);
+      });
+      layout.nodes.forEach(function (n) {
+        var size = nodeSize(n);
+        var g = document.createElementNS(svgNS, 'g');
+        g.setAttribute('class', 'mindmap-node depth-' + n.depth);
+        g.setAttribute('transform', 'translate(' + (n.x - size.w / 2) + ' ' + (n.y - size.h / 2) + ')');
+        var rect = document.createElementNS(svgNS, 'rect');
+        rect.setAttribute('width', size.w);
+        rect.setAttribute('height', size.h);
+        rect.setAttribute('rx', n.depth === 0 ? 24 : 16);
+        var color = n.depth === 0 ? '#C65D7B' : BRANCH_COLORS[n.branch % BRANCH_COLORS.length];
+        rect.setAttribute('fill', n.depth <= 1 ? color : '#FFF9FB');
+        rect.setAttribute('stroke', color);
+        g.appendChild(rect);
+        size.lines.forEach(function (line, i) {
+          var t = document.createElementNS(svgNS, 'text');
+          t.setAttribute('x', size.w / 2);
+          t.setAttribute('y', 24 + i * 17);
+          t.setAttribute('text-anchor', 'middle');
+          t.setAttribute('class', 'mindmap-label' + (n.depth <= 1 ? ' on-color' : ''));
+          t.textContent = line;
+          g.appendChild(t);
+        });
+        if (n.detail) {
+          var d = document.createElementNS(svgNS, 'text');
+          d.setAttribute('x', size.w / 2);
+          d.setAttribute('y', 24 + size.lines.length * 17);
+          d.setAttribute('text-anchor', 'middle');
+          d.setAttribute('class', 'mindmap-detail' + (n.depth <= 1 ? ' on-color' : ''));
+          d.textContent = n.detail.length > 30 ? n.detail.slice(0, 29) + '…' : n.detail;
+          g.appendChild(d);
+        }
+        if (n.hasChildren && n.depth > 0) {
+          var badge = document.createElementNS(svgNS, 'g');
+          badge.setAttribute('class', 'mindmap-fold');
+          var circle = document.createElementNS(svgNS, 'circle');
+          circle.setAttribute('cx', size.w - 2);
+          circle.setAttribute('cy', 2);
+          circle.setAttribute('r', 10);
+          circle.setAttribute('fill', '#FFF9FB');
+          circle.setAttribute('stroke', color);
+          badge.appendChild(circle);
+          var sign = document.createElementNS(svgNS, 'text');
+          sign.setAttribute('x', size.w - 2);
+          sign.setAttribute('y', 7);
+          sign.setAttribute('text-anchor', 'middle');
+          sign.setAttribute('class', 'mindmap-fold-sign');
+          sign.textContent = n.collapsed ? '+' : '−';
+          badge.appendChild(sign);
+          g.appendChild(badge);
+          g.style.cursor = 'pointer';
+          g.addEventListener('click', function () {
+            if (collapsed.has(n.node)) collapsed.delete(n.node);
+            else collapsed.add(n.node);
+            draw();
+          });
+        }
+        world.appendChild(g);
+      });
+    }
+
+    function centerView() {
+      var rect = viewport.getBoundingClientRect();
+      view.x = rect.width / 2 - (mode === 'tree' ? 240 * view.scale : 0);
+      view.y = rect.height / 2;
+    }
+    radialBtn.onclick = function () {
+      mode = 'radial';
+      radialBtn.classList.add('selected'); treeBtn.classList.remove('selected');
+      view.scale = 0.52; centerView(); draw();
+    };
+    treeBtn.onclick = function () {
+      mode = 'tree';
+      treeBtn.classList.add('selected'); radialBtn.classList.remove('selected');
+      view.scale = 0.52; centerView(); draw();
+    };
+    zoomIn.onclick = function () { view.scale = Math.min(2.2, view.scale * 1.2); draw(); };
+    zoomOut.onclick = function () { view.scale = Math.max(0.18, view.scale / 1.2); draw(); };
+    reset.onclick = function () { view.scale = 0.52; centerView(); draw(); };
+
+    var drag = null;
+    viewport.addEventListener('pointerdown', function (e) {
+      drag = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y };
+      viewport.setPointerCapture(e.pointerId);
+    });
+    viewport.addEventListener('pointermove', function (e) {
+      if (!drag) return;
+      view.x = drag.vx + (e.clientX - drag.x);
+      view.y = drag.vy + (e.clientY - drag.y);
+      draw();
+    });
+    viewport.addEventListener('pointerup', function () { drag = null; });
+    viewport.addEventListener('wheel', function (e) {
+      e.preventDefault();
+      view.scale = Math.max(0.18, Math.min(2.2, view.scale * (e.deltaY < 0 ? 1.1 : 0.9)));
+      draw();
+    }, { passive: false });
+
+    /* Render the current layout to an offscreen canvas for PNG export
+       and save-into-notebook (same drawing, print-friendly scale). */
+    function renderPngCanvas() {
+      var current = layoutMindMap(map, mode, collapsed);
+      var padPx = 70;
+      var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      current.nodes.forEach(function (n) {
+        var s = nodeSize(n);
+        minX = Math.min(minX, n.x - s.w / 2); maxX = Math.max(maxX, n.x + s.w / 2);
+        minY = Math.min(minY, n.y - s.h / 2); maxY = Math.max(maxY, n.y + s.h / 2);
+      });
+      var scale = 2;
+      var canvas = document.createElement('canvas');
+      canvas.width = Math.ceil((maxX - minX + padPx * 2) * scale);
+      canvas.height = Math.ceil((maxY - minY + padPx * 2) * scale);
+      var ctx = canvas.getContext('2d');
+      ctx.scale(scale, scale);
+      ctx.translate(padPx - minX, padPx - minY);
+      ctx.fillStyle = '#FFF9FB';
+      ctx.fillRect(minX - padPx, minY - padPx, canvas.width / scale, canvas.height / scale);
+      current.edges.forEach(function (e) {
+        var a = current.nodes[e.from], b = current.nodes[e.to];
+        ctx.strokeStyle = BRANCH_COLORS[e.branch % BRANCH_COLORS.length];
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.bezierCurveTo((a.x + b.x) / 2, a.y, (a.x + b.x) / 2, b.y, b.x, b.y);
+        ctx.stroke();
+      });
+      current.nodes.forEach(function (n) {
+        var s = nodeSize(n);
+        var color = n.depth === 0 ? '#C65D7B' : BRANCH_COLORS[n.branch % BRANCH_COLORS.length];
+        ctx.fillStyle = n.depth <= 1 ? color : '#FFF9FB';
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        if (ctx.roundRect) ctx.roundRect(n.x - s.w / 2, n.y - s.h / 2, s.w, s.h, n.depth === 0 ? 24 : 16);
+        else ctx.rect(n.x - s.w / 2, n.y - s.h / 2, s.w, s.h);
+        ctx.fill(); ctx.stroke();
+        ctx.fillStyle = n.depth <= 1 ? '#FFFFFF' : '#4A2B3A';
+        ctx.font = (n.depth === 0 ? '700 17px' : '600 14.5px') + ' -apple-system, sans-serif';
+        ctx.textAlign = 'center';
+        s.lines.forEach(function (line, i) {
+          ctx.fillText(line, n.x, n.y - s.h / 2 + 24 + i * 17);
+        });
+        if (n.detail) {
+          ctx.font = '11.5px -apple-system, sans-serif';
+          ctx.globalAlpha = 0.85;
+          ctx.fillText(n.detail.length > 30 ? n.detail.slice(0, 29) + '…' : n.detail,
+            n.x, n.y - s.h / 2 + 24 + s.lines.length * 17);
+          ctx.globalAlpha = 1;
+        }
+      });
+      return canvas;
+    }
+
+    exportBtn.onclick = async function () {
+      var dataUrl = renderPngCanvas().toDataURL('image/png');
+      var name = 'mind-map-' + map.title.replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-').toLowerCase() + '.png';
+      if (deps.exportPng) {
+        var saved = await deps.exportPng(dataUrl, name);
+        if (saved) deps.toast('Mind map PNG exported 📷');
+      } else {
+        var a = document.createElement('a');
+        a.href = dataUrl; a.download = name; a.click();
+      }
+    };
+    saveBtn.onclick = async function () {
+      if (!deps.insertImage) { deps.toast('Saving into the notebook needs a newer MacNotes'); return; }
+      var dataUrl = renderPngCanvas().toDataURL('image/png');
+      await deps.insertImage('mind-map.png', dataUrl);
+      deps.toast('Mind map saved onto this page 🗺️');
+      deps.closeModal();
+    };
+
+    requestAnimationFrame(function () { centerView(); draw(); });
+  }
+
+
   /* ---------------- AI panel ---------------- */
   async function openPanel() {
     var nb = notebook();
@@ -481,16 +833,19 @@
     var summarizeBtn = el('button', 'pill-btn', '📝 Summarize');
     var chatBtn = el('button', 'pill-btn', '💬 Ask a question');
     var cardsBtn = el('button', 'pill-btn', '🃏 Flashcards & quiz');
-    var actionBtns = [recognizeBtn, summarizeBtn, chatBtn, cardsBtn];
+    var mindBtn = el('button', 'pill-btn', '🗺️ Mind map');
+    var actionBtns = [recognizeBtn, summarizeBtn, chatBtn, cardsBtn, mindBtn];
     recognizeBtn.title = 'Transcribe the handwriting on the current page';
     recognizeBtn.onclick = function () { if (!busy) runRecognize(result, actionBtns); };
     summarizeBtn.onclick = function () { if (!busy) runSummarize(result, actionBtns); };
     chatBtn.onclick = function () { if (!busy) runChat(result, actionBtns); };
     cardsBtn.onclick = function () { if (!busy) runFlashcards(result, actionBtns); };
-    actionRow.append(recognizeBtn, summarizeBtn, chatBtn, cardsBtn);
+    mindBtn.title = 'Turn these notes into a visual mind map';
+    mindBtn.onclick = function () { if (!busy) runMindMap(result, actionBtns); };
+    actionRow.append(recognizeBtn, summarizeBtn, chatBtn, cardsBtn, mindBtn);
     modal.body.appendChild(actionRow);
     result.appendChild(el('p', 'muted',
-      'Pick a tool above. Recognize works on the current page; Summarize and Flashcards use the scope you picked; Ask chats about the whole notebook.'));
+      'Pick a tool above. Recognize works on the current page; Summarize, Flashcards and Mind map use the scope you picked; Ask chats about the whole notebook.'));
     modal.body.appendChild(result);
 
     var close = el('button', 'pill-btn', 'Close');
@@ -603,6 +958,8 @@
     _internals: {
       collectPageText: collectPageText,
       collectNotebookText: collectNotebookText,
+      layoutMindMap: layoutMindMap,
+      renderMindMap: renderMindMap,
     },
   };
 })();
