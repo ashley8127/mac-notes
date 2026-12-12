@@ -12,7 +12,7 @@
     repeat1: '<path d="M19.5 7.5H9a4.5 4.5 0 0 0-4.5 4.5v1"/><path d="M4.5 16.5H15a4.5 4.5 0 0 0 4.5-4.5v-1"/><path d="M16.2 3.6l4.1 3.9-4.1 3.9z" fill="currentColor" stroke="none"/><path d="M7.8 20.4l-4.1-3.9 4.1-3.9z" fill="currentColor" stroke="none"/><path d="M12 9.5v5"/>',
     volume: '<path d="M4 9.5v5h3.5L13 19V5L7.5 9.5H4z" fill="currentColor" stroke="none"/><path d="M15.8 9.2a4.2 4.2 0 0 1 0 5.6"/><path d="M18.4 6.8a7.6 7.6 0 0 1 0 10.4"/>',
     play: '<path d="M8.8 5.5v13l11-6.5z"/>',
-    pause: '<path d="M8 5v14M16 5v14"/>',
+    pause: '<rect x="7.2" y="6" width="3.4" height="12" rx="1.2" fill="currentColor" stroke="none"/><rect x="13.4" y="6" width="3.4" height="12" rx="1.2" fill="currentColor" stroke="none"/>',
     prev: '<path d="M5.5 5v14"/><path d="M18.5 6l-9 6 9 6z"/>',
     next: '<path d="M18.5 5v14"/><path d="M5.5 6l9 6-9 6z"/>',
     stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',

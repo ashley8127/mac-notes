@@ -1908,12 +1908,20 @@ function musicChecks() {
     assert(cssSrc.includes('.music-now-disc.spinning'), 'panel disc spin CSS missing');
     assert(pixelSrc.includes('data.musicPlaying'), 'room playing indicator missing');
     assert(pixelSrc.includes('function spinningPlatter') &&
-      pixelSrc.includes('function spinningLeaningDisc') &&
       pixelSrc.includes('spinningPlatter(dy, now)'),
       'room gramophone platter must visibly spin while playing');
+    assert(!pixelSrc.includes('spinningLeaningDisc'),
+      'leaning disc in the record stack must stay still (only platter spins)');
     const iconsSrc = readRepo('renderer/icons.js');
     assert(iconsSrc.includes('M8.8 5.5v13l11-6.5z'),
       'play icon must be optically centred (ink centroid ~12.4)');
+    assert(iconsSrc.includes('<rect x="7.2" y="6" width="3.4"') &&
+      iconsSrc.includes('<rect x="13.4" y="6" width="3.4"'),
+      'pause bars must be symmetric about centre x=12 (7.2..16.8)');
+    assert(iconsSrc.includes("prev: '<path d=\"M5.5 5v14\"/><path d=\"M18.5 6l-9 6 9 6z\"/>'") &&
+      iconsSrc.includes("next: '<path d=\"M18.5 5v14\"/><path d=\"M5.5 6l9 6-9 6z\"/>'") &&
+      iconsSrc.includes('stop: \'<rect x="6" y="6" width="12" height="12"'),
+      'prev/next/stop icons must stay symmetric about centre x=12');
     assert(/\.music-btn\{[^}]*padding:0/.test(cssSrc),
       'round music buttons must reset padding so icons centre');
     return 'shuffle, loop off/all/one, spinning disc in panel/mini/room';

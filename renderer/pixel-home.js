@@ -934,9 +934,9 @@
      platter disc itself visibly rotates: the artwork's static disc
      (centre ~33,246 in scene units, measured off gramophone.png) is
      repainted with groove rings, a pink label and a bright shine
-     segment + label dot that orbit with time, and the leaning disc
-     in the stack gets orbiting markers too — a real spinning record,
-     not a 1px marker. Angle comes from `now` so rotation is smooth
+     segment + label dot that orbit with time. ONLY the platter disc
+     spins — the leaning disc in the record stack stays still (owner
+     feedback 13/12). Angle comes from `now` so rotation is smooth
      at the room's ~14fps (one revolution ≈ 2.8s). */
   function spinningPlatter(dy, now) {
     if (!data.musicPlaying) return;
@@ -963,21 +963,6 @@
     line(17, 239 + dy, 27, 245 + dy, '#2B2135', 2);
     circle(16, 238 + dy, 3, '#2B2135');
     px(15, 237 + dy, '#8A7A9E');
-  }
-  function spinningLeaningDisc(dy, now) {
-    if (!data.musicPlaying) return;
-    var cx = 87, cy = 257 + dy, ang = (now || 0) / 450;
-    // groove ring highlight arc + orbiting label/groove dots on the
-    // front-facing leaning disc (r=11, drawn by recordStack)
-    for (var i = 0; i < 4; i++) {
-      var a = ang + i * 0.22;
-      R(Math.round(cx + Math.cos(a) * 8), Math.round(cy + Math.sin(a) * 8),
-        2, 2, i === 0 ? '#FFF3E2' : '#9E8AB5');
-    }
-    R(Math.round(cx + Math.cos(ang + 2.1) * 2.6),
-      Math.round(cy + Math.sin(ang + 2.1) * 2.6), 2, 2, '#7A3A52');
-    R(Math.round(cx + Math.cos(ang + Math.PI) * 6),
-      Math.round(cy + Math.sin(ang + Math.PI) * 6), 2, 2, '#E88CA0');
   }
   function gramoCommon(P, dy, step, dark, bellX, bellY) {
     if (!data.musicPlaying) return;
@@ -1034,7 +1019,6 @@
     }
     spinningPlatter(dy, now);
     recordStack(dy, 74);
-    spinningLeaningDisc(dy, now);
     gramoCommon(P, dy, step, dark, 76, 208);
   }
 
