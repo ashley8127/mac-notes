@@ -161,7 +161,7 @@ function storageChecks() {
         const last = storage.getNotebook(baseDir, bc.id, nb.id).meta.pageOrder[0];
         storage.deletePage(baseDir, bc.id, nb.id, last);
       } catch (err) { threw = err; }
-      assert(threw && /cuối cùng/.test(threw.message), 'expected last-page refusal, got: ' + (threw && threw.message));
+      assert(threw && /last page/i.test(threw.message), 'expected last-page refusal, got: ' + (threw && threw.message));
     });
     check('storage: renameNotebook', () => {
       const renamed = storage.renameNotebook(baseDir, bc.id, nb.id, 'QA Renamed');
