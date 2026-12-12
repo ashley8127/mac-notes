@@ -4451,11 +4451,14 @@
   function maybePromptProfile() {
     if (!state.settingsLoaded || state.profile || state.profilePromptDismissed) return;
     profileModal({ firstRun: true });
-        if (Array.isArray(s.customStickers)) {
-          state._stickersFromSettings = true;
-          state.customStickers = window.InkReading
-            ? InkReading.normalizeCustomStickers(s.customStickers) : s.customStickers;
-        }
+  }
+  async function loadCustomStickers() {
+    try {
+      const s = await Store.getSettings();
+      if (s && Array.isArray(s.customStickers)) {
+        state._stickersFromSettings = true;
+        state.customStickers = window.InkReading
+          ? InkReading.normalizeCustomStickers(s.customStickers) : s.customStickers;
       }
     } catch (e) { /* older backend: defaults */ }
     if (!state._stickersFromSettings && !state.customStickers.length) {
@@ -5222,4 +5225,6 @@
   document.addEventListener('DOMContentLoaded', () => {
     init().catch((e) => { setStatus('Startup error: ' + e.message); toast(e.message); });
   });
+  }
+  }
 })();
