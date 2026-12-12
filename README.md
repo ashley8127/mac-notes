@@ -1,8 +1,8 @@
 # MacNotes
 
-## ⬇️ [Download MacNotes 0.3.0](https://github.com/ashley8127/mac-notes/releases/tag/v0.3.0)
+## ⬇️ [Download MacNotes 0.4.0](https://github.com/ashley8127/mac-notes/releases/tag/v0.4.0)
 
-Download `MacNotes-0.3.0-arm64-mac.zip` from the release page, unzip it, then
+Download `MacNotes-0.4.0-arm64-mac.zip` from the release page, unzip it, then
 right-click `MacNotes.app` → **Open** on first launch (unsigned app). Apple
 Silicon (arm64) macOS.
 
@@ -26,7 +26,8 @@ with pen-tablet pressure support, PDF annotation, autosave — no account, no cl
   itself is the navigation (all UI text in English): each bookcase is a shelf
   unit themed by a 5-color palette (24 curated palettes in
   `renderer/palettes.js`, incl. the owner's Space Cadet) and each notebook is
-  a book spine on the shelf — click a spine to open it, a nameplate for
+  a book spine on the shelf (colour/decoration only, no title text on the
+  spine; the title shows in the hover tooltip) — click a spine to open it, a nameplate for
   bookcase options, the dashed “+” spine for a new notebook, the hanging sign
   for a new bookcase. The desk calendar opens the Calendar panel, the standing
   office whiteboard (metal frame, caster wheels, marker tray) the Whiteboard, the cork pinboard (mirroring your real sticky notes) the
@@ -99,10 +100,20 @@ features, lecture audio recording.
   fallbacks where an older preload lacks a method. Merged to `main` 2026-12-12 after verifier review
   (headless checks: `node --check`, id/API cross-checks, harness); not yet
   visually verified in Electron.
-- Packaged build: `MacNotes-0.2.0-arm64-mac.zip` (macOS arm64, unsigned).
+- **Round 4 (0.4.0, 2026-12-12):** pixel-art library room home (only the
+  home is pixel-styled; dialogs/panels/notebook keep their style) with
+  semibold (600) sans room labels/tags/nameplates, full-English
+  defaults/demo/UI, Calendar tag by the desk calendar, UI-glitch fixes
+  (unclipped dialog footers/buttons, balanced paper/cover pickers with
+  crisp previews, sticky-note draw dialog tool/ink rows), and a restyled
+  pinboard (white polaroid picture paper, incl. legacy yellow picture
+  notes; text stickies keep their colours). Merged to `main` after
+  independent verifier integration check (harness 56/56); screenshots in
+  `docs/shots/`.
+- Packaged build: `MacNotes-0.4.0-arm64-mac.zip` (macOS arm64, unsigned).
 
 ## Install
-1. Download and unzip `MacNotes-0.2.0-arm64-mac.zip` → `MacNotes.app`.
+1. Download and unzip `MacNotes-0.4.0-arm64-mac.zip` → `MacNotes.app`.
 2. The app is unsigned, so on first launch **right-click the app → Open**
    (don't double-click), then confirm **Open** in the dialog. If macOS
    still blocks it: System Settings → Privacy & Security → **Open Anyway**.
@@ -116,18 +127,17 @@ features, lecture audio recording.
 - A separate verifier agent reviews each branch (re-runs tests, reads the
   code) and only then merges into `main`. No branch merges without the
   verifier's approval.
-- Automated harness: 44/44 checks passing (syntax, storage API, organizer
-  API, draw engine, PDF.js, IPC coverage, packaging). Living report:
-  `docs/TEST-REPORT.md`.
+- Automated harness: 56/56 checks passing (syntax, storage API, organizer
+  API, draw engine, PDF.js, IPC coverage, packaging, A4, English UI,
+  white picture paper). Living report: `docs/TEST-REPORT.md`.
 - Not yet verified on a real Mac: actual pen pressure on macOS, native
   file dialogs, PDF pixel rendering, and persistence in
   `~/Library/Application Support/MacNotes`. First real-Mac test is the
   owner's smoke test (draw with the pen, open + annotate a PDF, export).
 
 ## Roadmap
-1. Verifier merges round-2 branches (frontend + backend + draw tools) and
-   the owner smoke-tests on a real Mac (room scene, flip, pen pressure).
-2. Two-page spread view (deferred from round 2).
+1. Owner smoke-tests 0.4.0 on a real Mac (pixel room, flip, pen pressure).
+2. Two-page spread view (deferred).
 3. Polish: known small issues from the verifier's list (id validation,
    undo/redo init guard, sort order, IPC error surfacing, date checks).
 

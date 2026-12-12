@@ -317,3 +317,63 @@ printToPDF margin fix and PNG/PDF export pixels are verified statically
 (options + dimensions in code), not by rendering an actual exported file
 on macOS. The interactive library-room home (parallel work) is not
 covered by this harness yet.
+
+## Round 4 QA (2026-12-12) — pixel home + UI glitches + pinboard restyle, release 0.4.0
+
+Branches merged to `main` in verified order: `feat/pixel-home` @ `4b3e5aa`
+(pixel-art library room; semibold 600 sans room labels/tags/nameplates, no
+bundled/handwriting font, dialog typography unchanged; full-English
+defaults/demo/UI, no user data renamed; Calendar tag at 386,218 by the desk
+calendar), then `fix/ui-glitches` @ `63b55ab` (unclipped dialog
+footers/buttons incl. Create bookcase / Apply / Save drawing, balanced
+paper/cover pickers with crisp previews, sticky-note draw dialog tool/ink
+rows), then `feat/pinboard-restyle` @ `d2d5969` (white polaroid picture
+paper incl. legacy yellow picture notes, text stickies keep colours;
+stepped wood-frame pegboard-cork board).
+
+Independent verifier first integrated the three branches in a temp clone
+(3 mechanical conflicts in `renderer/app.js`/`README.md` resolved: pixel
+`PixelHome.setData({remindCount})` wiring kept, old SVG tooltip/clock code
+stays deleted, fixed sticky-dialog structure kept with
+`pinPaperColor(note)` so picture-note drawing opens white), inspected the
+diffs and screenshots (`docs/shots/pixel-home-{light,dark}.png`,
+`pinboard-{light,dark}.png`, `sticky-note-draw-dialog{,-narrow}.png`),
+cross-checked renderer `$('id')` references against `index.html` (none
+missing), and ran `node --check` on all JS. The merged `main` tree was
+verified byte-identical to that temp integration tree (excluding
+`.git`/`node_modules`/`dist`). A Codex review slice was attempted but
+Codex could not run shell tools in this environment (missing
+codex-code-mode-host), so that slice is unverified by Codex.
+
+Harness on merged `main`: **56/56 checks passed**, exit 0
+(`node tools/macnotes-harness.js`), including the expanded English-UI check
+(all app/demo JS string literals + `index.html` + README diacritic-free)
+and the 2 pinboard white-paper checks.
+
+### Not verified (round 4)
+
+No real-Mac testing by the verifier: the packaged 0.4.0 app was built and
+its zip/`app.asar` contents inspected on Linux, but launch, pen pressure,
+native dialogs, and persistence on macOS remain the owner's smoke test.
+Two-page spread view remains deferred; washi export and calendar-event
+editing limitations from earlier rounds are unchanged.
+
+### Regression checklist (owner-reported glitches, real headless-Electron screenshots)
+
+Rendered from the combined `main` tree (stub bridge, demo data) at
+1280x860; evidence in `docs/shots/regression-*.png` plus
+`pixel-home-{light,dark}.png`.
+
+| # | Item | Result | Evidence |
+|---|------|--------|----------|
+| 1 | December text broken/overlapping | PASS | `regression-calendar-december.png` — "December 2026" + "Saturday, 12 December 2026" clean |
+| 2 | Create bookcase button clipped + strange dialog scrollbar | PASS (scrollbar fixed in `5363ea7`: palette-picker scrollbar hidden) | `regression-create-bookcase-dialog.png` |
+| 3 | + Bookcase sign corner covered | PASS | `regression-home-light.png` / `pixel-home-light.png` |
+| 4 | Empty-shelf text misaligned over + | PASS | `regression-home-light.png` — centred pill / + / hint |
+| 5 | Reminders clock overlapping shelf / illogical layout | PASS | `regression-home-light.png` — clock board clear between shelf and window |
+| 6 | Paper dialog Apply clipped + unbalanced layout | PASS | `regression-paper-dialog-apply.png` — 4x2 grid, Apply fully visible |
+| 7 | Sticky draw dialog Save drawing clipped + colour row wrap | PASS | `regression-sticky-draw-dialog.png` (+ narrow shot) — one ink row, Save fully visible |
+| 8 | Calendar tag far from calendar | PASS | `regression-home-light.png` — tag at 386,218 under desk calendar |
+| 9 | Labels too bold — semibold 600, readable | PASS | `pixel-home-{light,dark}.png`, `LABEL_WEIGHT=600` |
+| 10 | Vietnamese left in app/defaults/demo/UI | PASS | harness english-ui check (11 JS files + index.html + README) |
+| 11 | No notebook/book title on spines; tooltip still shows title | PASS (`a8012d9`) | `regression-home-light.png` — plain spines + tooltip `Open "DSA" - 24 pages` |
