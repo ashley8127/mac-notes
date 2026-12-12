@@ -377,3 +377,27 @@ Rendered from the combined `main` tree (stub bridge, demo data) at
 | 9 | Labels too bold — semibold 600, readable | PASS | `pixel-home-{light,dark}.png`, `LABEL_WEIGHT=600` |
 | 10 | Vietnamese left in app/defaults/demo/UI | PASS | harness english-ui check (11 JS files + index.html + README) |
 | 11 | No notebook/book title on spines; tooltip still shows title | PASS (`a8012d9`) | `regression-home-light.png` — plain spines + tooltip `Open "DSA" - 24 pages` |
+
+
+## 0.4.1 polish QA (2026-12-12)
+
+Owner feedback on the 0.4.0 final screenshots, fixed on
+`fix/plus-button`: "+" add-notebook glyph reduced 11x11 -> 7x7 and
+dead-centred in its dashed slot (spine slot and empty shelf, light +
+dark, empty + non-empty shelves); desk-calendar day number centred in
+the white page area and letter-spacing centring compensation applied
+to spaced room text (tags, calendar month); top bar controls uniform
+(search / status / + Bookcase / Settings / Day-Evening measured
+132x38 px each, same top edge, headless Electron at 1280x860);
+palette dots under shelves reduced (r2 -> r1); floor plant redrawn
+as a pot of tulips; shelf decor vase redrawn as a glass vase with
+lilies; heart motif removed from spines (tiny diamond); brand line
+"your cozy workspace".
+
+Evidence: `docs/shots/pixel-home-light.png`,
+`docs/shots/pixel-home-dark.png` (1920x1200, headless Electron),
+`docs/shots/topbar-light.png`, `docs/shots/topbar-dark.png` (top
+strip crops). Harness on the branch: **56/56 checks passed**.
+Codex was attempted for the implementation slice but produced no
+output in this environment, so the fix was implemented and verified
+by agents; real-Mac smoke test remains the owner's.
