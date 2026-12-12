@@ -109,6 +109,67 @@
   function field(label, input) {
     const f = el('div', 'field'); f.appendChild(el('label', null, label)); f.appendChild(input); return f;
   }
+  /* In-app replacement for window.prompt(), which Electron does not
+     support — it throws "prompt() is not supported." inside the click
+     handler, so the button silently did nothing (the "+ Sticky note"
+     bug). Resolves the entered text, or null when cancelled (Cancel,
+     backdrop click or Escape). Empty text is refused with a toast
+     unless allowEmpty is set. */
+  function textPromptModal(opts) {
+    return new Promise((resolve) => {
+      const modal = openModal(opts.title, opts.sub || '');
+      const input = opts.multiline ? el('textarea', 'text-prompt-input') : el('input', 'text-prompt-input');
+      if (!opts.multiline) input.type = 'text';
+      else input.rows = 4;
+      input.value = opts.initial || '';
+      input.placeholder = opts.placeholder || '';
+      input.setAttribute('aria-label', opts.label || opts.title);
+      modal.body.appendChild(field(opts.label || 'Text', input));
+      if (opts.multiline) {
+        modal.body.appendChild(el('p', 'muted small', 'Tip: ⌘/Ctrl + Enter to save.'));
+      }
+      let settled = false;
+      const settle = (value) => {
+        if (settled) return;
+        settled = true;
+        document.removeEventListener('keydown', onKey, true);
+        closeModal();
+        resolve(value);
+      };
+      const submit = () => {
+        const text = input.value;
+        if (!opts.allowEmpty && !text.trim()) {
+          toast('Write something first 📌');
+          input.focus();
+          return;
+        }
+        settle(text);
+      };
+      const onKey = (e) => {
+        /* stopPropagation: the home Escape handler would otherwise see
+           the just-closed modal and close the panel underneath too. */
+        if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); settle(null); }
+        else if (e.key === 'Enter' && (!opts.multiline || e.metaKey || e.ctrlKey)) {
+          e.preventDefault(); e.stopPropagation(); submit();
+        }
+      };
+      document.addEventListener('keydown', onKey, true);
+      /* Backdrop click: openModal's own handler closes the dialog;
+         settle(null) here too so the promise never dangles. */
+      modal.box.parentElement.addEventListener('pointerdown', (e) => {
+        if (e.target === modal.box.parentElement) settle(null);
+      });
+      const cancel = el('button', 'pill-btn', 'Cancel');
+      cancel.type = 'button';
+      cancel.onclick = () => settle(null);
+      const ok = el('button', 'pill-btn solid', opts.okLabel || 'Save');
+      ok.type = 'button';
+      ok.onclick = submit;
+      modal.actions.append(cancel, ok);
+      input.focus();
+      input.select();
+    });
+  }
 
   /* ---------------- theme ---------------- */
   function applyTheme(theme) {
@@ -668,9 +729,13 @@
       del.onclick = async (e) => { e.stopPropagation(); await Organizer.deletePinNote(note.id); await refreshPinboard(); };
       actions.append(drawBtn, del); n.appendChild(actions);
       n.addEventListener('dblclick', async () => {
-        const text = window.prompt('Edit the note text:', note.text || '');
+        const text = await textPromptModal({
+          title: 'Edit the note text', label: 'Note text', multiline: true,
+          initial: note.text || '', okLabel: 'Save note', allowEmpty: true,
+          placeholder: 'Write on the sticky note…',
+        });
         if (text == null) return;
-        await Organizer.updatePinNote(note.id, { text }); await refreshPinboard();
+        await Organizer.updatePinNote(note.id, { text: text.trim() }); await refreshPinboard();
       });
       makePinDraggable(n, note);
       board.appendChild(n);
@@ -762,7 +827,11 @@
   }
   function wirePinboard() {
     $('btn-add-pin').onclick = async () => {
-      const text = window.prompt('Text for the sticky note:', '');
+      const text = await textPromptModal({
+        title: 'New sticky note', label: 'Note text', multiline: true,
+        okLabel: 'Pin it 📌', placeholder: 'Write on the sticky note…',
+        sub: 'It lands on the corkboard — drag it anywhere, ✎ to draw on it.',
+      });
       if (text == null || !text.trim()) return;
       const i = state.pinNotes.length;
       await Organizer.addPinNote(text.trim(), PIN_COLORS[i % PIN_COLORS.length],
@@ -939,11 +1008,16 @@
         return;
       }
       if (wb.tool === 'text') {
-        const text = window.prompt('Text for the whiteboard:', '');
-        if (text && text.trim()) {
-          wb.data.texts.push({ id: crypto.randomUUID(), x: pos.x, y: pos.y, text: text.trim(), color: wb.color, fontSize: 24 });
-          wbSnapshot(); drawWhiteboard(); wbMarkDirty();
-        }
+        const at = { x: pos.x, y: pos.y };
+        textPromptModal({
+          title: 'Text for the whiteboard', label: 'Text', okLabel: 'Add text',
+          placeholder: 'Type something…',
+        }).then((text) => {
+          if (text && text.trim()) {
+            wb.data.texts.push({ id: crypto.randomUUID(), x: at.x, y: at.y, text: text.trim(), color: wb.color, fontSize: 24 });
+            wbSnapshot(); drawWhiteboard(); wbMarkDirty();
+          }
+        });
         return;
       }
       if (wb.tool === 'eraser') { wb.erasing = true; wb.eraseLast = null; wbEraseAt(pos); return; }

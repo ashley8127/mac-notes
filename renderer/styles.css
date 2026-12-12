@@ -430,6 +430,7 @@ input[type=color].swatch-input{width:27px;height:27px;padding:1px;border-radius:
 .field{margin-bottom:15px}
 .field label{display:block;font-size:12.5px;font-weight:800;color:var(--muted);margin-bottom:7px;text-transform:uppercase;letter-spacing:.05em;overflow-wrap:anywhere}
 .field input[type=text],.field input[type=password]{width:100%}
+.field textarea{width:100%;resize:vertical;min-height:86px;line-height:1.45}
 .modal-actions{display:flex;justify-content:flex-end;gap:9px;flex-wrap:wrap;flex:0 0 auto;
   margin-top:8px;padding:16px 2px 4px;border-top:1.5px dashed var(--border)}
 .modal-actions:empty{display:none}
