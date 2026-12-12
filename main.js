@@ -98,6 +98,7 @@ function registerIpc() {
   ipcMain.handle('storage:delete-page', safe((e, notebookId, pageId) => Store.deletePage(baseDir, notebookId, pageId)));
   ipcMain.handle('storage:move-page', safe((e, notebookId, pageId, newIndex) => Store.movePage(baseDir, notebookId, pageId, newIndex)));
   ipcMain.handle('storage:save-asset', safe((e, notebookId, name, dataBase64) => Store.saveAsset(baseDir, notebookId, name, dataBase64)));
+  ipcMain.handle('storage:read-asset', safe((e, notebookId, relPath) => Store.readAsset(baseDir, notebookId, relPath)));
 
   ipcMain.handle('dialog:open-pdf', safe(async () => {
     const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
@@ -130,12 +131,12 @@ function registerIpc() {
     return { canceled: false, filePath };
   }));
 
-  ipcMain.handle('export:notebook-pdf', safe(async () => {
+  ipcMain.handle('export:notebook-pdf', safe(async (e, defaultName) => {
     const win = BrowserWindow.getFocusedWindow() || mainWindow;
     if (!win) return { error: 'No window available' };
-    const pdfData = await win.webContents.printToPDF({ pageSize: 'A4' });
+    const pdfData = await win.webContents.printToPDF({ pageSize: 'A4', printBackground: true });
     const { canceled, filePath } = await dialog.showSaveDialog(win, {
-      defaultPath: 'notebook.pdf',
+      defaultPath: defaultName || 'notebook.pdf',
       filters: [{ name: 'PDF', extensions: ['pdf'] }],
     });
     if (canceled || !filePath) return { canceled: true };

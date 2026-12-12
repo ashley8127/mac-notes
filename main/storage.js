@@ -133,6 +133,14 @@ function movePage(baseDir, notebookId, pageId, newIndex) {
   return meta;
 }
 
+function readAsset(baseDir, notebookId, relPath) {
+  const rel = String(relPath || '').replace(/^assets\//, '');
+  if (!rel || rel.includes('..') || path.isAbsolute(rel)) throw new Error('Asset path không hợp lệ: ' + relPath);
+  const file = path.join(nbDir(baseDir, notebookId), 'assets', rel);
+  if (!fs.existsSync(file)) throw new Error('Asset không tồn tại: ' + relPath);
+  return fs.readFileSync(file).toString('base64');
+}
+
 function saveAsset(baseDir, notebookId, name, dataBase64) {
   const meta = readJson(metaPath(baseDir, notebookId), null);
   if (!meta) throw new Error('Notebook không tồn tại: ' + notebookId);
@@ -151,4 +159,4 @@ function saveAsset(baseDir, notebookId, name, dataBase64) {
   return 'assets/' + safe;
 }
 
-module.exports = { listNotebooks, createNotebook, renameNotebook, deleteNotebook, getNotebook, savePage, addPage, deletePage, movePage, saveAsset };
+module.exports = { listNotebooks, createNotebook, renameNotebook, deleteNotebook, getNotebook, savePage, addPage, deletePage, movePage, saveAsset, readAsset };

@@ -15,5 +15,6 @@
     deletePage: (notebookId, pageId) => bridge().deletePage(notebookId, pageId),
     movePage: (notebookId, pageId, newIndex) => bridge().movePage(notebookId, pageId, newIndex),
     saveAsset: (notebookId, name, dataBase64) => bridge().saveAsset(notebookId, name, dataBase64),
+    readAsset: (notebookId, relPath) => bridge().readAsset(notebookId, relPath),
   };
 })();

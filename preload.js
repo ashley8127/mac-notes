@@ -15,6 +15,7 @@ contextBridge.exposeInMainWorld('macNotes', {
     deletePage: (notebookId, pageId) => ipcRenderer.invoke('storage:delete-page', notebookId, pageId),
     movePage: (notebookId, pageId, newIndex) => ipcRenderer.invoke('storage:move-page', notebookId, pageId, newIndex),
     saveAsset: (notebookId, name, dataBase64) => ipcRenderer.invoke('storage:save-asset', notebookId, name, dataBase64),
+    readAsset: (notebookId, relPath) => ipcRenderer.invoke('storage:read-asset', notebookId, relPath),
   },
   dialog: {
     openPdf: () => ipcRenderer.invoke('dialog:open-pdf'),
@@ -22,6 +23,6 @@ contextBridge.exposeInMainWorld('macNotes', {
   },
   export: {
     savePng: (dataUrl, defaultName) => ipcRenderer.invoke('export:save-png', dataUrl, defaultName),
-    notebookPdf: () => ipcRenderer.invoke('export:notebook-pdf'),
+    notebookPdf: (defaultName) => ipcRenderer.invoke('export:notebook-pdf', defaultName),
   },
 });
