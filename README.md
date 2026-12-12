@@ -20,6 +20,48 @@ Out of scope for v1 (explicitly): AI features, lecture audio recording.
 UI for calendar / whiteboard / reminds / pinboard is intentionally minimal in
 v1 (backend + API first); the user will choose the UI design afterwards.
 
+## Status (2026-12-12)
+- **Backend v1: done.** Data layer + IPC for all 5 library zones
+  (bookcase / calendar / whiteboard / reminds / pinboard), drawing engine
+  with pen pressure, PDF open + annotate, autosave, export PNG/PDF.
+- **UI: not designed yet.** The current interface is a minimal temporary
+  shell that exists only to exercise the backend. The real UI design is
+  the owner's to choose — the frontend will be built once she provides /
+  approves the design. Until then, calendar / whiteboard / reminds /
+  pinboard have APIs but no screens.
+- Packaged build: `MacNotes-0.1.0-arm64-mac.zip` (macOS arm64, unsigned).
+
+## Install
+1. Download and unzip `MacNotes-0.1.0-arm64-mac.zip` → `MacNotes.app`.
+2. The app is unsigned, so on first launch **right-click the app → Open**
+   (don't double-click), then confirm **Open** in the dialog. If macOS
+   still blocks it: System Settings → Privacy & Security → **Open Anyway**.
+3. Optionally drag `MacNotes.app` into `/Applications`.
+4. Pen input is built for a graphics tablet (tested design target:
+   XP-Pen Deco 640) — install the tablet driver, then draw with pressure.
+
+## Development workflow & QA
+- Work is split by task, one branch each: `feat/frontend`,
+  `feat/backend`, `test/qa`. `feat/frontend` is parked until the UI
+  design is chosen.
+- A separate verifier agent reviews each branch (re-runs tests, reads the
+  code) and only then merges into `main`. No branch merges without the
+  verifier's approval.
+- Automated harness: 42/42 checks passing (syntax, storage API, organizer
+  API, draw engine, PDF.js, IPC coverage, packaging). Living report:
+  `docs/TEST-REPORT.md`.
+- Not yet verified on a real Mac: actual pen pressure on macOS, native
+  file dialogs, PDF pixel rendering, and persistence in
+  `~/Library/Application Support/MacNotes`. First real-Mac test is the
+  owner's smoke test (draw with the pen, open + annotate a PDF, export).
+
+## Roadmap
+1. Owner chooses / provides the UI design.
+2. Frontend for the 5 library zones (calendar, whiteboard, reminds,
+   pinboard screens on top of the existing APIs).
+3. Polish: known small issues from the verifier's list (id validation,
+   undo/redo init guard, sort order, IPC error surfacing, date checks).
+
 ## Storage (local-first)
 Everything lives under the app's userData directory
 (`~/Library/Application Support/MacNotes/` on macOS). No cloud, no account,
