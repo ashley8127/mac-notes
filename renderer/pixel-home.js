@@ -196,8 +196,8 @@
       { size: fit.size, weight: opts.weight, spacing: opts.spacing });
     return { w: w, h: h };
   }
-  /* Notebook-spine title: rotated, reading bottom-to-top, fitted to the
-     spine length. Diacritics render normally, just sideways. */
+  /* Rotated spine text — now only for the '+N more' overflow count;
+     notebook/book titles are NOT drawn on spines (tooltip only). */
   function spineText(str, cx, cy, maxLen, color) {
     var fit = fitText(str, maxLen, 7.5, LABEL_WEIGHT, 0.2, 6);
     ctx.save();
@@ -660,9 +660,13 @@
     R(x + 2, y + 6, s.w - 4, 1, 'rgba(255,255,255,0.8)');
     R(x + 2, y + s.h - 7, s.w - 4, 1, 'rgba(255,255,255,0.8)');
     var ink = luminance(color) > 0.62 ? '#5A3A4A' : '#FFF9F2';
-    var badgeRoom = (s.nb.locked || s.nb.kind === 'book') ? 12 : 4;
-    spineText(s.nb.title, x + s.w / 2, y + (s.h - badgeRoom) / 2 + 2,
-      Math.max(10, s.h - 16 - badgeRoom), ink);
+    /* Owner round 4: no notebook/book title text on the spine — colour
+       and decoration only. The title still shows in the hover tooltip
+       (hit-zone tip: 'Open "<title>"'). A small heart motif marks the
+       middle of the spine instead. */
+    ctx.globalAlpha = 0.55;
+    heart(x + Math.floor(s.w / 2), y + Math.floor(s.h / 2), ink);
+    ctx.globalAlpha = 1;
     if (s.nb.locked || s.nb.kind === 'book') {
       var bx = x + 2, by = y + s.h - 15;
       R(bx, by, 7, 7, 'rgba(255,249,251,0.95)');
