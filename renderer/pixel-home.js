@@ -1,8 +1,9 @@
 /* MacNotes — PIXEL ART library room home.
-   The whole room is drawn with fillRect on a 480x300 canvas that CSS scales
-   up with image-rendering:pixelated, so every pixel is chunky and crisp —
-   a cozy indie-game room, not a blur filter. Text uses a built-in 3x5
-   bitmap font (drawn as rects), so scene labels never garble or overlap.
+   The scene is laid out in 480x300 logical units but rendered onto a
+   1920x1200 backing canvas (SS=4): every pixel-art rect is drawn SSxSS,
+   so the art stays chunky, while text is real bold sans-serif rendered
+   at backing resolution — crisp and fully readable, Vietnamese
+   diacritics included (the old 3x5 bitmap font was neither).
    All furniture is placed like a real room: shelves on the back wall, a
    standing office whiteboard (metal frame, legs, caster wheels, marker
    tray, clean blank surface) on the left, clock/reminders board on clear
@@ -16,23 +17,8 @@
   'use strict';
   var W = 480, H = 300;
 
-  /* ---------- 3x5 bitmap font (rows top->bottom, 3 bits each) ---------- */
-  var FONT = {
-    A:[2,5,7,5,5],B:[6,5,6,5,6],C:[3,4,4,4,3],D:[6,5,5,5,6],E:[7,4,6,4,7],
-    F:[7,4,6,4,4],G:[3,4,5,5,3],H:[5,5,7,5,5],I:[7,2,2,2,7],J:[1,1,1,5,2],
-    K:[5,5,6,5,5],L:[4,4,4,4,7],M:[5,7,7,5,5],N:[5,7,7,7,5],O:[2,5,5,5,2],
-    P:[6,5,6,4,4],Q:[2,5,5,6,3],R:[6,5,6,5,5],S:[3,4,2,1,6],T:[7,2,2,2,2],
-    U:[5,5,5,5,7],V:[5,5,5,5,2],W:[5,5,7,7,5],X:[5,5,2,5,5],Y:[5,5,2,2,2],
-    Z:[7,1,2,4,7],
-    '0':[7,5,5,5,7],'1':[2,6,2,2,7],'2':[6,1,2,4,7],'3':[6,1,2,1,6],
-    '4':[5,5,7,1,1],'5':[7,4,6,1,6],'6':[3,4,6,5,2],'7':[7,1,2,2,2],
-    '8':[2,5,2,5,2],'9':[2,5,3,1,6],
-    '+':[0,2,7,2,0],'-':[0,0,7,0,0],'.':[0,0,0,0,2],'!':[2,2,2,0,2],
-    '?':[6,1,2,0,2],"'":[2,2,0,0,0],'&':[2,5,2,5,3],'/':[1,1,2,4,4],
-    ':':[0,2,0,2,0],'(':[1,2,2,2,1],')':[4,2,2,2,4],' ':[0,0,0,0,0],
-    '_':[0,0,0,0,7],'%':[5,1,2,4,5],'#':[5,7,5,7,5]
-  };
-  function textW(str, scale) { return String(str).length * 4 * scale - scale; }
+  var SS = 4; // backing-store supersample: 480x300 scene -> 1920x1200 canvas
+  var FONT_STACK = 'system-ui, -apple-system, "Segoe UI", "Helvetica Neue", Arial, "Noto Sans", sans-serif';
 
   /* ---------- colour helpers ---------- */
   function hexRgb(hex) {
@@ -55,10 +41,6 @@
     var h = 2166136261, s = String(seed);
     for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
     return function () { h = Math.imul(h ^ (h >>> 15), 2246822519); h ^= h >>> 13; return ((h >>> 0) % 10000) / 10000; };
-  }
-  function truncate(text, max) {
-    var t = String(text || '').toUpperCase();
-    return t.length > max ? t.slice(0, Math.max(1, max - 1)) + '.' : t;
   }
 
   /* ---------- palettes: day room / evening room ---------- */
@@ -104,7 +86,8 @@
   function R(x, y, w, h, color) {
     if (w <= 0 || h <= 0) return;
     ctx.fillStyle = color;
-    ctx.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h));
+    ctx.fillRect(Math.round(x) * SS, Math.round(y) * SS,
+                 Math.round(w) * SS, Math.round(h) * SS);
   }
   function outline(x, y, w, h, color) {
     R(x, y, w, 1, color); R(x, y + h - 1, w, 1, color);
@@ -136,33 +119,95 @@
     ctx.fillStyle = color;
     for (var yy = y; yy < y + h; yy += 1)
       for (var xx = x + ((yy % 2) ? step : 0); xx < x + w; xx += step * 2)
-        ctx.fillRect(xx, yy, 1, 1);
+        ctx.fillRect(xx * SS, yy * SS, SS, SS);
   }
-  // bitmap text; align: 'left' | 'center'
-  function text(str, x, y, color, scale, align) {
-    scale = scale || 1;
-    var s = String(str || '').toUpperCase();
-    var cx = align === 'center' ? Math.round(x - textW(s, scale) / 2) : Math.round(x);
-    for (var i = 0; i < s.length; i++) {
-      var glyph = FONT[s[i]] || FONT['?'];
-      for (var row = 0; row < 5; row++)
-        for (var col = 0; col < 3; col++)
-          if (glyph[row] & (4 >> col)) R(cx + col * scale, y + row * scale, scale, scale, color);
-      cx += 4 * scale;
-    }
-    return textW(s, scale);
+  /* ---------- readable text (real sans, backing resolution) ---------- */
+  function setFont(size, weight, spacing, italic) {
+    ctx.font = (italic ? 'italic ' : '') + (weight || 700) + ' ' +
+      (size * SS) + 'px ' + FONT_STACK;
+    try { ctx.letterSpacing = ((spacing || 0) * SS) + 'px'; } catch (e) {}
   }
-  // vertical text reading bottom-to-top (book spines): stacked glyphs
-  function textVertical(str, cx, cy, color) {
-    var s = String(str || '').toUpperCase();
-    var total = s.length * 6 - 1;
-    var topY = Math.round(cy - total / 2); // stacked upright glyphs, top-to-bottom
-    for (var i = 0; i < s.length; i++) {
-      var glyph = FONT[s[i]] || FONT['?'];
-      for (var row = 0; row < 5; row++)
-        for (var col = 0; col < 3; col++)
-          if (glyph[row] & (4 >> col)) px(cx - 1 + col, topY + i * 6 + row, color);
+  function measure(str, size, weight, spacing) {
+    setFont(size, weight, spacing);
+    return ctx.measureText(String(str)).width / SS;
+  }
+  /* Fit str into maxW: shrink the font a little first (down to minSize),
+     then ellipsise. Returns {str, size, width} in logical units. */
+  function fitText(str, maxW, size, weight, spacing, minSize) {
+    var t = String(str == null ? '' : str);
+    var sz = size, floor = minSize || Math.max(6, size - 2);
+    var w = measure(t, sz, weight, spacing);
+    while (w > maxW && sz > floor) { sz -= 0.25; w = measure(t, sz, weight, spacing); }
+    if (w > maxW) {
+      while (t.length > 1) {
+        t = t.slice(0, -1).replace(/\s+$/, '');
+        w = measure(t + '…', sz, weight, spacing);
+        if (w <= maxW) { t += '…'; break; }
+      }
     }
+    return { str: t, size: sz, width: w };
+  }
+  /* Draw text centred on (cx, cy) unless align:'left' (x = left edge).
+     opts: size, weight, spacing, maxW, minSize, italic, shadow (colour). */
+  function drawText(str, cx, cy, color, opts) {
+    opts = opts || {};
+    var size = opts.size || 8.5;
+    var fit = opts.maxW
+      ? fitText(str, opts.maxW, size, opts.weight, opts.spacing, opts.minSize)
+      : { str: String(str), size: size,
+          width: measure(str, size, opts.weight, opts.spacing) };
+    setFont(fit.size, opts.weight, opts.spacing, opts.italic);
+    ctx.textAlign = opts.align === 'left' ? 'left' : 'center';
+    ctx.textBaseline = 'middle';
+    if (opts.shadow) {
+      ctx.fillStyle = opts.shadow;
+      ctx.fillText(fit.str, (cx + 0.7) * SS, (cy + 0.9) * SS);
+    }
+    ctx.fillStyle = color;
+    ctx.fillText(fit.str, cx * SS, cy * SS);
+    try { ctx.letterSpacing = '0px'; } catch (e) {}
+    return fit;
+  }
+  function roundedRect(x, y, w, h, r, fill, border) {
+    var X = x * SS, Y = y * SS, Wd = w * SS, Hd = h * SS, Rd = Math.min(r, h / 2) * SS;
+    ctx.beginPath();
+    ctx.moveTo(X + Rd, Y);
+    ctx.arcTo(X + Wd, Y, X + Wd, Y + Hd, Rd);
+    ctx.arcTo(X + Wd, Y + Hd, X, Y + Hd, Rd);
+    ctx.arcTo(X, Y + Hd, X, Y, Rd);
+    ctx.arcTo(X, Y, X + Wd, Y, Rd);
+    ctx.closePath();
+    if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+    if (border) { ctx.strokeStyle = border; ctx.lineWidth = SS * 0.9; ctx.stroke(); }
+  }
+  /* Pill / nameplate label centred on (cx, cy). opts: size, weight,
+     spacing, maxW (text), padX, h, bg, border, shadow. */
+  function pill(cx, cy, str, color, opts) {
+    opts = opts || {};
+    var size = opts.size || 8.5;
+    var fit = fitText(str, opts.maxW || 400, size, opts.weight, opts.spacing, opts.minSize);
+    var w = fit.width + (opts.padX == null ? 14 : opts.padX);
+    var h = opts.h || 15;
+    if (opts.shadow !== false)
+      roundedRect(cx - w / 2, cy - h / 2 + 1.6, w, h, h / 2, 'rgba(70,35,45,0.20)');
+    roundedRect(cx - w / 2, cy - h / 2, w, h, h / 2, opts.bg, opts.border);
+    drawText(fit.str, cx, cy + 0.3, color,
+      { size: fit.size, weight: opts.weight, spacing: opts.spacing });
+    return { w: w, h: h };
+  }
+  /* Notebook-spine title: rotated, reading bottom-to-top, fitted to the
+     spine length. Diacritics render normally, just sideways. */
+  function spineText(str, cx, cy, maxLen, color) {
+    var fit = fitText(str, maxLen, 7.5, 700, 0.2, 6);
+    ctx.save();
+    ctx.translate(cx * SS, cy * SS);
+    ctx.rotate(-Math.PI / 2);
+    setFont(fit.size, 700, 0.2);
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = color;
+    ctx.fillText(fit.str, 0, 0);
+    ctx.restore();
+    try { ctx.letterSpacing = '0px'; } catch (e) {}
   }
   function heart(cx, cy, color, s) {
     s = s || 1;
@@ -424,13 +469,14 @@
 
   function drawSign(P, now) {
     var dy = liftFor('new-bookcase', now);
-    var x = 36, y = 18 + dy, w = 72, h = 20;
+    var x = 32, y = 16 + dy, w = 80, h = 21;
     line(x + 8, 0, x + 14, y, P.woodDark); line(x + w - 8, 0, x + w - 14, y, P.woodDark);
-    R(x, y, w, h, '#FFF3E2'); outline(x, y, w, h, P.woodDark);
-    R(x, y, w, 3, P.woodLight);
-    text('+ BOOKCASE', x + w / 2, y + 7, '#A63D57', 1, 'center');
-    heart(x + 8, y + 7, '#E88CA0');
-    heart(x + w - 8, y + 7, '#E88CA0');
+    roundedRect(x, y, w, h, 5, '#FFF3E2', P.woodDark);
+    R(x + 4, y + 2, w - 8, 2, P.woodLight);
+    drawText('+ Bookcase', x + w / 2, y + h / 2 + 1, '#A63D57',
+      { size: 9.5, weight: 800, maxW: w - 26 });
+    heart(x + 9, y + 8, '#E88CA0');
+    heart(x + w - 9, y + 8, '#E88CA0');
   }
 
   /* Standing office whiteboard: metal frame, clean blank surface,
@@ -523,9 +569,10 @@
     });
     // open-reminders badge
     if (data.remindCount > 0) {
-      circle(x + w - 5, y + 2, 7, '#FFFFFF');
-      circle(x + w - 5, y + 2, 6, '#D6455B');
-      text(data.remindCount > 9 ? '9+' : String(data.remindCount), x + w - 5, y, '#FFFFFF', 1, 'center');
+      circle(x + w - 4, y + 2, 8, '#FFFFFF');
+      circle(x + w - 4, y + 2, 7, '#D6455B');
+      drawText(data.remindCount > 9 ? '9+' : String(data.remindCount),
+        x + w - 4, y + 2.3, '#FFFFFF', { size: 8.5, weight: 800 });
     }
   }
 
@@ -612,15 +659,16 @@
     R(x + 2, y + 6, s.w - 4, 1, 'rgba(255,255,255,0.8)');
     R(x + 2, y + s.h - 7, s.w - 4, 1, 'rgba(255,255,255,0.8)');
     var ink = luminance(color) > 0.62 ? '#5A3A4A' : '#FFF9F2';
-    var maxChars = Math.max(2, Math.floor((s.h - 22) / 6));
-    textVertical(truncate(s.nb.title, maxChars), x + Math.floor(s.w / 2), y + Math.floor(s.h / 2) - 3, ink);
+    var badgeRoom = (s.nb.locked || s.nb.kind === 'book') ? 12 : 4;
+    spineText(s.nb.title, x + s.w / 2, y + (s.h - badgeRoom) / 2 + 2,
+      Math.max(10, s.h - 16 - badgeRoom), ink);
     if (s.nb.locked || s.nb.kind === 'book') {
       var bx = x + 2, by = y + s.h - 15;
       R(bx, by, 7, 7, 'rgba(255,249,251,0.95)');
       if (s.nb.locked) {
         R(bx + 2, by + 1, 3, 2, '#8A4A63'); R(bx + 1, by + 3, 5, 3, '#C65D7B'); px(bx + 3, by + 4, '#FFF9FB');
       } else {
-        text('P', bx + 3, by + 1, '#C65D7B', 1, 'center');
+        drawText('P', bx + 3.5, by + 3.8, '#C65D7B', { size: 6.5, weight: 800 });
       }
     }
     if (hover && hover.id === id) outline(x - 1, y - 1, s.w + 2, s.h + 2, '#FFFFFF');
@@ -635,7 +683,7 @@
     for (var i = 0; i < p.w; i += 3) { px(x + i, y, '#FFE9D2'); px(x + i, y + p.h - 1, '#FFE9D2'); }
     for (var j = 0; j < p.h; j += 3) { px(x, y + j, '#FFE9D2'); px(x + p.w - 1, y + j, '#FFE9D2'); }
     if (p.kind === 'overflow') {
-      text('+' + p.count, x + Math.floor(p.w / 2), y + Math.floor(p.h / 2) - 2, '#FFE9D2', 1, 'center');
+      spineText('+' + p.count + ' more', x + p.w / 2, y + p.h / 2, Math.max(12, p.h - 12), '#FFE9D2');
     } else {
       var cx = x + Math.floor(p.w / 2), cy = y + Math.floor(p.h / 2);
       R(cx - 1, cy - 5, 3, 11, '#FFE9D2'); R(cx - 5, cy - 1, 11, 3, '#FFE9D2');
@@ -657,11 +705,11 @@
     R(x + 4, y + 17, w - 8, 4, P.cavityTop);
     R(x + 4, y + 17, 3, h - 24, 'rgba(0,0,0,0.25)');
     R(x + w - 7, y + 17, 3, h - 24, 'rgba(0,0,0,0.18)');
-    // nameplate, perfectly centred
-    var plateW = Math.min(w - 8, textW(truncate(bc.title, 20), 1) + 12);
-    var plateX = x + Math.round((w - plateW) / 2);
-    R(plateX, y + 3, plateW, 11, '#FFF3E2'); outline(plateX, y + 3, plateW, 11, P.woodDark);
-    text(truncate(bc.title, Math.floor((plateW - 8) / 4)), x + w / 2, y + 6, '#6E4525', 1, 'center');
+    // nameplate pill, perfectly centred; title keeps its own case and
+    // diacritics, shrinking/ellipsising only if the cell is narrow
+    pill(x + w / 2, y + 8.5, bc.title, '#6E4525',
+      { size: 9, weight: 800, maxW: w - 18, minSize: 6.5, padX: 13, h: 14,
+        bg: '#FFF3E2', border: P.woodDark, shadow: false });
     // palette dots along the bottom frame
     palette.slice(0, 5).forEach(function (hex, i) {
       circle(x + Math.floor(w / 2) + (i - 2) * 7, y + h - 4, 2, hex);
@@ -672,7 +720,9 @@
     if (!lay.notebooks.length) {
       // Empty shelf: hint + "+" share one centre line, no overlap.
       var cxm = x + Math.floor(w / 2), cym = y + Math.floor(h / 2);
-      text('AN EMPTY SHELF', cxm, cym - 30, '#FFE9D2', 1, 'center');
+      pill(cxm, cym - 32, 'An empty shelf', '#FFE9D2',
+        { size: 9, weight: 800, maxW: w - 20, minSize: 6.5, padX: 12, h: 15,
+          bg: 'rgba(46,26,18,0.45)', border: 'rgba(255,233,210,0.4)' });
       var pid = 'plus:' + bc.id;
       var pdy = (hover && hover.id === pid) ? -3 : liftFor(pid, now);
       var bx = cxm - 8, by = cym - 16 + pdy;
@@ -680,9 +730,11 @@
       for (var i = 0; i < 16; i += 3) { px(bx + i, by, '#FFE9D2'); px(bx + i, by + 29, '#FFE9D2'); }
       for (var j = 0; j < 30; j += 3) { px(bx, by + j, '#FFE9D2'); px(bx + 15, by + j, '#FFE9D2'); }
       R(cxm - 1, by + 10, 3, 11, '#FFE9D2'); R(cxm - 5, by + 14, 11, 3, '#FFE9D2');
-      text('TAP + TO ADD', cxm, cym + 20, '#FFE9D2', 1, 'center');
-      text('A NOTEBOOK', cxm, cym + 28, '#FFE9D2', 1, 'center');
-      heart(cxm, cym - 40, '#E88CA0');
+      drawText('Tap + to add', cxm, cym + 23, '#FFE9D2',
+        { size: 8.5, weight: 700, maxW: w - 16, shadow: 'rgba(46,26,18,0.8)' });
+      drawText('a notebook', cxm, cym + 34, '#FFE9D2',
+        { size: 8.5, weight: 700, maxW: w - 16, shadow: 'rgba(46,26,18,0.8)' });
+      heart(cxm, cym - 46, '#E88CA0');
     } else {
       lay.decor.forEach(function (area) {
         drawDecor(P, { x: area.x, baseline: area.baseline + dy, w: area.w, rowH: area.rowH }, rand, palette);
@@ -718,10 +770,9 @@
       drawDecor(P, { x: x + 7, baseline: baseline, w: w - 14, rowH: rowH }, rand, DECOR);
       R(x + 3, baseline, w - 6, 4, P.woodDark);
     }
-    var label = '+' + cell.overflow.length + ' MORE';
-    var bw = textW(label, 1) + 14, bx = x + Math.round((w - bw) / 2), by = y + Math.floor(h / 2) - 8;
-    R(bx, by, bw, 16, '#C65D7B'); outline(bx, by, bw, 16, '#8A3A52');
-    text(label, x + w / 2, by + 5, '#FFFFFF', 1, 'center');
+    pill(x + w / 2, y + h / 2, '+' + cell.overflow.length + ' more', '#FFFFFF',
+      { size: 10, weight: 800, maxW: w - 12, minSize: 7, padX: 12, h: 18,
+        bg: '#C65D7B', border: '#8A3A52' });
   }
 
   function drawEmptyLibrary(P, cell, now) {
@@ -740,16 +791,16 @@
       R(x + 3, bl, w - 6, 4, P.woodDark); R(x + 3, bl, w - 6, 1, P.woodLight);
     }
     // centred sign panel (all lines share the same centre x)
-    var cxm = x + Math.floor(w / 2), sy = y + 58;
-    R(x + 22, sy, w - 44, 62, isDark() ? '#322A4C' : '#FFF9FB');
-    outline(x + 22, sy, w - 44, 62, isDark() ? '#5A4C86' : '#E7B7C8');
-    text('YOUR LIBRARY', cxm, sy + 9, isDark() ? '#F3C6D3' : '#A63D57', 2, 'center');
-    text('IS WAITING', cxm, sy + 23, isDark() ? '#F3C6D3' : '#A63D57', 2, 'center');
+    var cxm = x + Math.floor(w / 2), sy = y + 54;
+    roundedRect(x + 20, sy, w - 40, 70, 7,
+      isDark() ? '#322A4C' : '#FFF9FB', isDark() ? '#5A4C86' : '#E7B7C8');
+    var ink = isDark() ? '#F3C6D3' : '#A63D57';
+    drawText('Your library', cxm, sy + 16, ink, { size: 15, weight: 800, maxW: w - 56 });
+    drawText('is waiting', cxm, sy + 33, ink, { size: 15, weight: 800, maxW: w - 56 });
     var dy = liftFor('create-first', now);
-    var bw = textW('+ CREATE A BOOKCASE', 1) + 16;
-    R(cxm - Math.floor(bw / 2), sy + 38 + dy, bw, 16, '#C65D7B');
-    outline(cxm - Math.floor(bw / 2), sy + 38 + dy, bw, 16, '#8A3A52');
-    text('+ CREATE A BOOKCASE', cxm, sy + 43 + dy, '#FFFFFF', 1, 'center');
+    pill(cxm, sy + 54 + dy, '+ Create a bookcase', '#FFFFFF',
+      { size: 9.5, weight: 800, maxW: w - 64, padX: 18, h: 18,
+        bg: '#C65D7B', border: '#8A3A52' });
   }
 
   function drawLamp(P, step) {
@@ -804,10 +855,12 @@
     var calX = x + 8, calY = top - 34;
     R(calX + 2, top - 2, 30, 3, 'rgba(90,45,30,0.3)');
     R(calX, calY, 30, 34, '#FFFDF8'); outline(calX, calY, 30, 34, '#D9B98F');
-    R(calX, calY, 30, 10, '#C65D7B');
+    R(calX, calY, 30, 11, '#C65D7B');
     var months = ['JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC'];
-    text(months[date.getMonth()], calX + 15, calY + 3, '#FFFFFF', 1, 'center');
-    text(String(date.getDate()), calX + 15, calY + 15, '#4A2B3A', 3, 'center');
+    drawText(months[date.getMonth()], calX + 15, calY + 5.8, '#FFFFFF',
+      { size: 8, weight: 800, spacing: 0.6 });
+    drawText(String(date.getDate()), calX + 15, calY + 23, '#4A2B3A',
+      { size: 16, weight: 800 });
     circle(calX + 7, calY - 1, 2, P.woodDark); circle(calX + 23, calY - 1, 2, P.woodDark);
     // book stack
     var bx = x + 48;
@@ -858,7 +911,8 @@
     for (var i = 0; i < 2; i++) {
       var t = (step + i * 4) % 8;
       ctx.globalAlpha = 0.9 - t * 0.1;
-      text('Z', cx - 6 + t, cy - 18 - t * 2, isDark() ? '#C9BEE8' : '#7E5FA8', i ? 2 : 1);
+      drawText('z', cx - 6 + t, cy - 18 - t * 2, isDark() ? '#C9BEE8' : '#7E5FA8',
+        { size: i ? 11 : 8, weight: 800, italic: true });
     }
     ctx.globalAlpha = 1;
   }
@@ -931,13 +985,11 @@
 
   /* Labels drawn LAST — always on top of furniture (pinboard tag can
      never hide behind the desk again). */
-  function tag(P, cx, y, label, id, now) {
+  function tag(P, cx, cy, label, id, now) {
     var dy = (hover && hover.id === id) ? -2 : 0;
-    var w = textW(label, 1) + 12, x = Math.round(cx - w / 2);
-    R(x + 1, y + dy, w - 2, 11, P.tagBg);
-    R(x, y + 1 + dy, w, 9, P.tagBg);
-    outline(x, y + dy, w, 11, P.tagBorder);
-    text(label, cx, y + 3 + dy, P.tagText, 1, 'center');
+    pill(cx, cy + dy, label, P.tagText,
+      { size: 8.5, weight: 800, spacing: 0.5, padX: 15, h: 15,
+        bg: P.tagBg, border: P.tagBorder });
   }
 
   function drawScene(now, date) {
@@ -975,10 +1027,10 @@
       ctx.globalAlpha = 1;
     });
     // labels on top of everything
-    tag(P, 72, 226, 'WHITEBOARD', 'whiteboard', now);
-    tag(P, 365, 116, 'REMINDERS', 'reminds', now);
-    tag(P, 433, 175, 'PINBOARD', 'pinboard', now);
-    tag(P, 416, 268, 'CALENDAR', 'calendar', now);
+    tag(P, 72, 234, 'Whiteboard', 'whiteboard', now);
+    tag(P, 363, 124, 'Reminders', 'reminds', now);
+    tag(P, 433, 183, 'Pinboard', 'pinboard', now);
+    tag(P, 416, 276, 'Calendar', 'calendar', now);
     // hover glow outline (spines draw their own)
     if (hover && hover.kind !== 'spine' && hover.kind !== 'plus') {
       ctx.globalAlpha = 0.9;
@@ -1027,8 +1079,8 @@
 
   function init(canvasEl, callbacks, tooltipEl) {
     canvas = canvasEl;
+    canvas.width = W * SS; canvas.height = H * SS;
     ctx = canvas.getContext('2d');
-    ctx.imageSmoothingEnabled = false;
     cb = callbacks || {};
     fitCanvas();
     if (typeof ResizeObserver !== 'undefined' && canvas.parentElement)
@@ -1119,7 +1171,8 @@
       if (visible) { fitCanvas(); lastDraw = 0; }
     },
     refresh: function () { if (ctx) drawScene(performance.now(), new Date()); },
-    /* demo / screenshot hook: draw one frame into any fillRect ctx */
+    /* demo / screenshot hook: draw one frame into a real canvas ctx
+       sized W*SS x H*SS (see tools/render-pixel-demo.js) */
     _draw: function (c, opts) {
       var prevCtx = ctx, prevData = data, prevHover = hover;
       ctx = c;
@@ -1130,7 +1183,7 @@
       ctx = prevCtx; data = prevData; hover = prevHover;
     },
     _zones: function () { return buildZones(); },
-    W: W, H: H
+    W: W, H: H, SS: SS
   };
   if (typeof window !== 'undefined') window.PixelHome = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

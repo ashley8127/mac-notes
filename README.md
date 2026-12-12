@@ -11,9 +11,10 @@ with pen-tablet pressure support, PDF annotation, autosave — no account, no cl
 
 ## Features
 - **Home = pixel-art library room** (`renderer/pixel-home.js`): the room is
-  drawn with `fillRect` on a 480×300 canvas scaled up with
-  `image-rendering: pixelated` — chunky indie-game pixels, a built-in 3×5
-  bitmap font for scene labels, and stepped ambient animation (lamp
+  drawn with `fillRect` in a 480×300 scene on a 1920×1200 backing canvas
+  (4× supersampled) — chunky indie-game pixels, while room labels are
+  crisp bold-sans pills/nameplates at backing resolution (readable,
+  Vietnamese diacritics included), and stepped ambient animation (lamp
   flicker, dust motes, plant sway, mug steam, live clock, cat breathing,
   drifting clouds / twinkling stars). A cozy room — wooden bookshelves
   along the back wall, window daylight, purple sofa with a sleeping cat,

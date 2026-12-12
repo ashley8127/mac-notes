@@ -1,51 +1,28 @@
 #!/usr/bin/env node
-/* Render pixel-home demo screenshots without Electron: a tiny fillRect
-   framebuffer shim runs the exact same scene code as the app, writes PPM,
-   then PIL (if available) upscales with NEAREST to crisp PNGs.
-   Usage: node tools/render-pixel-demo.js [outDir] [scale] */
+/* Render pixel-home demo screenshots with headless Electron (real
+   Chromium canvas, so the bold-sans room labels and Vietnamese
+   diacritics render exactly as in the app — the old fillRect shim
+   could not draw real text at all).
+   Usage: node tools/render-pixel-demo.js [outDir] [scale]
+     scale = CSS px per scene unit; default 4 = the 1920x1200 backing
+     store, i.e. a 1:1 screenshot. Electron is taken from
+     $ELECTRON_PATH, this repo's node_modules, or the main checkout's
+     (~/workspace/mac-notes) — no npm install needed in a worktree. */
 'use strict';
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
-const { execFileSync } = require('child_process');
+const { execFileSync, spawnSync } = require('child_process');
 
-const outDir = process.argv[2] || path.join(__dirname, '..', 'docs', 'shots');
+const repo = path.join(__dirname, '..');
+const outDir = path.resolve(process.argv[2] || path.join(repo, 'docs', 'shots'));
 const scale = parseInt(process.argv[3] || '4', 10);
 fs.mkdirSync(outDir, { recursive: true });
-
-function parseColor(c) {
-  if (typeof c !== 'string') return [255, 0, 255, 1];
-  let m = /^#([0-9a-f]{6})$/i.exec(c);
-  if (m) { const n = parseInt(m[1], 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255, 1]; }
-  m = /^rgba?\(([^)]+)\)$/.exec(c);
-  if (m) { const p = m[1].split(',').map(Number); return [p[0], p[1], p[2], p.length > 3 ? p[3] : 1]; }
-  return [255, 0, 255, 1];
-}
-function makeCtx(w, h) {
-  const buf = new Uint8Array(w * h * 3);
-  const ctx = {
-    fillStyle: '#000', globalAlpha: 1,
-    fillRect(x, y, rw, rh) {
-      const [r, g, b, a0] = parseColor(ctx.fillStyle);
-      const a = a0 * ctx.globalAlpha;
-      for (let yy = Math.max(0, y); yy < Math.min(h, y + rh); yy++)
-        for (let xx = Math.max(0, x); xx < Math.min(w, x + rw); xx++) {
-          const i = (yy * w + xx) * 3;
-          buf[i] = Math.round(r * a + buf[i] * (1 - a));
-          buf[i + 1] = Math.round(g * a + buf[i + 1] * (1 - a));
-          buf[i + 2] = Math.round(b * a + buf[i + 2] * (1 - a));
-        }
-    },
-    toPPM() {
-      return Buffer.concat([Buffer.from(`P6\n${w} ${h}\n255\n`), Buffer.from(buf)]);
-    },
-  };
-  return ctx;
-}
 
 const demoData = {
   bookcases: [
     { id: 'bc1', title: 'Study', palette: ['#102B53', '#50698D', '#CEB5D4', '#4E7AB1', '#7D9FC0'] },
-    { id: 'bc2', title: 'Journal', palette: ['#C65D7B', '#EFA8BE', '#F9E8EE', '#F3C6D3', '#E88CA0'] },
+    { id: 'bc2', title: 'Giá sách của tôi', palette: ['#C65D7B', '#EFA8BE', '#F9E8EE', '#F3C6D3', '#E88CA0'] },
     { id: 'bc3', title: 'Ideas', palette: ['#2E7D6B', '#7FC8B5', '#DFF5EE', '#A8DFCF', '#4FA98F'] },
   ],
   notebooksByBc: {
@@ -56,7 +33,7 @@ const demoData = {
     ],
     bc2: [],
     bc3: [
-      { id: 'n7', title: 'Sketches', pageCount: 9 }, { id: 'n8', title: 'Recipes', pageCount: 14 },
+      { id: 'n7', title: 'Sketches', pageCount: 9 }, { id: 'n8', title: 'Ghi chú', pageCount: 14 },
       { id: 'n9', title: 'Travel', pageCount: 7 }, { id: 'n10', title: 'Poems', pageCount: 5 },
     ],
   },
@@ -68,28 +45,75 @@ const demoData = {
   remindCount: 3,
 };
 
-global.window = global;
-const PixelHome = require(path.join(__dirname, '..', 'renderer', 'pixel-home.js'));
-
-for (const themeName of ['light', 'dark']) {
-  global.document = { documentElement: { dataset: { theme: themeName } } };
-  const ctx = makeCtx(PixelHome.W, PixelHome.H);
-  PixelHome._draw(ctx, {
-    data: demoData,
-    now: 140 * 37,
-    date: new Date(2026, 11, 12, 11, 24),
-    callbacks: { paletteOf: (bc) => bc.palette },
-  });
-  const ppm = path.join(outDir, `pixel-home-${themeName}.ppm`);
-  fs.writeFileSync(ppm, ctx.toPPM());
-  const png = path.join(outDir, `pixel-home-${themeName}.png`);
-  try {
-    execFileSync('python3', ['-c',
-      `from PIL import Image; im=Image.open(${JSON.stringify(ppm)}); ` +
-      `im.resize((im.width*${scale}, im.height*${scale}), Image.NEAREST).save(${JSON.stringify(png)})`]);
-    fs.unlinkSync(ppm);
-    console.log(png, `${PixelHome.W * scale}x${PixelHome.H * scale}`);
-  } catch (e) {
-    console.log(ppm, '(PIL unavailable, left as PPM)');
-  }
+function findElectron() {
+  const candidates = [
+    process.env.ELECTRON_PATH,
+    path.join(repo, 'node_modules', 'electron', 'dist', 'electron'),
+    path.join(repo, 'node_modules', 'electron', 'dist', 'Electron.app', 'Contents', 'MacOS', 'Electron'),
+    path.join(os.homedir(), 'workspace', 'mac-notes', 'node_modules', 'electron', 'dist', 'electron'),
+    path.join(os.homedir(), 'workspace', 'mac-notes', 'node_modules', 'electron', 'dist',
+      'Electron.app', 'Contents', 'MacOS', 'Electron'),
+  ].filter(Boolean);
+  return candidates.find((c) => fs.existsSync(c)) || null;
 }
+
+const electron = findElectron();
+if (!electron) {
+  console.error('No Electron binary found (set ELECTRON_PATH or install deps in ~/workspace/mac-notes).');
+  process.exit(1);
+}
+
+const W = 480, H = 300;
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pixel-demo-'));
+const page = `<!doctype html><meta charset="utf-8">
+<body style="margin:0;background:#888">
+<canvas id="c" width="${W * 4}" height="${H * 4}"
+  style="width:${W * scale}px;height:${H * scale}px;display:block"></canvas>
+<script src="${path.join(repo, 'renderer', 'pixel-home.js')}"></script>
+<script>
+  window.renderTheme = function (theme) {
+    document.documentElement.dataset.theme = theme;
+    PixelHome._draw(document.getElementById('c').getContext('2d'), {
+      data: ${JSON.stringify(demoData)},
+      now: 140 * 37,
+      date: new Date(2026, 11, 12, 11, 24),
+      callbacks: { paletteOf: function (bc) { return bc.palette; } },
+    });
+  };
+</script>`;
+fs.writeFileSync(path.join(tmp, 'page.html'), page);
+fs.writeFileSync(path.join(tmp, 'main.js'), `
+const { app, BrowserWindow } = require('electron');
+const fs = require('fs');
+const path = require('path');
+app.disableHardwareAcceleration();
+app.whenReady().then(async () => {
+  const win = new BrowserWindow({
+    width: ${W * scale}, height: ${H * scale}, show: false,
+    webPreferences: { offscreen: true },
+  });
+  await win.loadFile(path.join(__dirname, 'page.html'));
+  for (const theme of ['light', 'dark']) {
+    await win.webContents.executeJavaScript('renderTheme(' + JSON.stringify(theme) + ')');
+    await new Promise((r) => setTimeout(r, 250));
+    const img = await win.webContents.capturePage();
+    const png = path.join(${JSON.stringify(outDir)}, 'pixel-home-' + theme + '.png');
+    fs.writeFileSync(png, img.toPNG());
+    console.log(png, img.getSize().width + 'x' + img.getSize().height);
+  }
+  app.quit();
+}).catch((e) => { console.error(e); app.exit(1); });
+`);
+
+let cmd = electron;
+let args = ['--no-sandbox', path.join(tmp, 'main.js')];
+if (process.platform === 'linux' && !process.env.DISPLAY) {
+  try {
+    execFileSync('which', ['xvfb-run'], { stdio: 'pipe' });
+    args = ['-a', electron, ...args];
+    cmd = 'xvfb-run';
+  } catch (e) { /* fall through: Electron will report the missing display */ }
+}
+const res = spawnSync(cmd, args, { stdio: 'inherit', timeout: 120000 });
+fs.rmSync(tmp, { recursive: true, force: true });
+process.exit(res.status == null ? 1 : res.status);
