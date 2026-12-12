@@ -2467,9 +2467,8 @@
         await Store.savePage(state.currentBc, state.currentNb.meta.id, state.currentNb.pages[idx]);
       }
       setStatus('Saved ' + new Date().toLocaleTimeString('en-US'));
-      await Store.savePage(state.currentBc, state.currentNb.meta.id, page);
- setStatus('Saved'+ new Date().toLocaleTimeString('en-US'));
-      if (window.MacNotesWellness && page.id) window.MacNotesWellness.record('page', page.id);
+      const cp = currentPage();
+      if (window.MacNotesWellness && cp && cp.id) window.MacNotesWellness.record('page', cp.id);
     } catch (e) { setStatus('Save failed: ' + e.message); }
   }
   function pageTitleText() {

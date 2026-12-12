@@ -5,3 +5,4 @@ dist/
 ai-config.json
 # GitHub token for update checks — local only, never committed
 updater-token.json
+node_modules/

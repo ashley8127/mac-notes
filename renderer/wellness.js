@@ -57,7 +57,7 @@
     if (deps && deps.onDecorations) deps.onDecorations(next.decorations || []);
     if (!quiet && fresh.length && deps) {
       var b = fresh[0];
- deps.toast('Badge unlocked:'+ b.name +'—'+ b.decorName +'appeared in your room!');
+ deps.toast('Badge unlocked: ' + b.name + ' — ' + b.decorName + ' appeared in your room!');
     }
     renderPrompt();
     var panel = document.getElementById('journey-body');
