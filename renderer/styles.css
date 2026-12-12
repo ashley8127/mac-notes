@@ -120,7 +120,7 @@ html[data-theme="dark"] .room-status{background:rgba(42,46,74,.8)}
 .search-item:hover{background:var(--accent-soft)}
 .search-item b{display:block;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .search-item span{font-size:12px;color:var(--muted);display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-@media(max-width:1120px){.brand-pill span{display:none}}
+@media(max-width:1120px){.brand-pill>span{display:none}}
 @media(max-width:900px){
   .header-actions>*{width:118px;height:36px;flex-basis:118px}
   .search-box{flex-basis:118px;min-width:118px}.search-box input{height:36px}
@@ -1554,3 +1554,5 @@ html[data-theme="dark"] .mood-prompt{background:rgba(42,46,74,.94)}
 /* 0.7.1 round 4: notebook header buttons shrink, Export never cut */
 .nb-header .pill-btn{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
 @media(max-width:1420px){.nb-header{gap:5px;padding-left:12px;padding-right:12px}.nb-header .pill-btn{padding:6px 7px;font-size:11.5px}.nb-header .titles{flex:1 1 60px}}
+
+@media(max-width:1420px){.nb-header .status{display:none}}

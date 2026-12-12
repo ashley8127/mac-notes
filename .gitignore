@@ -1,8 +1,8 @@
-node_modules/
 dist/
 .DS_Store
 # Gemini API key config — provisioned locally, never committed
 ai-config.json
 # GitHub token for update checks — local only, never committed
 updater-token.json
-node_modules/
+
+node_modules
