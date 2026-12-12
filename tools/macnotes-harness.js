@@ -19,6 +19,10 @@
  *   (g) round 3 A4: page constants/defaults (app.js, draw.js, storage,
  *       index.html, styles.css), no page-size choice UI, PNG/PDF export
  *       dimensions (794x1123 CSS px = A4 at 96dpi; printToPDF 'A4')
+ *   (i) area eraser: partial erase splits ink/highlighter/shape strokes
+ *       (middle gone, ends remain), undo/redo + JSON persistence
+ *   (j) pinboard: pinned pictures have no washi tape (pin only), text
+ *       stickies keep theirs (styles.css)
  *   (h) round 3 English UI: renderer/index.html + renderer/app.js string
  *       literals must contain no Vietnamese diacritics. EXPECTED TO FAIL
  *       until the round-3 i18n work lands — it lists every offender
@@ -296,6 +300,7 @@ function drawChecks() {
     const ctx = {
       beginPath() {}, moveTo() {}, lineTo() {}, quadraticCurveTo() {},
       stroke() {}, clearRect() {}, setTransform() {}, save() {}, restore() {},
+      closePath() {}, ellipse() {}, arc() {}, fill() {}, fillRect() {},
     };
     const canvas = {
       style: {},
@@ -343,6 +348,82 @@ function drawChecks() {
     engine.setColor('#ff0000');
     engine.setSize(5);
     assert(engine.tool === 'pen' && engine.color === '#ff0000' && engine.size === 5, 'setter state wrong');
+  });
+  // (i) area eraser: erase the middle of a long stroke — the ends must
+  // remain as separate pieces (the old stroke eraser deleted it whole).
+  const longStroke = {
+    tool: 'pen', color: '#111111', size: 3,
+    points: Array.from({ length: 11 }, (_, i) => ({ x: 100 + i * 20, y: 100, p: 0.5 })),
+  };
+  check('eraser: partial erase splits ink stroke, ends remain', () => {
+    engine.loadStrokes([longStroke]);
+    engine.setSize(10); // eraser radius = size/2 + 4 = 9 page px
+    assert(engine.eraseAt(200, 100) === true, 'eraseAt reported no change');
+    const pieces = engine.getStrokes();
+    assert(pieces.length === 2, 'expected 2 pieces, got ' + pieces.length);
+    const xs = pieces.flatMap((s) => s.points.map((q) => q.x));
+    assert(Math.min(...xs) === 100 && Math.max(...xs) === 300,
+      'stroke ends did not remain: ' + Math.min(...xs) + '..' + Math.max(...xs));
+    assert(xs.every((x) => x < 195 || x > 205),
+      'ink remains in the erased middle: ' + xs.filter((x) => x >= 195 && x <= 205));
+    // Saved data is plain stroke JSON: a round-trip keeps the gap.
+    const saved = JSON.parse(JSON.stringify(pieces));
+    assert(saved.length === 2 && saved.every((s) => s.points.length > 1),
+      'split pieces did not survive JSON round-trip');
+    return 'middle erased, ends at x=100 and x=300 remain, JSON-safe';
+  });
+  check('eraser: undo restores whole stroke, redo re-splits', () => {
+    engine.undo();
+    assert(JSON.stringify(engine.getStrokes()) === JSON.stringify([longStroke]),
+      'undo did not restore the original stroke');
+    engine.redo();
+    assert(engine.getStrokes().length === 2, 'redo did not re-apply the split');
+  });
+  check('eraser: highlighter and shape partially erase', () => {
+    const hl = { tool: 'highlighter', color: '#FFE066', size: 3, points: longStroke.points };
+    const rect = { tool: 'shape', shape: 'rect', x1: 100, y1: 200, x2: 300, y2: 300, color: '#111111', size: 3 };
+    engine.loadStrokes([hl, rect]);
+    engine.setSize(10);
+    assert(engine.eraseAt(200, 100) === true, 'highlighter erase reported no change');
+    assert(engine.eraseAt(200, 200) === true, 'shape erase reported no change');
+    const out = engine.getStrokes();
+    const hlPieces = out.filter((s) => s.tool === 'highlighter');
+    assert(hlPieces.length === 2, 'highlighter pieces = ' + hlPieces.length);
+    assert(out.every((s) => s.tool !== 'shape'),
+      'touched shape was not converted to split pen pieces');
+    const near = out.flatMap((s) => s.points)
+      .filter((q) => Math.hypot(q.x - 200, q.y - 200) < 8);
+    assert(near.length === 0, 'shape ink remains at the erased spot');
+    assert(out.flatMap((s) => s.points).some((q) => q.x === 100 && q.y === 300),
+      'shape corner (100,300) did not remain');
+    return 'highlighter split in 2; rect outline split, corners remain';
+  });
+  check('eraser: untouched stroke is not deleted or densified', () => {
+    engine.loadStrokes([longStroke]);
+    engine.setSize(10);
+    assert(engine.eraseAt(200, 400) === false, 'erase far away reported a change');
+    assert(JSON.stringify(engine.getStrokes()) === JSON.stringify([longStroke]),
+      'untouched stroke changed');
+    assert(engine.canUndo() === false, 'no-op erase pushed history');
+  });
+}
+
+// ------------------------------------------------- (j) pinboard tape CSS
+function pinboardChecks() {
+  const css = fs.readFileSync(path.join(repoRoot, 'renderer', 'styles.css'), 'utf8');
+  check('pinboard: pinned picture has no washi tape (pin only)', () => {
+    const m = /\.pin-note-picture::after\{([^}]*)\}/.exec(css);
+    assert(m, 'no .pin-note-picture::after rule in styles.css');
+    assert(/content:\s*none/.test(m[1]) && /display:\s*none/.test(m[1]),
+      'picture tape rule does not remove the tape: ' + m[1]);
+    return '.pin-note-picture::after { content:none; display:none }';
+  });
+  check('pinboard: text sticky keeps its washi tape + pin', () => {
+    assert(/\.pin-note::after\{[^}]*--pin-washi/.test(css),
+      'text sticky washi rule (.pin-note::after) missing');
+    assert(/\.pin-note::before\{[^}]*--pin-head/.test(css),
+      'push-pin rule (.pin-note::before) missing');
+    return 'tape + glossy pin still styled for text stickies';
   });
 }
 
@@ -828,6 +909,7 @@ async function main() {
   storageChecks();
   organizerChecks();
   drawChecks();
+  pinboardChecks();
   await pdfChecks();
   ipcChecks();
   packageChecks();

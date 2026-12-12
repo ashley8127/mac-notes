@@ -46,8 +46,9 @@ with pen-tablet pressure support, PDF annotation, autosave — no account, no cl
   - **Reminders**: add / toggle / delete with due date-time,
     overdue highlighting.
   - **Pinboard**: stepped wood-frame pegboard-cork board inside
-    the rounded panel (washi corners, glossy pins, pretty empty state),
+    the rounded panel (washi corners on text stickies, glossy pins, pretty empty state),
     draggable sticky papernotes, pin a picture on white polaroid paper
+    (pin only, no washi tape on the photo)
     (older yellow picture notes display white too; text stickies keep their
     colours), draw on a papernote (editor overlay reusing the draw engine).
     Screenshots: `docs/shots/pinboard-light.png` / `pinboard-dark.png`.
@@ -60,7 +61,8 @@ with pen-tablet pressure support, PDF annotation, autosave — no account, no cl
   timetable / todo / weekly, plus subtle decorative patterns (stars, hearts,
   flowers, clouds, cherries, bows) under the handwriting; export composites
   template + pattern + strokes.
-- Drawing toolbar: pen, pencil, ink pen, highlighter, eraser, text, image,
+- Drawing toolbar: pen, pencil, ink pen, highlighter, area eraser
+  (erases where it passes, splitting strokes; Size sets its disc), text, image,
   line/rect/circle/triangle shapes, lasso, ruler — all via draw.js `setTool`;
   colors + custom color, sizes, undo/redo, zoom. Zoom box: draggable page
   region with a magnified writing panel. Stickers + washi tape: place, drag,
