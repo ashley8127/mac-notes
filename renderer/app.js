@@ -9,7 +9,7 @@
  'use strict';
   const $ = (id) => document.getElementById(id);
   const PAGE_W = 794, PAGE_H = 1123;
-  const TOOLS = ['pen', 'pencil', 'inkpen', 'highlighter', 'eraser', 'text', 'image',
+  const TOOLS = ['pen', 'pencil', 'inkpen', 'calligraphy', 'highlighter', 'eraser', 'text', 'image',
     'shape-line', 'shape-rect', 'shape-circle', 'shape-triangle',
     'shape-arrow', 'shape-star', 'shape-heart', 'lasso', 'ruler'];
   const INK_COLORS = ['#2B2135', '#C65D7B', '#E03131', '#F08C00', '#E9C46A', '#2F9E44',
@@ -35,7 +35,7 @@
    '#1971C2', '#2F9E44', '#E9A13B', '#F08C00', '#8A6D4B'];
   const SHORTCUT_ACTIONS = [
     ['undo', 'Undo'], ['redo', 'Redo'], ['pen', 'Pen'], ['pencil', 'Pencil'],
-    ['inkpen', 'Ink pen'], ['highlighter', 'Highlighter'], ['eraser', 'Eraser'],
+    ['inkpen', 'Ink pen'], ['calligraphy', 'Calligraphy pen'], ['highlighter', 'Highlighter'], ['eraser', 'Eraser'],
     ['lasso', 'Lasso'], ['ruler', 'Ruler'], ['text', 'Text'], ['new-page', 'New page'],
     ['prev-page', 'Previous page'], ['next-page', 'Next page'], ['overview', 'Page overview'],
   ];
@@ -61,6 +61,9 @@
       lastBackupName: null, lastError: null, busy: false },
     presenting: null, // {idx, cache:Map} while presentation mode is on
     modalLocked: false, penSettings: null,
+    nib: (() => { try { return localStorage.getItem('macnotes-nib') || 'flat'; } catch (e) { return 'flat'; } })(),
+    customStickers: [],
+    reading: { on: false, idx: 0, flipping: false, muted: false, audio: null, wasFullscreen: false },
     engine: null, pdfDoc: null, saveTimer: null, flipping: false,
     calCursor: null, calSelected: null, calNotes: {}, calEvents: [],
     pinNotes: [], goals: [], settings: { autoBackup: false, backupFolder: '', shortcuts: [] },
@@ -1315,6 +1318,16 @@
         const a = s.points[i - 1], b = s.points[i];
         ctx.lineWidth = Math.max(0.6,
           window.DrawEngine.penWidth(s.size || 3, b.p != null ? b.p : 0.5, s.pen) * scale);
+    if (s.tool === 'calligraphy') {
+      // Per-segment baked width + speed-gradient colour, so thumbnails
+      // and the zoom box show the same gradient as the page.
+      const baked = (window.DrawEngine && s.points.some((q) => q.w == null || q.c == null))
+        ? DrawEngine.computeCalligraphyPoints(s.points, s.size || 3, s.nib, s.color) : null;
+      ctx.lineCap = (window.DrawEngine && DrawEngine.calligraphyNib(s.nib).cap) || 'round';
+      for (let i = 1; i < s.points.length; i++) {
+        const a = s.points[i - 1], b = s.points[i];
+        ctx.strokeStyle = b.c || (baked && baked[i].c) || s.color || '#2B2135';
+        ctx.lineWidth = Math.max(0.5, (b.w != null ? b.w : (baked ? baked[i].w : (s.size || 3) * 2)) * scale);
         ctx.beginPath();
         ctx.moveTo(a.x * scale, a.y * scale);
         ctx.lineTo(b.x * scale, b.y * scale);
@@ -1328,6 +1341,10 @@
         ctx.moveTo(q.x * scale, q.y * scale);
         ctx.lineTo(q.x * scale + 0.1, q.y * scale);
         ctx.stroke();
+        ctx.strokeStyle = q.c || s.color || '#2B2135';
+        ctx.lineWidth = Math.max(0.5, (q.w || (s.size || 3) * 2) * scale);
+        ctx.beginPath(); ctx.moveTo(q.x * scale, q.y * scale);
+        ctx.lineTo(q.x * scale + 0.1, q.y * scale); ctx.stroke();
       }
       ctx.restore();
       return;
@@ -2544,6 +2561,7 @@
     state.engine = new DrawEngine($('draw-canvas'), { beautify: beautifyOn, onChange: () => { markDirty(); drawZoombox(); } });
     state.engine.resize(PAGE_W, PAGE_H);
     state.engine.setColor(state.color); state.engine.setSize(state.size);
+    if (state.engine.setCalligraphyNib) state.nib = state.engine.setCalligraphyNib(state.nib);
   }
   async function selectPage(idx, skipSave) {
     if (!skipSave) await saveCurrentPage();
@@ -3069,7 +3087,20 @@
       renderOverlay(page, slot); markDirty();
     };
     box.appendChild(del);
-    makeDraggable(box, img, () => false);
+    const resize = el('span', 'handle resize', '⤡'); resize.title = 'Drag to resize';
+    box.appendChild(resize);
+    makeDraggable(box, img, (e) => e.target.closest('.handle,.box-del'));
+    resize.addEventListener('pointerdown', (e) => {
+      e.preventDefault(); e.stopPropagation();
+      const startX = e.clientX, ow = img.w, oh = img.h;
+      const move = (ev) => {
+        img.w = Math.max(40, Math.min(PAGE_W - img.x, ow + (ev.clientX - startX) / state.zoom));
+        img.h = Math.max(24, oh * img.w / ow);
+        box.style.width = img.w + 'px'; box.style.height = img.h + 'px';
+      };
+      const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); markDirty(); };
+      window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
+    });
     return box;
   }
   function washiBackground(st) {
@@ -3095,6 +3126,11 @@
     if (st.kind === 'washi') {
       const tape = el('div', 'washi'); tape.style.background = washiBackground(st);
       box.appendChild(tape);
+    } else if (typeof st.content === 'string' && st.content.indexOf('data:image/') === 0) {
+      const img = document.createElement('img');
+      img.className = 'sticker-img'; img.src = st.content; img.alt = st.name || 'Custom sticker';
+      img.draggable = false;
+      box.appendChild(img);
     } else {
       const emoji = el('span', 'sticker-emoji', st.content || '🌸');
       emoji.style.fontSize = Math.min(st.w, st.h) * 0.92 + 'px';
@@ -3128,7 +3164,9 @@
       const startX = e.clientX, startY = e.clientY, ow = st.w, oh = st.h;
       const move = (ev) => {
         st.w = Math.max(28, ow + (ev.clientX - startX) / state.zoom);
-        st.h = st.kind === 'washi' ? Math.max(18, oh + (ev.clientY - startY) / state.zoom) : st.w;
+        st.h = st.kind === 'washi'
+          ? Math.max(18, oh + (ev.clientY - startY) / state.zoom)
+          : (st.aspect ? Math.max(20, st.w / st.aspect) : st.w);
         place();
         const emoji = box.querySelector('.sticker-emoji');
         if (emoji) emoji.style.fontSize = Math.min(st.w, st.h) * 0.92 + 'px';
@@ -3182,8 +3220,206 @@
       washiRow.appendChild(b);
     });
     modal.body.appendChild(field('Washi tape', washiRow));
+
+    // Custom sticker library (saved in settings, rides in backups).
+    const mineHead = el('div', 'row-gap');
+    const createBtn = el('button', 'pill-btn solid', '＋ Create sticker from a picture');
+    createBtn.onclick = () => stickerCreatorModal();
+    mineHead.appendChild(createBtn);
+    modal.body.appendChild(field('My stickers', mineHead));
+    if (!state.customStickers.length) {
+      modal.body.appendChild(el('p', 'muted small',
+        'No custom stickers yet — create one from a picture (crop it, remove its background), then reuse it on any page.'));
+    } else {
+      const mine = el('div', 'custom-sticker-grid');
+      state.customStickers.forEach((sticker) => {
+        const b = el('button', 'custom-sticker');
+        b.title = 'Stick “' + sticker.name + '” on the page';
+        const img = document.createElement('img'); img.src = sticker.dataUrl; img.alt = sticker.name;
+        b.appendChild(img);
+        b.appendChild(el('span', 'cs-name', sticker.name));
+        const del = el('span', 'cs-del', '×');
+        del.title = 'Delete from my stickers';
+        del.onclick = async (e) => {
+          e.stopPropagation();
+          state.customStickers = state.customStickers.filter((x) => x.id !== sticker.id);
+          await saveCustomStickers();
+          stickerModal(); // re-render the library
+          toast('Sticker deleted');
+        };
+        b.appendChild(del);
+        b.onclick = () => { closeModal(); placeCustomSticker(sticker); };
+        mine.appendChild(b);
+      });
+      modal.body.appendChild(mine);
+    }
     const close = el('button', 'pill-btn', 'Close'); close.onclick = closeModal;
     modal.actions.appendChild(close);
+  }
+  async function saveCustomStickers() {
+    if (window.InkReading) {
+      state.customStickers = InkReading.normalizeCustomStickers(state.customStickers);
+    }
+    try {
+      const res = await Store.saveSettings({ customStickers: state.customStickers });
+      if (res && !Array.isArray(res.customStickers)) throw new Error('older backend');
+      state._stickersFromSettings = true;
+    } catch (e) {
+      // Older backend: keep the library in localStorage instead.
+      try { localStorage.setItem('macnotes-custom-stickers', JSON.stringify(state.customStickers)); }
+      catch (err) { toast('Couldn’t save the sticker library (storage full?)'); }
+    }
+  }
+  function placeCustomSticker(sticker) {
+    const page = currentPage(); if (!page) return;
+    const img = new Image();
+    img.onload = () => {
+      const aspect = img.naturalWidth / Math.max(1, img.naturalHeight);
+      const fit = window.InkReading
+        ? InkReading.fitWithin(img.naturalWidth, img.naturalHeight, 190, 190, { upscale: true })
+        : { w: 150, h: 150 };
+      page.stickers = page.stickers || [];
+      page.stickers.push({ id: crypto.randomUUID(), kind: 'sticker', content: sticker.dataUrl,
+        name: sticker.name, custom: true, aspect,
+        x: PAGE_W / 2 - fit.w / 2, y: 250, w: fit.w, h: fit.h, rotation: 0, color: null });
+      renderOverlay(page); markDirty();
+      toast('Sticker placed — drag to move, ↻ rotate, ⤡ resize');
+    };
+    img.onerror = () => toast('That sticker picture could not be loaded');
+    img.src = sticker.dataUrl;
+  }
+  /* Create a sticker: upload (or paste) a picture, crop with the
+     sliders, optionally remove the background (edge flood-fill), then
+     save it to the library and/or place it straight away. */
+  function stickerCreatorModal() {
+    const modal = openModal('Create a sticker',
+      'Pick a picture — or press Cmd+V to paste one. Crop it, remove the background if you like, then save it to My stickers.', true);
+    let source = null; // canvas with the decoded picture
+    let finalCanvas = null;
+    const previewWrap = el('div', 'sticker-create-preview');
+    const preview = document.createElement('canvas');
+    preview.width = 420; preview.height = 240;
+    previewWrap.appendChild(preview);
+    const nameInput = el('input'); nameInput.type = 'text'; nameInput.placeholder = 'Sticker name (e.g. sleepy cat)';
+    const fileInput = el('input'); fileInput.type = 'file'; fileInput.accept = 'image/*';
+    const crop = { left: 0, top: 0, right: 0, bottom: 0 };
+    const sliders = el('div', 'crop-sliders');
+    [['left', 'Crop left'], ['right', 'Crop right'], ['top', 'Crop top'], ['bottom', 'Crop bottom']]
+      .forEach(([key, label]) => {
+        const lab = el('label', null, label);
+        const range = el('input'); range.type = 'range'; range.min = '0'; range.max = '45'; range.value = '0';
+        range.oninput = () => { crop[key] = parseInt(range.value, 10) / 100; renderPreview(); };
+        lab.appendChild(range);
+        sliders.appendChild(lab);
+      });
+    const bgRow = el('label', 'check-row');
+    const bgCheck = el('input'); bgCheck.type = 'checkbox'; bgCheck.checked = true;
+    bgRow.append(bgCheck, document.createTextNode('Remove background (works best on a plain backdrop)'));
+    const tolLab = el('label', null, 'Background strength');
+    const tol = el('input'); tol.type = 'range'; tol.min = '12'; tol.max = '95'; tol.value = '42';
+    tolLab.appendChild(tol);
+    const tolWrap = el('div', 'crop-sliders'); tolWrap.appendChild(tolLab);
+    bgCheck.onchange = renderPreview;
+    tol.oninput = renderPreview;
+
+    function renderPreview() {
+      const ctx = preview.getContext('2d');
+      ctx.clearRect(0, 0, preview.width, preview.height);
+      finalCanvas = null;
+      if (!source) {
+        ctx.fillStyle = '#9A7386'; ctx.font = '700 15px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('Your sticker preview will appear here', preview.width / 2, preview.height / 2);
+        return;
+      }
+      const rect = window.InkReading
+        ? InkReading.cropRectFromFractions(source.width, source.height, crop)
+        : { x: 0, y: 0, w: source.width, h: source.height };
+      let work = document.createElement('canvas');
+      work.width = rect.w; work.height = rect.h;
+      const wctx = work.getContext('2d');
+      wctx.drawImage(source, rect.x, rect.y, rect.w, rect.h, 0, 0, rect.w, rect.h);
+      if (bgCheck.checked && window.InkReading) {
+        try {
+          const imageData = wctx.getImageData(0, 0, work.width, work.height);
+          InkReading.removeBackgroundEdges(imageData.data, work.width, work.height,
+            { tolerance: parseInt(tol.value, 10) });
+          wctx.putImageData(imageData, 0, 0);
+          const bounds = InkReading.findTrimBounds(imageData.data, work.width, work.height, { pad: 3 });
+          if (bounds && (bounds.w < work.width || bounds.h < work.height)) {
+            const trimmed = document.createElement('canvas');
+            trimmed.width = bounds.w; trimmed.height = bounds.h;
+            trimmed.getContext('2d').drawImage(work, bounds.x, bounds.y, bounds.w, bounds.h, 0, 0, bounds.w, bounds.h);
+            work = trimmed;
+          }
+        } catch (e) { /* keep the cropped picture as-is */ }
+      }
+      // Cap the saved sticker at 512px so the library stays light.
+      const fit = window.InkReading
+        ? InkReading.fitWithin(work.width, work.height, 512, 512) : { w: work.width, h: work.height };
+      finalCanvas = document.createElement('canvas');
+      finalCanvas.width = fit.w; finalCanvas.height = fit.h;
+      finalCanvas.getContext('2d').drawImage(work, 0, 0, fit.w, fit.h);
+      const pFit = window.InkReading
+        ? InkReading.fitWithin(work.width, work.height, 420, 280, { upscale: true })
+        : { w: 320, h: 220 };
+      preview.width = pFit.w; preview.height = pFit.h;
+      preview.getContext('2d').drawImage(work, 0, 0, pFit.w, pFit.h);
+    }
+    async function loadBlob(blob, suggestedName) {
+      try {
+        const img = await loadImageBlob(blob);
+        const fit = window.InkReading
+          ? InkReading.fitWithin(img.naturalWidth, img.naturalHeight, 1000, 1000)
+          : { w: img.naturalWidth, h: img.naturalHeight };
+        source = document.createElement('canvas');
+        source.width = fit.w; source.height = fit.h;
+        source.getContext('2d').drawImage(img, 0, 0, fit.w, fit.h);
+        if (suggestedName && !nameInput.value) {
+          nameInput.value = suggestedName.replace(/\.[a-z0-9]+$/i, '').replace(/[-_]+/g, ' ').slice(0, 60);
+        }
+        renderPreview();
+      } catch (e) { toast('Couldn’t load that picture'); }
+    }
+    fileInput.onchange = () => {
+      const file = fileInput.files && fileInput.files[0];
+      if (file) loadBlob(file, file.name);
+    };
+    state._stickerCreatorPaste = (blob) => {
+      if (!document.body.contains(preview)) { state._stickerCreatorPaste = null; return false; }
+      loadBlob(blob, 'Pasted sticker');
+      return true;
+    };
+    const cleanup = () => { state._stickerCreatorPaste = null; };
+    async function save(place) {
+      if (!finalCanvas) { toast('Pick a picture first'); return; }
+      const sticker = {
+        id: crypto.randomUUID(),
+        name: nameInput.value.trim() || 'My sticker',
+        dataUrl: finalCanvas.toDataURL('image/png'),
+        createdAt: Date.now(),
+      };
+      state.customStickers.unshift(sticker);
+      await saveCustomStickers();
+      cleanup(); closeModal();
+      toast('Saved to My stickers 🌸');
+      if (place) placeCustomSticker(sticker);
+      else stickerModal();
+    }
+    modal.body.appendChild(field('Picture', fileInput));
+    modal.body.appendChild(field('Preview', previewWrap));
+    modal.body.appendChild(field('Crop', sliders));
+    modal.body.appendChild(bgRow);
+    modal.body.appendChild(tolWrap);
+    modal.body.appendChild(field('Name', nameInput));
+    const cancel = el('button', 'pill-btn', 'Cancel');
+    cancel.onclick = () => { cleanup(); stickerModal(); };
+    const saveBtn = el('button', 'pill-btn', 'Save to My stickers');
+    saveBtn.onclick = () => save(false);
+    const savePlace = el('button', 'pill-btn solid', 'Save & place on page');
+    savePlace.onclick = () => save(true);
+    modal.actions.append(cancel, saveBtn, savePlace);
+    renderPreview();
   }
 
   /* ---------------- zoom box ---------------- */
@@ -3257,13 +3493,14 @@
         eng.beginEraseGesture(pos.x, pos.y, state.size / 2 + 4);
         drawZoombox(); return;
       }
-      const tool = ['pen', 'pencil', 'inkpen', 'highlighter'].includes(state.tool) ? state.tool : 'pen';
+      const tool = ['pen', 'pencil', 'inkpen', 'calligraphy', 'highlighter'].includes(state.tool) ? state.tool : 'pen';
       const pen = currentPenSettings();
       const p0 = e.pressure > 0 ? e.pressure : 0.5;
       state.zoombox.drawing = { tool, color: state.color, size: state.size,
-        points: [{ x: pos.x, y: pos.y,
+        points: [{ x: pos.x, y: pos.y, t: e.timeStamp || Date.now(),
           p: tool === 'pen' && window.DrawEngine ? window.DrawEngine.adjustPressure(p0, pen) : p0 }] };
       if (tool === 'pen') state.zoombox.drawing.pen = { minWidth: pen.minWidth, maxWidth: pen.maxWidth };
+      if (tool === 'calligraphy') state.zoombox.drawing.nib = state.nib;
       drawZoombox();
     });
     cv.addEventListener('pointermove', (e) => {
@@ -3294,6 +3531,11 @@
       const eng2 = activeEngine();
       if (!state.zoombox.drawing || !eng2) return;
       const strokes = eng2.getStrokes();
+      if (state.zoombox.drawing.tool === 'calligraphy' && window.DrawEngine) {
+        const baked = DrawEngine.computeCalligraphyPoints(state.zoombox.drawing.points,
+          state.zoombox.drawing.size, state.zoombox.drawing.nib, state.zoombox.drawing.color);
+        state.zoombox.drawing.points.forEach((q, i) => { q.w = baked[i].w; q.c = baked[i].c; });
+      }
       strokes.push(state.zoombox.drawing);
       state.zoombox.drawing = null;
       eng2.loadStrokes(strokes);
@@ -3306,6 +3548,8 @@
   /* ---------------- toolbar ---------------- */
   function setTool(tool) {
     state.tool = tool;
+    const nibGroup = $('nib-group');
+    if (nibGroup) nibGroup.classList.toggle('hidden', tool !== 'calligraphy');
     document.querySelectorAll('#tool-buttons [data-tool]').forEach((b) =>
       b.classList.toggle('active', b.dataset.tool === tool));
     [state.engine, state.engineR].forEach((eng) => {
@@ -3315,6 +3559,95 @@
       const els = slotEls(slot);
       els.draw.style.pointerEvents = (tool === 'text' || tool === 'image') ? 'none' : 'auto';
       els.overlay.style.pointerEvents = (tool === 'text' || tool === 'image') ? 'auto' : 'none';
+    });
+  }
+  /* ---------------- clipboard paste ----------------
+     Cmd+V with an image on the clipboard drops it on the page:
+     whitespace/screenshot borders are auto-trimmed, the image is
+     resized to fit the page, and it lands movable (drag) and
+     resizable (⤡). Text paste into text boxes is untouched. */
+  function loadImageBlob(blob) {
+    return new Promise((res, rej) => {
+      const url = URL.createObjectURL(blob);
+      const img = new Image();
+      img.onload = () => { URL.revokeObjectURL(url); res(img); };
+      img.onerror = (e) => { URL.revokeObjectURL(url); rej(e); };
+      img.src = url;
+    });
+  }
+  // Decode + (optionally) trim borders + cap resolution.
+  // -> { dataUrl, srcW, srcH, trimmed }
+  async function processImageBlob(blob, opts) {
+    opts = opts || {};
+    const img = await loadImageBlob(blob);
+    const cap = window.InkReading
+      ? InkReading.fitWithin(img.naturalWidth, img.naturalHeight, 2400, 2400)
+      : { w: img.naturalWidth, h: img.naturalHeight };
+    const full = document.createElement('canvas');
+    full.width = cap.w; full.height = cap.h;
+    const fctx = full.getContext('2d');
+    fctx.drawImage(img, 0, 0, cap.w, cap.h);
+    let rect = { x: 0, y: 0, w: cap.w, h: cap.h };
+    let trimmed = false;
+    if (opts.trim !== false && window.InkReading) {
+      try {
+        const bounds = InkReading.findTrimBounds(
+          fctx.getImageData(0, 0, cap.w, cap.h).data, cap.w, cap.h, { pad: 2 });
+        if (bounds && (bounds.w < cap.w * 0.985 || bounds.h < cap.h * 0.985)) {
+          rect = bounds; trimmed = true;
+        }
+      } catch (e) { /* tainted/oversized: keep the full image */ }
+    }
+    const outFit = window.InkReading
+      ? InkReading.fitWithin(rect.w, rect.h, opts.maxPx || 1400, opts.maxPx || 1400)
+      : { w: rect.w, h: rect.h };
+    const out = document.createElement('canvas');
+    out.width = outFit.w; out.height = outFit.h;
+    out.getContext('2d').drawImage(full, rect.x, rect.y, rect.w, rect.h, 0, 0, outFit.w, outFit.h);
+    return { dataUrl: out.toDataURL('image/png'), srcW: rect.w, srcH: rect.h, trimmed };
+  }
+  async function insertPastedImage(blob) {
+    const page = currentPage(); if (!page) return;
+    try {
+      const processed = await processImageBlob(blob, { trim: true });
+      const fit = window.InkReading
+        ? InkReading.fitWithin(processed.srcW, processed.srcH, PAGE_W - 140, PAGE_H - 280, { upscale: true })
+        : { w: 420, h: 300 };
+      // Small pastes (icons, snippets) should not blow up to full width.
+      const w = Math.min(fit.w, Math.max(processed.srcW, 180));
+      const h = Math.round(fit.h * w / fit.w);
+      const place = window.InkReading
+        ? InkReading.centeredPlacement(w, h, PAGE_W, PAGE_H) : { x: 90, y: 160 };
+      page.images = page.images || [];
+      page.images.push({ id: crypto.randomUUID(), x: place.x, y: place.y, w, h,
+        dataUrl: processed.dataUrl, pasted: true });
+      renderOverlay(page);
+      setTool('image'); // overlay interactive: drag to move, ⤡ to resize
+      markDirty();
+      toast(processed.trimmed
+        ? 'Pasted image — borders trimmed, fitted to the page. Drag to move it.'
+        : 'Pasted image — fitted to the page. Drag to move it.');
+    } catch (e) {
+      toast('Couldn’t paste that image: ' + (e.message || e));
+    }
+  }
+  function wirePaste() {
+    document.addEventListener('paste', (e) => {
+      const items = (e.clipboardData && e.clipboardData.items) || [];
+      let blob = null;
+      for (const item of items) {
+        if (item.type && item.type.indexOf('image/') === 0) { blob = item.getAsFile(); break; }
+      }
+      if (!blob) return; // plain text paste: leave it alone
+      if (state._stickerCreatorPaste && state._stickerCreatorPaste(blob)) {
+        e.preventDefault();
+        return;
+      }
+      if (state.view !== 'notebook' || state.reading.on) return;
+      if (e.target.closest && e.target.closest('input,textarea,select,[contenteditable="true"]')) return;
+      if ($('modal-root').firstChild) return;
+      e.preventDefault();
+      insertPastedImage(blob);
     });
   }
   async function insertImageOnPage(name, dataBase64) {
@@ -3361,6 +3694,24 @@
 
     $('btn-undo').onclick = () => { const eng = activeEngine(); if (eng) { eng.undo(); markDirty(); } };
     $('btn-redo').onclick = () => { const eng = activeEngine(); if (eng) { eng.redo(); markDirty(); } };
+    const nibSelect = $('nib-select');
+    if (nibSelect && window.DrawEngine && DrawEngine.CALLIGRAPHY_NIBS) {
+      DrawEngine.CALLIGRAPHY_NIBS.forEach((nib) => {
+        const opt = el('option', null, nib.label); opt.value = nib.id;
+        nibSelect.appendChild(opt);
+      });
+      nibSelect.value = DrawEngine.calligraphyNib(state.nib).id;
+      state.nib = nibSelect.value;
+      nibSelect.onchange = () => {
+        state.nib = nibSelect.value;
+        try { localStorage.setItem('macnotes-nib', state.nib); } catch (e) { /* noop */ }
+        if (state.engine && state.engine.setCalligraphyNib) state.engine.setCalligraphyNib(state.nib);
+        toast('Nib: ' + DrawEngine.calligraphyNib(state.nib).label + ' — slow = deep ink, fast = light');
+      };
+    }
+
+    $('btn-undo').onclick = () => { if (state.engine) { state.engine.undo(); markDirty(); } };
+    $('btn-redo').onclick = () => { if (state.engine) { state.engine.redo(); markDirty(); } };
     $('size-range').oninput = (e) => {
       state.size = parseInt(e.target.value, 10);
       $('size-label').textContent = state.size;
@@ -3545,6 +3896,11 @@
       if (st.kind === 'washi') {
         ctx.globalAlpha = 0.62; ctx.fillStyle = st.color || '#EFA8BE';
         ctx.fillRect(-st.w / 2, -st.h / 2, st.w, st.h);
+      } else if (typeof st.content === 'string' && st.content.indexOf('data:image/') === 0) {
+        try {
+          const im = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = st.content; });
+          ctx.drawImage(im, -st.w / 2, -st.h / 2, st.w, st.h);
+        } catch (e) { /* skip broken sticker */ }
       } else {
         ctx.font = Math.min(st.w, st.h) * 0.92 + 'px sans-serif';
         ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
@@ -3678,6 +4034,191 @@
       printRoot.remove();
       document.body.classList.remove('printing');
     }
+  }
+
+
+  /* ---------------- reading mode ----------------
+     Flip through the notebook like a book: fullscreen-ish overlay,
+     3D leaf turn, synthesized paper sound (WebAudio noise, no audio
+     asset, mutable), keyboard / swipe / page-edge click. The page
+     image is the same composite used for PNG export, so paper,
+     ink (incl. calligraphy gradients), images, stickers and text
+     all show exactly as written. */
+  function readingMuted() {
+    try { return localStorage.getItem('macnotes-reading-muted') === '1'; } catch (e) { return false; }
+  }
+  function updateReadingSoundBtn() {
+    const btn = $('btn-reading-sound');
+    if (btn) btn.textContent = state.reading.muted ? '🔇 Sound off' : '🔊 Sound on';
+  }
+  function playPaperSound() {
+    if (state.reading.muted) return;
+    try {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return;
+      if (!state.reading.audio) state.reading.audio = new Ctx();
+      const ctx = state.reading.audio;
+      if (ctx.state === 'suspended') ctx.resume();
+      const plan = window.InkReading ? InkReading.paperSoundPlan()
+        : { duration: 0.42, gain: [{ t: 0, v: 0 }, { t: 0.2, v: 0.85 }, { t: 0.42, v: 0 }],
+            filterHz: [{ t: 0, v: 500 }, { t: 0.2, v: 1700 }, { t: 0.42, v: 650 }],
+            filterQ: 0.9, peakGain: 0.16 };
+      const len = Math.max(1, Math.floor(ctx.sampleRate * plan.duration));
+      const buffer = ctx.createBuffer(1, len, ctx.sampleRate);
+      const data = buffer.getChannelData(0);
+      let last = 0;
+      for (let i = 0; i < len; i++) {
+        // Slightly pink-ish noise reads as paper, white noise as hiss.
+        const white = Math.random() * 2 - 1;
+        last = last * 0.72 + white * 0.28;
+        data[i] = last * 2.4;
+      }
+      const src = ctx.createBufferSource(); src.buffer = buffer;
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass'; filter.Q.value = plan.filterQ;
+      const gain = ctx.createGain();
+      const t0 = ctx.currentTime;
+      plan.filterHz.forEach((k, i) => {
+        if (i === 0) filter.frequency.setValueAtTime(k.v, t0 + k.t);
+        else filter.frequency.linearRampToValueAtTime(k.v, t0 + k.t);
+      });
+      plan.gain.forEach((k, i) => {
+        if (i === 0) gain.gain.setValueAtTime(k.v * plan.peakGain, t0 + k.t);
+        else gain.gain.linearRampToValueAtTime(k.v * plan.peakGain, t0 + k.t);
+      });
+      src.connect(filter); filter.connect(gain); gain.connect(ctx.destination);
+      src.start(t0); src.stop(t0 + plan.duration + 0.05);
+    } catch (e) { /* sound is decoration; never break the flip */ }
+  }
+  async function readingPageImage(idx) {
+    if (idx !== state.currentPageIdx) await selectPage(idx, true);
+    const page = currentPage();
+    const canvas = await compositePageCanvas(page);
+    return canvas.toDataURL('image/png');
+  }
+  function updateReadingChrome() {
+    const count = state.currentNb ? state.currentNb.pages.length : 0;
+    $('reading-title').textContent = state.currentNb ? state.currentNb.meta.title : 'Reading';
+    $('reading-page-label').textContent = 'Page ' + (state.reading.idx + 1) + ' of ' + count;
+    $('btn-reading-prev').disabled = state.reading.idx <= 0;
+    $('btn-reading-next').disabled = state.reading.idx >= count - 1;
+  }
+  async function openReading() {
+    if (!state.currentNb || state.reading.on) return;
+    await saveCurrentPage();
+    state.reading.on = true;
+    state.reading.idx = state.currentPageIdx;
+    state.reading.muted = readingMuted();
+    state.reading.wasFullscreen = false;
+    updateReadingSoundBtn();
+    $('reading-mode').classList.remove('hidden');
+    $('reading-leaf').classList.add('hidden');
+    updateReadingChrome();
+    try {
+      $('reading-page-img').src = await readingPageImage(state.reading.idx);
+    } catch (e) {
+      state.reading.on = false;
+      $('reading-mode').classList.add('hidden');
+      toast('Couldn’t open reading mode: ' + e.message);
+      return;
+    }
+    const overlay = $('reading-mode');
+    if (overlay.requestFullscreen) {
+      try { await overlay.requestFullscreen(); } catch (e) { /* overlay alone is fullscreen-ish */ }
+    }
+  }
+  async function closeReading() {
+    if (!state.reading.on) return;
+    state.reading.on = false;
+    state.reading.flipping = false;
+    $('reading-mode').classList.add('hidden');
+    $('reading-leaf').classList.add('hidden');
+    if (document.fullscreenElement && document.exitFullscreen) {
+      try { await document.exitFullscreen(); } catch (e) { /* noop */ }
+    }
+    // Land back in the notebook on the page you stopped reading.
+    if (state.currentNb) {
+      await selectPage(state.reading.idx, true);
+      renderPageList();
+    }
+  }
+  async function turnReading(delta) {
+    if (!state.reading.on || state.reading.flipping || !state.currentNb) return;
+    const count = state.currentNb.pages.length;
+    const target = window.InkReading
+      ? InkReading.readingStep(state.reading.idx, delta, count)
+      : Math.max(0, Math.min(count - 1, state.reading.idx + delta));
+    if (target === state.reading.idx) return;
+    state.reading.flipping = true;
+    const oldSrc = $('reading-page-img').src;
+    try {
+      const newSrc = await readingPageImage(target);
+      state.reading.idx = target;
+      $('reading-page-img').src = newSrc;
+      const leaf = $('reading-leaf');
+      $('reading-leaf-img').src = oldSrc;
+      leaf.className = 'reading-leaf ' + (delta > 0 ? 'next' : 'prev');
+      updateReadingChrome();
+      playPaperSound();
+      setTimeout(() => {
+        leaf.classList.add('hidden');
+        state.reading.flipping = false;
+      }, 660);
+    } catch (e) {
+      state.reading.flipping = false;
+      toast('Couldn’t turn the page: ' + e.message);
+    }
+  }
+  function wireReading() {
+    $('btn-reading').onclick = openReading;
+    $('btn-reading-exit').onclick = closeReading;
+    $('btn-reading-prev').onclick = () => turnReading(-1);
+    $('btn-reading-next').onclick = () => turnReading(1);
+    $('btn-reading-sound').onclick = () => {
+      state.reading.muted = !state.reading.muted;
+      try { localStorage.setItem('macnotes-reading-muted', state.reading.muted ? '1' : '0'); } catch (e) { /* noop */ }
+      updateReadingSoundBtn();
+      if (!state.reading.muted) playPaperSound();
+    };
+    document.addEventListener('keydown', (e) => {
+      if (!state.reading.on) return;
+      if (e.key === 'Escape') { e.preventDefault(); closeReading(); }
+      else if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') {
+        e.preventDefault(); turnReading(1);
+      } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
+        e.preventDefault(); turnReading(-1);
+      } else if (e.key === 'Home') { e.preventDefault(); turnReading(-state.reading.idx); }
+      else if (e.key === 'End' && state.currentNb) {
+        e.preventDefault();
+        turnReading(state.currentNb.pages.length - 1 - state.reading.idx);
+      }
+    });
+    const book = $('reading-book');
+    let down = null;
+    book.addEventListener('pointerdown', (e) => { down = { x: e.clientX, y: e.clientY }; });
+    book.addEventListener('pointerup', (e) => {
+      if (!down || !state.reading.on) return;
+      const dx = e.clientX - down.x, dy = e.clientY - down.y;
+      down = null;
+      const dir = window.InkReading ? InkReading.swipeDirection(dx, dy) : 0;
+      if (dir) { turnReading(dir); return; }
+      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) {
+        // Click a page edge to turn, like tapping a book corner.
+        const r = book.getBoundingClientRect();
+        const rel = (e.clientX - r.left) / Math.max(1, r.width);
+        if (rel > 0.78) turnReading(1);
+        else if (rel < 0.22) turnReading(-1);
+      }
+    });
+    document.addEventListener('fullscreenchange', () => {
+      if (document.fullscreenElement === $('reading-mode')) {
+        state.reading.wasFullscreen = true;
+      } else if (state.reading.on && state.reading.wasFullscreen && !document.fullscreenElement) {
+        // Esc left fullscreen: treat it as leaving reading mode.
+        state.reading.wasFullscreen = false;
+        closeReading();
+      }
+    });
   }
 
   /* ---------------- settings: backup + shortcuts ---------------- */
@@ -3910,6 +4451,19 @@
   function maybePromptProfile() {
     if (!state.settingsLoaded || state.profile || state.profilePromptDismissed) return;
     profileModal({ firstRun: true });
+        if (Array.isArray(s.customStickers)) {
+          state._stickersFromSettings = true;
+          state.customStickers = window.InkReading
+            ? InkReading.normalizeCustomStickers(s.customStickers) : s.customStickers;
+        }
+      }
+    } catch (e) { /* older backend: defaults */ }
+    if (!state._stickersFromSettings && !state.customStickers.length) {
+      try {
+        const local = JSON.parse(localStorage.getItem('macnotes-custom-stickers') || '[]');
+        if (window.InkReading) state.customStickers = InkReading.normalizeCustomStickers(local);
+      } catch (e) { /* no local library */ }
+    }
   }
   function comboOf(e) {
     const parts = [];
@@ -3946,6 +4500,7 @@
         }
         return;
       }
+      if (state.reading.on) return; // reading mode owns the keyboard
       const typing = e.target.closest('input,textarea,select,[contenteditable="true"]');
       const mod = e.ctrlKey || e.metaKey;
       if (mod && e.key.toLowerCase() === 'z' && state.view === 'notebook' && activeEngine()) {
@@ -3961,7 +4516,7 @@
       const hit = (state.settings.shortcuts || []).find((s) => s.key && s.key === combo);
       if (hit) { e.preventDefault(); runShortcutAction(hit.action); return; }
       if (state.view !== 'notebook') return;
-      const keyMap = { p: 'pen', h: 'highlighter', e: 'eraser', t: 'text', l: 'lasso', r: 'ruler' };
+      const keyMap = { p: 'pen', c: 'calligraphy', h: 'highlighter', e: 'eraser', t: 'text', l: 'lasso', r: 'ruler' };
       if (!mod && keyMap[e.key.toLowerCase()]) setTool(keyMap[e.key.toLowerCase()]);
       if (e.key === 'ArrowLeft') navPage(-1);
       if (e.key === 'ArrowRight') navPage(1);
@@ -4495,6 +5050,7 @@
         autoBackup: autoCheck.checked,
         backupFolder: state.settings.backupFolder || '',
         shortcuts: slots.map((s) => ({ key: s.key, action: s.select.value })).filter((s) => s.key),
+        customStickers: state.customStickers,
       };
       try { await Store.saveSettings(state.settings); toast('Settings saved '); }
       catch (e) { toast('Could not save settings — shortcuts apply for this session only'); }
@@ -4635,6 +5191,8 @@
     wireWhiteboard();
     wireToolbar();
     wirePresentation();
+    wirePaste();
+    wireReading();
     wireZoombox();
     wireSpreadSidebar();
     wireScratch();

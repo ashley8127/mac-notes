@@ -825,6 +825,28 @@ function sanitizeShortcuts(raw) {
   }
   return out;
 }
+/* Custom sticker library: user-made stickers (PNG data URLs) saved in
+   settings.json so they ride along in library backups. Validated and
+   capped here — the renderer is not trusted with unbounded blobs. */
+const MAX_CUSTOM_STICKERS = 80;
+const MAX_STICKER_DATA_URL = 1600000; // chars, ~1.2MB of PNG
+function sanitizeCustomStickers(list) {
+  if (!Array.isArray(list)) return null;
+  const out = [];
+  for (const item of list) {
+    if (out.length >= MAX_CUSTOM_STICKERS) break;
+    if (!item || typeof item !== 'object') continue;
+    if (typeof item.dataUrl !== 'string' || item.dataUrl.length > MAX_STICKER_DATA_URL ||
+        !/^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(item.dataUrl)) continue;
+    out.push({
+      id: typeof item.id === 'string' && item.id ? item.id.slice(0, 80) : 'sticker-' + out.length,
+      name: (typeof item.name === 'string' && item.name.trim() ? item.name.trim() : 'My sticker').slice(0, 60),
+      dataUrl: item.dataUrl,
+      createdAt: typeof item.createdAt === 'number' && Number.isFinite(item.createdAt) ? item.createdAt : 0,
+    });
+  }
+  return out;
+}
 
 function getSettings(baseDir) {
   const data = readJson(settingsFile(baseDir), null) || {};
@@ -835,6 +857,7 @@ function getSettings(baseDir) {
     profile: sanitizeProfile(data.profile),
     profilePromptDismissed: !!data.profilePromptDismissed,
     music: sanitizeMusic(data.music),
+    customStickers: sanitizeCustomStickers(data.customStickers) || [],
   };
 }
 
@@ -881,6 +904,11 @@ function saveSettings(baseDir, patch) {
     }
     settings.music = sanitizeMusic(patch.music);
   }
+  if ('customStickers' in patch) {
+    const clean = sanitizeCustomStickers(patch.customStickers);
+    if (!clean) throw new Error('Invalid customStickers (needs an array)');
+    settings.customStickers = clean;
+  }
   writeJsonAtomic(settingsFile(baseDir), settings);
   return settings;
 }
@@ -925,4 +953,6 @@ module.exports = {
   getSettings, saveSettings, sanitizeProfile, exportLibraryZip,
   searchLibrary, listCustomPapers, saveCustomPaper, deleteCustomPaper,
   validateCustomPaper,
+  getSettings, saveSettings, exportLibraryZip, sanitizeCustomStickers,
+  searchLibrary,
 };

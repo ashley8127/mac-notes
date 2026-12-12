@@ -15,6 +15,15 @@
  *                    modulates width and darkness
  *   'inkpen'         fountain pen: width varies strongly with pressure AND
  *                    velocity (slow = thick, fast = hairline), tapered ends
+ *   'calligraphy'    calligraphy pen with a choice of nibs
+ *                    (DrawEngine.CALLIGRAPHY_NIBS: flat / italic / brush /
+ *                    chisel / pointed; engine.setCalligraphyNib(id)).
+ *                    Flat-style nibs are directional: strokes across the
+ *                    nib edge are broad, strokes along it are hairlines.
+ *                    Pressure widens/deepens, and the ink colour shifts
+ *                    along the stroke with writing speed — slow writing
+ *                    lays deep, saturated ink; fast flicks go lighter
+ *                    and hue-shifted (a gradient along the stroke).
  *   'highlighter'    wide translucent multiply marker (v1)
  *   'eraser'         normal area eraser: removes ink wherever its disc
  *                    passes, splitting strokes (pen/pencil/inkpen/
@@ -96,6 +105,12 @@
  *     p = pointer pressure 0..1 (mouse fallback 0.5). Pencil grain is a
  *     deterministic function of point index + coordinates, so a reloaded
  *     pencil stroke re-renders pixel-identically with no extra data.
+ *   calligraphy: { tool:'calligraphy', nib, color, size,
+ *                  points: [{x, y, p, t, w, c}] }
+ *     color = the chosen ink; w = baked width and c = baked ink colour
+ *     of that point (speed gradient), so reload/export render the exact
+ *     gradient with no timestamps needed. Missing w/c are recomputed
+ *     deterministically from points + p + t + nib.
  *   inkpen: { tool:'inkpen', color, size, points: [{x, y, p, t, w}] }
  *     t = event timeStamp (ms), w = final rendered width of that point in
  *     page px (pressure + velocity + smoothing + end taper already baked
@@ -160,10 +175,10 @@
   var SHAPE_HOLD_MS = 350;      // stillness that snaps a shape perfect
   var SHAPE_HOLD_SLOP = 2.5;    // page px of movement that resets the hold
   var RULER_GUIDE_DIST = 80;    // stroke must start this close to the edge
-  var TOOLS = ['pen', 'pencil', 'inkpen', 'highlighter', 'eraser',
+  var TOOLS = ['pen', 'pencil', 'inkpen', 'calligraphy', 'highlighter', 'eraser',
     'shape-line', 'shape-rect', 'shape-circle', 'shape-triangle',
     'shape-arrow', 'shape-star', 'shape-heart', 'lasso', 'ruler'];
-  var PEN_LIKE = { pen: 1, pencil: 1, inkpen: 1, highlighter: 1 };
+  var PEN_LIKE = { pen: 1, pencil: 1, inkpen: 1, calligraphy: 1, highlighter: 1 };
   // Highlighter: strokes are painted OPAQUE onto a per-colour offscreen
   // layer and composited ONCE at this fixed alpha (multiply). Overlapping
   // strokes therefore never darken each other — perfectly even colour —
@@ -350,6 +365,10 @@
     if (stroke.tool === 'inkpen') {
       return (point && point.w != null ? point.w : inkTargetWidth(size, p, 0.3, stroke.pen)) / 2;
     }
+    if (stroke.tool === 'calligraphy') {
+      return (point && point.w != null ? point.w
+        : calligraphyWidth(size, p, 0.3, 0, stroke.nib)) / 2;
+    }
     if (stroke.tool === 'shape') return size / 2;
     return penWidth(size, p, stroke.pen) / 2; // pen
   }
@@ -381,11 +400,13 @@
     if (q.p != null) out.p = q.p;
     if (q.t != null) out.t = q.t;
     if (q.w != null) out.w = q.w;
+    if (q.c != null) out.c = q.c;
     return out;
   }
 
   function lerpPoint(a, b, t) {
     var out = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+    if (a.c != null) out.c = a.c; else if (b.c != null) out.c = b.c;
     ['p', 't', 'w'].forEach(function (k) {
       if (a[k] != null && b[k] != null) out[k] = a[k] + (b[k] - a[k]) * t;
       else if (a[k] != null) out[k] = a[k];
@@ -423,6 +444,7 @@
     // widths are used when classifying samples below).
     var size = stroke.size || 3;
     var maxHalf = stroke.tool === 'highlighter' ? size * 1.5
+      : stroke.tool === 'calligraphy' ? size * 1.9
       : stroke.tool === 'inkpen' ? size
       : stroke.tool === 'pencil' ? size * 0.36
       : size / 2;
@@ -1032,6 +1054,137 @@
     return widths;
   }
 
+
+  // ---------------------------------------------------------- calligraphy
+  // Nib styles. angle = nib-edge angle (degrees from horizontal);
+  // contrast = how directional the width is (1 = flat nib: broad
+  // across the edge, hairline along it; 0 = round brush, direction
+  // does not matter); pressureBase/Range/Exp shape the pressure
+  // response; hueShift = degrees the ink hue travels from slow to
+  // fast writing; cap = line cap that suits the nib.
+  var CALLIGRAPHY_NIBS = [
+    { id: 'flat', label: 'Flat nib', angle: 35, contrast: 0.88, widthScale: 2.7,
+      pressureBase: 0.55, pressureRange: 0.75, pressureExp: 1.1, hueShift: 28, cap: 'butt' },
+    { id: 'italic', label: 'Italic nib', angle: 15, contrast: 0.8, widthScale: 2.45,
+      pressureBase: 0.6, pressureRange: 0.65, pressureExp: 1.0, hueShift: 24, cap: 'butt' },
+    { id: 'brush', label: 'Brush pen', angle: 0, contrast: 0.12, widthScale: 3.3,
+      pressureBase: 0.16, pressureRange: 1.5, pressureExp: 1.5, hueShift: 36, cap: 'round' },
+    { id: 'chisel', label: 'Chisel marker', angle: 55, contrast: 0.94, widthScale: 3.1,
+      pressureBase: 0.8, pressureRange: 0.4, pressureExp: 0.8, hueShift: 18, cap: 'butt' },
+    { id: 'pointed', label: 'Pointed flex', angle: 45, contrast: 0.3, widthScale: 2.3,
+      pressureBase: 0.1, pressureRange: 1.7, pressureExp: 1.8, hueShift: 42, cap: 'round' },
+  ];
+  function calligraphyNib(id) {
+    for (var i = 0; i < CALLIGRAPHY_NIBS.length; i++) {
+      if (CALLIGRAPHY_NIBS[i].id === id) return CALLIGRAPHY_NIBS[i];
+    }
+    return CALLIGRAPHY_NIBS[0];
+  }
+
+  function hexToHsl(hex) {
+    var m = /^#?([0-9a-f]{6})$/i.exec(String(hex || ''));
+    if (!m) return { h: 330, s: 0.45, l: 0.35 };
+    var n = parseInt(m[1], 16);
+    var r = ((n >> 16) & 255) / 255, g = ((n >> 8) & 255) / 255, b = (n & 255) / 255;
+    var max = Math.max(r, g, b), min = Math.min(r, g, b);
+    var l = (max + min) / 2;
+    if (max === min) return { h: 0, s: 0, l: l };
+    var d = max - min;
+    var sat = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+    var h;
+    if (max === r) h = ((g - b) / d + (g < b ? 6 : 0)) * 60;
+    else if (max === g) h = ((b - r) / d + 2) * 60;
+    else h = ((r - g) / d + 4) * 60;
+    return { h: h, s: sat, l: l };
+  }
+  function hslToHex(h, s, l) {
+    h = ((h % 360) + 360) % 360;
+    s = clamp(s, 0, 1); l = clamp(l, 0.02, 0.96);
+    var c = (1 - Math.abs(2 * l - 1)) * s;
+    var x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+    var m = l - c / 2;
+    var rgb = h < 60 ? [c, x, 0] : h < 120 ? [x, c, 0] : h < 180 ? [0, c, x]
+      : h < 240 ? [0, x, c] : h < 300 ? [x, 0, c] : [c, 0, x];
+    return '#' + rgb.map(function (v) {
+      var hex = Math.round((v + m) * 255).toString(16);
+      return hex.length === 1 ? '0' + hex : hex;
+    }).join('').toUpperCase();
+  }
+
+  // Ink colour at a writing speed (page px per ms) and pressure:
+  // slow + pressed = deep and saturated (ink pooling), fast = lighter
+  // with the hue travelling by the nib's hueShift, so a stroke that
+  // changes pace shows a visible gradient along its length.
+  function calligraphyInkColor(baseColor, velocity, pressure, nibId) {
+    var nib = calligraphyNib(nibId);
+    var hsl = hexToHsl(baseColor);
+    var speed = clamp((velocity || 0) / 0.85, 0, 1); // ~0.85 px/ms = fast flick (handwriting ~0.1-0.4)
+    var p = clamp(pressure == null ? 0.5 : pressure, 0, 1);
+    var hue = hsl.h + nib.hueShift * speed;
+    var sat = clamp(hsl.s + 0.09 * (1 - speed) - 0.05 * speed, hsl.s * 0.8, 1);
+    // Keep near-neutral inks (black/grey/white) from going pastel:
+    // only shift lightness a little when there is little colour.
+    var lightSwing = 0.02 + 0.1 * Math.min(1, hsl.s * 2.2);
+    var light = hsl.l - lightSwing * (1 - speed) * 0.55
+      + lightSwing * speed - 0.035 * p * Math.min(1, hsl.s * 2 + 0.3);
+    return hslToHex(hue, sat, light);
+  }
+
+  // Width of a calligraphy stroke moving in direction `angleRad`
+  // (segment direction) at the given pressure/velocity.
+  function calligraphyWidth(size, pressure, velocity, angleRad, nibId) {
+    var nib = calligraphyNib(nibId);
+    var p = clamp(pressure == null ? 0.5 : pressure, 0, 1);
+    var pressureFactor = nib.pressureBase +
+      nib.pressureRange * Math.pow(p, nib.pressureExp);
+    var diff = (angleRad || 0) - nib.angle * Math.PI / 180;
+    var across = Math.abs(Math.sin(diff)); // 1 = across the nib edge
+    var directional = (1 - nib.contrast) + nib.contrast * Math.pow(across, 0.85);
+    var velocityFactor = clamp(1.12 - 0.22 * Math.max(0, velocity || 0), 0.6, 1.12);
+    return Math.max(0.35, size * nib.widthScale * pressureFactor * directional * velocityFactor);
+  }
+
+  // Bake {w, c} for every point of a calligraphy stroke (deterministic;
+  // used live, on pointer-up for the end taper, and to render strokes
+  // that were stored without w/c). Velocity is EMA-smoothed so the
+  // colour gradient flows instead of jittering per sample.
+  function computeCalligraphyPoints(points, size, nibId, baseColor) {
+    var out = [];
+    var totalLen = 0, cumLen = 0, smoothVel = 0;
+    var i, dx, dy, dist, dt, vel;
+    for (i = 1; i < points.length; i++) {
+      totalLen += Math.hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y);
+    }
+    for (i = 0; i < points.length; i++) {
+      var p = points[i].p != null ? points[i].p : 0.5;
+      var angle = 0;
+      if (i > 0) {
+        dx = points[i].x - points[i - 1].x;
+        dy = points[i].y - points[i - 1].y;
+        dist = Math.hypot(dx, dy);
+        cumLen += dist;
+        dt = (points[i].t != null && points[i - 1].t != null)
+          ? Math.max(1, points[i].t - points[i - 1].t) : 16;
+        vel = dist / dt;
+        smoothVel = i === 1 ? vel : smoothVel * 0.55 + vel * 0.45;
+        angle = Math.atan2(dy, dx);
+      } else if (points.length > 1) {
+        angle = Math.atan2(points[1].y - points[0].y, points[1].x - points[0].x);
+      }
+      var target = calligraphyWidth(size, p, smoothVel, angle, nibId);
+      var w = i === 0 ? target * 0.45 : out[i - 1].w * 0.5 + target * 0.5;
+      var taper = Math.min(clamp(cumLen / 16, 0.3, 1),
+        clamp((totalLen - cumLen) / 16, 0.25, 1));
+      if (points.length > 1) w = Math.max(0.3, w * (i === points.length - 1 ? Math.min(taper, 0.5) : taper));
+      out.push({
+        w: w,
+        c: calligraphyInkColor(baseColor, smoothVel, p, nibId),
+        v: smoothVel,
+      });
+    }
+    return out;
+  }
+
   // Ruler: infinite edge line through (ruler.x, ruler.y) at ruler.angle.
   function projectOntoRuler(px, py, ruler) {
     var ux = Math.cos(ruler.angle), uy = Math.sin(ruler.angle);
@@ -1060,6 +1213,7 @@
     this.opts = opts || {};
 
     this.tool = 'pen';
+    this.calligraphyNib = 'flat';
     this.color = '#111111';
     this.size = 3;
     this.penSettings = normalizePenSettings(this.opts.penSettings);
@@ -1130,6 +1284,12 @@
   };
 
   DrawEngine.prototype.getTool = function () { return this.tool; };
+
+  DrawEngine.prototype.setCalligraphyNib = function (id) {
+    this.calligraphyNib = calligraphyNib(id).id;
+    return this.calligraphyNib;
+  };
+  DrawEngine.prototype.getCalligraphyNib = function () { return this.calligraphyNib; };
 
   DrawEngine.prototype.setColor = function (cssColor) {
     if (typeof cssColor === 'string' && cssColor) this.color = cssColor;
@@ -1354,6 +1514,9 @@
       // Opaque on the highlight layer; alpha applied once at composite.
       ctx.globalCompositeOperation = 'source-over';
       ctx.globalAlpha = 1;
+    } else if (stroke.tool === 'calligraphy') {
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = 1;
     } else if (stroke.tool === 'inkpen') {
       ctx.globalCompositeOperation = 'source-over';
       ctx.globalAlpha = 0.96;
@@ -1363,7 +1526,8 @@
       ctx.globalAlpha = 1;
     }
     ctx.strokeStyle = stroke.color;
-    ctx.lineCap = 'round';
+    ctx.lineCap = stroke.tool === 'calligraphy'
+      ? calligraphyNib(stroke.nib).cap : 'round';
     ctx.lineJoin = 'round';
   };
 
@@ -1415,6 +1579,34 @@
       return;
     }
 
+    if (stroke.tool === 'calligraphy') {
+      // Filled ribbon quad (flat nib edge, no butt-cap ribbing) plus a
+      // joint disc so direction changes leave no notch. Full redraw
+      // uses shared per-point offsets and is perfectly continuous;
+      // this live path matches it closely and pointer-up redraws.
+      var baked = inkWidths && inkWidths[i];
+      var bakedPrev = inkWidths && inkWidths[i - 1];
+      var wCur = cur.w != null ? cur.w
+        : (baked ? baked.w : calligraphyWidth(stroke.size, p, 0.3, 0, stroke.nib));
+      var wPrev = prev.w != null ? prev.w : (bakedPrev ? bakedPrev.w : wCur);
+      var segDx = cur.x - prev.x, segDy = cur.y - prev.y;
+      var segLen = Math.hypot(segDx, segDy) || 1;
+      var nx = -segDy / segLen, ny = segDx / segLen;
+      ctx.fillStyle = cur.c || (baked && baked.c) || stroke.color;
+      ctx.beginPath();
+      ctx.moveTo(prev.x + nx * wPrev / 2, prev.y + ny * wPrev / 2);
+      ctx.lineTo(cur.x + nx * wCur / 2, cur.y + ny * wCur / 2);
+      ctx.lineTo(cur.x - nx * wCur / 2, cur.y - ny * wCur / 2);
+      ctx.lineTo(prev.x - nx * wPrev / 2, prev.y - ny * wPrev / 2);
+      ctx.closePath();
+      ctx.fill();
+      if (ctx.arc) {
+        ctx.beginPath();
+        ctx.arc(prev.x, prev.y, wPrev / 2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      return;
+    }
     if (stroke.tool === 'inkpen') {
       ctx.lineWidth = cur.w != null ? cur.w
         : (inkWidths ? inkWidths[i] : inkTargetWidth(stroke.size, p, 0.3, stroke.pen));
@@ -1441,16 +1633,66 @@
     if (stroke.tool === 'inkpen' && pts.some(function (q) { return q.w == null; })) {
       inkWidths = computeInkWidths(pts, stroke.size, stroke.pen);
     }
+    if (stroke.tool === 'calligraphy' &&
+        pts.some(function (q) { return q.w == null || q.c == null; })) {
+      inkWidths = computeCalligraphyPoints(pts, stroke.size, stroke.nib, stroke.color);
+    }
     if (pts.length === 1) {
       var p0 = pts[0].p != null ? pts[0].p : 0.5;
       if (stroke.tool === 'pencil') ctx.globalAlpha = pencilAlpha(p0);
-      ctx.lineWidth = stroke.tool === 'inkpen'
-        ? (pts[0].w != null ? pts[0].w : inkWidths[0])
-        : this._strokeWidth(stroke, p0);
+      if (stroke.tool === 'calligraphy') {
+        ctx.fillStyle = pts[0].c || (inkWidths && inkWidths[0].c) || stroke.color;
+        if (ctx.arc) {
+          ctx.beginPath();
+          ctx.arc(pts[0].x, pts[0].y,
+            Math.max(0.4, (pts[0].w != null ? pts[0].w : inkWidths[0].w) / 2), 0, Math.PI * 2);
+          ctx.fill();
+          return;
+        }
+        ctx.strokeStyle = ctx.fillStyle;
+        ctx.lineWidth = pts[0].w != null ? pts[0].w : inkWidths[0].w;
+      } else {
+        ctx.lineWidth = stroke.tool === 'inkpen'
+          ? (pts[0].w != null ? pts[0].w : inkWidths[0])
+          : this._strokeWidth(stroke, p0);
+      }
       ctx.beginPath();
       ctx.moveTo(pts[0].x, pts[0].y);
       ctx.lineTo(pts[0].x + 0.01, pts[0].y);
       ctx.stroke();
+      return;
+    }
+    if (stroke.tool === 'calligraphy') {
+      // Continuous ribbon: per-point offsets from the averaged
+      // direction, one filled quad per segment in that point's ink
+      // colour — flat edges, smooth joints, visible speed gradient.
+      var widths = pts.map(function (q, idx) {
+        return q.w != null ? q.w : inkWidths[idx].w;
+      });
+      var offsets = pts.map(function (q, idx) {
+        var a = pts[Math.max(0, idx - 1)], b = pts[Math.min(pts.length - 1, idx + 1)];
+        var dx = b.x - a.x, dy = b.y - a.y;
+        var len = Math.hypot(dx, dy) || 1;
+        return { x: -dy / len * widths[idx] / 2, y: dx / len * widths[idx] / 2 };
+      });
+      for (var sIdx = 1; sIdx < pts.length; sIdx++) {
+        var pa = pts[sIdx - 1], pb = pts[sIdx];
+        var oa = offsets[sIdx - 1], ob = offsets[sIdx];
+        ctx.fillStyle = pb.c || (inkWidths && inkWidths[sIdx].c) || stroke.color;
+        ctx.beginPath();
+        ctx.moveTo(pa.x + oa.x, pa.y + oa.y);
+        ctx.lineTo(pb.x + ob.x, pb.y + ob.y);
+        ctx.lineTo(pb.x - ob.x, pb.y - ob.y);
+        ctx.lineTo(pa.x - oa.x, pa.y - oa.y);
+        ctx.closePath();
+        ctx.fill();
+        // Stroke the quad in its own colour: kills hairline
+        // antialiasing seams between neighbouring quads.
+        ctx.strokeStyle = ctx.fillStyle;
+        ctx.lineWidth = 1;
+        ctx.lineJoin = 'round';
+        ctx.stroke();
+      }
       return;
     }
     // Quadratic smoothing through midpoints; width follows pressure per
@@ -1463,9 +1705,15 @@
     var secondLast = pts[pts.length - 2];
     var lp = last.p != null ? last.p : 0.5;
     if (stroke.tool === 'pencil') ctx.globalAlpha = pencilAlpha(lp);
-    ctx.lineWidth = stroke.tool === 'inkpen'
-      ? (last.w != null ? last.w : inkWidths[pts.length - 1])
-      : this._strokeWidth(stroke, lp);
+    if (stroke.tool === 'calligraphy') {
+      var tailBaked = inkWidths && inkWidths[pts.length - 1];
+      ctx.strokeStyle = last.c || (tailBaked && tailBaked.c) || stroke.color;
+      ctx.lineWidth = last.w != null ? last.w : tailBaked.w;
+    } else {
+      ctx.lineWidth = stroke.tool === 'inkpen'
+        ? (last.w != null ? last.w : inkWidths[pts.length - 1])
+        : this._strokeWidth(stroke, lp);
+    }
     ctx.beginPath();
     ctx.moveTo((secondLast.x + last.x) / 2, (secondLast.y + last.y) / 2);
     ctx.lineTo(last.x, last.y);
@@ -1727,6 +1975,11 @@
       first.t = e.timeStamp || Date.now();
       first.w = inkTargetWidth(this.size, first.p, 0, this.penSettings) * 0.3;
     }
+    if (this.tool === 'calligraphy') {
+      first.t = e.timeStamp || Date.now();
+      first.w = calligraphyWidth(this.size, first.p, 0, 0, this.calligraphyNib) * 0.45;
+      first.c = calligraphyInkColor(this.color, 0, first.p, this.calligraphyNib);
+    }
     this._current = {
       tool: this.tool,
       color: this.color,
@@ -1741,9 +1994,11 @@
         maxWidth: this.penSettings.maxWidth
       };
     }
+    if (this.tool === 'calligraphy') this._current.nib = this.calligraphyNib;
     if (this.tool === 'highlighter') {
       this.redraw(); // dot through the highlight layer (even colour)
-    } else if (this.tool !== 'pencil' && this.tool !== 'inkpen') {
+    } else if (this.tool !== 'pencil' && this.tool !== 'inkpen' &&
+        this.tool !== 'calligraphy') {
       // v1 behaviour: paint the starting dot immediately. Pencil/inkpen
       // wait for the first segment so incremental paint matches redraw
       // exactly (a lone click still gets its dot on pointer-up redraw).
@@ -1773,6 +2028,23 @@
         this._current.pen);
       point.w = Math.max(0.3, (prev.w || target) * 0.55 + target * 0.45);
     }
+    if (this._current.tool === 'calligraphy') {
+      var cPrev = pts[pts.length - 1];
+      point.t = e.timeStamp || Date.now();
+      var cDist = Math.hypot(point.x - cPrev.x, point.y - cPrev.y);
+      var cDt = Math.max(1, point.t - (cPrev.t || point.t));
+      var cVel = cDist / cDt;
+      // EMA velocity (stored on the stroke, not saved) so the colour
+      // gradient flows; pointer-up rebakes the whole stroke anyway.
+      this._current._smoothVel = this._current._smoothVel == null
+        ? cVel : this._current._smoothVel * 0.55 + cVel * 0.45;
+      var cTarget = calligraphyWidth(this._current.size, point.p,
+        this._current._smoothVel,
+        Math.atan2(point.y - cPrev.y, point.x - cPrev.x), this._current.nib);
+      point.w = Math.max(0.3, (cPrev.w || cTarget) * 0.5 + cTarget * 0.5);
+      point.c = calligraphyInkColor(this._current.color,
+        this._current._smoothVel, point.p, this._current.nib);
+    }
     pts.push(point);
 
     if (this._current.tool === 'highlighter') {
@@ -1791,7 +2063,8 @@
     // Incremental paint: only the newest segment, no full redraw.
     var n = pts.length;
     this._setTransform();
-    if (n === 2 && this._current.tool !== 'pencil' && this._current.tool !== 'inkpen') {
+    if (n === 2 && this._current.tool !== 'pencil' && this._current.tool !== 'inkpen' &&
+        this._current.tool !== 'calligraphy') {
       this._drawStroke(this._current); // v1 pen/highlighter path
     } else {
       this._applyStrokeStyle(this._current);
@@ -1971,6 +2244,16 @@
         var widths = computeInkWidths(stroke.points, stroke.size, stroke.pen);
         for (var j = 0; j < stroke.points.length; j++) stroke.points[j].w = widths[j];
       }
+      if (stroke.tool === 'calligraphy') {
+        // Bake final widths + speed-gradient colours incl. end taper.
+        delete stroke._smoothVel;
+        var bakedPts = computeCalligraphyPoints(stroke.points, stroke.size,
+          stroke.nib, stroke.color);
+        for (var k2 = 0; k2 < stroke.points.length; k2++) {
+          stroke.points[k2].w = bakedPts[k2].w;
+          stroke.points[k2].c = bakedPts[k2].c;
+        }
+      }
       this.strokes.push(stroke);
       this._pushHistory();
       this._scheduleChange();
@@ -1988,6 +2271,8 @@
         this.redraw();
       } else if (stroke.tool === 'pencil' || stroke.tool === 'inkpen' ||
           stroke.tool === 'highlighter') {
+      if (stroke.tool === 'pencil' || stroke.tool === 'inkpen' ||
+          stroke.tool === 'calligraphy' || stroke.tool === 'highlighter') {
         this.redraw(); // final tail/taper / highlight layer composite
       }
       this._scheduleChange();
@@ -2609,6 +2894,11 @@
   DrawEngine.stabilizePoint = stabilizePoint;
   DrawEngine.penWidth = penWidth;
   DrawEngine.pencilWidth = pencilWidth;
+  DrawEngine.CALLIGRAPHY_NIBS = CALLIGRAPHY_NIBS.slice();
+  DrawEngine.calligraphyNib = calligraphyNib;
+  DrawEngine.calligraphyWidth = calligraphyWidth;
+  DrawEngine.calligraphyInkColor = calligraphyInkColor;
+  DrawEngine.computeCalligraphyPoints = computeCalligraphyPoints;
   DrawEngine.eraseFromStrokes = eraseFromStrokes;
   DrawEngine.recognizeFreehandShape = recognizeFreehandShape;
   DrawEngine.shapeToPoints = shapeToPoints;
@@ -2641,6 +2931,13 @@
       pencilAlpha: pencilAlpha,
       inkTargetWidth: inkTargetWidth,
       computeInkWidths: computeInkWidths,
+      CALLIGRAPHY_NIBS: CALLIGRAPHY_NIBS,
+      calligraphyNib: calligraphyNib,
+      calligraphyWidth: calligraphyWidth,
+      calligraphyInkColor: calligraphyInkColor,
+      computeCalligraphyPoints: computeCalligraphyPoints,
+      hexToHsl: hexToHsl,
+      hslToHex: hslToHex,
       projectOntoRuler: projectOntoRuler,
       distanceToRuler: distanceToRuler,
       zoomBoxToPagePoint: zoomBoxToPagePoint,
@@ -2652,6 +2949,7 @@
       shapeToPoints: shapeToPoints,
       shapeVertices: shapeVertices
     };
+  }
   }
   }
 })();

@@ -160,6 +160,39 @@ folder.
   colors + custom color, sizes, undo/redo, zoom. Zoom box: draggable page
   region with a magnified writing panel. Stickers + washi tape: place, drag,
   rotate, resize, delete (stored in `page.stickers`).
+  template + pattern + strokes.
+- Drawing toolbar: pen, pencil, ink pen, calligraphy pen, highlighter,
+  area eraser (erases where it passes, splitting strokes; Size sets its
+  disc), text, image, line/rect/circle/triangle shapes, lasso, ruler — all
+  via draw.js `setTool`; colors + custom color, sizes, undo/redo, zoom.
+  Zoom box: draggable page region with a magnified writing panel. Stickers
+  + washi tape: place, drag, rotate, resize, delete (stored in
+  `page.stickers`).
+- **Calligraphy pen** (C): five nibs — Flat, Italic, Brush pen, Chisel
+  marker, Pointed flex (picker appears in the toolbar). Flat-style nibs are
+  directional (broad across the nib edge, hairline along it), pressure
+  widens/deepens, and the ink colour shifts along the stroke with writing
+  speed: slow writing lays deep, saturated ink, fast flicks go lighter and
+  hue-shifted. Width + colour are baked per point, so reload, thumbnails
+  and PNG/PDF export show the exact gradient.
+- **Clipboard paste**: Cmd+V pastes an image onto the page — whitespace /
+  screenshot borders are auto-trimmed, the image is resized to fit, and it
+  lands movable (drag) and resizable (⤡). Text paste into text boxes is
+  untouched.
+- **Custom sticker library**: Sticker → “Create sticker from a picture”
+  (upload or Cmd+V), crop with sliders, optional simple background removal
+  (edge flood-fill, best on a plain backdrop), then save to **My stickers**
+  and reuse on any page. The library lives in `settings.json`
+  (`customStickers`, validated/capped in `main/storage.js`), so it rides
+  along in library backups. Image/reading maths is in
+  `renderer/ink-reading.js` (pure, harness-tested).
+- **Reading mode** (📖 Read): fullscreen-ish book view of the notebook with
+  a 3D leaf page-turn and a synthesized paper sound (WebAudio noise, no
+  audio asset; 🔊/🔇 toggle, remembered). Turn with ←/→/Space, swipe, the
+  ‹ › buttons, or clicking a page edge; Esc exits back to the page you
+  stopped on. Pages render through the same composite as PNG export.
+  Screenshots: `docs/shots/calligraphy.png`, `sticker-library.png`,
+  `reading-mode.png` (regenerate with `node tools/render-ink-reading-demo.js`).
 - PDF books: open a book, pages materialise from the PDF and can be annotated;
   add PDF pages to a notebook (button or drag & drop); drop an image on a
   page to insert it.
