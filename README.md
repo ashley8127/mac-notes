@@ -10,16 +10,25 @@ A CollaNote-style, local-first note-taking app for macOS. Notebooks, handwriting
 with pen-tablet pressure support, PDF annotation, autosave — no account, no cloud.
 
 ## Features
-- **Home = interactive library room** (hand-drawn SVG/CSS, no 3D): a cozy
-  isometric room — wooden bookshelves along the back wall, window daylight,
-  purple sofa with a sleeping cat, rug, floor lamp, plant, bunting. The room
+- **Home = pixel-art library room** (`renderer/pixel-home.js`): the room is
+  drawn with `fillRect` on a 480×300 canvas scaled up with
+  `image-rendering: pixelated` — chunky indie-game pixels, a built-in 3×5
+  bitmap font for scene labels, and stepped ambient animation (lamp
+  flicker, dust motes, plant sway, mug steam, live clock, cat breathing,
+  drifting clouds / twinkling stars). A cozy room — wooden bookshelves
+  along the back wall, window daylight, purple sofa with a sleeping cat,
+  rug, floor lamp, plant, bunting. Hover lifts/glows objects with an
+  English tooltip; clicks bounce/pop into the zone. Only the home room is
+  pixel-styled — dialogs, panels and the notebook view keep their style.
+  Demo screenshots: `docs/shots/pixel-home-light.png` /
+  `pixel-home-dark.png` (regenerate with `node tools/render-pixel-demo.js`). The room
   itself is the navigation (all UI text in English): each bookcase is a shelf
   unit themed by a 5-color palette (24 curated palettes in
   `renderer/palettes.js`, incl. the owner's Space Cadet) and each notebook is
   a book spine on the shelf — click a spine to open it, a nameplate for
   bookcase options, the dashed “+” spine for a new notebook, the hanging sign
-  for a new bookcase. The desk calendar opens the Calendar panel, the easel
-  the Whiteboard, the cork pinboard (mirroring your real sticky notes) the
+  for a new bookcase. The desk calendar opens the Calendar panel, the standing
+  office whiteboard (metal frame, caster wheels, marker tray) the Whiteboard, the cork pinboard (mirroring your real sticky notes) the
   Pinboard panel, and the wall clock (live time + open-reminder badge) the
   Reminders panel; panels float over the room with a “Back to room” button.
   Search / settings / day-evening toggle float over the scene; the theme is

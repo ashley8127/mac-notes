@@ -1,0 +1,1137 @@
+/* MacNotes — PIXEL ART library room home.
+   The whole room is drawn with fillRect on a 480x300 canvas that CSS scales
+   up with image-rendering:pixelated, so every pixel is chunky and crisp —
+   a cozy indie-game room, not a blur filter. Text uses a built-in 3x5
+   bitmap font (drawn as rects), so scene labels never garble or overlap.
+   All furniture is placed like a real room: shelves on the back wall, a
+   standing office whiteboard (metal frame, legs, caster wheels, marker
+   tray, clean blank surface) on the left, clock/reminders board on clear
+   wall, window + pinboard + calendar desk on the right, purple sofa with
+   a sleeping cat in front. Labels are drawn last, always on top.
+   Ambient animation is stepped (quantised time) for a pixel-faithful feel:
+   lamp flicker, dust motes, plant sway, mug steam, clock, cat breathing,
+   drifting clouds / twinkling stars, floating "Z"s. The loop throttles
+   and pauses when the home view is hidden. */
+(function () {
+  'use strict';
+  var W = 480, H = 300;
+
+  /* ---------- 3x5 bitmap font (rows top->bottom, 3 bits each) ---------- */
+  var FONT = {
+    A:[2,5,7,5,5],B:[6,5,6,5,6],C:[3,4,4,4,3],D:[6,5,5,5,6],E:[7,4,6,4,7],
+    F:[7,4,6,4,4],G:[3,4,5,5,3],H:[5,5,7,5,5],I:[7,2,2,2,7],J:[1,1,1,5,2],
+    K:[5,5,6,5,5],L:[4,4,4,4,7],M:[5,7,7,5,5],N:[5,7,7,7,5],O:[2,5,5,5,2],
+    P:[6,5,6,4,4],Q:[2,5,5,6,3],R:[6,5,6,5,5],S:[3,4,2,1,6],T:[7,2,2,2,2],
+    U:[5,5,5,5,7],V:[5,5,5,5,2],W:[5,5,7,7,5],X:[5,5,2,5,5],Y:[5,5,2,2,2],
+    Z:[7,1,2,4,7],
+    '0':[7,5,5,5,7],'1':[2,6,2,2,7],'2':[6,1,2,4,7],'3':[6,1,2,1,6],
+    '4':[5,5,7,1,1],'5':[7,4,6,1,6],'6':[3,4,6,5,2],'7':[7,1,2,2,2],
+    '8':[2,5,2,5,2],'9':[2,5,3,1,6],
+    '+':[0,2,7,2,0],'-':[0,0,7,0,0],'.':[0,0,0,0,2],'!':[2,2,2,0,2],
+    '?':[6,1,2,0,2],"'":[2,2,0,0,0],'&':[2,5,2,5,3],'/':[1,1,2,4,4],
+    ':':[0,2,0,2,0],'(':[1,2,2,2,1],')':[4,2,2,2,4],' ':[0,0,0,0,0],
+    '_':[0,0,0,0,7],'%':[5,1,2,4,5],'#':[5,7,5,7,5]
+  };
+  function textW(str, scale) { return String(str).length * 4 * scale - scale; }
+
+  /* ---------- colour helpers ---------- */
+  function hexRgb(hex) {
+    var m = /^#?([0-9a-f]{6})$/i.exec(String(hex || ''));
+    if (!m) return [200, 160, 180];
+    var n = parseInt(m[1], 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+  function shade(hex, amt) { // amt -1..1 (darken..lighten)
+    var c = hexRgb(hex).map(function (v) {
+      return Math.max(0, Math.min(255, Math.round(amt < 0 ? v * (1 + amt) : v + (255 - v) * amt)));
+    });
+    return 'rgb(' + c[0] + ',' + c[1] + ',' + c[2] + ')';
+  }
+  function luminance(hex) {
+    var c = hexRgb(hex);
+    return (0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]) / 255;
+  }
+  function seedRand(seed) {
+    var h = 2166136261, s = String(seed);
+    for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+    return function () { h = Math.imul(h ^ (h >>> 15), 2246822519); h ^= h >>> 13; return ((h >>> 0) % 10000) / 10000; };
+  }
+  function truncate(text, max) {
+    var t = String(text || '').toUpperCase();
+    return t.length > max ? t.slice(0, Math.max(1, max - 1)) + '.' : t;
+  }
+
+  /* ---------- palettes: day room / evening room ---------- */
+  var DAY = {
+    wallA:'#F9E3EC', wallB:'#F4CFDE', stripe:'#FBEAF1', wainscot:'#EFB9CC', rail:'#E29DB6',
+    floorA:'#DDA96E', floorB:'#CE9557', floorSeam:'#A9763F', baseboard:'#E8B7C9',
+    wood:'#B07A45', woodDark:'#7E5732', woodLight:'#D9AC77', cavity:'#7A5230', cavityTop:'#654326',
+    sofa:'#8B7BC0', sofaDark:'#6C5B9E', sofaLight:'#A99BD1', cushion:'#9B8AC9',
+    skyA:'#9ED8F2', skyB:'#DFF4FD', hillA:'#9CC49A', hillB:'#7FAE86', curtain:'#EFA8BE', curtainDark:'#D97F9B',
+    rugA:'#F6CBD8', rugB:'#EFA8BE', rugC:'#E39DB4', glow:0.35, dust:'rgba(255,240,200,',
+    tagBg:'#FFF9FB', tagBorder:'#E7B7C8', tagText:'#A63D57', outline:'#5A3A34'
+  };
+  var EVE = {
+    wallA:'#35315C', wallB:'#2B2749', stripe:'#322E57', wainscot:'#2E2A52', rail:'#4A4276',
+    floorA:'#7A5636', floorB:'#68482C', floorSeam:'#4E3520', baseboard:'#3D3560',
+    wood:'#8A5F38', woodDark:'#5E4023', woodLight:'#A97C50', cavity:'#54381E', cavityTop:'#45301B',
+    sofa:'#6E5CA6', sofaDark:'#554682', sofaLight:'#8B7BC0', cushion:'#7E6BB0',
+    skyA:'#1B2347', skyB:'#33406E', hillA:'#2E3A5E', hillB:'#232C4C', curtain:'#8B6FA8', curtainDark:'#6C5589',
+    rugA:'#4A3560', rugB:'#3D2C52', rugC:'#5A4276', glow:0.95, dust:'rgba(255,220,160,',
+    tagBg:'#322A4C', tagBorder:'#5A4C86', tagText:'#F3C6D3', outline:'#241A2E'
+  };
+  var DECOR = ['#F3C6D3','#CEB5D4','#B7D4EE','#A8DFCF','#F5E2AC','#F8CBA8','#E9D8C8','#C9BEE8','#F2A7BC','#9CC9CE'];
+  var PIN_COLORS = ['#FFE8A3','#FFC9D6','#C9E8D8','#C5DBF5','#E3D4F5','#FFD9BE'];
+
+  /* ---------- state ---------- */
+  var canvas = null, ctx = null, cb = {};
+  var data = { bookcases: [], notebooksByBc: {}, pinNotes: [], remindCount: 0 };
+  var hover = null;          // hovered hit-zone
+  var pop = null;            // {id, start} click bounce
+  var sparkles = [];         // click sparkle particles
+  var dropZone = null;       // zone highlighted during PDF drag
+  var focusIdx = -1;         // keyboard-focused zone index
+  var visible = true, rafId = 0, lastDraw = 0;
+  var zones = [];            // hit zones, rebuilt each layout (priority order)
+
+  function theme() {
+    try { return document.documentElement.dataset.theme === 'dark' ? EVE : DAY; }
+    catch (e) { return DAY; }
+  }
+  function isDark() { return theme() === EVE; }
+
+  /* ---------- pixel drawing primitives (fillRect only) ---------- */
+  function R(x, y, w, h, color) {
+    if (w <= 0 || h <= 0) return;
+    ctx.fillStyle = color;
+    ctx.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h));
+  }
+  function outline(x, y, w, h, color) {
+    R(x, y, w, 1, color); R(x, y + h - 1, w, 1, color);
+    R(x, y, 1, h, color); R(x + w - 1, y, 1, h, color);
+  }
+  function px(x, y, color) { R(x, y, 1, 1, color); }
+  // filled pixel ellipse (rows of rects)
+  function ellipse(cx, cy, rx, ry, color) {
+    for (var y = -ry; y <= ry; y++) {
+      var t = ry === 0 ? 0 : y / ry;
+      var half = Math.floor(rx * Math.sqrt(Math.max(0, 1 - t * t)));
+      R(cx - half, cy + y, half * 2 + 1, 1, color);
+    }
+  }
+  function circle(cx, cy, r, color) { ellipse(cx, cy, r, r, color); }
+  // pixel line (Bresenham)
+  function line(x0, y0, x1, y1, color, thick) {
+    var dx = Math.abs(x1 - x0), dy = -Math.abs(y1 - y0);
+    var sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1, err = dx + dy;
+    for (;;) {
+      R(x0, y0, thick || 1, thick || 1, color);
+      if (x0 === x1 && y0 === y1) break;
+      var e2 = 2 * err;
+      if (e2 >= dy) { err += dy; x0 += sx; }
+      if (e2 <= dx) { err += dx; y0 += sy; }
+    }
+  }
+  function dither(x, y, w, h, color, step) {
+    ctx.fillStyle = color;
+    for (var yy = y; yy < y + h; yy += 1)
+      for (var xx = x + ((yy % 2) ? step : 0); xx < x + w; xx += step * 2)
+        ctx.fillRect(xx, yy, 1, 1);
+  }
+  // bitmap text; align: 'left' | 'center'
+  function text(str, x, y, color, scale, align) {
+    scale = scale || 1;
+    var s = String(str || '').toUpperCase();
+    var cx = align === 'center' ? Math.round(x - textW(s, scale) / 2) : Math.round(x);
+    for (var i = 0; i < s.length; i++) {
+      var glyph = FONT[s[i]] || FONT['?'];
+      for (var row = 0; row < 5; row++)
+        for (var col = 0; col < 3; col++)
+          if (glyph[row] & (4 >> col)) R(cx + col * scale, y + row * scale, scale, scale, color);
+      cx += 4 * scale;
+    }
+    return textW(s, scale);
+  }
+  // vertical text reading bottom-to-top (book spines): stacked glyphs
+  function textVertical(str, cx, cy, color) {
+    var s = String(str || '').toUpperCase();
+    var total = s.length * 6 - 1;
+    var topY = Math.round(cy - total / 2); // stacked upright glyphs, top-to-bottom
+    for (var i = 0; i < s.length; i++) {
+      var glyph = FONT[s[i]] || FONT['?'];
+      for (var row = 0; row < 5; row++)
+        for (var col = 0; col < 3; col++)
+          if (glyph[row] & (4 >> col)) px(cx - 1 + col, topY + i * 6 + row, color);
+    }
+  }
+  function heart(cx, cy, color, s) {
+    s = s || 1;
+    var rows = ['.X.X.', 'XXXXX', 'XXXXX', '.XXX.', '..X..'];
+    rows.forEach(function (r, y) {
+      for (var x = 0; x < 5; x++) if (r[x] === 'X') R(cx + (x - 2) * s, cy + y * s, s, s, color);
+    });
+  }
+  function star4(cx, cy, color) {
+    px(cx, cy - 2, color); px(cx, cy + 2, color); px(cx - 2, cy, color); px(cx + 2, cy, color);
+    px(cx, cy - 1, color); px(cx, cy + 1, color); px(cx - 1, cy, color); px(cx + 1, cy, color);
+    px(cx, cy, '#FFFFFF');
+  }
+
+  /* ---------- layout geometry (shared by drawing + hit zones) ---------- */
+  var BC_AREA = { x: 114, y: 44, w: 220, h: 168 };
+  function bookcaseCells() {
+    var list = data.bookcases || [];
+    if (!list.length) return [{ empty: true, x: 150, y: 44, w: 184, h: 168 }];
+    var shown = list.length > 8 ? list.slice(0, 7) : list;
+    var cells = shown.length + (list.length > 8 ? 1 : 0);
+    var cols = cells <= 4 ? cells : cells <= 6 ? 3 : 4;
+    var rows = Math.ceil(cells / cols);
+    var gap = 5;
+    var unitW = cells === 1 ? 124 : Math.floor((BC_AREA.w - gap * (cols - 1)) / cols);
+    var unitH = Math.floor((BC_AREA.h - gap * (rows - 1)) / rows);
+    var startX = BC_AREA.x + Math.round((BC_AREA.w - (unitW * cols + gap * (cols - 1))) / 2);
+    var out = shown.map(function (bc, i) {
+      return { bc: bc, x: startX + (i % cols) * (unitW + gap),
+               y: BC_AREA.y + Math.floor(i / cols) * (unitH + gap), w: unitW, h: unitH };
+    });
+    if (list.length > 8) {
+      var i = shown.length;
+      out.push({ overflow: list.slice(7), x: startX + (i % cols) * (unitW + gap),
+                 y: BC_AREA.y + Math.floor(i / cols) * (unitH + gap), w: unitW, h: unitH });
+    }
+    return out;
+  }
+  function paletteOf(bc) {
+    if (cb.paletteOf) return cb.paletteOf(bc);
+    if (bc && bc.palette && bc.palette.length) return bc.palette;
+    return ['#C65D7B', '#EFA8BE', '#F9E8EE', '#F3C6D3', '#E88CA0'];
+  }
+  /* Spine slots inside one bookcase cell. The "+" / "+N" slot always
+     gets a real slot: when the shelves are completely full the last
+     spine gives up its place to the overflow slot. */
+  function spineLayout(cell) {
+    var notebooks = (data.notebooksByBc && data.notebooksByBc[cell.bc.id]) || [];
+    var inner = { x: cell.x + 5, y: cell.y + 19, w: cell.w - 10, h: cell.h - 28 };
+    var rows = cell.h > 110 ? 2 : 1;
+    var rowH = Math.floor(inner.h / rows);
+    var cap = Math.max(3, Math.floor((inner.w - 2) / 13));
+    var totalSlots = rows * cap;
+    var full = notebooks.length >= totalSlots;
+    var shown = full ? totalSlots - 1 : notebooks.length;
+    var spines = [], plus = null, decor = [];
+    var rowEndX = [];
+    for (var r = 0; r < rows; r++) {
+      var baseline = inner.y + rowH * (r + 1) - 3;
+      var cx = inner.x + 2;
+      for (var i = r * cap; i < Math.min(shown, (r + 1) * cap); i++) {
+        var h = Math.min(rowH - 7, Math.round((rowH - 7) * (0.88 + ((i * 37) % 13) / 100)));
+        spines.push({ nb: notebooks[i], idx: i, x: cx, y: baseline - h, w: 11, h: h, baseline: baseline });
+        cx += 13;
+      }
+      rowEndX.push(cx);
+    }
+    if (notebooks.length) {
+      var slotRow = Math.floor(shown / cap), slotCol = shown % cap;
+      var pBaseline = inner.y + rowH * (slotRow + 1) - 3;
+      var ph = Math.min(rowH - 9, 52);
+      plus = { kind: full ? 'overflow' : 'new',
+               count: full ? notebooks.length - shown : 0,
+               x: inner.x + 2 + slotCol * 13, y: pBaseline - ph, w: 11, h: ph, baseline: pBaseline };
+      rowEndX[slotRow] = plus.x + 13;
+    }
+    for (var d = 0; d < rows; d++) {
+      var dBaseline = inner.y + rowH * (d + 1) - 3;
+      if (notebooks.length && inner.x + inner.w - rowEndX[d] > 12)
+        decor.push({ x: rowEndX[d] + 1, baseline: dBaseline, w: inner.x + inner.w - rowEndX[d] - 2, rowH: rowH });
+    }
+    return { notebooks: notebooks, inner: inner, rows: rows, rowH: rowH,
+             spines: spines, plus: plus, decor: decor };
+  }
+
+  function buildZones() {
+    zones = [];
+    bookcaseCells().forEach(function (cell) {
+      if (cell.empty) {
+        zones.push({ id: 'create-first', x: cell.x + 32, y: cell.y + 96, w: cell.w - 64, h: 20,
+          tip: 'Create your first bookcase', action: function () { cb.onNewBookcase && cb.onNewBookcase(); } });
+        return;
+      }
+      if (cell.overflow) {
+        zones.push({ id: 'bc-overflow', x: cell.x, y: cell.y, w: cell.w, h: cell.h,
+          tip: cell.overflow.length + ' more bookcases — show all',
+          action: function () { cb.onOverflow && cb.onOverflow(cell.overflow); } });
+        return;
+      }
+      var bc = cell.bc, lay = spineLayout(cell);
+      lay.spines.forEach(function (s) {
+        zones.push({ id: 'spine:' + bc.id + ':' + s.nb.id, kind: 'spine', bc: bc, nb: s.nb,
+          x: s.x - 1, y: s.y - 3, w: s.w + 2, h: s.h + 3,
+          tip: 'Open “' + s.nb.title + '”' +
+            (s.nb.locked ? ' · locked' : s.nb.kind === 'book' ? ' · PDF book'
+              : s.nb.pageCount != null ? ' · ' + s.nb.pageCount + (s.nb.pageCount === 1 ? ' page' : ' pages') : '') +
+            ' · right-click for options',
+          action: function () { cb.onNotebook && cb.onNotebook(bc, s.nb); } });
+      });
+      if (!lay.notebooks.length) {
+        var cxm = cell.x + Math.floor(cell.w / 2);
+        zones.push({ id: 'plus:' + bc.id, kind: 'plus', bc: bc, x: cxm - 9, y: cell.y + Math.floor(cell.h / 2) - 16,
+          w: 18, h: 34, tip: 'New notebook in “' + bc.title + '”',
+          action: function () { cb.onNewNotebook && cb.onNewNotebook(bc); } });
+      } else if (lay.plus) {
+        var p = lay.plus;
+        zones.push({ id: 'plus:' + bc.id, kind: 'plus', bc: bc, x: p.x - 1, y: p.y - 3, w: p.w + 2, h: p.h + 3,
+          tip: p.kind === 'overflow'
+            ? p.count + ' more notebooks in “' + bc.title + '” — see all'
+            : 'New notebook in “' + bc.title + '”',
+          action: p.kind === 'overflow'
+            ? function () { cb.onBookcase && cb.onBookcase(bc); }
+            : function () { cb.onNewNotebook && cb.onNewNotebook(bc); } });
+      }
+      zones.push({ id: 'bc:' + bc.id, kind: 'bookcase', bc: bc, x: cell.x, y: cell.y, w: cell.w, h: cell.h,
+        tip: '“' + bc.title + '” — bookcase options',
+        action: function () { cb.onBookcase && cb.onBookcase(bc); } });
+    });
+    zones.push({ id: 'whiteboard', x: 34, y: 52, w: 76, h: 168, tip: 'Whiteboard',
+      action: function () { cb.onZone && cb.onZone('whiteboard'); } });
+    zones.push({ id: 'reminds', x: 338, y: 40, w: 54, h: 74, tip: 'Reminders — tap the clock',
+      action: function () { cb.onZone && cb.onZone('reminds'); } });
+    zones.push({ id: 'pinboard', x: 394, y: 114, w: 78, h: 62, tip: 'Pinboard — sticky notes & pictures',
+      action: function () { cb.onZone && cb.onZone('pinboard'); } });
+    zones.push({ id: 'calendar', x: 356, y: 162, w: 120, h: 96, tip: 'Calendar — on the desk',
+      action: function () { cb.onZone && cb.onZone('calendar'); } });
+    zones.push({ id: 'new-bookcase', x: 34, y: 16, w: 76, h: 24, tip: 'Add a new bookcase',
+      action: function () { cb.onNewBookcase && cb.onNewBookcase(); } });
+    return zones;
+  }
+  function zoneAt(x, y) {
+    for (var i = 0; i < zones.length; i++) {
+      var z = zones[i];
+      if (x >= z.x && x < z.x + z.w && y >= z.y && y < z.y + z.h) return z;
+    }
+    return null;
+  }
+  /* Hover lift + click bounce offset for an object id. */
+  function liftFor(id, now) {
+    var dy = 0;
+    if (hover && hover.id === id) dy -= 2;
+    if (pop && pop.id === id) {
+      var ph = Math.min(1, (now - pop.start) / 200);
+      dy -= Math.round(4 * Math.sin(Math.PI * ph));
+    }
+    return dy;
+  }
+
+  /* ---------- room shell ---------- */
+  function drawRoom(P, step) {
+    // wall with soft vertical stripes
+    R(0, 0, W, 208, P.wallB);
+    for (var x = 0; x < W; x += 24) R(x, 0, 12, 208, P.stripe);
+    R(0, 0, W, 26, P.wallA);
+    // wainscot + rail + baseboard
+    R(0, 186, W, 22, P.wainscot);
+    R(0, 184, W, 3, P.rail);
+    for (var wx = 8; wx < W; wx += 32) { R(wx, 190, 22, 1, P.rail); R(wx, 190, 1, 13, P.rail); R(wx + 22, 190, 1, 13, P.rail); }
+    R(0, 204, W, 5, P.baseboard);
+    // warm wood floor: horizontal planks with seams + staggered joints
+    for (var fy = 209, row = 0; fy < H; fy += 13, row++) {
+      R(0, fy, W, 13, row % 2 ? P.floorB : P.floorA);
+      R(0, fy, W, 1, P.floorSeam);
+      for (var jx = (row % 3) * 53 + 30; jx < W; jx += 118) R(jx, fy + 1, 1, 12, P.floorSeam);
+      // grain flecks
+      var rand = seedRand('floor' + row);
+      for (var g = 0; g < 26; g++) R(Math.floor(rand() * W), fy + 3 + Math.floor(rand() * 8), 5, 1, P.floorSeam);
+    }
+    // window light pooling on the floor
+    ctx.globalAlpha = isDark() ? 0.10 : 0.20;
+    for (var ly = 0; ly < 44; ly++) R(392 - ly, 212 + ly, 74, 1, isDark() ? '#B9C8FF' : '#FFE3A8');
+    ctx.globalAlpha = 1;
+    // rug (concentric pixel ellipses)
+    ellipse(240, 284, 122, 16, P.rugC);
+    ellipse(240, 284, 108, 13, P.rugB);
+    ellipse(240, 284, 90, 10, P.rugA);
+    for (var dx = -72; dx <= 72; dx += 24) { px(240 + dx, 284, P.rugC); px(240 + dx + 1, 284, P.rugC); }
+  }
+
+  function drawBunting(P, step) {
+    var cols = ['#F3C6D3', '#CEB5D4', '#F5E2AC', '#A8DFCF', '#B7D4EE', '#F8CBA8'];
+    var x0 = 118, x1 = 332;
+    for (var x = x0; x <= x1; x++) {
+      var t = (x - x0) / (x1 - x0);
+      var y = Math.round(4 + Math.sin(t * Math.PI) * 10);
+      px(x, y, isDark() ? '#8A7BA8' : '#C98CA3');
+    }
+    for (var i = 0; i < 9; i++) {
+      var fx = x0 + 10 + i * 24;
+      var ft = (fx - x0) / (x1 - x0);
+      var fy = Math.round(4 + Math.sin(ft * Math.PI) * 10) + 1 + ((step + i) % 4 === 0 ? 1 : 0);
+      for (var r = 0; r < 8; r++) R(fx + Math.floor(r / 2), fy + r, 11 - r, 1, cols[i % cols.length]);
+    }
+  }
+
+  function drawWindow(P, step, now) {
+    var x = 396, y = 30, w = 74, h = 78;
+    R(x - 3, y - 3, w + 6, h + 6, P.woodDark);
+    R(x, y, w, h, P.wood);
+    // sky in bands
+    for (var sy = 0; sy < h - 8; sy += 8) R(x + 4, y + 4 + sy, w - 8, 8, sy < 28 ? P.skyA : P.skyB);
+    if (isDark()) {
+      var rand = seedRand('stars');
+      for (var i = 0; i < 22; i++) {
+        var sx = x + 6 + Math.floor(rand() * (w - 12)), syy = y + 6 + Math.floor(rand() * 38);
+        ctx.globalAlpha = ((step + i) % 4 < 2) ? 1 : 0.35;
+        px(sx, syy, '#FFEFC4');
+      }
+      ctx.globalAlpha = 1;
+      circle(x + 54, y + 20, 9, '#F7E7B8');
+      circle(x + 59, y + 16, 8, P.skyA);
+    } else {
+      circle(x + 56, y + 19, 10, '#FFDF8E');
+      circle(x + 56, y + 19, 7, '#FFEFAE');
+      // drifting pixel clouds
+      [0, 1].forEach(function (ci) {
+        var cx = x + 8 + ((Math.floor(now / 900) + ci * 37) % 58);
+        var cy = y + 13 + ci * 17;
+        R(cx, cy, 18, 4, '#FFFFFF'); R(cx + 3, cy - 3, 11, 3, '#FFFFFF'); R(cx + 5, cy + 4, 9, 2, '#FFFFFF');
+      });
+    }
+    // hills
+    for (var hx = 0; hx < w - 8; hx++) {
+      var h1 = 12 + Math.round(Math.sin(hx / 11) * 4);
+      R(x + 4 + hx, y + h - 4 - h1, 1, h1, P.hillA);
+      var h2 = 6 + Math.round(Math.cos(hx / 13) * 3);
+      R(x + 4 + hx, y + h - 4 - h2, 1, h2, P.hillB);
+    }
+    // mullions
+    R(x + Math.floor(w / 2) - 1, y + 4, 3, h - 8, P.woodDark);
+    R(x + 4, y + Math.floor(h / 2), w - 8, 3, P.woodDark);
+    // curtains with folds + tiebacks
+    [x - 1, x + w - 10].forEach(function (cx) {
+      R(cx, y - 2, 11, h - 6, P.curtain);
+      R(cx + 2, y - 2, 2, h - 6, P.curtainDark);
+      R(cx + 6, y - 2, 2, h - 6, P.curtainDark);
+      R(cx, y + 42, 11, 4, P.curtainDark);
+    });
+    R(x - 5, y + h + 2, w + 10, 4, P.wood);
+    R(x - 5, y + h + 2, w + 10, 1, P.woodLight);
+    // little plant on the sill
+    var sway = (step % 4 < 2) ? 0 : 1;
+    R(x + 8, y + h - 6, 9, 7, '#CEB5D4');
+    R(x + 8, y + h - 6, 9, 2, '#B79CC4');
+    ellipse(x + 8 + sway, y + h - 12, 5, 3, '#7FB27E');
+    ellipse(x + 15 + sway, y + h - 14, 5, 3, '#63996B');
+    ellipse(x + 12 + sway, y + h - 17, 4, 3, '#8FC48E');
+  }
+
+  function drawSign(P, now) {
+    var dy = liftFor('new-bookcase', now);
+    var x = 36, y = 18 + dy, w = 72, h = 20;
+    line(x + 8, 0, x + 14, y, P.woodDark); line(x + w - 8, 0, x + w - 14, y, P.woodDark);
+    R(x, y, w, h, '#FFF3E2'); outline(x, y, w, h, P.woodDark);
+    R(x, y, w, 3, P.woodLight);
+    text('+ BOOKCASE', x + w / 2, y + 7, '#A63D57', 1, 'center');
+    heart(x + 8, y + 7, '#E88CA0');
+    heart(x + w - 8, y + 7, '#E88CA0');
+  }
+
+  /* Standing office whiteboard: metal frame, clean blank surface,
+     two side posts, foot bars with caster wheels, marker tray. */
+  function drawWhiteboard(P, now) {
+    var dy = liftFor('whiteboard', now);
+    var x = 36, y = 54 + dy, w = 72, bh = 92; // board
+    ellipse(x + w / 2, 220, 40, 4, 'rgba(90,45,30,0.25)');
+    var metal = '#9AA3AD', metalDark = '#5A626C', metalLight = '#C7CED6';
+    // foot bars + caster wheels
+    [x + 4, x + w - 6].forEach(function (fx) {
+      R(fx - 7, 212 + dy, 16, 4, metalDark);
+      R(fx - 7, 212 + dy, 16, 1, metalLight);
+      [fx - 4, fx + 6].forEach(function (wx) {
+        circle(wx, 219 + dy, 3, '#33383F');
+        px(wx, 219 + dy, metalLight);
+        R(wx, 214 + dy, 1, 3, metalDark);
+      });
+    });
+    // side posts + crossbar
+    R(x + 2, y + bh, 4, 66, metal); outline(x + 2, y + bh, 4, 66, metalDark);
+    R(x + w - 6, y + bh, 4, 66, metal); outline(x + w - 6, y + bh, 4, 66, metalDark);
+    R(x + 6, 196 + dy, w - 12, 3, metal); R(x + 6, 196 + dy, w - 12, 1, metalLight);
+    // board: metal frame, clean white surface, faint sheen
+    R(x, y, w, bh, metal); outline(x, y, w, bh, metalDark);
+    R(x, y, w, 2, metalLight);
+    R(x + 4, y + 4, w - 8, bh - 8, isDark() ? '#EFEAF6' : '#FDFDFA');
+    R(x + 4, y + 4, w - 8, 2, '#D8DDE3');
+    ctx.globalAlpha = 0.35;
+    for (var s = 0; s < 34; s++) R(x + 10 + s, y + bh - 14 - s, 7, 1, '#E4EAF2');
+    ctx.globalAlpha = 1;
+    // corner screws
+    [[x + 2, y + 2], [x + w - 3, y + 2], [x + 2, y + bh - 3], [x + w - 3, y + bh - 3]]
+      .forEach(function (p) { px(p[0], p[1], metalDark); });
+    // marker tray with two markers + eraser
+    var ty = y + bh + 1;
+    R(x + 7, ty, w - 14, 3, metalDark);
+    R(x + 7, ty, w - 14, 1, metalLight);
+    R(x + 12, ty - 3, 13, 3, '#FFFFFF'); R(x + 12, ty - 3, 4, 3, '#D6455B'); outline(x + 12, ty - 3, 13, 3, '#8A8F98');
+    R(x + 29, ty - 3, 13, 3, '#FFFFFF'); R(x + 29, ty - 3, 4, 3, '#1971C2'); outline(x + 29, ty - 3, 13, 3, '#8A8F98');
+    R(x + w - 24, ty - 4, 11, 4, '#7E6BB0'); R(x + w - 24, ty - 4, 11, 2, '#9B8AC9');
+  }
+
+  function drawPlant(P, step) {
+    var sway = (step % 6 < 3) ? 0 : 1;
+    ellipse(17, 222, 16, 3, 'rgba(90,45,30,0.25)');
+    // stems
+    line(17, 198, 8 + sway, 168, '#4E7A52'); line(17, 198, 26 + sway, 166, '#4E7A52');
+    line(17, 198, 17 + sway, 158, '#4E7A52'); line(17, 198, 4 + sway, 182, '#4E7A52');
+    line(17, 198, 29 + sway, 184, '#4E7A52');
+    // leaf clusters
+    ellipse(8 + sway, 164, 7, 4, '#63996B'); ellipse(26 + sway, 162, 7, 4, '#7FB27E');
+    ellipse(17 + sway, 153, 7, 5, '#8FC48E'); ellipse(4 + sway, 179, 6, 4, '#7FB27E');
+    ellipse(29 + sway, 181, 6, 4, '#63996B'); ellipse(12 + sway, 172, 6, 4, '#8FC48E');
+    ellipse(23 + sway, 173, 6, 4, '#5B8A5E');
+    // terracotta pot
+    R(5, 196, 24, 5, '#CE7E90'); outline(5, 196, 24, 5, '#9E5568');
+    for (var r = 0; r < 19; r++) R(7 + Math.floor(r / 6), 201 + r, 20 - Math.floor(r / 3), 1, r < 4 ? '#C06A7E' : '#B56576');
+    R(12, 208, 10, 2, '#CE7E90');
+  }
+
+  /* Clock + sticky notes on a small cork board, mounted on clear wall
+     between the shelves and the window — never overlapping either. */
+  function drawReminders(P, now, date) {
+    var dy = liftFor('reminds', now);
+    var x = 340, y = 42 + dy, w = 50, h = 70;
+    R(x, y, w, h, P.wood); outline(x, y, w, h, P.woodDark);
+    R(x + 3, y + 3, w - 6, h - 6, isDark() ? '#8A6544' : '#D9A86C');
+    dither(x + 3, y + 3, w - 6, h - 6, 'rgba(120,80,40,0.35)', 3);
+    // clock
+    var cx = x + 25, cy = y + 24, r = 16;
+    circle(cx, cy, r, P.woodDark);
+    circle(cx, cy, r - 2, P.wood);
+    circle(cx, cy, r - 4, '#FFF9F0');
+    for (var i = 0; i < 12; i++) {
+      var a = i * Math.PI / 6;
+      px(cx + Math.round(Math.sin(a) * 10), cy - Math.round(Math.cos(a) * 10), '#B98A9E');
+    }
+    var ha = ((date.getHours() % 12) + date.getMinutes() / 60) * Math.PI / 6;
+    var ma = (date.getMinutes() + date.getSeconds() / 60) * Math.PI / 30;
+    line(cx, cy, cx + Math.round(Math.sin(ha) * 6), cy - Math.round(Math.cos(ha) * 6), '#4A2B3A', 2);
+    line(cx, cy, cx + Math.round(Math.sin(ma) * 9), cy - Math.round(Math.cos(ma) * 9), '#4A2B3A', 1);
+    circle(cx, cy, 2, '#C65D7B');
+    // sticky notes under the clock, inside the board
+    [[x + 6, y + 46, '#FFE8A3'], [x + 27, y + 48, '#FFC9D6']].forEach(function (n) {
+      R(n[0], n[1], 17, 16, n[2]); outline(n[0], n[1], 17, 16, 'rgba(120,80,20,0.4)');
+      circle(n[0] + 8, n[1] + 3, 2, '#D6455B');
+      R(n[0] + 3, n[1] + 7, 11, 1, 'rgba(107,74,53,0.7)');
+      R(n[0] + 3, n[1] + 10, 8, 1, 'rgba(107,74,53,0.7)');
+    });
+    // open-reminders badge
+    if (data.remindCount > 0) {
+      circle(x + w - 5, y + 2, 7, '#FFFFFF');
+      circle(x + w - 5, y + 2, 6, '#D6455B');
+      text(data.remindCount > 9 ? '9+' : String(data.remindCount), x + w - 5, y, '#FFFFFF', 1, 'center');
+    }
+  }
+
+  function drawPinboard(P, now) {
+    var dy = liftFor('pinboard', now);
+    var x = 396, y = 116 + dy, w = 74, h = 56;
+    R(x, y, w, h, P.wood); outline(x, y, w, h, P.woodDark);
+    R(x + 3, y + 3, w - 6, h - 6, isDark() ? '#8A6544' : '#D9A86C');
+    dither(x + 3, y + 3, w - 6, h - 6, 'rgba(120,80,40,0.35)', 3);
+    var notes = (data.pinNotes && data.pinNotes.length)
+      ? data.pinNotes.slice(0, 6)
+      : [{ text: 'Pin something lovely', color: '#FFE8A3' }, { text: '', color: '#FFC9D6' }, { text: '', color: '#C9E8D8' }];
+    notes.forEach(function (note, i) {
+      var col = i % 3, row = Math.floor(i / 3);
+      var nx = x + 6 + col * 23, ny = y + 6 + row * 25;
+      R(nx, ny, 20, 21, note.color || PIN_COLORS[i % PIN_COLORS.length]);
+      outline(nx, ny, 20, 21, 'rgba(120,80,20,0.4)');
+      R(nx, ny + 18, 20, 3, 'rgba(120,80,20,0.18)');
+      circle(nx + 10, ny + 3, 2, '#D6455B'); px(nx + 9, ny + 2, '#FFD3DE');
+      if (note.image && note.image.dataUrl) {
+        circle(nx + 6, ny + 9, 2, '#E9C46A');
+        for (var mx = 0; mx < 16; mx++) {
+          var mh = 3 + Math.round(Math.abs(Math.sin(mx / 3.2)) * 5);
+          R(nx + 2 + mx, ny + 19 - mh, 1, mh, '#7FAE86');
+        }
+      } else {
+        var rand = seedRand('pin' + i + (note.text || ''));
+        for (var ln = 0; ln < 3; ln++)
+          R(nx + 3, ny + 8 + ln * 4, 8 + Math.floor(rand() * 7), 1, 'rgba(107,74,53,0.75)');
+      }
+    });
+  }
+
+  /* ---------- bookcases + notebook spines ---------- */
+  function drawDecor(P, area, rand, palette) {
+    var cx = area.x, end = area.x + area.w;
+    while (end - cx > 9) {
+      var r = rand();
+      if (r < 0.10 && end - cx > 20) {
+        // tiny vase with sprigs
+        var vx = cx + 7;
+        R(vx - 4, area.baseline - 9, 8, 9, '#CEB5D4');
+        R(vx - 3, area.baseline - 11, 6, 2, '#B79CC4');
+        line(vx, area.baseline - 11, vx - 6, area.baseline - 20, '#5B8A5E');
+        line(vx, area.baseline - 11, vx + 6, area.baseline - 21, '#5B8A5E');
+        ellipse(vx - 7, area.baseline - 21, 4, 2, '#7FB27E');
+        ellipse(vx + 7, area.baseline - 22, 4, 2, '#63996B');
+        cx += 17;
+      } else if (r < 0.26 && end - cx > 24) {
+        // horizontal stack
+        var sw = 18 + Math.floor(rand() * 6), sy = area.baseline;
+        for (var i = 0; i < 3; i++) {
+          sy -= 5;
+          var c = palette[Math.floor(rand() * palette.length)];
+          R(cx, sy, sw - i * 2, 4, c); outline(cx, sy, sw - i * 2, 4, 'rgba(70,35,45,0.35)');
+        }
+        cx += sw + 4;
+      } else {
+        var bw = 7 + Math.floor(rand() * 3);
+        var bh = Math.round(area.rowH * (0.58 + rand() * 0.2));
+        var col = rand() < 0.55 ? DECOR[Math.floor(rand() * DECOR.length)]
+                                : palette[Math.floor(rand() * palette.length)];
+        R(cx, area.baseline - bh, bw, bh, col);
+        outline(cx, area.baseline - bh, bw, bh, 'rgba(70,35,45,0.35)');
+        R(cx + 1, area.baseline - bh + 4, bw - 2, 1, 'rgba(255,255,255,0.65)');
+        R(cx + 1, area.baseline - 5, bw - 2, 1, 'rgba(255,255,255,0.65)');
+        cx += bw + 2;
+      }
+    }
+  }
+
+  function drawSpine(P, bc, s, now) {
+    var palette = paletteOf(bc);
+    var cover = s.nb.cover || {};
+    var color = cover.color || palette[(s.idx + 1) % palette.length];
+    var id = 'spine:' + bc.id + ':' + s.nb.id;
+    var dy = (hover && hover.id === id) ? -3 : liftFor(id, now);
+    var x = s.x, y = s.y + dy;
+    R(x, y, s.w, s.h, color);
+    outline(x, y, s.w, s.h, 'rgba(70,35,45,0.55)');
+    R(x + 1, y + 1, 2, s.h - 2, 'rgba(0,0,0,0.20)');       // spine shade
+    R(x + s.w - 2, y + 1, 1, s.h - 2, 'rgba(255,255,255,0.35)');
+    R(x + 2, y + 4, s.w - 4, 1, 'rgba(255,255,255,0.8)');   // bands
+    R(x + 2, y + 6, s.w - 4, 1, 'rgba(255,255,255,0.8)');
+    R(x + 2, y + s.h - 7, s.w - 4, 1, 'rgba(255,255,255,0.8)');
+    var ink = luminance(color) > 0.62 ? '#5A3A4A' : '#FFF9F2';
+    var maxChars = Math.max(2, Math.floor((s.h - 22) / 6));
+    textVertical(truncate(s.nb.title, maxChars), x + Math.floor(s.w / 2), y + Math.floor(s.h / 2) - 3, ink);
+    if (s.nb.locked || s.nb.kind === 'book') {
+      var bx = x + 2, by = y + s.h - 15;
+      R(bx, by, 7, 7, 'rgba(255,249,251,0.95)');
+      if (s.nb.locked) {
+        R(bx + 2, by + 1, 3, 2, '#8A4A63'); R(bx + 1, by + 3, 5, 3, '#C65D7B'); px(bx + 3, by + 4, '#FFF9FB');
+      } else {
+        text('P', bx + 3, by + 1, '#C65D7B', 1, 'center');
+      }
+    }
+    if (hover && hover.id === id) outline(x - 1, y - 1, s.w + 2, s.h + 2, '#FFFFFF');
+  }
+
+  function drawPlusSpine(P, bc, p, now) {
+    var id = 'plus:' + bc.id;
+    var dy = (hover && hover.id === id) ? -3 : liftFor(id, now);
+    var x = p.x, y = p.y + dy;
+    ctx.globalAlpha = 0.25; R(x, y, p.w, p.h, '#FFF3E2'); ctx.globalAlpha = 1;
+    // dashed pixel outline
+    for (var i = 0; i < p.w; i += 3) { px(x + i, y, '#FFE9D2'); px(x + i, y + p.h - 1, '#FFE9D2'); }
+    for (var j = 0; j < p.h; j += 3) { px(x, y + j, '#FFE9D2'); px(x + p.w - 1, y + j, '#FFE9D2'); }
+    if (p.kind === 'overflow') {
+      text('+' + p.count, x + Math.floor(p.w / 2), y + Math.floor(p.h / 2) - 2, '#FFE9D2', 1, 'center');
+    } else {
+      var cx = x + Math.floor(p.w / 2), cy = y + Math.floor(p.h / 2);
+      R(cx - 1, cy - 5, 3, 11, '#FFE9D2'); R(cx - 5, cy - 1, 11, 3, '#FFE9D2');
+    }
+  }
+
+  function drawBookcaseUnit(P, cell, now) {
+    var bc = cell.bc, palette = paletteOf(bc);
+    var dy = liftFor('bc:' + bc.id, now);
+    var x = cell.x, y = cell.y + dy, w = cell.w, h = cell.h;
+    ellipse(x + w / 2, cell.y + h + 3, Math.floor(w / 2), 3, 'rgba(90,45,30,0.22)');
+    // frame + cornice + feet
+    R(x - 2, y - 3, w + 4, 5, P.woodDark);
+    R(x - 2, y - 3, w + 4, 2, P.woodLight);
+    R(x, y, w, h, P.wood); outline(x, y, w, h, P.woodDark);
+    R(x + 3, y + h - 1, 5, 4, P.woodDark); R(x + w - 8, y + h - 1, 5, 4, P.woodDark);
+    // cavity
+    R(x + 4, y + 17, w - 8, h - 24, P.cavity);
+    R(x + 4, y + 17, w - 8, 4, P.cavityTop);
+    R(x + 4, y + 17, 3, h - 24, 'rgba(0,0,0,0.25)');
+    R(x + w - 7, y + 17, 3, h - 24, 'rgba(0,0,0,0.18)');
+    // nameplate, perfectly centred
+    var plateW = Math.min(w - 8, textW(truncate(bc.title, 20), 1) + 12);
+    var plateX = x + Math.round((w - plateW) / 2);
+    R(plateX, y + 3, plateW, 11, '#FFF3E2'); outline(plateX, y + 3, plateW, 11, P.woodDark);
+    text(truncate(bc.title, Math.floor((plateW - 8) / 4)), x + w / 2, y + 6, '#6E4525', 1, 'center');
+    // palette dots along the bottom frame
+    palette.slice(0, 5).forEach(function (hex, i) {
+      circle(x + Math.floor(w / 2) + (i - 2) * 7, y + h - 4, 2, hex);
+    });
+
+    var lay = spineLayout(cell);
+    var rand = seedRand(bc.id + ':' + bc.title);
+    if (!lay.notebooks.length) {
+      // Empty shelf: hint + "+" share one centre line, no overlap.
+      var cxm = x + Math.floor(w / 2), cym = y + Math.floor(h / 2);
+      text('AN EMPTY SHELF', cxm, cym - 30, '#FFE9D2', 1, 'center');
+      var pid = 'plus:' + bc.id;
+      var pdy = (hover && hover.id === pid) ? -3 : liftFor(pid, now);
+      var bx = cxm - 8, by = cym - 16 + pdy;
+      ctx.globalAlpha = 0.25; R(bx, by, 16, 30, '#FFF3E2'); ctx.globalAlpha = 1;
+      for (var i = 0; i < 16; i += 3) { px(bx + i, by, '#FFE9D2'); px(bx + i, by + 29, '#FFE9D2'); }
+      for (var j = 0; j < 30; j += 3) { px(bx, by + j, '#FFE9D2'); px(bx + 15, by + j, '#FFE9D2'); }
+      R(cxm - 1, by + 10, 3, 11, '#FFE9D2'); R(cxm - 5, by + 14, 11, 3, '#FFE9D2');
+      text('TAP + TO ADD', cxm, cym + 20, '#FFE9D2', 1, 'center');
+      text('A NOTEBOOK', cxm, cym + 28, '#FFE9D2', 1, 'center');
+      heart(cxm, cym - 40, '#E88CA0');
+    } else {
+      lay.decor.forEach(function (area) {
+        drawDecor(P, { x: area.x, baseline: area.baseline + dy, w: area.w, rowH: area.rowH }, rand, palette);
+      });
+      lay.spines.forEach(function (s) {
+        drawSpine(P, bc, { nb: s.nb, idx: s.idx, x: s.x, y: s.y + dy, w: s.w, h: s.h }, now);
+      });
+      if (lay.plus) drawPlusSpine(P, bc, { kind: lay.plus.kind, count: lay.plus.count,
+        x: lay.plus.x, y: lay.plus.y + dy, w: lay.plus.w, h: lay.plus.h }, now);
+      // shelf planks over spine feet
+      for (var r = 0; r < lay.rows; r++) {
+        var baseline = lay.inner.y + lay.rowH * (r + 1) - 3 + dy;
+        R(x + 3, baseline, w - 6, 4, P.woodDark);
+        R(x + 3, baseline, w - 6, 1, P.woodLight);
+      }
+    }
+    if (dropZone && dropZone.bc && dropZone.bc.id === bc.id) {
+      for (var d = 0; d < w; d += 4) { R(x + d, y - 5, 3, 2, '#C65D7B'); R(x + d, y + h + 3, 3, 2, '#C65D7B'); }
+      for (var e = 0; e < h; e += 4) { R(x - 4, y + e, 2, 3, '#C65D7B'); R(x + w + 2, y + e, 2, 3, '#C65D7B'); }
+    }
+  }
+
+  function drawOverflowUnit(P, cell, now) {
+    var dy = liftFor('bc-overflow', now);
+    var x = cell.x, y = cell.y + dy, w = cell.w, h = cell.h;
+    R(x - 2, y - 3, w + 4, 5, P.woodDark);
+    R(x, y, w, h, P.wood); outline(x, y, w, h, P.woodDark);
+    R(x + 4, y + 6, w - 8, h - 13, P.cavity);
+    var rand = seedRand('overflow');
+    var rows = h > 110 ? 2 : 1, rowH = Math.floor((h - 13) / rows);
+    for (var r = 0; r < rows; r++) {
+      var baseline = y + 6 + rowH * (r + 1) - 3;
+      drawDecor(P, { x: x + 7, baseline: baseline, w: w - 14, rowH: rowH }, rand, DECOR);
+      R(x + 3, baseline, w - 6, 4, P.woodDark);
+    }
+    var label = '+' + cell.overflow.length + ' MORE';
+    var bw = textW(label, 1) + 14, bx = x + Math.round((w - bw) / 2), by = y + Math.floor(h / 2) - 8;
+    R(bx, by, bw, 16, '#C65D7B'); outline(bx, by, bw, 16, '#8A3A52');
+    text(label, x + w / 2, by + 5, '#FFFFFF', 1, 'center');
+  }
+
+  function drawEmptyLibrary(P, cell, now) {
+    var x = cell.x, y = cell.y, w = cell.w, h = cell.h;
+    ellipse(x + w / 2, y + h + 3, Math.floor(w / 2), 3, 'rgba(90,45,30,0.22)');
+    R(x - 2, y - 3, w + 4, 5, P.woodDark); R(x - 2, y - 3, w + 4, 2, P.woodLight);
+    R(x, y, w, h, P.wood); outline(x, y, w, h, P.woodDark);
+    R(x + 4, y + 6, w - 8, h - 13, P.cavity);
+    var rand = seedRand('empty-library');
+    [0, 2].forEach(function (r) {
+      var baseline = y + 6 + Math.floor((h - 13) / 3) * (r + 1) - 3;
+      drawDecor(P, { x: x + 10, baseline: baseline, w: w - 20, rowH: Math.floor((h - 13) / 3) }, rand, DECOR);
+    });
+    for (var r = 0; r < 3; r++) {
+      var bl = y + 6 + Math.floor((h - 13) / 3) * (r + 1) - 3;
+      R(x + 3, bl, w - 6, 4, P.woodDark); R(x + 3, bl, w - 6, 1, P.woodLight);
+    }
+    // centred sign panel (all lines share the same centre x)
+    var cxm = x + Math.floor(w / 2), sy = y + 58;
+    R(x + 22, sy, w - 44, 62, isDark() ? '#322A4C' : '#FFF9FB');
+    outline(x + 22, sy, w - 44, 62, isDark() ? '#5A4C86' : '#E7B7C8');
+    text('YOUR LIBRARY', cxm, sy + 9, isDark() ? '#F3C6D3' : '#A63D57', 2, 'center');
+    text('IS WAITING', cxm, sy + 23, isDark() ? '#F3C6D3' : '#A63D57', 2, 'center');
+    var dy = liftFor('create-first', now);
+    var bw = textW('+ CREATE A BOOKCASE', 1) + 16;
+    R(cxm - Math.floor(bw / 2), sy + 38 + dy, bw, 16, '#C65D7B');
+    outline(cxm - Math.floor(bw / 2), sy + 38 + dy, bw, 16, '#8A3A52');
+    text('+ CREATE A BOOKCASE', cxm, sy + 43 + dy, '#FFFFFF', 1, 'center');
+  }
+
+  function drawLamp(P, step) {
+    var cx = 346;
+    // stepped flicker glow (stronger in the evening)
+    var flicker = [0, 0.04, -0.02, 0.06, 0, -0.03][step % 6];
+    var base = P.glow + flicker;
+    [[52, 0.03], [44, 0.04], [36, 0.05], [28, 0.07], [20, 0.09], [13, 0.12]].forEach(function (g) {
+      ctx.globalAlpha = Math.max(0, base * g[1] / 0.28 * 0.28);
+      circle(cx, 164, g[0], '#FFDF9E');
+    });
+    ctx.globalAlpha = 1;
+    ellipse(cx, 256, 15, 3, 'rgba(90,45,30,0.25)');
+    R(cx - 1, 174, 3, 78, P.woodDark);
+    ellipse(cx, 254, 11, 3, P.woodDark);
+    ellipse(cx, 253, 11, 3, P.wood);
+    // trapezoid shade
+    for (var r = 0; r < 24; r++) {
+      var half = 9 + Math.floor(r * 0.42);
+      R(cx - half, 150 + r, half * 2, 1, r < 3 ? '#FFE9BE' : (isDark() ? '#FFCE85' : '#FFE0AC'));
+    }
+    R(cx - 19, 173, 38, 2, '#D99A4E');
+    circle(cx, 177, 3, '#FFD98A');
+  }
+
+  function steam(x, y, step, phase) {
+    for (var i = 0; i < 3; i++) {
+      var t = (step + phase + i * 2) % 6;
+      var yy = y - t * 3;
+      var xx = x + ((t % 2) ? 1 : -1) + i * 4;
+      ctx.globalAlpha = 0.75 - t * 0.11;
+      R(xx, yy, 2, 2, isDark() ? '#D8CBE8' : '#B98A9E');
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function drawDesk(P, now, date, step) {
+    var dy = liftFor('calendar', now);
+    var x = 358, top = 200 + dy;
+    ellipse(416, 262, 62, 4, 'rgba(90,45,30,0.25)');
+    // legs + front + drawers
+    R(x + 6, top + 44, 5, 14, P.woodDark); R(x + 105, top + 44, 5, 14, P.woodDark);
+    R(x + 2, top + 6, 112, 42, shade(P.wood, -0.08)); outline(x + 2, top + 6, 112, 42, P.woodDark);
+    [[x + 8, 46], [x + 60, 46]].forEach(function (d) {
+      R(d[0], top + 12, d[1], 22, P.wood); outline(d[0], top + 12, d[1], 22, P.woodDark);
+      circle(d[0] + Math.floor(d[1] / 2), top + 23, 2, P.woodDark);
+    });
+    // desktop slab
+    R(x - 2, top, 120, 7, P.woodLight); outline(x - 2, top, 120, 7, P.woodDark);
+    R(x - 2, top, 120, 2, shade(P.woodLight, 0.25));
+    // desk calendar: month abbrev + big day number, crisp pixel text
+    var calX = x + 8, calY = top - 34;
+    R(calX + 2, top - 2, 30, 3, 'rgba(90,45,30,0.3)');
+    R(calX, calY, 30, 34, '#FFFDF8'); outline(calX, calY, 30, 34, '#D9B98F');
+    R(calX, calY, 30, 10, '#C65D7B');
+    var months = ['JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC'];
+    text(months[date.getMonth()], calX + 15, calY + 3, '#FFFFFF', 1, 'center');
+    text(String(date.getDate()), calX + 15, calY + 15, '#4A2B3A', 3, 'center');
+    circle(calX + 7, calY - 1, 2, P.woodDark); circle(calX + 23, calY - 1, 2, P.woodDark);
+    // book stack
+    var bx = x + 48;
+    R(bx, top - 6, 30, 6, '#CEB5D4'); outline(bx, top - 6, 30, 6, 'rgba(70,35,45,0.4)');
+    R(bx + 3, top - 12, 26, 6, '#EFA8BE'); outline(bx + 3, top - 12, 26, 6, 'rgba(70,35,45,0.4)');
+    R(bx + 6, top - 17, 21, 5, '#A8DFCF'); outline(bx + 6, top - 17, 21, 5, 'rgba(70,35,45,0.4)');
+    // mug with steam
+    var mx = x + 88;
+    steam(mx + 3, top - 14, step, 0);
+    R(mx, top - 12, 12, 12, '#F3C6D3'); outline(mx, top - 12, 12, 12, '#C98CA3');
+    R(mx, top - 12, 12, 3, '#8A5A3B');
+    R(mx + 12, top - 9, 3, 2, '#C98CA3'); R(mx + 12, top - 4, 3, 2, '#C98CA3'); R(mx + 14, top - 9, 2, 7, '#C98CA3');
+    heart(mx + 6, top - 7, '#C65D7B');
+    // pencil cup
+    var pxp = x + 104;
+    line(pxp + 3, top - 8, pxp, top - 20, '#E9C46A', 2);
+    line(pxp + 6, top - 8, pxp + 8, top - 21, '#4E7AB1', 2);
+    R(pxp, top - 9, 10, 9, '#B7D4EE'); outline(pxp, top - 9, 10, 9, '#7FA8C9');
+  }
+
+  function drawCat(step) {
+    // sleeping cat curled on the sofa's right cushion
+    var breathe = (step % 8 < 4) ? 0 : -1;
+    var cx = 286, cy = 261 + breathe;
+    var fur = '#F2B183', furDark = '#E89A63', cream = '#FDEBD8';
+    // tail wrapping around, tip flicks
+    var flick = (step % 10 === 0) ? -2 : 0;
+    line(cx + 14, cy + 6, cx + 24, cy + 4 + flick, furDark, 3);
+    circle(cx + 25, cy + 3 + flick, 2, furDark);
+    // body + head
+    ellipse(cx, cy + 3, 17, 8, fur);
+    ellipse(cx + 2, cy + 6, 12, 5, cream);
+    circle(cx - 14, cy - 2, 8, fur);
+    // ears
+    [[cx - 20, cy - 12], [cx - 9, cy - 13]].forEach(function (e) {
+      R(e[0], e[1] + 4, 5, 2, fur); R(e[0] + 1, e[1] + 2, 3, 2, fur); px(e[0] + 2, e[1], fur);
+      px(e[0] + 2, e[1] + 3, '#E88CA0');
+    });
+    // stripes
+    [cx - 2, cx + 4, cx + 10].forEach(function (sx) { R(sx, cy - 4, 2, 5, furDark); });
+    // closed eyes + nose + whiskers
+    R(cx - 18, cy - 1, 4, 1, '#8A5A3B'); R(cx - 11, cy - 1, 4, 1, '#8A5A3B');
+    px(cx - 14, cy + 2, '#C65D7B');
+    line(cx - 21, cy + 2, cx - 25, cy + 1, '#D9B98F'); line(cx - 7, cy + 2, cx - 3, cy + 1, '#D9B98F');
+    // paws
+    ellipse(cx - 8, cy + 9, 5, 2, fur); ellipse(cx + 4, cy + 10, 5, 2, fur);
+    // floating Zzz
+    for (var i = 0; i < 2; i++) {
+      var t = (step + i * 4) % 8;
+      ctx.globalAlpha = 0.9 - t * 0.1;
+      text('Z', cx - 6 + t, cy - 18 - t * 2, isDark() ? '#C9BEE8' : '#7E5FA8', i ? 2 : 1);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function drawSofa(P, step) {
+    ellipse(240, 292, 92, 5, 'rgba(90,45,30,0.28)');
+    R(168, 284, 6, 8, P.woodDark); R(306, 284, 6, 8, P.woodDark);
+    // back with cut corners
+    R(158, 232, 164, 44, P.sofa);
+    R(158, 232, 164, 5, P.sofaLight);
+    outline(158, 232, 164, 44, P.sofaDark);
+    // back cushions + buttons
+    R(172, 240, 62, 30, P.cushion); outline(172, 240, 62, 30, P.sofaDark);
+    R(246, 240, 62, 30, P.cushion); outline(246, 240, 62, 30, P.sofaDark);
+    [188, 203, 218, 262, 277, 292].forEach(function (bx) { px(bx, 254, P.sofaDark); px(bx + 1, 254, P.sofaDark); });
+    // seat cushions
+    R(170, 266, 66, 16, P.sofaLight); outline(170, 266, 66, 16, P.sofaDark);
+    R(244, 266, 66, 16, P.sofaLight); outline(244, 266, 66, 16, P.sofaDark);
+    R(158, 278, 164, 8, P.sofaDark);
+    // arms
+    R(150, 248, 24, 38, P.sofa); outline(150, 248, 24, 38, P.sofaDark);
+    R(306, 248, 24, 38, P.sofa); outline(306, 248, 24, 38, P.sofaDark);
+    ellipse(162, 250, 12, 5, P.sofaLight); ellipse(318, 250, 12, 5, P.sofaLight);
+    // throw blanket over left arm
+    R(176, 244, 26, 34, '#F6CBD8'); outline(176, 244, 26, 34, '#E39DB4');
+    R(176, 254, 26, 3, '#FFF3F7'); R(176, 264, 26, 3, '#FFF3F7');
+    for (var f = 0; f < 26; f += 4) R(177 + f, 278, 2, 3, '#E39DB4');
+    // pillows
+    R(208, 248, 24, 22, '#F3C6D3'); outline(208, 248, 24, 22, '#D97F9B');
+    heart(220, 254, '#C65D7B', 2);
+    R(240, 250, 22, 20, '#F7E7C8'); outline(240, 250, 22, 20, '#D9B45C');
+    circle(251, 260, 5, '#E9C46A');
+    // open book on the seat
+    R(214, 270, 30, 9, '#FFF9F0'); outline(214, 270, 30, 9, '#D9B98F');
+    R(228, 270, 2, 9, '#D9B98F');
+    R(217, 273, 8, 1, '#C9A9B8'); R(217, 276, 8, 1, '#C9A9B8');
+    R(233, 273, 8, 1, '#C9A9B8'); R(233, 276, 8, 1, '#C9A9B8');
+    drawCat(step);
+  }
+
+  function drawTable(P, step) {
+    R(208, 282, 4, 12, P.woodDark); R(268, 282, 4, 12, P.woodDark);
+    ellipse(240, 282, 52, 9, P.woodDark);
+    ellipse(240, 280, 52, 9, P.wood);
+    ellipse(240, 279, 46, 7, P.woodLight);
+    // book + mug + cookies
+    R(202, 272, 26, 7, '#8B7BC0'); outline(202, 272, 26, 7, '#5A4A86');
+    R(205, 274, 20, 3, '#FFF6EC');
+    steam(256, 262, step, 3);
+    R(252, 266, 11, 10, '#EFA8BE'); outline(252, 266, 11, 10, '#C98CA3');
+    R(252, 266, 11, 3, '#8A5A3B');
+    R(263, 269, 3, 2, '#C98CA3'); R(263, 273, 3, 2, '#C98CA3'); R(265, 269, 2, 6, '#C98CA3');
+    ellipse(240, 276, 9, 3, '#FFF9FB');
+    circle(237, 274, 3, '#E8B26B'); circle(244, 275, 3, '#D99A4E');
+    px(236, 273, '#8A5A3B'); px(245, 274, '#8A5A3B');
+  }
+
+  function drawDust(P, step) {
+    var rand = seedRand('dust');
+    for (var i = 0; i < 26; i++) {
+      var bx = 60 + rand() * 380, by = 40 + rand() * 190, sp = 0.4 + rand();
+      var x = Math.round(bx + Math.sin((step + i * 7) / 9) * 4);
+      var y = Math.round(by + ((step * sp + i * 13) % 30) - 15);
+      ctx.globalAlpha = 0.25 + 0.35 * Math.abs(Math.sin((step + i * 3) / 5));
+      px(x, y, P.dust + '1)');
+      if (i % 5 === 0) px(x + 1, y, P.dust + '1)');
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  /* Labels drawn LAST — always on top of furniture (pinboard tag can
+     never hide behind the desk again). */
+  function tag(P, cx, y, label, id, now) {
+    var dy = (hover && hover.id === id) ? -2 : 0;
+    var w = textW(label, 1) + 12, x = Math.round(cx - w / 2);
+    R(x + 1, y + dy, w - 2, 11, P.tagBg);
+    R(x, y + 1 + dy, w, 9, P.tagBg);
+    outline(x, y + dy, w, 11, P.tagBorder);
+    text(label, cx, y + 3 + dy, P.tagText, 1, 'center');
+  }
+
+  function drawScene(now, date) {
+    if (!ctx) return;
+    now = now || 0; date = date || new Date();
+    var P = theme();
+    var step = Math.floor(now / 140); // stepped ambient animation
+    buildZones();
+    drawRoom(P, step);
+    drawWindow(P, step, now);
+    drawBunting(P, step);
+    drawSign(P, now);
+    drawReminders(P, now, date);
+    drawPinboard(P, now);
+    bookcaseCells().forEach(function (cell) {
+      if (cell.empty) drawEmptyLibrary(P, cell, now);
+      else if (cell.overflow) drawOverflowUnit(P, cell, now);
+      else drawBookcaseUnit(P, cell, now);
+    });
+    drawWhiteboard(P, now);
+    drawPlant(P, step);
+    drawLamp(P, step);
+    drawDesk(P, now, date, step);
+    drawSofa(P, step);
+    drawTable(P, step);
+    drawDust(P, step);
+    // click sparkles
+    sparkles = sparkles.filter(function (s) { return now - s.start < 520; });
+    sparkles.forEach(function (s) {
+      var t = (now - s.start) / 520;
+      s.parts.forEach(function (p) {
+        ctx.globalAlpha = 1 - t;
+        star4(Math.round(s.x + p.dx * t), Math.round(s.y + p.dy * t - t * 8), p.c);
+      });
+      ctx.globalAlpha = 1;
+    });
+    // labels on top of everything
+    tag(P, 72, 226, 'WHITEBOARD', 'whiteboard', now);
+    tag(P, 365, 116, 'REMINDERS', 'reminds', now);
+    tag(P, 433, 175, 'PINBOARD', 'pinboard', now);
+    tag(P, 416, 268, 'CALENDAR', 'calendar', now);
+    // hover glow outline (spines draw their own)
+    if (hover && hover.kind !== 'spine' && hover.kind !== 'plus') {
+      ctx.globalAlpha = 0.9;
+      outline(hover.x - 2, hover.y - 4, hover.w + 4, hover.h + 4, isDark() ? '#F3C6D3' : '#FFFFFF');
+      ctx.globalAlpha = 1;
+    }
+    if (focusIdx >= 0 && zones[focusIdx]) {
+      var z = zones[focusIdx];
+      for (var d = 0; d < z.w; d += 4) { R(z.x + d, z.y - 3, 3, 2, '#C65D7B'); R(z.x + d, z.y + z.h + 1, 3, 2, '#C65D7B'); }
+    }
+  }
+
+  /* ---------- interaction ---------- */
+  function toScene(e) {
+    var rect = canvas.getBoundingClientRect();
+    return { x: (e.clientX - rect.left) / rect.width * W,
+             y: (e.clientY - rect.top) / rect.height * H };
+  }
+  function fitCanvas() {
+    if (!canvas || !canvas.parentElement) return;
+    var stage = canvas.parentElement.getBoundingClientRect();
+    var scale = Math.min(stage.width / W, stage.height / H);
+    canvas.style.width = Math.floor(W * scale) + 'px';
+    canvas.style.height = Math.floor(H * scale) + 'px';
+  }
+  function activate(zone, now) {
+    if (!zone) return;
+    pop = { id: zone.id, start: now };
+    var cols = ['#F3C6D3', '#F5E2AC', '#A8DFCF', '#CEB5D4'];
+    var parts = [];
+    for (var i = 0; i < 7; i++) {
+      var a = (i / 7) * Math.PI * 2;
+      parts.push({ dx: Math.cos(a) * 22, dy: Math.sin(a) * 14, c: cols[i % cols.length] });
+    }
+    sparkles.push({ x: zone.x + zone.w / 2, y: zone.y + zone.h / 2, start: now, parts: parts });
+    // bounce/pop first, then travel into the zone
+    setTimeout(function () { zone.action(); }, 170);
+  }
+  function loop(now) {
+    rafId = requestAnimationFrame(loop);
+    if (!visible || (typeof document !== 'undefined' && document.hidden)) return;
+    if (now - lastDraw < 70) return; // ~14fps stepped ambient, performant
+    lastDraw = now;
+    drawScene(now, new Date());
+  }
+
+  function init(canvasEl, callbacks, tooltipEl) {
+    canvas = canvasEl;
+    ctx = canvas.getContext('2d');
+    ctx.imageSmoothingEnabled = false;
+    cb = callbacks || {};
+    fitCanvas();
+    if (typeof ResizeObserver !== 'undefined' && canvas.parentElement)
+      new ResizeObserver(fitCanvas).observe(canvas.parentElement);
+    window.addEventListener('resize', fitCanvas);
+
+    canvas.addEventListener('pointermove', function (e) {
+      var p = toScene(e);
+      hover = zoneAt(p.x, p.y);
+      canvas.style.cursor = hover ? 'pointer' : 'default';
+      if (tooltipEl) {
+        if (hover) {
+          var stage = canvas.parentElement.getBoundingClientRect();
+          tooltipEl.textContent = hover.tip;
+          tooltipEl.style.left = (e.clientX - stage.left) + 'px';
+          tooltipEl.style.top = (e.clientY - stage.top) + 'px';
+          tooltipEl.classList.remove('hidden');
+        } else tooltipEl.classList.add('hidden');
+      }
+      drawScene(performance.now(), new Date());
+    });
+    canvas.addEventListener('pointerleave', function () {
+      hover = null;
+      if (tooltipEl) tooltipEl.classList.add('hidden');
+      drawScene(performance.now(), new Date());
+    });
+    canvas.addEventListener('click', function (e) {
+      var p = toScene(e);
+      activate(zoneAt(p.x, p.y), performance.now());
+    });
+    canvas.addEventListener('contextmenu', function (e) {
+      var p = toScene(e), z = zoneAt(p.x, p.y);
+      if (z && z.bc) { e.preventDefault(); cb.onBookcase && cb.onBookcase(z.bc); }
+    });
+    // PDF drag & drop: onto a spine adds pages, onto a shelf adds a book
+    canvas.addEventListener('dragover', function (e) {
+      e.preventDefault();
+      var p = toScene(e), z = zoneAt(p.x, p.y);
+      dropZone = (z && z.bc) ? z : null;
+      drawScene(performance.now(), new Date());
+    });
+    canvas.addEventListener('dragleave', function () {
+      dropZone = null; drawScene(performance.now(), new Date());
+    });
+    canvas.addEventListener('drop', function (e) {
+      e.preventDefault();
+      var p = toScene(e), z = zoneAt(p.x, p.y);
+      dropZone = null;
+      var file = Array.prototype.slice.call(e.dataTransfer.files || [])
+        .find(function (f) { return /\.pdf$/i.test(f.name); });
+      if (file && z && z.bc) {
+        if (z.kind === 'spine' && cb.onDropPdfOnNotebook) cb.onDropPdfOnNotebook(z.bc, z.nb, file);
+        else if (cb.onDropPdf) cb.onDropPdf(z.bc, file);
+      }
+      drawScene(performance.now(), new Date());
+    });
+    // keyboard: Tab cycles zones while the canvas is focused, Enter opens
+    canvas.addEventListener('keydown', function (e) {
+      if (e.key === 'Tab') {
+        e.preventDefault();
+        focusIdx = (focusIdx + (e.shiftKey ? -1 : 1) + zones.length) % zones.length;
+        hover = zones[focusIdx];
+        drawScene(performance.now(), new Date());
+      } else if ((e.key === 'Enter' || e.key === ' ') && focusIdx >= 0 && zones[focusIdx]) {
+        e.preventDefault();
+        activate(zones[focusIdx], performance.now());
+      }
+    });
+    canvas.addEventListener('blur', function () { focusIdx = -1; hover = null; });
+    cancelAnimationFrame(rafId);
+    rafId = requestAnimationFrame(loop);
+    drawScene(performance.now(), new Date());
+  }
+
+  var api = {
+    init: init,
+    setData: function (d) {
+      if (!d) return;
+      if (d.bookcases) data.bookcases = d.bookcases;
+      if (d.notebooksByBc) data.notebooksByBc = d.notebooksByBc;
+      if (d.pinNotes) data.pinNotes = d.pinNotes;
+      if (typeof d.remindCount === 'number') data.remindCount = d.remindCount;
+      buildZones();
+      if (ctx) drawScene(performance.now(), new Date());
+    },
+    setVisible: function (v) {
+      visible = !!v;
+      if (visible) { fitCanvas(); lastDraw = 0; }
+    },
+    refresh: function () { if (ctx) drawScene(performance.now(), new Date()); },
+    /* demo / screenshot hook: draw one frame into any fillRect ctx */
+    _draw: function (c, opts) {
+      var prevCtx = ctx, prevData = data, prevHover = hover;
+      ctx = c;
+      if (opts && opts.data) data = opts.data;
+      hover = (opts && opts.hover) || null;
+      if (opts && opts.callbacks) cb = opts.callbacks;
+      drawScene((opts && opts.now) || 0, (opts && opts.date) || new Date());
+      ctx = prevCtx; data = prevData; hover = prevHover;
+    },
+    _zones: function () { return buildZones(); },
+    W: W, H: H
+  };
+  if (typeof window !== 'undefined') window.PixelHome = api;
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+})();

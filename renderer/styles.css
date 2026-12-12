@@ -1,4 +1,4 @@
-/* MacNotes round 3 — interactive library room home + pink bento panels.
+/* MacNotes round 4 — pixel-art library room home (pixel-home.js) + pink bento panels/dialogs (unchanged).
    Light: pale pink room. Dark: cozy evening library (deep navy/plum + lamp glow).
    All layout shared via CSS variables; [data-theme] only swaps the palette. */
 :root{
@@ -45,184 +45,17 @@ html[data-theme="dark"] .pill-btn.solid{color:#2A1830}
 .toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);background:var(--text);color:var(--bg);
   padding:10px 18px;border-radius:999px;font-size:13.5px;box-shadow:var(--shadow);z-index:200;max-width:80vw}
 
-/* ---------- home: interactive library room ---------- */
+/* ---------- home: pixel-art library room ---------- */
 #view-home{position:relative}
 .room-stage{position:relative;flex:1;min-height:0;overflow:hidden;
   background:radial-gradient(120% 90% at 50% 0%,#FDEEF3 0%,#F9DFE9 55%,#EFC9D8 100%)}
 html[data-theme="dark"] .room-stage{background:radial-gradient(120% 90% at 50% 0%,#2B2A4E 0%,#211E3C 58%,#17142B 100%)}
-#room-svg{position:absolute;inset:0;width:100%;height:100%;display:block}
-
-/* scene palette (day) */
-.stop-wall-top{stop-color:#FDF0F4}.stop-wall-bottom{stop-color:#F7DCE7}
-.stop-wall-side-top{stop-color:#F9E3EC}.stop-wall-side-bottom{stop-color:#F1CBD9}
-.stop-floor-top{stop-color:#E7BE8E}.stop-floor-bottom{stop-color:#C9975F}
-.stop-sofa-top{stop-color:#A98BD1}.stop-sofa-bottom{stop-color:#7E5FA8}
-.stop-sky-top{stop-color:#AEE0F5}.stop-sky-bottom{stop-color:#E8F7FF}
-.stop-rug-center{stop-color:#FBE3EC}.stop-rug-mid{stop-color:#F3C6D3}.stop-rug-edge{stop-color:#E39DB4}
-.wall-back{fill:url(#wallGrad)}.wall-side{fill:url(#wallSideGrad)}
-.wall-stripes path{stroke:rgba(198,93,123,.10);stroke-width:14;fill:none}
-.wainscot{fill:rgba(243,198,211,.55)}.wainscot-side{fill:rgba(233,168,190,.45)}
-.wainscot-rail{stroke:#DFA9BC;stroke-width:5;fill:none}
-.floor-base{fill:url(#floorGrad)}
-.floor-planks path{stroke:rgba(122,79,40,.35);stroke-width:3;fill:none}
-.baseboard{fill:#EFC3D2}.baseboard-side{fill:#E4AFC3}
-.corner-line{stroke:rgba(166,61,87,.22);stroke-width:3}
-.window-light{fill:#FFE3A8;opacity:.34}.window-light.soft{opacity:.22}
-.frame-wood{fill:#A97C50;stroke:#7E5732;stroke-width:2}
-.frame-paper{fill:#FFF9F0}.frame-paper-pink{fill:#FDEAF1}
-.doodle-line{stroke:#7A5A6E;stroke-width:2.4;fill:none;stroke-linecap:round}
-.window-mullion{stroke:#8A6544;stroke-width:9;stroke-linecap:round}
-.curtain{fill:#EFA8BE;stroke:#D97F9B;stroke-width:2}
-.curtain-fold{stroke:rgba(166,61,87,.35);stroke-width:3;fill:none}
-.curtain-tie{fill:#C65D7B}
-.plant-stem{stroke:#5B8A5E;stroke-width:4;fill:none;stroke-linecap:round}
-.plant-stem.thick{stroke-width:6}
-.plant-string{stroke:#B98A9E;stroke-width:2.4;fill:none}
-.plant ellipse,.plant-leaf{fill:#7FB27E}.plant-leaf.alt{fill:#63996B}
-.bunting-string{stroke:#C98CA3;stroke-width:2.6;fill:none}
-.bunting polygon{stroke:rgba(120,60,80,.18);stroke-width:1.4}
-.floor-shadow{fill:rgba(90,45,30,.24)}
-.sign-string{stroke:#A97C50;stroke-width:3;fill:none;stroke-linecap:round}
-.sign-board{fill:#FFF3E2;stroke:#A97C50;stroke-width:3.5}
-.sign-plus{font-size:30px;font-weight:800;fill:#C65D7B;text-anchor:middle}
-.sign-text{font-size:16px;font-weight:800;fill:#7A4E28;text-anchor:middle;font-family:var(--serif)}
-.clock-rim{fill:#A97C50;stroke:#7E5732;stroke-width:3}
-.clock-face{fill:#FFF9F0}
-.clock-ticks path{stroke:#B98A9E;stroke-width:3.4;stroke-linecap:round}
-.clock-hand{stroke:#4A2B3A;stroke-width:4.6;stroke-linecap:round}
-.clock-hand.hour{stroke-width:6.4}
-.clock-pin{fill:#C65D7B}
-.sticky{stroke:rgba(120,80,20,.25);stroke-width:1.6}
-.sticky-line{stroke:rgba(90,60,40,.45);stroke-width:3;stroke-linecap:round;fill:none}
-.badge-circle{fill:#D6455B;stroke:#FFF9FB;stroke-width:3.5}
-.badge-text{fill:#fff;font-size:16px;font-weight:800;text-anchor:middle}
-.room-tag rect{fill:rgba(255,249,251,.94);stroke:#E7B7C8;stroke-width:2}
-.room-tag text{fill:#A63D57;font-size:15px;font-weight:800;text-anchor:middle;font-family:var(--sans)}
-.easel-leg{stroke:#8A6544;stroke-width:11;stroke-linecap:round}
-.whiteboard-face{fill:#FFFDF8}
-.wb-sun{fill:#F7D774;stroke:#E0A93E;stroke-width:3}
-.wb-ray{stroke:#E0A93E;stroke-width:3.4;stroke-linecap:round}
-.wb-heart{fill:#F2A7BC;stroke:#C65D7B;stroke-width:3}
-.wb-squiggle{stroke:#4E7AB1;stroke-width:4;fill:none;stroke-linecap:round}
-.wb-star{fill:#F5E2AC;stroke:#D9A441;stroke-width:2.4}
-.wb-line{stroke:#C9BEE8;stroke-width:5;stroke-linecap:round}
-.rug-ring{fill:none;stroke:rgba(255,255,255,.65);stroke-width:5}
-.rug-dots circle{fill:rgba(198,93,123,.4)}
-.lamp-pole{stroke:#7E5732;stroke-width:7;stroke-linecap:round}
-.lamp-base{fill:#8A6544}
-.lamp-shade-svg{fill:#FFE0AC;stroke:#E8B26B;stroke-width:3}
-.lamp-shade-rim{stroke:#D99A4E;stroke-width:5;stroke-linecap:round}
-.lamp-bulb{fill:#FFD98A}
-.lamp-halo{opacity:.5}
-.desk-front{fill:#B9854F}.desk-drawer{fill:#C9975F;stroke:#9A6C3C;stroke-width:2.4}
-.desk-knob{fill:#7E5732}.desk-leg{stroke:#7E5732;stroke-width:12;stroke-linecap:round}
-.desk-top{fill:#D9AC77;stroke:#A6713F;stroke-width:2.4}
-.cal-page{fill:#FFFDF8;stroke:#E7C9D4;stroke-width:2}
-.cal-head{fill:#C65D7B}.cal-ring{fill:none;stroke:#8A6544;stroke-width:3.4}
-.cal-month{fill:#fff;font-size:17px;font-weight:800;text-anchor:middle;font-family:var(--serif)}
-.cal-day-num{fill:#4A2B3A;font-size:52px;font-weight:700;text-anchor:middle;font-family:var(--serif)}
-.mug-handle{stroke:#D97F9B;stroke-width:5;fill:none}
-.steam{stroke:rgba(154,115,134,.65);stroke-width:3.4;fill:none;stroke-linecap:round}
-.pencil{stroke:#E9C46A;stroke-width:5;stroke-linecap:round}
-.sofa-leg{stroke:#6E4E33;stroke-width:11;stroke-linecap:round}
-.sofa-cushion-back{fill:rgba(255,255,255,.14)}
-.sofa-buttons circle{fill:rgba(60,35,90,.4)}
-.sofa-seat-svg{fill:rgba(255,255,255,.20)}
-.sofa-arm-top{fill:rgba(255,255,255,.18)}
-.blanket{fill:#F6CBD8;stroke:#E39DB4;stroke-width:2.4}
-.blanket-stripe{stroke:#FFF3F7;stroke-width:6;fill:none}
-.cat ellipse,.cat circle:first-of-type{fill:#F2B183}
-.cat path{fill:#F2B183}
-.cat-eye{stroke:#8A5A3B;stroke-width:2.6;fill:none;stroke-linecap:round}
-.cat-tail{stroke:#E89A63;stroke-width:9;fill:none;stroke-linecap:round}
-.cat-z{fill:#7E5FA8;font-size:17px;font-weight:800;font-family:var(--serif)}
-.cat-z.big{font-size:23px}
-.open-book{fill:#FFF9F0;stroke:#D9B98F;stroke-width:2.4}
-.book-lines{stroke:#C9A9B8;stroke-width:3;fill:none;stroke-linecap:round}
-.table-leg{stroke:#7E5732;stroke-width:10;stroke-linecap:round}
-.table-top{fill:#A6713F}.table-top-face{fill:#C9975F}
-.only-dark{display:none}
-
-/* scene palette (evening) */
-html[data-theme="dark"] .stop-wall-top{stop-color:#37335E}
-html[data-theme="dark"] .stop-wall-bottom{stop-color:#2B2749}
-html[data-theme="dark"] .stop-wall-side-top{stop-color:#2E2A52}
-html[data-theme="dark"] .stop-wall-side-bottom{stop-color:#241F42}
-html[data-theme="dark"] .stop-floor-top{stop-color:#7A5A3A}
-html[data-theme="dark"] .stop-floor-bottom{stop-color:#543C26}
-html[data-theme="dark"] .stop-sofa-top{stop-color:#7E6BB0}
-html[data-theme="dark"] .stop-sofa-bottom{stop-color:#554682}
-html[data-theme="dark"] .stop-sky-top{stop-color:#1B2347}
-html[data-theme="dark"] .stop-sky-bottom{stop-color:#33406E}
-html[data-theme="dark"] .stop-rug-center{stop-color:#4A3560}
-html[data-theme="dark"] .stop-rug-mid{stop-color:#3D2C52}
-html[data-theme="dark"] .stop-rug-edge{stop-color:#2E2145}
-html[data-theme="dark"] .wall-stripes path{stroke:rgba(255,255,255,.05)}
-html[data-theme="dark"] .wainscot{fill:rgba(90,70,130,.4)}
-html[data-theme="dark"] .wainscot-side{fill:rgba(76,58,112,.4)}
-html[data-theme="dark"] .wainscot-rail{stroke:#554682}
-html[data-theme="dark"] .baseboard{fill:#3D3560}
-html[data-theme="dark"] .baseboard-side{fill:#332C52}
-html[data-theme="dark"] .window-light{fill:#B9C8FF;opacity:.13}
-html[data-theme="dark"] .window-light.soft{opacity:.08}
-html[data-theme="dark"] .frame-paper{fill:#E9E2F2}
-html[data-theme="dark"] .frame-paper-pink{fill:#E5D5E8}
-html[data-theme="dark"] .curtain{fill:#8B6FA8;stroke:#6C5589}
-html[data-theme="dark"] .lamp-halo{opacity:1}
-html[data-theme="dark"] .lamp-shade-svg{fill:#FFCE85}
-html[data-theme="dark"] .clock-face{fill:#F3E9DC}
-html[data-theme="dark"] .room-tag rect{fill:rgba(42,36,70,.94);stroke:#5A4C86}
-html[data-theme="dark"] .room-tag text{fill:#F3C6D3}
-html[data-theme="dark"] .sign-board{fill:#3A3058;stroke:#8A6544}
-html[data-theme="dark"] .sign-text{fill:#F3E6EE}
-html[data-theme="dark"] .whiteboard-face{fill:#EFEAF6}
-html[data-theme="dark"] .cal-page{fill:#F6EFF2}
-html[data-theme="dark"] .only-light{display:none}
-html[data-theme="dark"] .only-dark{display:block}
-
-/* interactive room objects */
-.room-hotspot{cursor:pointer;outline:none;transition:filter .18s ease,transform .18s ease;transform-box:fill-box;transform-origin:center}
-.room-hotspot:hover,.room-hotspot:focus-visible{filter:brightness(1.06) drop-shadow(0 8px 14px rgba(120,50,80,.35));transform:translateY(-4px)}
+#pixel-canvas{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+  image-rendering:pixelated;image-rendering:crisp-edges;outline:none;display:block}
 .room-tooltip{position:absolute;z-index:40;pointer-events:none;background:rgba(74,43,58,.94);color:#FFF3F7;
   font-size:12.5px;font-weight:700;padding:6px 12px;border-radius:999px;box-shadow:var(--shadow-sm);
   transform:translate(-50%,-150%);white-space:nowrap;max-width:80vw}
 html[data-theme="dark"] .room-tooltip{background:rgba(243,230,238,.95);color:#33244A}
-
-/* bookcase units + notebook spines (SVG, data-driven) */
-.shelf-unit-svg .unit-frame{fill:url(#woodGrad);stroke:#7E5732;stroke-width:3}
-.shelf-unit-svg .unit-cavity{fill:url(#shelfCavity)}
-.shelf-unit-svg .unit-cornice{fill:#8A5F38}
-.shelf-unit-svg .unit-plank{fill:url(#woodDarkGrad)}
-.shelf-unit-svg .unit-side-shade{fill:rgba(80,48,20,.28)}
-.shelf-unit-svg .nameplate{fill:#FFF3E2;stroke:#A97C50;stroke-width:2.4}
-.shelf-unit-svg .nameplate-text{fill:#6E4525;font-family:var(--serif);font-weight:700;text-anchor:middle}
-.shelf-unit-svg .shelf-hint-text{fill:#FFE9D2;font-size:14.5px;text-anchor:middle;font-style:italic}
-.shelf-unit-svg.drop-hl .unit-frame{stroke:#C65D7B;stroke-width:6;stroke-dasharray:12 8}
-.shelf-unit-svg .frame-hit{fill:transparent;cursor:pointer}
-.spine{cursor:pointer;outline:none;transition:transform .16s ease,filter .16s ease;transform-box:fill-box;transform-origin:50% 100%}
-.spine:hover,.spine:focus-visible{transform:translateY(-9px) rotate(-1.1deg);filter:brightness(1.1) drop-shadow(0 8px 8px rgba(60,30,20,.45))}
-.spine .spine-title{fill:#FFF9F2;font-family:var(--serif);font-weight:700;text-anchor:middle;
-  paint-order:stroke;stroke:rgba(60,30,40,.35);stroke-width:2.4}
-.spine .spine-title.dark-ink{fill:#5A3A4A;stroke:rgba(255,255,255,.45)}
-.spine .spine-band{stroke:rgba(255,255,255,.75);stroke-width:2.4}
-.spine .spine-shade{fill:rgba(0,0,0,.20)}
-.spine .spine-badge{fill:rgba(255,249,251,.94)}
-.spine .spine-badge-text{fill:#8A4A63;font-size:10.5px;font-weight:800;text-anchor:middle}
-.spine-plus{cursor:pointer;outline:none;transition:transform .16s ease}
-.spine-plus:hover,.spine-plus:focus-visible{transform:translateY(-6px)}
-.spine-plus rect{fill:rgba(255,243,226,.16);stroke:#FFE9D2;stroke-width:2.6;stroke-dasharray:7 6}
-.spine-plus text{fill:#FFE9D2;font-weight:800;text-anchor:middle}
-.decor-book{opacity:.92}
-.empty-sign{fill:#FFF9FB;stroke:#E7B7C8;stroke-width:2.6}
-.empty-sign-title{fill:#A63D57;font-family:var(--serif);font-size:27px;font-weight:700;text-anchor:middle}
-.empty-sign-sub{fill:#9A7386;font-size:15.5px;text-anchor:middle}
-.empty-sign-btn{cursor:pointer;outline:none}
-.empty-sign-btn rect{fill:#C65D7B}
-.empty-sign-btn text{fill:#fff;font-size:16.5px;font-weight:800;text-anchor:middle}
-.empty-sign-btn:hover rect,.empty-sign-btn:focus-visible rect{fill:#A63D57}
-html[data-theme="dark"] .empty-sign{fill:#322A4C;stroke:#5A4C86}
-html[data-theme="dark"] .empty-sign-title{fill:#F3C6D3}
-html[data-theme="dark"] .empty-sign-sub{fill:#B8A3C4}
 
 /* floating header + hint */
 .room-header{position:absolute;top:0;left:0;right:0;z-index:30;display:flex;justify-content:space-between;

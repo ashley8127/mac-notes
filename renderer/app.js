@@ -1,6 +1,7 @@
-/* MacNotes renderer controller — round 3 UI.
-   Home = interactive library room: bookcase shelves with notebook spines,
-   desk calendar, easel whiteboard, cork pinboard and clock reminders. Notebook view: A4 pages, paper templates +
+/* MacNotes renderer controller — round 4 UI.
+   Home = pixel-art library room (pixel-home.js): bookcase shelves with
+   notebook spines, calendar desk, standing whiteboard, cork pinboard and
+   clock reminders. Dialogs/panels/notebook keep the round 3 style. Notebook view: A4 pages, paper templates +
    patterns, all draw tools, stickers/washi, page flip, overview, zoom box.
    Depends on: DrawEngine (draw.js), PDF (pdf.js), Store/Organizer
    (storage.js), MACNOTES_PALETTES (palettes.js), Paper (paper.js). */
@@ -106,6 +107,7 @@
     document.documentElement.dataset.theme = theme;
     try { localStorage.setItem('macnotes-theme', theme); } catch (e) { /* private mode */ }
     $('theme-toggle').textContent = theme === 'dark' ? '☀️ Day' : '🌙 Evening';
+    if (window.PixelHome) window.PixelHome.refresh();
   }
   function wireTheme() {
     let saved = 'light';
@@ -122,6 +124,7 @@
     $('view-notebook').classList.toggle('hidden', name !== 'notebook');
     $('view-whiteboard').classList.toggle('hidden', name !== 'whiteboard');
     if (name === 'whiteboard') requestAnimationFrame(() => { resizeWhiteboard(); drawWhiteboard(); });
+    if (window.PixelHome) window.PixelHome.setVisible(name === 'home');
   }
 
   /* ---------------- search ---------------- */
@@ -172,7 +175,7 @@
       try { state.notebooksByBc[bc.id] = await Store.listNotebooks(bc.id); }
       catch (e) { state.notebooksByBc[bc.id] = []; }
     }
-    renderShelves();
+    if (window.PixelHome) window.PixelHome.setData({ bookcases: state.bookcases, notebooksByBc: state.notebooksByBc });
   }
 
   /* Notebook cover preview (used by the cover picker in notebookModal). */
@@ -192,335 +195,25 @@
     return c;
   }
 
-  /* ---------------- home: the library room shelves (SVG) ----------------
-     Each bookcase is a wooden shelf unit on the back wall; each notebook is
-     a book spine coloured from its cover / the bookcase palette. Clicking a
-     spine opens the notebook, the nameplate/frame opens bookcase options,
-     the dashed “+” spine creates a notebook, and PDFs can be dropped on a
-     shelf (adds a PDF book) or on a spine (adds its pages to that notebook). */
-  const SVGNS = 'http://www.w3.org/2000/svg';
-  function svgEl(tag, attrs, text) {
-    const e = document.createElementNS(SVGNS, tag);
-    if (attrs) Object.keys(attrs).forEach((k) => e.setAttribute(k, attrs[k]));
-    if (text != null) e.textContent = text;
-    return e;
-  }
-  function seedRand(seed) {
-    let h = 2166136261;
-    const s = String(seed);
-    for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
-    return () => { h = Math.imul(h ^ (h >>> 15), 2246822519); h ^= h >>> 13; return ((h >>> 0) % 10000) / 10000; };
-  }
-  function truncate(text, max) {
-    const t = String(text || '');
-    return t.length > max ? t.slice(0, Math.max(1, max - 1)) + '…' : t;
-  }
-  const DECOR_COLORS = ['#F3C6D3', '#CEB5D4', '#B7D4EE', '#A8DFCF', '#F5E2AC', '#F8CBA8', '#E9D8C8', '#C9BEE8', '#F2A7BC', '#9CC9CE'];
-
-  function decorBooks(g, x, baseline, width, rowH, rand, palette) {
-    // Fill leftover shelf space with quiet decorative books / objects so the
-    // room looks lived-in; they carry no title and are not clickable.
-    let cx = x;
-    const end = x + width;
-    while (end - cx > 34) {
-      const r = rand();
-      if (r < 0.08 && end - cx > 86) {
-        // small vase with sprigs
-        const vx = cx + 22;
-        g.appendChild(svgEl('path', { d: 'M' + (vx - 13) + ' ' + baseline + ' q-3-26 6-36 h14 q9 10 6 36 Z', fill: '#CEB5D4', class: 'decor-book' }));
-        g.appendChild(svgEl('path', {
-          d: 'M' + vx + ' ' + (baseline - 34) + ' q-14-16-24-18 M' + vx + ' ' + (baseline - 34) + ' q0-22-8-32 M' + vx + ' ' + (baseline - 34) + ' q12-16 24-18',
-          stroke: '#5B8A5E', 'stroke-width': 3.4, fill: 'none', 'stroke-linecap': 'round',
-        }));
-        [[vx - 26, baseline - 54, -36], [vx - 10, baseline - 68, -14], [vx + 26, baseline - 54, 36]].forEach(([lx, ly, rot]) => {
-          g.appendChild(svgEl('ellipse', { cx: lx, cy: ly, rx: 11, ry: 6, fill: '#7FB27E', transform: 'rotate(' + rot + ' ' + lx + ' ' + ly + ')' }));
-        });
-        cx += 58;
-      } else if (r < 0.24 && end - cx > 96) {
-        // horizontal stack
-        const sw = 62 + rand() * 18;
-        let sy = baseline;
-        for (let i = 0; i < 3; i++) {
-          const sh = 13 + rand() * 5;
-          sy -= sh;
-          g.appendChild(svgEl('rect', {
-            x: cx + rand() * 6, y: sy, width: sw - rand() * 10, height: sh - 2, rx: 3,
-            fill: palette[Math.floor(rand() * palette.length)] || DECOR_COLORS[0], class: 'decor-book',
-          }));
-        }
-        cx += sw + 14;
-      } else {
-        const bw = 17 + rand() * 13;
-        const bh = rowH * (0.60 + rand() * 0.20);
-        const lean = rand() < 0.14 ? (rand() * 7 - 3.5) : 0;
-        const book = svgEl('g', { class: 'decor-book', transform: 'rotate(' + lean + ' ' + (cx + bw / 2) + ' ' + baseline + ')' });
-        book.appendChild(svgEl('rect', {
-          x: cx, y: baseline - bh, width: bw, height: bh, rx: 3,
-          fill: rand() < 0.55 ? DECOR_COLORS[Math.floor(rand() * DECOR_COLORS.length)] : palette[Math.floor(rand() * palette.length)],
-        }));
-        book.appendChild(svgEl('path', {
-          d: 'M' + (cx + 3) + ' ' + (baseline - bh + 12) + 'H' + (cx + bw - 3) + 'M' + (cx + 3) + ' ' + (baseline - 12) + 'H' + (cx + bw - 3),
-          stroke: 'rgba(255,255,255,.65)', 'stroke-width': 2.2,
-        }));
-        g.appendChild(book);
-        cx += bw + 3.5;
-      }
-    }
-  }
-
-  function spineElement(bc, nb, index, x, baseline, w, h) {
-    const palette = paletteOf(bc);
-    const cover = nb.cover || {};
-    const color = cover.color || palette[(index + 1) % palette.length];
-    const g = svgEl('g', {
-      class: 'spine', tabindex: '0', role: 'button',
-      'aria-label': 'Open notebook ' + nb.title,
-      'data-tip': 'Open “' + nb.title + '”' +
-        (nb.locked ? ' · locked' : nb.kind === 'book' ? ' · PDF book' : nb.pageCount != null ? ' · ' + nb.pageCount + (nb.pageCount === 1 ? ' page' : ' pages') : '') +
-        ' · right-click for options',
+  /* ---------------- home: pixel room (pixel-home.js) ----------------
+     The room itself is drawn by PixelHome; app.js only feeds it data and
+     handles its callbacks (see wireHome). Overflow bookcases list here. */
+  function allBookcasesModal() {
+    const modal = openModal('All bookcases', 'Pick a bookcase to open its options.');
+    const list = el('div', 'bc-nb-list');
+    state.bookcases.forEach((bc) => {
+      const row = el('div', 'bc-nb-row');
+      const grow = el('div', 'grow');
+      grow.appendChild(el('b', null, bc.title));
+      grow.appendChild(el('small', null, (state.notebooksByBc[bc.id] || []).length + ' notebooks'));
+      const btn = el('button', null, 'Options');
+      btn.onclick = () => bookcaseActionsModal(bc);
+      row.append(grow, btn);
+      list.appendChild(row);
     });
-    g.appendChild(svgEl('title', null, nb.title));
-    g.appendChild(svgEl('rect', { x, y: baseline - h, width: w, height: h, rx: 4.5, fill: color, stroke: 'rgba(70,35,45,.35)', 'stroke-width': 1.4 }));
-    g.appendChild(svgEl('rect', { x, y: baseline - h, width: Math.min(7, w * 0.24), height: h, class: 'spine-shade' }));
-    g.appendChild(svgEl('path', {
-      d: 'M' + (x + 3) + ' ' + (baseline - h + 13) + 'H' + (x + w - 3) +
-         'M' + (x + 3) + ' ' + (baseline - h + 19) + 'H' + (x + w - 3) +
-         'M' + (x + 3) + ' ' + (baseline - 19) + 'H' + (x + w - 3) +
-         'M' + (x + 3) + ' ' + (baseline - 13) + 'H' + (x + w - 3),
-      class: 'spine-band',
-    }));
-    const fontSize = w >= 37 ? 12.5 : w >= 30 ? 11.5 : 10.5;
-    const maxChars = Math.max(4, Math.floor((h - 46) / (fontSize * 0.52)));
-    const title = svgEl('text', {
-      class: 'spine-title' + (luminance(color) > 0.60 ? ' dark-ink' : ''),
-      'font-size': fontSize,
-      transform: 'translate(' + (x + w / 2 + fontSize * 0.36) + ' ' + (baseline - h / 2 - ((nb.locked || nb.kind === 'book') ? 13 : 0)) + ') rotate(-90)',
-    }, truncate(nb.title, maxChars));
-    g.appendChild(title);
-    if (nb.locked || nb.kind === 'book') {
-      g.appendChild(svgEl('circle', { cx: x + w / 2, cy: baseline - 30, r: 10.5, class: 'spine-badge' }));
-      g.appendChild(svgEl('text', { x: x + w / 2, y: baseline - 26, class: 'spine-badge-text' }, nb.locked ? '🔒' : 'PDF'));
-    }
-    const open = () => openNotebook(bc.id, nb.id);
-    g.addEventListener('click', (e) => { e.stopPropagation(); open(); });
-    g.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } });
-    g.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); bookcaseActionsModal(bc); });
-    // Drop a PDF onto the spine -> add its pages to this notebook.
-    g.addEventListener('dragover', (e) => { e.preventDefault(); e.stopPropagation(); });
-    g.addEventListener('drop', async (e) => {
-      e.preventDefault(); e.stopPropagation();
-      const file = [...e.dataTransfer.files].find((f) => /\.pdf$/i.test(f.name));
-      if (file) {
-        await addPdfPagesToNotebook(bc.id, nb.id, file.name, await fileToBase64(file));
-        toast('Added PDF pages to “' + nb.title + '”');
-        await refreshLibrary();
-      }
-    });
-    return g;
-  }
-
-  function plusSpine(x, baseline, w, h, tip, onClick, label) {
-    const g = svgEl('g', { class: 'spine-plus', tabindex: '0', role: 'button', 'aria-label': tip, 'data-tip': tip });
-    g.appendChild(svgEl('rect', { x, y: baseline - h, width: w, height: h, rx: 4.5 }));
-    g.appendChild(svgEl('text', { x: x + w / 2, y: baseline - h / 2 + 9, 'font-size': 27 }, label || '＋'));
-    g.addEventListener('click', (e) => { e.stopPropagation(); onClick(); });
-    g.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onClick(); } });
-    return g;
-  }
-
-  function bookcaseUnit(bc, x, y, w, h) {
-    const palette = paletteOf(bc);
-    const notebooks = state.notebooksByBc[bc.id] || [];
-    const g = svgEl('g', { class: 'shelf-unit-svg' });
-    g.appendChild(svgEl('ellipse', { cx: x + w / 2, cy: y + h + 14, rx: w * 0.52, ry: 15, class: 'floor-shadow' }));
-    g.appendChild(svgEl('rect', { x, y, width: w, height: h, rx: 12, class: 'unit-frame' }));
-    g.appendChild(svgEl('rect', { x: x - 7, y: y - 8, width: w + 14, height: 20, rx: 7, class: 'unit-cornice' }));
-    const cavity = { x: x + 15, y: y + 46, w: w - 30, h: h - 62 };
-    g.appendChild(svgEl('rect', { x: cavity.x, y: cavity.y, width: cavity.w, height: cavity.h, rx: 6, class: 'unit-cavity' }));
-    g.appendChild(svgEl('rect', { x: cavity.x, y: cavity.y, width: 13, height: cavity.h, class: 'unit-side-shade' }));
-    g.appendChild(svgEl('rect', { x: cavity.x + cavity.w - 13, y: cavity.y, width: 13, height: cavity.h, class: 'unit-side-shade' }));
-    // feet
-    g.appendChild(svgEl('rect', { x: x + 14, y: y + h - 2, width: 16, height: 15, rx: 3, class: 'unit-cornice' }));
-    g.appendChild(svgEl('rect', { x: x + w - 30, y: y + h - 2, width: 16, height: 15, rx: 3, class: 'unit-cornice' }));
-    // nameplate + palette dots
-    const plateW = Math.min(w - 56, Math.max(120, bc.title.length * 11 + 44));
-    g.appendChild(svgEl('rect', { x: x + (w - plateW) / 2, y: y + 13, width: plateW, height: 27, rx: 13.5, class: 'nameplate' }));
-    g.appendChild(svgEl('text', {
-      x: x + w / 2, y: y + 32, class: 'nameplate-text',
-      'font-size': w < 210 ? 14.5 : 16.5,
-    }, truncate(bc.title, Math.floor(plateW / 9.5))));
-    palette.slice(0, 5).forEach((hex, i) => {
-      g.appendChild(svgEl('circle', {
-        cx: x + w / 2 + (i - 2) * 16, cy: y + h - 8, r: 4.8, fill: hex,
-        stroke: 'rgba(255,249,240,.85)', 'stroke-width': 1.6,
-      }));
-    });
-    // whole-frame click target (spines sit above it and stop propagation)
-    const hit = svgEl('rect', {
-      x, y, width: w, height: h, class: 'frame-hit',
-      'data-tip': '“' + bc.title + '” — bookcase options',
-    });
-    hit.addEventListener('click', () => bookcaseActionsModal(bc));
-    g.appendChild(hit);
-
-    const rows = h > 330 ? 3 : 2;
-    const rowH = cavity.h / rows;
-    const capPerRow = Math.max(3, Math.floor((cavity.w - 16) / 34));
-    const chunks = [];
-    for (let i = 0; i < rows; i++) chunks.push(notebooks.slice(i * capPerRow, (i + 1) * capPerRow));
-    const overflow = notebooks.length - rows * capPerRow;
-    const rand = seedRand(bc.id + ':' + bc.title);
-
-    chunks.forEach((rowNbs, rowIdx) => {
-      const baseline = cavity.y + rowH * (rowIdx + 1) - 11;
-      const isLastUsed = rowIdx === Math.min(rows - 1, Math.floor(Math.max(0, notebooks.length - 1) / capPerRow));
-      const showPlus = notebooks.length === 0 ? rowIdx === 0 : (isLastUsed && overflow <= 0);
-      const showOverflow = overflow > 0 && rowIdx === rows - 1;
-      const slots = rowNbs.length + (showPlus || showOverflow ? 1 : 0);
-      const spineW = slots ? Math.max(24, Math.min(44, (cavity.w - 26) / slots - 6)) : 40;
-      let cx = cavity.x + 14;
-      rowNbs.forEach((nb, i) => {
-        const idx = rowIdx * capPerRow + i;
-        const spineH = Math.min(rowH - 18, 104 + ((idx * 37) % 17));
-        g.appendChild(spineElement(bc, nb, idx, cx, baseline, spineW, spineH));
-        cx += spineW + 6;
-      });
-      if (showOverflow) {
-        g.appendChild(plusSpine(cx, baseline, Math.max(34, spineW), Math.min(rowH - 24, 112),
-          overflow + ' more notebooks in “' + bc.title + '” — see all',
-          () => bookcaseActionsModal(bc), '+' + overflow));
-        cx += Math.max(34, spineW) + 6;
-      } else if (showPlus) {
-        g.appendChild(plusSpine(cx, baseline, Math.max(32, spineW), Math.min(rowH - 24, 112),
-          'New notebook in “' + bc.title + '”', () => notebookModal(bc, null)));
-        cx += Math.max(32, spineW) + 8;
-        if (!notebooks.length) {
-          const hint = svgEl('text', {
-            x: cx + 10, y: baseline - (rowH - 24) / 2 - 2, class: 'shelf-hint-text', 'text-anchor': 'start',
-          });
-          hint.appendChild(svgEl('tspan', { x: cx + 10, dy: 0 }, 'An empty shelf ♡'));
-          if (h > 330) hint.appendChild(svgEl('tspan', { x: cx + 10, dy: 20 }, 'tap + to add a notebook'));
-          g.appendChild(hint);
-          cx = cavity.x + cavity.w - 10;
-        }
-      }
-      // decorative fill for the rest of the row
-      const decorWidth = cavity.x + cavity.w - 12 - cx;
-      if (decorWidth > 40) decorBooks(g, cx + 4, baseline, decorWidth - 4, rowH, rand, palette);
-      // plank
-      g.appendChild(svgEl('rect', { x: cavity.x - 4, y: baseline, width: cavity.w + 8, height: 11, rx: 3, class: 'unit-plank' }));
-    });
-
-    g.addEventListener('dragover', (e) => { e.preventDefault(); g.classList.add('drop-hl'); });
-    g.addEventListener('dragleave', () => g.classList.remove('drop-hl'));
-    g.addEventListener('drop', async (e) => {
-      e.preventDefault(); g.classList.remove('drop-hl');
-      const file = [...e.dataTransfer.files].find((f) => /\.pdf$/i.test(f.name));
-      if (file) await importPdfBookData(bc, file.name.replace(/\.pdf$/i, ''), await fileToBase64(file));
-    });
-    return g;
-  }
-
-  function overflowBookcaseUnit(rest, x, y, w, h) {
-    const g = svgEl('g', { class: 'shelf-unit-svg' });
-    g.appendChild(svgEl('ellipse', { cx: x + w / 2, cy: y + h + 14, rx: w * 0.52, ry: 15, class: 'floor-shadow' }));
-    g.appendChild(svgEl('rect', { x, y, width: w, height: h, rx: 12, class: 'unit-frame' }));
-    g.appendChild(svgEl('rect', { x: x - 7, y: y - 8, width: w + 14, height: 20, rx: 7, class: 'unit-cornice' }));
-    g.appendChild(svgEl('rect', { x: x + 15, y: y + 46, width: w - 30, height: h - 62, rx: 6, class: 'unit-cavity' }));
-    const rand = seedRand('overflow');
-    const rows = h > 330 ? 3 : 2;
-    for (let i = 0; i < rows; i++) {
-      const baseline = y + 46 + ((h - 62) / rows) * (i + 1) - 11;
-      decorBooks(g, x + 30, baseline, w - 60, (h - 62) / rows, rand, DECOR_COLORS);
-      g.appendChild(svgEl('rect', { x: x + 11, y: baseline, width: w - 22, height: 11, rx: 3, class: 'unit-plank' }));
-    }
-    const sign = svgEl('g', {
-      class: 'empty-sign-btn', tabindex: '0', role: 'button',
-      'aria-label': 'Show ' + rest.length + ' more bookcases',
-      'data-tip': rest.length + ' more bookcases — show all',
-    });
-    const sw = Math.min(w - 36, 210);
-    sign.appendChild(svgEl('rect', { x: x + (w - sw) / 2, y: y + h / 2 - 26, width: sw, height: 52, rx: 26 }));
-    sign.appendChild(svgEl('text', { x: x + w / 2, y: y + h / 2 + 6 }, '+' + rest.length + ' more bookcases'));
-    const open = () => {
-      const modal = openModal('All bookcases', 'Pick a bookcase to open its options.');
-      const list = el('div', 'bc-nb-list');
-      state.bookcases.forEach((bc) => {
-        const row = el('div', 'bc-nb-row');
-        const grow = el('div', 'grow');
-        grow.appendChild(el('b', null, bc.title));
-        grow.appendChild(el('small', null, (state.notebooksByBc[bc.id] || []).length + ' notebooks'));
-        const btn = el('button', null, 'Options');
-        btn.onclick = () => bookcaseActionsModal(bc);
-        row.append(grow, btn);
-        list.appendChild(row);
-      });
-      modal.body.appendChild(list);
-      const close = el('button', 'pill-btn', 'Close'); close.onclick = closeModal;
-      modal.actions.appendChild(close);
-    };
-    sign.addEventListener('click', open);
-    sign.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } });
-    g.appendChild(sign);
-    return g;
-  }
-
-  function emptyShelfUnit() {
-    const x = 322, y = 112, w = 500, h = 506;
-    const g = svgEl('g', { class: 'shelf-unit-svg' });
-    g.appendChild(svgEl('ellipse', { cx: x + w / 2, cy: y + h + 14, rx: w * 0.52, ry: 15, class: 'floor-shadow' }));
-    g.appendChild(svgEl('rect', { x, y, width: w, height: h, rx: 12, class: 'unit-frame' }));
-    g.appendChild(svgEl('rect', { x: x - 7, y: y - 8, width: w + 14, height: 20, rx: 7, class: 'unit-cornice' }));
-    g.appendChild(svgEl('rect', { x: x + 15, y: y + 46, width: w - 30, height: h - 62, rx: 6, class: 'unit-cavity' }));
-    const rand = seedRand('empty-library');
-    for (let i = 0; i < 3; i++) {
-      const baseline = y + 46 + ((h - 62) / 3) * (i + 1) - 11;
-      if (i !== 1) decorBooks(g, x + 34, baseline, w - 68, (h - 62) / 3, rand, DECOR_COLORS);
-      g.appendChild(svgEl('rect', { x: x + 11, y: baseline, width: w - 22, height: 11, rx: 3, class: 'unit-plank' }));
-    }
-    const sign = svgEl('g', { filter: 'url(#softShadow)' });
-    sign.appendChild(svgEl('rect', { x: x + 62, y: y + 196, width: w - 124, height: 158, rx: 20, class: 'empty-sign' }));
-    sign.appendChild(svgEl('text', { x: x + w / 2, y: y + 248, class: 'empty-sign-title' }, 'Your library is waiting'));
-    sign.appendChild(svgEl('text', { x: x + w / 2, y: y + 278, class: 'empty-sign-sub' }, 'Create your first bookcase and start'));
-    sign.appendChild(svgEl('text', { x: x + w / 2, y: y + 300, class: 'empty-sign-sub' }, 'shelving notebooks on it.'));
-    const btn = svgEl('g', {
-      class: 'empty-sign-btn', tabindex: '0', role: 'button',
-      'aria-label': 'Create your first bookcase', 'data-tip': 'Create your first bookcase',
-    });
-    btn.appendChild(svgEl('rect', { x: x + w / 2 - 118, y: y + 312, width: 236, height: 46, rx: 23 }));
-    btn.appendChild(svgEl('text', { x: x + w / 2, y: y + 341 }, '＋ Create a bookcase'));
-    btn.addEventListener('click', () => bookcaseModal(null));
-    btn.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); bookcaseModal(null); } });
-    sign.appendChild(btn);
-    g.appendChild(sign);
-    return g;
-  }
-
-  function renderShelves() {
-    const layer = $('shelf-layer');
-    if (!layer) return;
-    layer.innerHTML = '';
-    if (!state.bookcases.length) { layer.appendChild(emptyShelfUnit()); return; }
-    const AREA = { x: 205, y: 112, w: 740, h: 506 };
-    const n = state.bookcases.length;
-    const shown = n > 8 ? state.bookcases.slice(0, 7) : state.bookcases;
-    const cells = shown.length + (n > 8 ? 1 : 0);
-    const cols = cells <= 4 ? cells : cells <= 6 ? 3 : 4;
-    const rows = Math.ceil(cells / cols);
-    const gap = 16;
-    const unitW = cells === 1 ? 500 : (AREA.w - gap * (cols - 1)) / cols;
-    const unitH = (AREA.h - gap * (rows - 1)) / rows;
-    const startX = AREA.x + (AREA.w - (unitW * cols + gap * (cols - 1))) / 2;
-    shown.forEach((bc, i) => {
-      const cx = startX + (i % cols) * (unitW + gap);
-      const cy = AREA.y + Math.floor(i / cols) * (unitH + gap);
-      layer.appendChild(bookcaseUnit(bc, cx, cy, unitW, unitH));
-    });
-    if (n > 8) {
-      const i = shown.length;
-      layer.appendChild(overflowBookcaseUnit(state.bookcases.slice(7),
-        startX + (i % cols) * (unitW + gap), AREA.y + Math.floor(i / cols) * (unitH + gap), unitW, unitH));
-    }
+    modal.body.appendChild(list);
+    const close = el('button', 'pill-btn', 'Close'); close.onclick = closeModal;
+    modal.actions.appendChild(close);
   }
 
   /* Bookcase options: opened from a shelf nameplate/frame or a spine
@@ -844,13 +537,9 @@
     const list = $('remind-list'); list.innerHTML = '';
     let items = [];
     try { items = await Organizer.listReminders(); } catch (e) { /* noop */ }
-    if (!items.length) { list.appendChild(el('li', null, 'No reminders yet — take it easy 🌿')); return; }
     const openCount = items.filter((r) => !r.done).length;
-    const badge = $('room-remind-badge');
-    if (badge) {
-      badge.classList.toggle('hidden', openCount === 0);
-      $('room-remind-count').textContent = openCount > 9 ? '9+' : String(openCount);
-    }
+    if (window.PixelHome) window.PixelHome.setData({ remindCount: openCount });
+    if (!items.length) { list.appendChild(el('li', null, 'No reminders yet — take it easy 🌿')); return; }
     items.forEach((r) => {
       const li = el('li', (r.done ? 'done ' : '') + (!r.done && r.due && new Date(r.due) < new Date() ? 'overdue' : ''));
       const check = el('input'); check.type = 'checkbox'; check.checked = !!r.done;
@@ -895,47 +584,7 @@
     try { state.pinNotes = (await Organizer.getPinboard()).notes || []; }
     catch (e) { state.pinNotes = []; }
     renderPinboard();
-    renderRoomPinPreview();
-  }
-  /* Mini sticky notes on the room's cork pinboard mirror the real notes. */
-  function renderRoomPinPreview() {
-    const g = $('room-pin-notes');
-    if (!g) return;
-    g.innerHTML = '';
-    const notes = state.pinNotes.length ? state.pinNotes.slice(0, 8)
-      : [{ text: 'Pin something lovely here ♡', color: '#FFE8A3' }];
-    const rand = seedRand('pin-preview');
-    const cols = notes.length <= 4 ? 2 : 4;
-    const size = cols === 2 ? 62 : 48;
-    notes.forEach((note, i) => {
-      const col = i % cols, row = Math.floor(i / cols);
-      const x = (cols === 2 ? 1152 : 1128) + col * (cols === 2 ? 104 : 56) + rand() * 6;
-      const y = 462 + row * 72 + col * 7 + rand() * 5;
-      const noteG = svgEl('g', { transform: 'rotate(' + ((rand() * 10) - 5) + ' ' + (x + size / 2) + ' ' + (y + size / 2) + ')' });
-      noteG.appendChild(svgEl('rect', {
-        x, y, width: size, height: size, rx: 3,
-        fill: note.color || PIN_COLORS[i % PIN_COLORS.length],
-        stroke: 'rgba(120,80,20,.3)', 'stroke-width': 1.4,
-      }));
-      noteG.appendChild(svgEl('circle', { cx: x + size / 2, cy: y + 7, r: 4.4, fill: '#D6455B', stroke: 'rgba(255,255,255,.8)', 'stroke-width': 1.4 }));
-      const words = String(note.text || '').trim().split(/\s+/).filter(Boolean);
-      let line = '', lines = [];
-      words.forEach((word) => {
-        if ((line + ' ' + word).trim().length > 9 && line) { lines.push(line); line = word; }
-        else line = (line + ' ' + word).trim();
-      });
-      if (line) lines.push(line);
-      lines.slice(0, 3).forEach((text, li) => {
-        noteG.appendChild(svgEl('text', {
-          x: x + size / 2, y: y + 24 + li * 11, 'text-anchor': 'middle',
-          'font-size': 8.6, fill: '#6B4A35', 'font-weight': 700,
-        }, truncate(text, 10)));
-      });
-      if (note.image && note.image.dataUrl) {
-        noteG.appendChild(svgEl('text', { x: x + size / 2, y: y + 34, 'text-anchor': 'middle', 'font-size': 17 }, '🖼️'));
-      }
-      g.appendChild(noteG);
-    });
+    if (window.PixelHome) window.PixelHome.setData({ pinNotes: state.pinNotes });
   }
   function renderPinboard() {
     const board = $('pinboard'); board.innerHTML = '';
@@ -2180,55 +1829,34 @@
   }
   function closePanels() { openPanel(null); }
 
-  function updateRoomClock() {
-    const now = new Date();
-    const hour = $('clock-hour'), minute = $('clock-minute');
-    if (hour) hour.setAttribute('transform', 'rotate(' + ((now.getHours() % 12) * 30 + now.getMinutes() * 0.5) + ' 986 196)');
-    if (minute) minute.setAttribute('transform', 'rotate(' + (now.getMinutes() * 6) + ' 986 196)');
-    const day = $('room-cal-day'), month = $('room-cal-month');
-    if (day) day.textContent = String(now.getDate());
-    if (month) month.textContent = ['January','February','March','April','May','June','July','August','September','October','November','December'][now.getMonth()];
-  }
-
   function wireHome() {
     $('btn-new-bookcase').onclick = () => bookcaseModal(null);
     $('btn-settings').onclick = settingsModal;
-    document.querySelectorAll('[data-goto]').forEach((node) => {
-      const go = () => {
-        const target = node.dataset.goto;
-        if (target === 'whiteboard') { closePanels(); showView('whiteboard'); return; }
-        openPanel(target);
-      };
-      node.addEventListener('click', go);
-      node.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); }
-      });
-    });
-    document.querySelectorAll('[data-action="new-bookcase"]').forEach((node) => {
-      node.addEventListener('click', () => bookcaseModal(null));
-      node.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); bookcaseModal(null); }
-      });
-    });
+    window.PixelHome.init($('pixel-canvas'), {
+      paletteOf,
+      onNotebook: (bc, nb) => openNotebook(bc.id, nb.id),
+      onBookcase: (bc) => bookcaseActionsModal(bc),
+      onNewNotebook: (bc) => notebookModal(bc, null),
+      onNewBookcase: () => bookcaseModal(null),
+      onOverflow: () => allBookcasesModal(),
+      onZone: (zone) => {
+        if (zone === 'whiteboard') { closePanels(); showView('whiteboard'); return; }
+        openPanel(zone);
+      },
+      onDropPdf: async (bc, file) => {
+        await importPdfBookData(bc, file.name.replace(/\.pdf$/i, ''), await fileToBase64(file));
+      },
+      onDropPdfOnNotebook: async (bc, nb, file) => {
+        await addPdfPagesToNotebook(bc.id, nb.id, file.name, await fileToBase64(file));
+        toast('Added PDF pages to “' + nb.title + '”');
+        await refreshLibrary();
+      },
+    }, $('room-tooltip'));
     document.querySelectorAll('[data-close-panel]').forEach((b) => { b.onclick = closePanels; });
     $('panel-backdrop').addEventListener('click', closePanels);
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && state.view === 'home' && !$('modal-root').firstChild) closePanels();
     });
-    // English tooltip following the pointer over room objects / spines.
-    const stage = $('room-stage'), tip = $('room-tooltip'), svg = $('room-svg');
-    svg.addEventListener('pointermove', (e) => {
-      const target = e.target.closest ? e.target.closest('[data-tip]') : null;
-      if (!target) { tip.classList.add('hidden'); return; }
-      const rect = stage.getBoundingClientRect();
-      tip.textContent = target.getAttribute('data-tip');
-      tip.style.left = (e.clientX - rect.left) + 'px';
-      tip.style.top = (e.clientY - rect.top) + 'px';
-      tip.classList.remove('hidden');
-    });
-    svg.addEventListener('pointerleave', () => tip.classList.add('hidden'));
-    updateRoomClock();
-    setInterval(updateRoomClock, 30000);
   }
   async function init() {
     wireTheme();
