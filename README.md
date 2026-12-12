@@ -72,6 +72,11 @@ with pen-tablet pressure support, PDF annotation, autosave — no account, no cl
   page to insert it.
 - Search across notebooks from the header; autosave; export page PNG /
   notebook PDF (template + stickers composited).
+- **AI tools (Gemini)** — the **✨ AI** button in a notebook opens a panel
+  with handwriting recognition, page/notebook summary, Q&A chat about the
+  notebook, and flashcards + a short quiz. Zero setup for the owner (Mie
+  provisions the key file; see "AI features" below). Screenshots:
+  `docs/shots/ai-panel.png` / `ai-flashcards.png`.
 - Settings: export library zip, auto-backup toggle + folder display,
   shortcut mapping for the Deco 640's 8 hardware keys (click slot, press
   combo, map to undo/redo/tools/new page/…). Page version history list +
@@ -84,8 +89,58 @@ with pen-tablet pressure support, PDF annotation, autosave — no account, no cl
   encryption** — page files on disk remain plain JSON. Drawing tool names +
   stroke formats are documented at the top of `renderer/draw.js`.
 
-Deferred (not in this round): two-page spread view. Out of scope: AI
-features, lecture audio recording.
+Deferred (not in this round): two-page spread view. Out of scope:
+lecture audio recording.
+
+## AI features (Gemini)
+
+Open any notebook and tap **✨ AI** (top right, next to Export PNG):
+
+- **✍️ Recognize handwriting** — renders the current page to an image and
+  transcribes it with Gemini vision, in the original language of the
+  notes. The text shows in an editable panel with **Copy** and
+  **Insert as text box on page**; it is also saved with the page
+  (`page.aiText`) so the other AI tools can use it.
+- **📝 Summarize** — summary of this page or the whole notebook (scope
+  picker at the top of the panel), from text boxes + recognized text.
+- **💬 Ask a question** — chat panel that answers questions about the
+  notebook's content.
+- **🃏 Flashcards & quiz** — flip-card viewer (click to flip, prev/next,
+  shuffle) plus a short multiple-choice quiz with answer reveal,
+  explanations and a final score.
+
+If a page/notebook has no text yet, Summarize / Ask / Flashcards offer
+to **recognize the current page first** instead of failing. Every tool
+has loading and error states (rate limit, offline, bad key, ...).
+
+**Privacy:** note content is sent to Google only when an AI button is
+pressed — nothing is sent in the background. The API key stays on the
+Mac, is never shown in the UI, and is excluded from library backup zips.
+
+**Setup — nothing for the owner to do.** Mie provisions the key directly
+on the Mac after install. Settings only shows the status
+("AI is set up ✓" / "AI isn't set up yet — ask Mie to set it up for
+you") with an optional field to change the key. If no key file exists,
+the AI panel shows that same friendly message instead of demanding a
+key.
+
+For Mie (provisioning): get a free Gemini API key from Google AI Studio
+(https://aistudio.google.com/apikey), then write it to the app data
+folder over SSH — never commit it to this repo:
+
+```sh
+mkdir -p ~/Library/Application\ Support/MacNotes
+cat > ~/Library/Application\ Support/MacNotes/ai-config.json <<'EOF'
+{"geminiApiKey": "PASTE_KEY_HERE"}
+EOF
+chmod 600 ~/Library/Application\ Support/MacNotes/ai-config.json
+```
+
+The model is `gemini-3.5-flash`, with an automatic fallback chain
+(`gemini-2.5-flash`, then `gemini-2.0-flash`) if a model returns 404.
+An optional `"model"` field in `ai-config.json` overrides the head of
+the chain. Screenshots regenerate with `node tools/render-ai-demo.js`
+(mocked Gemini — no network, no key).
 
 ## Status (2026-12-12)
 - **Backend v1: done.** Data layer + IPC for all 5 library zones
@@ -156,6 +211,15 @@ features, lecture audio recording.
   (regenerate with `node tools/render-palette-picker.js`).
   Harness 66/66.
 - Packaged build: `MacNotes-0.4.5-arm64-mac.zip` (macOS arm64, unsigned).
+- **AI features (2026-12-12, `feat/ai` branch, not yet released):**
+  Gemini handwriting recognition / summary / Q&A chat / flashcards +
+  quiz behind the notebook **✨ AI** button; key provisioned by Mie in
+  `ai-config.json` (owner never types a key; Settings shows status +
+  optional change field); content sent to Google only on AI button
+  presses; backup zips exclude the key file. Harness 80/80 with mocked
+  Gemini responses (no real API calls in tests); screenshots
+  `docs/shots/ai-panel.png`, `docs/shots/ai-flashcards.png`. Awaiting
+  verifier review + a real-key smoke test on the owner's Mac.
 
 ## Install
 1. Download and unzip `MacNotes-0.4.5-arm64-mac.zip` → `MacNotes.app`.
@@ -172,9 +236,10 @@ features, lecture audio recording.
 - A separate verifier agent reviews each branch (re-runs tests, reads the
   code) and only then merges into `main`. No branch merges without the
   verifier's approval.
-- Automated harness: 66/66 checks passing (syntax, storage API, organizer
+- Automated harness: 80/80 checks passing (syntax, storage API, organizer
   API, draw engine, PDF.js, IPC coverage, packaging, A4, English UI,
-  white picture paper). Living report: `docs/TEST-REPORT.md`.
+  white picture paper, AI with mocked Gemini). Living report:
+  `docs/TEST-REPORT.md`.
 - Not yet verified on a real Mac: actual pen pressure on macOS, native
   file dialogs, PDF pixel rendering, and persistence in
   `~/Library/Application Support/MacNotes`. First real-Mac test is the
@@ -209,10 +274,13 @@ whiteboard.json                 ({strokes, texts, images, camera: {x, y, zoom}})
 reminders.json                  ({reminders: [{id, text, due, done, createdAt, notifiedAt}]})
 pinboard.json                   ({notes: [{id, text, color, x, y, strokes, image, createdAt}]})
 settings.json                   ({backupFolder, autoBackup, shortcuts})
+ai-config.json                  ({geminiApiKey, model?} — provisioned by Mie,
+                                 chmod 600, excluded from backup zips)
 ```
 
 A page JSON holds its strokes (pen/highlighter, with pressure per point),
-text boxes, images, stickers/washi, bookmark color and template; unknown
+text boxes, images, stickers/washi, bookmark color, template and
+`aiText` (handwriting recognized by the AI panel, when present); unknown
 fields are preserved on save. Everything is plain files, so a notebook can be
 inspected or backed up with Finder. Old data files without the newer fields
 load with defaults (default palette/cover/paper, no bookmark, blank template,
@@ -231,8 +299,10 @@ Three layers, no build step (vanilla JS + HTML/CSS):
   `nodeIntegration` off), a minimal native menu (Edit / View / Window), and
   all `ipcMain.handle` channels. It never touches the filesystem directly for
   notes: storage channels delegate to `main/storage.js` (bookcases /
-  notebooks / pages / assets) and organizer channels to `main/organizer.js`
-  (calendar / whiteboard / reminders / pinboard), both with
+  notebooks / pages / assets), organizer channels to `main/organizer.js`
+  (calendar / whiteboard / reminders / pinboard) and AI channels to
+  `main/ai.js` (Gemini; key read from `ai-config.json` in userData,
+  never returned to the renderer), all with
   `baseDir = <userData>` (the MacNotes folder itself).
 - **Preload (`preload.js`)** — exposes one object, `window.macNotes`, via
   `contextBridge`: `macNotes.storage.*` (bookcases/palettes,
@@ -241,13 +311,16 @@ Three layers, no build step (vanilla JS + HTML/CSS):
   `macNotes.organizer.*` (day notes, calendar events, whiteboard, reminders,
   pinboard notes/pictures),
   `macNotes.dialog.*` (open PDF / open image), `macNotes.export.*`
-  (save page PNG, export notebook PDF). The renderer has no Node access.
+  (save page PNG, export notebook PDF), `macNotes.ai.*` (status, optional
+  key change, recognize / summarize / chat / flashcards).
+  The renderer has no Node access.
 - **Renderer (`renderer/`)** — `index.html` (layout + element IDs the app
   code binds to), `styles.css` (pink pastel + evening-dark themes, isometric room), and plain
   scripts loaded in order: `palettes.js` (33 bookcase palettes), `paper.js`
   (templates + decorative patterns), `draw.js` (all tools, undo/redo, zoom),
   `pdf.js` (PDF.js rendering + annotation), `storage.js` (renderer-side
-  wrapper around `window.macNotes`), `app.js` (wires sidebar, pages,
+  wrapper around `window.macNotes`), `ai.js` (AI panel + Settings AI
+  section), `app.js` (wires sidebar, pages,
   toolbar and autosave together). PDF.js is loaded as an ES module from
   `node_modules/pdfjs-dist/build/pdf.min.mjs` and attached to
   `window.pdfjsLib` before `pdf.js` runs.
