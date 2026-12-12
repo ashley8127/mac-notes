@@ -10,7 +10,7 @@
    wall, window + pinboard + calendar desk on the right, purple sofa with
    a sleeping cat in front. Labels are drawn last, always on top.
    Ambient animation is stepped (quantised time) for a pixel-faithful feel:
-   lamp flicker, dust motes, plant sway, mug steam, clock, cat breathing,
+   lamp flicker, plant sway, mug steam, clock, cat breathing,
    drifting clouds / twinkling stars, floating "Z"s. The loop throttles
    and pauses when the home view is hidden. */
 (function () {
@@ -51,7 +51,7 @@
     wood:'#B07A45', woodDark:'#7E5732', woodLight:'#D9AC77', cavity:'#7A5230', cavityTop:'#654326',
     sofa:'#8B7BC0', sofaDark:'#6C5B9E', sofaLight:'#A99BD1', cushion:'#9B8AC9',
     skyA:'#9ED8F2', skyB:'#DFF4FD', hillA:'#9CC49A', hillB:'#7FAE86', curtain:'#EFA8BE', curtainDark:'#D97F9B',
-    rugA:'#F6CBD8', rugB:'#EFA8BE', rugC:'#E39DB4', glow:0.35, dust:'rgba(255,240,200,',
+    rugA:'#F6CBD8', rugB:'#EFA8BE', rugC:'#E39DB4', glow:0.35,
     tagBg:'#FFF9FB', tagBorder:'#E7B7C8', tagText:'#A63D57', outline:'#5A3A34'
   };
   var EVE = {
@@ -60,7 +60,7 @@
     wood:'#8A5F38', woodDark:'#5E4023', woodLight:'#A97C50', cavity:'#54381E', cavityTop:'#45301B',
     sofa:'#6E5CA6', sofaDark:'#554682', sofaLight:'#8B7BC0', cushion:'#7E6BB0',
     skyA:'#1B2347', skyB:'#33406E', hillA:'#2E3A5E', hillB:'#232C4C', curtain:'#8B6FA8', curtainDark:'#6C5589',
-    rugA:'#4A3560', rugB:'#3D2C52', rugC:'#5A4276', glow:0.95, dust:'rgba(255,220,160,',
+    rugA:'#4A3560', rugB:'#3D2C52', rugC:'#5A4276', glow:0.95,
     tagBg:'#322A4C', tagBorder:'#5A4C86', tagText:'#F3C6D3', outline:'#241A2E'
   };
   var DECOR = ['#F3C6D3','#CEB5D4','#B7D4EE','#A8DFCF','#F5E2AC','#F8CBA8','#E9D8C8','#C9BEE8','#F2A7BC','#9CC9CE'];
@@ -213,13 +213,6 @@
     ctx.fillText(fit.str, 0, 0);
     ctx.restore();
     try { ctx.letterSpacing = '0px'; } catch (e) {}
-  }
-  function heart(cx, cy, color, s) {
-    s = s || 1;
-    var rows = ['.X.X.', 'XXXXX', 'XXXXX', '.XXX.', '..X..'];
-    rows.forEach(function (r, y) {
-      for (var x = 0; x < 5; x++) if (r[x] === 'X') R(cx + (x - 2) * s, cy + y * s, s, s, color);
-    });
   }
   function star4(cx, cy, color) {
     px(cx, cy - 2, color); px(cx, cy + 2, color); px(cx - 2, cy, color); px(cx + 2, cy, color);
@@ -488,8 +481,9 @@
     R(x + 4, y + 2, w - 8, 2, P.woodLight);
     drawText('+ Bookcase', x + w / 2, y + h / 2 + 0.3, '#A63D57',
       { size: 9.5, weight: LABEL_WEIGHT, maxW: w - 26 });
-    heart(x + 9, y + 8, '#E88CA0');
-    heart(x + w - 9, y + 8, '#E88CA0');
+    [x + 9, x + w - 9].forEach(function (dx) {
+      px(dx, y + 8, '#E88CA0'); R(dx - 1, y + 9, 3, 3, '#E88CA0'); px(dx, y + 12, '#E88CA0');
+    });
   }
 
   /* Standing office whiteboard: metal frame, clean blank surface,
@@ -775,7 +769,6 @@
         { size: 8.5, weight: LABEL_WEIGHT, maxW: w - 16, shadow: 'rgba(46,26,18,0.8)' });
       drawText('a notebook', cxm, cym + 34, '#FFE9D2',
         { size: 8.5, weight: LABEL_WEIGHT, maxW: w - 16, shadow: 'rgba(46,26,18,0.8)' });
-      heart(cxm, cym - 46, '#E88CA0');
     } else {
       lay.decor.forEach(function (area) {
         drawDecor(P, { x: area.x, baseline: area.baseline + dy, w: area.w, rowH: area.rowH }, rand, palette);
@@ -914,7 +907,7 @@
     R(mx, top - 12, 12, 12, '#F3C6D3'); outline(mx, top - 12, 12, 12, '#C98CA3');
     R(mx, top - 12, 12, 3, '#8A5A3B');
     R(mx + 12, top - 9, 3, 2, '#C98CA3'); R(mx + 12, top - 4, 3, 2, '#C98CA3'); R(mx + 14, top - 9, 2, 7, '#C98CA3');
-    heart(mx + 6, top - 7, '#C65D7B');
+    px(mx + 6, top - 8, '#C65D7B'); R(mx + 5, top - 7, 3, 3, '#C65D7B'); px(mx + 6, top - 4, '#C65D7B');
     // pencil cup
     var pxp = x + 104;
     line(pxp + 3, top - 8, pxp, top - 20, '#E9C46A', 2);
@@ -983,7 +976,7 @@
     for (var f = 0; f < 26; f += 4) R(177 + f, 278, 2, 3, '#E39DB4');
     // pillows
     R(208, 248, 24, 22, '#F3C6D3'); outline(208, 248, 24, 22, '#D97F9B');
-    heart(220, 254, '#C65D7B', 2);
+    px(220, 255, '#C65D7B'); R(218, 257, 5, 2, '#C65D7B'); R(219, 259, 3, 2, '#C65D7B'); px(220, 261, '#C65D7B');
     R(240, 250, 22, 20, '#F7E7C8'); outline(240, 250, 22, 20, '#D9B45C');
     circle(251, 260, 5, '#E9C46A');
     // open book on the seat
@@ -1011,18 +1004,6 @@
     px(236, 273, '#8A5A3B'); px(245, 274, '#8A5A3B');
   }
 
-  function drawDust(P, step) {
-    var rand = seedRand('dust');
-    for (var i = 0; i < 26; i++) {
-      var bx = 60 + rand() * 380, by = 40 + rand() * 190, sp = 0.4 + rand();
-      var x = Math.round(bx + Math.sin((step + i * 7) / 9) * 4);
-      var y = Math.round(by + ((step * sp + i * 13) % 30) - 15);
-      ctx.globalAlpha = 0.25 + 0.35 * Math.abs(Math.sin((step + i * 3) / 5));
-      px(x, y, P.dust + '1)');
-      if (i % 5 === 0) px(x + 1, y, P.dust + '1)');
-    }
-    ctx.globalAlpha = 1;
-  }
 
   /* Labels drawn LAST — always on top of furniture (pinboard tag can
      never hide behind the desk again). */
@@ -1056,7 +1037,6 @@
     drawDesk(P, now, date, step);
     drawSofa(P, step);
     drawTable(P, step);
-    drawDust(P, step);
     // click sparkles
     sparkles = sparkles.filter(function (s) { return now - s.start < 520; });
     sparkles.forEach(function (s) {
