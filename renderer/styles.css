@@ -95,7 +95,7 @@ html[data-theme="dark"] .brand-pill{background:rgba(42,46,74,.88)}
    button share the + Bookcase width and one height, centred */
 .header-actions>*{width:132px;height:38px;flex:0 0 132px}
 .header-actions .pill-btn{display:inline-flex;align-items:center;justify-content:center;padding:0 10px}
-.room-status{display:inline-flex;align-items:center;justify-content:center;text-align:center}
+.room-status{display:block;line-height:38px;text-align:center}
 html[data-theme="dark"] .room-status{background:rgba(42,46,74,.8)}
 .search-box{position:relative;flex:0 0 132px;min-width:132px}
 .search-box input{width:100%;height:38px;border-radius:999px;padding:0 14px;font-size:13px;box-shadow:var(--shadow-sm)}
@@ -114,6 +114,7 @@ html[data-theme="dark"] .room-hint{background:rgba(42,46,74,.86)}
 @media(max-width:900px){.room-hint{display:none}
   .header-actions>*{width:118px;height:36px;flex-basis:118px}
   .search-box{flex-basis:118px;min-width:118px}.search-box input{height:36px}
+  .room-status{line-height:36px}
   .header-actions .pill-btn{font-size:12.5px}
   .room-header{padding:14px 16px;gap:10px}}
 @media(max-width:720px){.room-status{display:none}}
