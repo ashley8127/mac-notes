@@ -11,7 +11,13 @@
     repeat: '<path d="M19.5 7.5H9a4.5 4.5 0 0 0-4.5 4.5v1"/><path d="M4.5 16.5H15a4.5 4.5 0 0 0 4.5-4.5v-1"/><path d="M16.2 3.6l4.1 3.9-4.1 3.9z" fill="currentColor" stroke="none"/><path d="M7.8 20.4l-4.1-3.9 4.1-3.9z" fill="currentColor" stroke="none"/>',
     repeat1: '<path d="M19.5 7.5H9a4.5 4.5 0 0 0-4.5 4.5v1"/><path d="M4.5 16.5H15a4.5 4.5 0 0 0 4.5-4.5v-1"/><path d="M16.2 3.6l4.1 3.9-4.1 3.9z" fill="currentColor" stroke="none"/><path d="M7.8 20.4l-4.1-3.9 4.1-3.9z" fill="currentColor" stroke="none"/><path d="M12 9.5v5"/>',
     volume: '<path d="M4 9.5v5h3.5L13 19V5L7.5 9.5H4z" fill="currentColor" stroke="none"/><path d="M15.8 9.2a4.2 4.2 0 0 1 0 5.6"/><path d="M18.4 6.8a7.6 7.6 0 0 1 0 10.4"/>',
-    play: '<path d="M8.8 5.5v13l11-6.5z"/>',
+    // Play triangle is optically centred: ink bbox 7.7..18.1
+    // (centre 12.9, +0.9 right of grid centre — a right-pointing
+    // triangle reads left-heavy, so a slight right shift looks
+    // centred; the old 8.8..19.8 sat +2.3 right and visibly
+    // jumped against the exactly-centred pause icon).
+    // Audit: node tools/render-play-center-demo.js
+    play: '<path d="M7.7 5.5v13L18.1 12z"/>',
     pause: '<rect x="7.2" y="6" width="3.4" height="12" rx="1.2" fill="currentColor" stroke="none"/><rect x="13.4" y="6" width="3.4" height="12" rx="1.2" fill="currentColor" stroke="none"/>',
     prev: '<path d="M5.5 5v14"/><path d="M18.5 6l-9 6 9 6z"/>',
     next: '<path d="M18.5 5v14"/><path d="M5.5 6l9 6-9 6z"/>',

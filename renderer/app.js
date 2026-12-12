@@ -2806,10 +2806,14 @@
     };
     const cv = $('scratch-canvas');
     const pos = (e) => {
+      // Map through the content box, not the border box, so the
+      // pen reaches all four edges of the scratch sheet exactly.
       const r = cv.getBoundingClientRect();
+      const borderX = (r.width - cv.clientWidth) / 2;
+      const borderY = (r.height - cv.clientHeight) / 2;
       return {
-        x: (e.clientX - r.left) / r.width * cv.width,
-        y: (e.clientY - r.top) / r.height * cv.height,
+        x: (e.clientX - r.left - borderX) / cv.clientWidth * cv.width,
+        y: (e.clientY - r.top - borderY) / cv.clientHeight * cv.height,
         p: e.pressure > 0 ? e.pressure : 0.5,
       };
     };
@@ -4932,13 +4936,21 @@
        'MacNotes ' + (check.latestVersion || u.currentVersion) + ' is the latest release.'));
     } else if (check.status === 'update-available') {
       statusBox.appendChild(el('b', null, 'MacNotes ' + check.latestVersion + ' is available.'));
-      const detail = check.asset
-        ? 'Download size: ' + formatBytes(check.asset.size) + '. Installing keeps a backup ' +
-         'of this version until the new one has launched successfully.'
+      const detail = check.delta
+        ? 'Delta update: only the files that changed are downloaded (' +
+         formatBytes(check.delta.size + check.delta.manifestSize) +
+         '), verified by hash. Your focus music stays on this Mac — it is ' +
+         'never re-downloaded for an update.'
+        : check.asset
+        ? 'Download size: ' + formatBytes(check.asset.size) +
+         (check.asset.light
+           ? ' (light package — your focus music stays on this Mac and is not re-downloaded). '
+           : '. ') +
+         'Installing keeps a backup of this version until the new one has launched successfully.'
         : 'That release has no downloadable macOS zip, so it cannot be installed from here.';
       statusBox.appendChild(el('div', null, detail));
       if (check.notes) statusBox.appendChild(el('div', 'updater-notes', check.notes));
-      showUpdate = !!check.asset;
+      showUpdate = !!(check.asset || check.delta);
     } else if (check.status === 'error') {
       statusBox.classList.add('is-error');
       statusBox.appendChild(el('b', null, 'Update check failed.'));

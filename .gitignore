@@ -6,3 +6,6 @@ ai-config.json
 updater-token.json
 
 node_modules
+dist-light/
+.prev-*/
+.build-release.log

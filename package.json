@@ -1,11 +1,12 @@
 {
   "name": "mac-notes",
-  "version": "0.7.3",
-  "description": "CollaNote-style local-first note-taking app for macOS",
+  "version": "0.7.4",
+  "description": "Local-first note-taking app for macOS",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "build": "electron-builder --mac --arm64 --publish=never"
+    "build": "electron-builder --mac --arm64 --publish=never",
+    "build:release": "node tools/build-release.js"
   },
   "dependencies": {
     "pdfjs-dist": "^4.2.67"
@@ -36,10 +37,12 @@
       "renderer/**/*",
       "node_modules/pdfjs-dist/build/pdf.min.mjs",
       "node_modules/pdfjs-dist/build/pdf.worker.min.mjs",
-      "package.json"
+      "package.json",
+      "!node_modules/@napi-rs/**"
     ],
     "directories": {
       "output": "dist"
-    }
+    },
+    "asar": false
   }
 }

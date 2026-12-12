@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /* Render the Settings dialog with the in-app updater section (real
    renderer/index.html + app.js + styles.css, mocked preload bridge
-   reporting "MacNotes 0.6.0 is available"; public repo, no token), in
+   reporting a 0.7.4 delta update; public repo, no token), in
    light and dark. Headless Electron, like render-pixel-demo.js.
    Usage: node tools/render-updater-settings.js [outDir] */
 'use strict';
@@ -44,15 +44,16 @@ const notebooks = {
   bc2: [{ id: 'n4', title: 'Sketches', pageCount: 9 }, { id: 'n5', title: 'Poems', pageCount: 5 }],
 };
 const updaterState = {
-  currentVersion: '0.5.0', packaged: true,
+  currentVersion: '0.7.3', packaged: true,
   platform: 'darwin', installing: false,
   lastCheck: {
-    status: 'update-available', currentVersion: '0.5.0', latestVersion: '0.6.0',
-    releaseName: 'MacNotes 0.6.0',
-    notes: 'Pixel room zones, vinyl focus music, AI tools, Drive ' +
-      'backup, presentation mode and more. Updates need no GitHub token.',
-    publishedAt: '2026-12-12T00:00:00Z', checkedAt: '2026-12-12T00:00:00Z',
-    asset: { name: 'MacNotes-0.6.0-arm64-mac.zip', size: 264241152 },
+    status: 'update-available', currentVersion: '0.7.3', latestVersion: '0.7.4',
+    releaseName: 'MacNotes 0.7.4',
+    notes: 'Delta updates: only changed files download, music stays ' +
+      'on your Mac. Writing reaches all four page edges.',
+    publishedAt: '2026-12-13T00:00:00Z', checkedAt: '2026-12-13T00:00:00Z',
+    asset: { name: 'MacNotes-0.7.4-arm64-mac-light.zip', size: 105802007, light: true },
+    delta: { size: 572046, manifestSize: 97076 },
   },
 };
 contextBridge.exposeInMainWorld('macNotes', {
@@ -106,7 +107,7 @@ app.whenReady().then(async () => {
       "document.getElementById('updater-status').textContent");
     const dot = await win.webContents.executeJavaScript(
       "!document.getElementById('settings-update-dot').classList.contains('hidden')");
-    if (!/0\\.6\\.0 is available/.test(status)) {
+    if (!/0\\.7\\.4 is available/.test(status)) {
       throw new Error(theme + ': updater section did not render update state: ' + status);
     }
     if (!dot) throw new Error(theme + ': settings badge dot not shown');

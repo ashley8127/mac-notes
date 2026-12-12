@@ -7,6 +7,7 @@ const fs = require('fs/promises');
 const fsSync = require('fs');
 const Store = require('./main/storage.js');
 const Updater = require('./main/updater.js');
+const MusicPack = require('./main/music-pack.js');
 const Ai = require('./main/ai.js');
 const Drive = require('./main/drive.js');
 const Cards = require('./main/cards.js');
@@ -272,7 +273,12 @@ function publicUpdateCheck(check) {
     notes: check.notes || '',
     publishedAt: check.publishedAt || null,
     checkedAt: check.checkedAt || null,
-    asset: check.asset ? { name: check.asset.name, size: check.asset.size } : null,
+    asset: check.asset
+      ? { name: check.asset.name, size: check.asset.size, light: !!check.asset.light }
+      : null,
+    delta: check.delta
+      ? { size: check.delta.delta.size, manifestSize: check.delta.manifest.size }
+      : null,
   };
 }
 
@@ -413,7 +419,7 @@ async function installUpdateInner() {
   const fresh = await runUpdateCheck(false);
   if (!fresh || fresh.status === 'error') return fresh;
   if (fresh.status === 'up-to-date') return fresh;
-  if (!lastUpdateCheck || !lastUpdateCheck.asset) {
+  if (!lastUpdateCheck || (!lastUpdateCheck.asset && !lastUpdateCheck.delta)) {
     return {
       status: 'error', code: 'no-asset',
       message: 'MacNotes ' + fresh.latestVersion + ' is available, but that release has no ' +
@@ -439,7 +445,8 @@ async function installUpdateInner() {
       Updater.writePending(getBaseDir(), {
         newVersion: result.version,
         previousVersion: app.getVersion(),
-        backupPath: result.backupPath,
+        backupPath: result.backupPath || null,
+        deltaBackupDir: result.backupDir || null,
         installedAt: new Date().toISOString(),
       });
     } catch (pendingErr) {
@@ -461,6 +468,112 @@ async function installUpdateInner() {
       code: err.code || 'install-failed',
       message: err.message || String(err),
     };
+  }
+}
+
+
+/* ---- Focus-music pack ----
+   The soundtrack lives in <userData>/music (cache) or bundled in
+   the full build; light/delta updates never re-download it. On a
+   light install with an empty cache it is downloaded once from
+   the GitHub release music-pack asset, hash-verified per track,
+   then plays fully offline. */
+let musicPackDownloading = false;
+
+function musicPackState() {
+  return {
+    ...MusicPack.packState(getBaseDir(), __dirname,
+      Updater.currentAppBundlePath(app.getPath('exe'))),
+    downloading: musicPackDownloading,
+  };
+}
+
+function broadcastMusicPackState() {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('music:state', musicPackState());
+  }
+}
+
+function sendMusicProgress(payload) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('music:progress', payload);
+  }
+}
+
+// Before the pending-update backup bundle is cleaned up, rescue
+// the soundtrack from it (or from the current bundle) into the
+// cache. This is what lets a pre-0.7.4 install update to the
+// light build without re-downloading 227 MB of music.
+async function migrateMusicOnLaunch() {
+  try {
+    const state = musicPackState();
+    // Bundled or cached, every track playable: nothing to rescue.
+    // (A later light update copies bundled music to the cache
+    // before swapping; see performUpdate.)
+    if (state.ready) return;
+    const currentAppPath = Updater.currentAppBundlePath(app.getPath('exe'));
+    // Only copy when the current bundle will not keep serving the
+    // tracks itself: a light bundle (no bundled music) whose cache
+    // is incomplete, with the old bundle still in the backup.
+    const pending = Updater.readPending(getBaseDir());
+    const sources = [];
+    if (pending && pending.backupPath) sources.push(pending.backupPath);
+    if (currentAppPath) sources.push(currentAppPath);
+    for (const src of sources) {
+      const res = await MusicPack.migrateFromBundle(getBaseDir(), src);
+      if (res.copied.length) {
+        console.log('Music pack: migrated', res.copied.length, 'tracks into the cache');
+      }
+      if (musicPackState().ready) break;
+    }
+    broadcastMusicPackState();
+  } catch (err) {
+    console.error('Music migration failed:', err);
+  }
+}
+
+async function downloadMusicPack() {
+  if (musicPackDownloading) {
+    return { status: 'error', message: 'The music pack is already downloading.' };
+  }
+  if (musicPackState().ready) return { status: 'ready', ...musicPackState() };
+  musicPackDownloading = true;
+  broadcastMusicPackState();
+  try {
+    // Fresh release lookup in the main process; the asset URL
+    // never comes from the renderer.
+    const res = await fetch(
+      'https://api.github.com/repos/' + Updater.REPO + '/releases/latest',
+      { headers: Updater.githubHeaders(null, 'application/vnd.github+json', app.getVersion()) });
+    if (!res.ok) throw new Error('GitHub answered HTTP ' + res.status + '. Try again later.');
+    const release = await res.json();
+    const asset = MusicPack.selectMusicPackAsset(release.assets);
+    if (!asset) {
+      throw new Error('The latest release has no music pack asset yet. Try again after the next release.');
+    }
+    const workDir = await fs.mkdtemp(path.join(app.getPath('temp'), 'macnotes-music-'));
+    try {
+      const zipPath = path.join(workDir, path.basename(asset.name));
+      sendMusicProgress({ stage: 'downloading', received: 0, total: asset.size, percent: 0 });
+      await Updater.downloadAsset({
+        asset, destPath: zipPath, currentVersion: app.getVersion(),
+        onProgress: sendMusicProgress,
+      });
+      sendMusicProgress({ stage: 'extracting', message: 'Unpacking the music pack…' });
+      const extractDir = path.join(workDir, 'extracted');
+      await Updater.unzipArchive({ zipPath, destDir: extractDir });
+      await MusicPack.installExtractedPack(extractDir, getBaseDir(), sendMusicProgress);
+    } finally {
+      await fs.rm(workDir, { recursive: true, force: true }).catch(() => {});
+    }
+    sendMusicProgress({ stage: 'done', message: 'Music pack ready — plays offline now.' });
+    return { status: 'ready', ...musicPackState() };
+  } catch (err) {
+    sendMusicProgress({ stage: 'error', message: err.message || String(err) });
+    return { status: 'error', message: err.message || String(err) };
+  } finally {
+    musicPackDownloading = false;
+    broadcastMusicPackState();
   }
 }
 
@@ -711,6 +824,8 @@ function registerIpc() {
   }));
   ipcMain.handle('updater:check', safe(() => runUpdateCheck(false)));
   ipcMain.handle('updater:install', safe(() => installUpdate()));
+  ipcMain.handle('music:get-state', safe(() => musicPackState()));
+  ipcMain.handle('music:download-pack', safe(() => downloadMusicPack()));
   ipcMain.handle('updater:open-token-page', safe(async () => {
     // Hardcoded destination only; the renderer cannot choose the URL.
     await shell.openExternal('https://github.com/settings/personal-access-tokens/new');
@@ -878,7 +993,9 @@ app.whenReady().then(() => {
   scheduleReminders();
   scheduleAutoBackup();
   startDriveWatcher();
-  cleanupPendingUpdate();
+  // Rescue bundled music into the cache before the backup bundle
+  // is deleted; cleanup waits for the copy.
+  migrateMusicOnLaunch().then(() => cleanupPendingUpdate());
   createWindow();
   scheduleQuietUpdateCheck();
 

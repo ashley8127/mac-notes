@@ -1424,8 +1424,16 @@
     var scale = this.zoom * dpr;
     this.canvas.width = Math.max(1, Math.round(this.pageW * scale));
     this.canvas.height = Math.max(1, Math.round(this.pageH * scale));
-    this.canvas.style.width = this.pageW * this.zoom + 'px';
-    this.canvas.style.height = this.pageH * this.zoom + 'px';
+    // The CSS size is ALWAYS the full page (pageW x pageH), at any
+    // zoom: the host scales the whole sheet (transform on the page
+    // wrap), and zoom only raises the backing-store resolution so
+    // ink stays crisp. Sizing the canvas style by zoom as well
+    // double-applied it — at the default 82% zoom the ink canvas
+    // covered only the top-left 82% of the paper and strokes were
+    // cut off before the right/bottom edges (and past 100% zoom
+    // the far edges were unreachable entirely).
+    this.canvas.style.width = this.pageW + 'px';
+    this.canvas.style.height = this.pageH + 'px';
     this._syncOverlaySize();
   };
 
@@ -2811,7 +2819,8 @@
   };
 
   // Optional circle cursor feedback for the eraser: a plain div ring that
-  // follows the pointer, sized to the eraser diameter (page px * zoom).
+  // follows the pointer, sized to the eraser diameter in page px
+  // (the host's sheet transform applies zoom to the ring too).
   DrawEngine.prototype._updateEraserCursor = function (x, y) {
     if (this.tool !== 'eraser') {
       this._hideEraserCursor();
@@ -2840,13 +2849,13 @@
       }
       this._eraserCursor = el;
     }
-    var d = (this.size + 8) * this.zoom; // diameter in screen px
+    var d = this.size + 8; // diameter in page px
     var el2 = this._eraserCursor;
     el2.style.width = d + 'px';
     el2.style.height = d + 'px';
     if (typeof x === 'number' && typeof y === 'number') {
-      el2.style.left = (x * this.zoom - d / 2) + 'px';
-      el2.style.top = (y * this.zoom - d / 2) + 'px';
+      el2.style.left = (x - d / 2) + 'px';
+      el2.style.top = (y - d / 2) + 'px';
       el2.style.display = 'block';
     }
   };

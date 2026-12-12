@@ -970,7 +970,10 @@ function exportLibraryZip(baseDir, destPath) {
   // too, or every backup would nest the previous one.
   const excludes = ['*.tmp-*', 'updater-token.json', 'updater-pending.json', 'ai-config.json',
     'drive-config.json', 'drive-tokens.json', 'before-restore-*.zip',
-    'backups/*', '.restore-staging-*/*'];
+    'backups/*', '.restore-staging-*/*',
+    // The 227 MB music cache and delta-update file backups are
+    // re-downloadable machine state, never library data.
+    'music/*', '.update-backup-*/*'];
   const rel = path.relative(path.resolve(baseDir), path.resolve(destPath));
   if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) excludes.push(rel);
   const args = ['-r', '-q', path.resolve(destPath), '.', '-x', ...excludes];

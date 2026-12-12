@@ -23,6 +23,7 @@ const fsp = require('fs/promises');
 const path = require('path');
 const crypto = require('crypto');
 const { execFile } = require('child_process');
+const MusicPack = require('./music-pack.js');
 
 const REPO = 'ashley8127/mac-notes';
 const API_BASE = 'https://api.github.com';
@@ -107,14 +108,23 @@ function notesSnippet(body, maxLen) {
   return text;
 }
 
-// Pick the downloadable macOS zip from a release's assets. Prefers an
-// asset for this CPU arch whose name carries the version, then any
-// arch zip, then any zip. Blockmaps and non-zip assets never qualify.
+// Pick the downloadable macOS zip from a release's assets. Since
+// 0.7.4 a release carries several zips: the full app (music
+// bundled, for fresh installs), the light app (no music — the
+// soundtrack lives in the userData cache / music pack), a delta
+// zip and the music pack. The in-app updater prefers the light
+// zip for this arch and version; delta/music-pack zips never
+// qualify as the app zip. Falls back to the full zip.
+function isAppZipName(name) {
+  const n = String(name || '').toLowerCase();
+  return /\.zip$/i.test(n) && !/\.blockmap$/i.test(n) &&
+    !n.includes('music-pack') && !n.includes('delta');
+}
 function selectAsset(assets, opts) {
   const { version, arch } = opts || {};
   if (!Array.isArray(assets)) return null;
   const zips = assets.filter((a) => a && typeof a.name === 'string' &&
-    /\.zip$/i.test(a.name) && !/\.blockmap$/i.test(a.name) &&
+    isAppZipName(a.name) &&
     typeof a.size === 'number' && a.size > 0 &&
     /^https:\/\//.test(a.url || a.browser_download_url || ''));
   if (zips.length === 0) return null;
@@ -125,9 +135,13 @@ function selectAsset(assets, opts) {
     if (version && name.includes(String(version).toLowerCase())) s += 4;
     if (name.startsWith('macnotes')) s += 2;
     if (name.includes('mac')) s += 1;
-    // A zip for the other arch must not beat a generic one.
-    if (arch === 'arm64' && (name.includes('x64') || name.includes('intel'))) s -= 16;
-    if (arch === 'x64' && name.includes('arm64')) s -= 16;
+    // Light (no bundled music) beats full: the soundtrack is kept
+    // in the userData cache and never re-downloaded for an update.
+    if (name.includes('light')) s += 32;
+    // A zip for the other arch must not beat a generic one, light
+    // or not.
+    if (arch === 'arm64' && (name.includes('x64') || name.includes('intel'))) s -= 64;
+    if (arch === 'x64' && name.includes('arm64')) s -= 64;
     return s;
   };
   const best = zips.slice().sort((a, b) => score(b) - score(a))[0];
@@ -137,7 +151,32 @@ function selectAsset(assets, opts) {
     size: best.size,
     url: best.url || best.browser_download_url,
     digest: typeof best.digest === 'string' ? best.digest : null,
+    light: best.name.toLowerCase().includes('light'),
   };
+}
+
+// Delta assets for updating FROM a specific installed version:
+// MacNotes-<new>-manifest.json (every bundle file + sha256) and
+// MacNotes-<new>-delta-from-<current>.zip (only files that changed
+// since that version). Both must exist for a delta update.
+function selectDeltaAssets(assets, opts) {
+  const { version, currentVersion } = opts || {};
+  if (!Array.isArray(assets) || !version || !currentVersion) return null;
+  const usable = (a) => a && typeof a.name === 'string' &&
+    typeof a.size === 'number' && a.size > 0 &&
+    /^https:\/\//.test(a.url || a.browser_download_url || '');
+  const manifest = assets.find((a) => usable(a) &&
+    a.name.toLowerCase() === ('macnotes-' + version + '-manifest.json').toLowerCase());
+  const delta = assets.find((a) => usable(a) &&
+    a.name.toLowerCase() ===
+      ('macnotes-' + version + '-delta-from-' + currentVersion + '.zip').toLowerCase());
+  if (!manifest || !delta) return null;
+  const shape = (a) => ({
+    id: a.id || null, name: a.name, size: a.size,
+    url: a.url || a.browser_download_url,
+    digest: typeof a.digest === 'string' ? a.digest : null,
+  });
+  return { manifest: shape(manifest), delta: shape(delta) };
 }
 
 function interpretRelease(release, currentVersion, arch) {
@@ -160,12 +199,14 @@ function interpretRelease(release, currentVersion, arch) {
     checkedAt: new Date().toISOString(),
   };
   if (!isNewerVersion(latestVersion, currentVersion)) {
-    return { ...base, status: 'up-to-date', asset: null };
+    return { ...base, status: 'up-to-date', asset: null, delta: null, musicPack: null };
   }
   return {
     ...base,
     status: 'update-available',
     asset: selectAsset(release.assets, { version: latestVersion, arch }),
+    delta: selectDeltaAssets(release.assets, { version: latestVersion, currentVersion }),
+    musicPack: MusicPack.selectMusicPackAsset(release.assets),
   };
 }
 
@@ -553,6 +594,362 @@ async function stageAndSwap(opts) {
   return { installedPath: currentAppPath, backupPath };
 }
 
+/* ---------------- delta updates (per-file, hash-verified) ----------------
+   Each release publishes MacNotes-<version>-manifest.json listing
+   every file in MacNotes.app (path, size, sha256, mode; symlinks
+   with their target; soundtrack files flagged pack:"music") plus
+   MacNotes-<version>-delta-from-<previous>.zip holding only the
+   files whose hash changed since that previous release.
+   The updater downloads the manifest, hashes the installed bundle,
+   diffs, and — when the delta zip covers every differing file —
+   downloads just that zip, verifies each file against the
+   manifest, backs up the files it is about to touch, writes the
+   new files (temp + rename), deletes removed files, and
+   re-verifies. Any failure rolls back from the backup and the
+   caller falls back to the light/full zip swap. Music files are
+   excluded from the bundle diff: the soundtrack lives in the
+   userData cache (main/music-pack.js) and is never re-downloaded
+   for a code update. */
+
+const MANIFEST_FORMAT = 1;
+const MUSIC_BUNDLE_PREFIX = 'Contents/Resources/app/renderer/music/';
+
+function isSafeBundlePath(p) {
+  return typeof p === 'string' && p.length > 0 && p.length < 1024 &&
+    !path.isAbsolute(p) && !p.includes('\\') && !p.includes('\0') &&
+    p.split('/').every((seg) => seg && seg !== '.' && seg !== '..');
+}
+
+// Parse + validate a manifest. Anything malformed is rejected
+// wholesale — a delta is only ever applied from a manifest whose
+// every entry is a safe bundle-relative path with a real hash.
+function parseManifest(raw, expectedVersion) {
+  let data = raw;
+  if (typeof raw === 'string' || Buffer.isBuffer(raw)) {
+    try { data = JSON.parse(String(raw)); } catch (e) {
+      throw new UpdateError('bad-manifest', 'The update manifest is unreadable, so the delta update was skipped.');
+    }
+  }
+  if (!data || typeof data !== 'object' || data.format !== MANIFEST_FORMAT ||
+      !Array.isArray(data.files) || data.files.length === 0) {
+    throw new UpdateError('bad-manifest', 'The update manifest is not in a format MacNotes understands, so the delta update was skipped.');
+  }
+  if (expectedVersion && compareVersions(data.version, expectedVersion) !== 0) {
+    throw new UpdateError('bad-manifest',
+      'The update manifest is for version ' + (data.version || '(unknown)') +
+      ' but the release is ' + expectedVersion + ', so the delta update was skipped.');
+  }
+  const seen = new Set();
+  const files = data.files.map((f) => {
+    if (!f || !isSafeBundlePath(f.path) || seen.has(f.path)) {
+      throw new UpdateError('bad-manifest', 'The update manifest contains an unsafe or duplicate path, so the delta update was skipped.');
+    }
+    seen.add(f.path);
+    if (f.type === 'symlink') {
+      if (typeof f.target !== 'string' || !f.target || f.target.includes('\0')) {
+        throw new UpdateError('bad-manifest', 'The update manifest contains a bad symlink, so the delta update was skipped.');
+      }
+      return { path: f.path, type: 'symlink', target: f.target, pack: f.pack || null };
+    }
+    if (typeof f.size !== 'number' || f.size < 0 ||
+        typeof f.sha256 !== 'string' || !/^[0-9a-f]{64}$/i.test(f.sha256)) {
+      throw new UpdateError('bad-manifest', 'The update manifest contains a file without a valid size/hash, so the delta update was skipped.');
+    }
+    return {
+      path: f.path, type: 'file', size: f.size,
+      sha256: f.sha256.toLowerCase(),
+      mode: typeof f.mode === 'number' ? f.mode & 0o777 : 0o644,
+      pack: f.pack || null,
+    };
+  });
+  return { format: MANIFEST_FORMAT, version: data.version, files };
+}
+
+// Walk a bundle and hash every file (symlinks recorded, not
+// followed). Returns a Map path -> {type,size,sha256,mode,target}.
+async function hashBundleFiles(rootDir, opts) {
+  const { onProgress = null, fsImpl = fsp } = opts || {};
+  const out = new Map();
+  async function walk(dir, rel) {
+    const entries = await fsImpl.readdir(dir, { withFileTypes: true });
+    for (const entry of entries) {
+      const relPath = rel ? rel + '/' + entry.name : entry.name;
+      const abs = path.join(dir, entry.name);
+      if (entry.isSymbolicLink()) {
+        out.set(relPath, { type: 'symlink', target: await fsImpl.readlink(abs) });
+      } else if (entry.isDirectory()) {
+        await walk(abs, relPath);
+      } else if (entry.isFile()) {
+        const st = await fsImpl.stat(abs);
+        out.set(relPath, {
+          type: 'file', size: st.size, mode: st.mode & 0o777,
+          sha256: await MusicPack.sha256File(abs),
+        });
+        if (onProgress && out.size % 200 === 0) {
+          onProgress({ stage: 'checking-files', message: 'Checking installed files… (' + out.size + ')' });
+        }
+      }
+    }
+  }
+  await walk(rootDir, '');
+  return out;
+}
+
+// Diff the installed bundle (hashBundleFiles map) against the new
+// manifest. Music-pack files and .DS_Store never take part: music
+// is managed in the cache, and a stray .DS_Store must not fail or
+// be deleted by an update.
+function diffManifest(currentFiles, manifest) {
+  const changed = [];   // in manifest, differs on disk (or missing)
+  const deleted = [];   // on disk, no longer in manifest
+  let unchanged = 0;
+  const wanted = new Map();
+  for (const f of manifest.files) {
+    if (f.pack === 'music' || f.path.startsWith(MUSIC_BUNDLE_PREFIX)) continue;
+    wanted.set(f.path, f);
+    const cur = currentFiles.get(f.path);
+    const same = cur && cur.type === f.type &&
+      (f.type === 'symlink'
+        ? cur.target === f.target
+        : cur.size === f.size && cur.sha256 === f.sha256);
+    if (same) unchanged++;
+    else changed.push(f);
+  }
+  for (const p of currentFiles.keys()) {
+    if (wanted.has(p)) continue;
+    if (p.startsWith(MUSIC_BUNDLE_PREFIX)) continue;
+    if (path.basename(p) === '.DS_Store') continue;
+    deleted.push(p);
+  }
+  return {
+    changed, deleted, unchanged,
+    changedBytes: changed.reduce((n, f) => n + (f.size || 0), 0),
+  };
+}
+
+
+// Restore a bundle from a delta backup dir (the marker written by
+// applyDelta lists files the delta added; everything else in the
+// backup mirrors its bundle-relative path).
+async function rollbackDelta(opts) {
+  const { currentAppPath, backupDir, fsImpl = fsp } = opts || {};
+  let marker = { addedPaths: [] };
+  try {
+    marker = JSON.parse(await fsImpl.readFile(
+      path.join(backupDir, '.macnotes-delta-backup.json'), 'utf8'));
+  } catch (e) { /* no marker: restore what is there */ }
+  const added = new Set(Array.isArray(marker.addedPaths) ? marker.addedPaths : []);
+  for (const rel of added) {
+    if (isSafeBundlePath(rel)) {
+      await fsImpl.rm(path.join(currentAppPath, rel), { force: true }).catch(() => {});
+    }
+  }
+  async function walk(dir, rel) {
+    const entries = await fsImpl.readdir(dir, { withFileTypes: true }).catch(() => []);
+    for (const entry of entries) {
+      const relPath = rel ? rel + '/' + entry.name : entry.name;
+      if (relPath === '.macnotes-delta-backup.json') continue;
+      const backupPath = path.join(dir, entry.name);
+      if (entry.isDirectory()) { await walk(backupPath, relPath); continue; }
+      if (!isSafeBundlePath(relPath) || added.has(relPath)) continue;
+      const abs = path.join(currentAppPath, relPath);
+      await fsImpl.mkdir(path.dirname(abs), { recursive: true }).catch(() => {});
+      await fsImpl.rm(abs, { force: true }).catch(() => {});
+      if (entry.isSymbolicLink()) {
+        await fsImpl.symlink(await fsImpl.readlink(backupPath), abs).catch(() => {});
+      } else if (entry.isFile()) {
+        await fsImpl.copyFile(backupPath, abs).catch(() => {});
+        const st = await fsImpl.stat(backupPath).catch(() => null);
+        if (st) await fsImpl.chmod(abs, st.mode & 0o777).catch(() => {});
+      }
+    }
+  }
+  await walk(backupDir, '');
+}
+
+// Apply a verified delta: deltaDir holds the extracted delta zip
+// (bundle-relative paths). Every changed file must be present in
+// deltaDir with the manifest hash BEFORE anything is touched;
+// then originals are backed up to backupDir, new files written
+// via temp+rename, removed files deleted, and the result
+// re-verified. On any failure the backup is restored.
+async function applyDelta(opts) {
+  const {
+    currentAppPath, manifest, diff, deltaDir, backupDir,
+    onProgress = null, fsImpl = fsp,
+  } = opts || {};
+  const progress = (p) => { if (onProgress) onProgress(p); };
+
+  // 1. Verify the delta payload covers the whole diff.
+  for (const f of diff.changed) {
+    if (f.type === 'symlink') continue; // recreated from the manifest
+    const src = path.join(deltaDir, f.path);
+    const st = await fsImpl.stat(src).catch(() => null);
+    if (!st || !st.isFile() || st.size !== f.size ||
+        (await MusicPack.sha256File(src)) !== f.sha256) {
+      throw new UpdateError('delta-incomplete',
+        'The delta package does not contain a verified copy of ' + f.path +
+        ', so MacNotes will use the regular update package instead.');
+    }
+  }
+
+  // 2. Back up everything about to change or disappear.
+  await fsImpl.rm(backupDir, { recursive: true, force: true }).catch(() => {});
+  await fsImpl.mkdir(backupDir, { recursive: true });
+  const touched = [];
+  for (const f of diff.changed) touched.push(f.path);
+  for (const p of diff.deleted) touched.push(p);
+  for (const rel of touched) {
+    const abs = path.join(currentAppPath, rel);
+    const lst = await fsImpl.lstat(abs).catch(() => null);
+    if (!lst) continue;
+    const backupPath = path.join(backupDir, rel);
+    await fsImpl.mkdir(path.dirname(backupPath), { recursive: true });
+    if (lst.isSymbolicLink()) {
+      await fsImpl.symlink(await fsImpl.readlink(abs), backupPath);
+    } else if (lst.isFile()) {
+      await fsImpl.copyFile(abs, backupPath);
+      await fsImpl.chmod(backupPath, lst.mode & 0o777).catch(() => {});
+    }
+  }
+  // Record which touched paths did not exist before, so rollback
+  // can remove files the delta added.
+  const addedPaths = [];
+  for (const f of diff.changed) {
+    const lst = await fsImpl.lstat(path.join(currentAppPath, f.path)).catch(() => null);
+    if (!lst) addedPaths.push(f.path);
+  }
+  await fsImpl.writeFile(path.join(backupDir, '.macnotes-delta-backup.json'),
+    JSON.stringify({ addedPaths, deleted: diff.deleted }));
+
+  const rollback = () => rollbackDelta({ currentAppPath, backupDir, fsImpl });
+
+  // 3. Write new files, delete removed ones, re-verify.
+  try {
+    let done = 0;
+    for (const f of diff.changed) {
+      const abs = path.join(currentAppPath, f.path);
+      await fsImpl.mkdir(path.dirname(abs), { recursive: true });
+      if (f.type === 'symlink') {
+        await fsImpl.rm(abs, { force: true });
+        await fsImpl.symlink(f.target, abs);
+      } else {
+        const tmp = abs + '.macnotes-tmp-' + process.pid;
+        await fsImpl.copyFile(path.join(deltaDir, f.path), tmp);
+        await fsImpl.chmod(tmp, f.mode || 0o644).catch(() => {});
+        await fsImpl.rename(tmp, abs);
+      }
+      done++;
+      if (done % 25 === 0 || done === diff.changed.length) {
+        progress({ stage: 'installing', message: 'Updating changed files… ' + done + '/' + diff.changed.length });
+      }
+    }
+    for (const rel of diff.deleted) {
+      await fsImpl.rm(path.join(currentAppPath, rel), { force: true });
+    }
+    progress({ stage: 'verifying', message: 'Verifying the updated files…' });
+    for (const f of diff.changed) {
+      const abs = path.join(currentAppPath, f.path);
+      if (f.type === 'symlink') {
+        if ((await fsImpl.readlink(abs).catch(() => null)) !== f.target) {
+          throw new Error('symlink ' + f.path + ' did not verify');
+        }
+      } else {
+        const st = await fsImpl.stat(abs).catch(() => null);
+        if (!st || st.size !== f.size || (await MusicPack.sha256File(abs)) !== f.sha256) {
+          throw new Error('file ' + f.path + ' did not verify after updating');
+        }
+      }
+    }
+    for (const rel of diff.deleted) {
+      if (await fsImpl.lstat(path.join(currentAppPath, rel)).catch(() => null)) {
+        throw new Error('removed file ' + rel + ' is still present');
+      }
+    }
+  } catch (err) {
+    await rollback();
+    throw new UpdateError('delta-failed',
+      'The delta update failed part-way (' + (err.message || String(err)) +
+      '), so the previous files were restored and MacNotes will use the regular update package instead.');
+  }
+  return {
+    changedFiles: diff.changed.length,
+    deletedFiles: diff.deleted.length,
+    unchangedFiles: diff.unchanged,
+    changedBytes: diff.changedBytes,
+    backupDir,
+  };
+}
+
+// Full delta attempt: download manifest -> hash installed bundle ->
+// diff -> download delta zip -> verify + apply. Throws UpdateError
+// (delta-incomplete / bad-manifest / delta-failed / network …) for
+// every failure; the caller then falls back to the zip swap, so a
+// failed delta never leaves the app half-updated.
+async function performDeltaUpdate(opts) {
+  const {
+    check, token = null, currentAppPath, userDataDir,
+    fetchImpl = globalThis.fetch, tmpRoot, onProgress = null,
+    execFileImpl = defaultExecFile, platform = process.platform,
+    fsImpl = fsp,
+  } = opts || {};
+  if (!check || check.status !== 'update-available' || !check.delta) {
+    throw new UpdateError('no-delta', 'This release has no delta package for the installed version.');
+  }
+  const progress = (p) => { if (onProgress) onProgress(p); };
+  const workDir = await fsImpl.mkdtemp(path.join(tmpRoot, 'macnotes-delta-'));
+  try {
+    progress({ stage: 'checking-files', message: 'Checking which files changed…' });
+    const manifestPath = path.join(workDir, 'manifest.json');
+    await downloadAsset({
+      fetchImpl, asset: check.delta.manifest, token, destPath: manifestPath,
+      currentVersion: check.currentVersion, fsImpl,
+    });
+    const manifest = parseManifest(await fsImpl.readFile(manifestPath, 'utf8'), check.latestVersion);
+    const currentFiles = await hashBundleFiles(currentAppPath, { onProgress: progress, fsImpl });
+    const diff = diffManifest(currentFiles, manifest);
+    if (diff.changed.length === 0 && diff.deleted.length === 0) {
+      throw new UpdateError('delta-incomplete',
+        'The installed files already match the new manifest, so MacNotes will use the regular update package instead.');
+    }
+    // A delta bigger than the light zip is pointless (e.g. an
+    // Electron upgrade changed the whole framework).
+    if (check.asset && check.delta.delta.size >= check.asset.size) {
+      throw new UpdateError('delta-incomplete',
+        'The delta package is not smaller than the regular update package, so MacNotes will use that instead.');
+    }
+    progress({ stage: 'downloading', received: 0, total: check.delta.delta.size, percent: 0 });
+    const zipPath = path.join(workDir, path.basename(check.delta.delta.name));
+    await downloadAsset({
+      fetchImpl, asset: check.delta.delta, token, destPath: zipPath,
+      currentVersion: check.currentVersion, onProgress: progress, fsImpl,
+    });
+    progress({ stage: 'extracting', message: 'Unpacking the changed files…' });
+    const extractDir = path.join(workDir, 'extracted');
+    await unzipArchive({ zipPath, destDir: extractDir, execFileImpl, platform });
+    progress({ stage: 'installing', message: 'Installing MacNotes ' + check.latestVersion + ' (changed files only)…' });
+    const backupDir = path.join(userDataDir,
+      '.update-backup-' + timestampSuffix() + '-' + check.latestVersion);
+    const result = await applyDelta({
+      currentAppPath, manifest, diff, deltaDir: extractDir, backupDir,
+      onProgress: progress, fsImpl,
+    });
+    try {
+      await verifyAppBundle(currentAppPath, { expectedVersion: check.latestVersion, fsImpl });
+    } catch (verifyErr) {
+      await rollbackDelta({ currentAppPath, backupDir, fsImpl });
+      throw new UpdateError('delta-failed',
+        'The delta-updated app did not verify (' + (verifyErr.message || String(verifyErr)) +
+        '), so the previous files were restored and MacNotes will use the regular update package instead.');
+    }
+    if (platform === 'darwin') await removeQuarantine(currentAppPath, execFileImpl);
+    progress({ stage: 'restarting', message: 'Update installed. Restarting MacNotes…' });
+    return { version: check.latestVersion, installedPath: currentAppPath, delta: true, ...result };
+  } finally {
+    await fsImpl.rm(workDir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
 /* ---------------- full update ---------------- */
 
 // Download -> verify size/digest -> unpack -> verify bundle ->
@@ -572,6 +969,7 @@ async function performUpdate(opts) {
     platform = process.platform,
     copyImpl = null,
     fsImpl = fsp,
+    userDataDir = null,
   } = opts || {};
   if (!check || check.status !== 'update-available') {
     throw new UpdateError('no-update', 'There is no newer version to install.');
@@ -601,6 +999,14 @@ async function performUpdate(opts) {
     progress({ stage: 'verifying', message: 'Verifying the new version…' });
     await verifyAppBundle(newAppPath, { expectedVersion: check.latestVersion, fsImpl });
 
+    // The incoming bundle may be the light build (no bundled
+    // music): copy the soundtrack into the userData cache first so
+    // it survives the swap and never needs re-downloading.
+    // Best-effort — the music-pack download is the fallback.
+    if (userDataDir) {
+      progress({ stage: 'installing', message: 'Keeping your focus music…' });
+      await MusicPack.migrateFromBundle(userDataDir, currentAppPath).catch(() => null);
+    }
     progress({ stage: 'installing', message: 'Installing MacNotes ' + check.latestVersion + '…' });
     const { installedPath, backupPath } = await stageAndSwap({
       currentAppPath, newAppPath, copyImpl,
@@ -732,8 +1138,22 @@ async function cleanupPendingUpdate(opts) {
   if (looksLikeBackup && siblingOfApp) {
     await fsImpl.rm(backupPath, { recursive: true, force: true }).catch(() => {});
   }
+  // Delta updates back up touched files under userData instead of
+  // a whole backup bundle; same deal, deleted once the new
+  // version has launched. Only our own naming pattern inside the
+  // userData dir is honoured.
+  const deltaBackupDir = typeof pending.deltaBackupDir === 'string' ? pending.deltaBackupDir : '';
+  const deltaLooksOurs = /^\.update-backup-[\w.-]+$/.test(path.basename(deltaBackupDir)) &&
+    path.dirname(path.resolve(deltaBackupDir)) === path.resolve(dir);
+  if (deltaLooksOurs) {
+    await fsImpl.rm(deltaBackupDir, { recursive: true, force: true }).catch(() => {});
+  }
   await fsImpl.rm(path.join(dir, PENDING_FILE), { force: true }).catch(() => {});
-  return { cleaned: true, backupPath: looksLikeBackup && siblingOfApp ? backupPath : null };
+  return {
+    cleaned: true,
+    backupPath: looksLikeBackup && siblingOfApp ? backupPath : null,
+    deltaBackupDir: deltaLooksOurs ? deltaBackupDir : null,
+  };
 }
 
 /* ---------------- app bundle location ---------------- */
@@ -769,6 +1189,16 @@ module.exports = {
   removeQuarantine,
   stageAndSwap,
   performUpdate,
+  MANIFEST_FORMAT,
+  MUSIC_BUNDLE_PREFIX,
+  isSafeBundlePath,
+  selectDeltaAssets,
+  parseManifest,
+  hashBundleFiles,
+  diffManifest,
+  applyDelta,
+  rollbackDelta,
+  performDeltaUpdate,
   validateTokenInput,
   createTokenStore,
   writePending,

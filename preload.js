@@ -151,6 +151,20 @@ contextBridge.exposeInMainWorld('macNotes', {
     savePng: (dataUrl, defaultName) => ipcRenderer.invoke('export:save-png', dataUrl, defaultName),
     notebookPdf: (defaultName) => ipcRenderer.invoke('export:notebook-pdf', defaultName),
   },
+  music: {
+    getState: () => ipcRenderer.invoke('music:get-state'),
+    downloadPack: () => ipcRenderer.invoke('music:download-pack'),
+    onProgress: (cb) => {
+      const listener = (e, payload) => cb(payload);
+      ipcRenderer.on('music:progress', listener);
+      return () => ipcRenderer.removeListener('music:progress', listener);
+    },
+    onState: (cb) => {
+      const listener = (e, payload) => cb(payload);
+      ipcRenderer.on('music:state', listener);
+      return () => ipcRenderer.removeListener('music:state', listener);
+    },
+  },
   updater: {
     getState: () => ipcRenderer.invoke('updater:get-state'),
     check: () => ipcRenderer.invoke('updater:check'),

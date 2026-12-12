@@ -1,7 +1,10 @@
 /* MacNotes focus-music player (renderer).
    Opened from the pixel room's vinyl record crate. The core is a
-   bundled soundtrack (renderer/music/*.opus, audio-only, ~80kbps)
-   that plays fully offline. The owner can also add direct stream
+   soundtrack (audio-only .opus, ~80kbps) that plays fully offline:
+   bundled in the full build (renderer/music/*.opus), or downloaded
+   once as the music pack into the userData cache on light installs
+   (main/music-pack.js) so code updates never re-download it.
+   Tracks resolve from the cache first, then the bundled copy. The owner can also add direct stream
    URLs (mp3/ogg/wav/m4a/aac/flac/opus, extensionless radio) as
    extra sources; YouTube / other embed pages and playlist files
    cannot play inside the app: they can still be saved, are badged
@@ -64,6 +67,9 @@
     var url = String(rawUrl || '').trim();
     if (/^music\/[\w.-]+\.(opus|mp3|ogg|m4a|wav|flac)$/i.test(url)) {
       return { kind: 'audio', message: '' }; // bundled offline track
+    }
+    if (/^file:\/\/.*\.(opus|mp3|ogg|m4a|wav|flac)$/i.test(url)) {
+      return { kind: 'audio', message: '' }; // cached music-pack track
     }
     var parsed;
     try { parsed = new URL(url); } catch (e) {
@@ -146,6 +152,65 @@
   var statusText = '';
   var saveTimer = null;
   var els = {};
+  /* Music-pack state from the main process: per bundled track,
+     source is 'cache' (userData), 'bundled' (full build) or
+     'missing' (light install, pack not downloaded yet). Null
+     until loaded / when the bridge is unavailable (demo, tests):
+     tracks then resolve to their bundled relative URL. */
+  var pack = null;
+  var packProgressText = '';
+
+  function packBridge() {
+    return (typeof window !== 'undefined' && window.macNotes && window.macNotes.music) || null;
+  }
+  function packTrack(track) {
+    if (!pack || !track.bundled) return null;
+    var file = track.url.split('/').pop();
+    return (pack.tracks || []).find(function (t) { return t.file === file; }) || null;
+  }
+  /* Playable URL for a track, or null when a bundled track has not
+     been downloaded yet. Cache wins over the bundled copy. */
+  function resolveUrl(track) {
+    var pt = packTrack(track);
+    if (!pt) return track.url;
+    if (pt.source === 'cache' && pt.url) return pt.url;
+    if (pt.source === 'missing') return null;
+    return track.url;
+  }
+  function formatBytes(n) {
+    if (!n && n !== 0) return '';
+    if (n < 1024 * 1024) return (n / 1024).toFixed(0) + ' KB';
+    return (n / (1024 * 1024)).toFixed(0) + ' MB';
+  }
+  async function loadPack() {
+    var bridge = packBridge();
+    if (!bridge) return;
+    try {
+      pack = await bridge.getState();
+      render();
+    } catch (e) { /* older backend: bundled URLs still work */ }
+  }
+  async function downloadPack() {
+    var bridge = packBridge();
+    if (!bridge) return;
+    packProgressText = 'Starting download...';
+    render();
+    try {
+      var res = await bridge.downloadPack();
+      if (res && res.status === 'error') {
+        setStatus('Music pack download failed: ' + (res.message || 'try again.'));
+      } else if (res) {
+        pack = res;
+        packProgressText = '';
+        setStatus('');
+        if (deps && deps.toast) deps.toast('Music pack ready - plays offline now');
+      }
+    } catch (e) {
+      setStatus('Music pack download failed: ' + e.message);
+    }
+    packProgressText = '';
+    loadPack();
+  }
 
   function $(id) { return document.getElementById(id); }
   function allTracks() { return BUNDLED_TRACKS.concat(settings.sources); }
@@ -153,7 +218,9 @@
     return allTracks().find(function (s) { return s.id === currentId; }) || null;
   }
   function playable() {
-    return allTracks().filter(function (s) { return classifySource(s.url).kind === 'audio'; });
+    return allTracks().filter(function (s) {
+      return classifySource(s.url).kind === 'audio' && resolveUrl(s);
+    });
   }
   function isPlaying() { return !!(audio && !audio.paused && !audio.ended); }
 
@@ -236,9 +303,18 @@
       persist(); render();
       return;
     }
+    var url = resolveUrl(track);
+    if (!url) {
+      currentId = track.id;
+      setStatus('That track is in the music pack, which is not downloaded yet. ' +
+        'Downloading it once now - after that it plays offline.');
+      persist(); render();
+      downloadPack();
+      return;
+    }
     var a = ensureAudio();
     if (loadedId !== track.id) {
-      a.src = track.url;
+      a.src = url;
       loadedId = track.id;
     }
     stopped = false;
@@ -331,6 +407,22 @@
     els.playBtn.title = playing ? 'Pause' : 'Play';
     els.miniPlay.innerHTML = window.MNIcon(playing ? 'pause' : 'play');
     els.miniPlay.title = playing ? 'Pause' : 'Play';
+    if (els.pack) {
+      var showPack = !!(pack && !pack.ready);
+      els.pack.classList.toggle('hidden', !showPack);
+      if (showPack && els.packText) {
+        els.packText.textContent = 'This light install keeps the focus-music ' +
+          'soundtrack separate so updates stay small. Download it once (' +
+          formatBytes(pack.missingBytes || pack.totalBytes) +
+          ') and it plays fully offline after that.';
+      }
+      if (els.packBtn) {
+        els.packBtn.disabled = !!(pack && pack.downloading);
+        els.packBtn.textContent = pack && pack.downloading
+          ? 'Downloading...' : 'Download music pack';
+      }
+      if (els.packProgress) els.packProgress.textContent = packProgressText;
+    }
     els.volume.value = String(Math.round(settings.volume * 100));
     els.volumeLabel.textContent = Math.round(settings.volume * 100) + '%';
     // track list
@@ -350,8 +442,12 @@
       var title = document.createElement('b');
       title.textContent = source.title;
       var sub = document.createElement('small');
+      var pt = packTrack(source);
       sub.textContent = source.bundled
-        ? source.album + ' · bundled, offline · ' + formatTime(source.duration)
+        ? source.album + (pt && pt.source === 'missing'
+            ? ' · not downloaded yet · '
+            : pt && pt.source === 'cache' ? ' · downloaded, offline · '
+            : ' · bundled, offline · ') + formatTime(source.duration)
         : kind.kind === 'audio' ? source.url : kind.kind + ' link - cannot play in app';
       grow.append(title, sub);
       row.append(disc, grow);
@@ -360,6 +456,11 @@
         badge.className = 'music-badge';
         badge.textContent = 'Unsupported';
         row.appendChild(badge);
+      } else if (source.bundled && !resolveUrl(source)) {
+        var dlBadge = document.createElement('span');
+        dlBadge.className = 'music-badge';
+        dlBadge.textContent = 'Not downloaded';
+        row.appendChild(dlBadge);
       }
       if (!source.bundled) {
         var remove = document.createElement('button');
@@ -430,11 +531,34 @@
       timeCurrent: $('music-time-current'), timeTotal: $('music-time-total'),
       volume: $('music-volume'), volumeLabel: $('music-volume-label'),
       addTitle: $('music-add-title'), addUrl: $('music-add-url'), addBtn: $('music-add-btn'),
+      pack: $('music-pack'), packText: $('music-pack-text'),
+      packBtn: $('music-pack-btn'), packProgress: $('music-pack-progress'),
       mini: $('music-mini'), miniTitle: $('music-mini-title'), miniSub: $('music-mini-sub'),
       miniPlay: $('music-mini-play'), miniNext: $('music-mini-next'),
       miniStop: $('music-mini-stop'), miniOpen: $('music-mini-open'),
     };
     if (!els.list) return;
+    if (els.packBtn) els.packBtn.onclick = downloadPack;
+    var bridge = packBridge();
+    if (bridge) {
+      if (typeof bridge.onState === 'function') {
+        bridge.onState(function (state) { pack = state; render(); });
+      }
+      if (typeof bridge.onProgress === 'function') {
+        bridge.onProgress(function (p) {
+          if (!p) return;
+          if (p.stage === 'downloading') {
+            packProgressText = 'Downloading... ' + (p.percent || 0) + '%' +
+              (p.total ? ' (' + formatBytes(p.received) + ' of ' + formatBytes(p.total) + ')' : '');
+          } else if (p.stage === 'installing-music') {
+            packProgressText = 'Installing track ' + p.done + '/' + p.total + '...';
+          } else if (p.message) {
+            packProgressText = p.message;
+          }
+          if (els.packProgress) els.packProgress.textContent = packProgressText;
+        });
+      }
+    }
     els.playBtn.onclick = togglePlay;
     if (els.shuffleBtn) els.shuffleBtn.onclick = function () {
       settings.shuffle = !settings.shuffle;
@@ -476,6 +600,7 @@
     });
     render();
     load();
+    loadPack();
   }
 
   var api = {
@@ -488,6 +613,8 @@
       stopped = !playingId;
       render();
     },
+    _seedPack: function (state) { pack = state; render(); },
+    _resolveUrl: resolveUrl,
     _bundledTracks: BUNDLED_TRACKS,
     _classifySource: classifySource,
     _normalizeMusic: normalizeMusic,

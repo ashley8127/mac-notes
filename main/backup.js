@@ -18,7 +18,7 @@ const NAME_RE = /^macnotes-backup-(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})(-p
 const LEGACY_RE = /^macnotes-backup-(\d{4})-(\d{2})-(\d{2})\.zip$/;
 /* Local machine state / secrets: never restored over the live copies,
    matching exportLibraryZip's exclusions. */
-const PRESERVE = new Set(['updater-token.json', 'updater-pending.json', 'ai-config.json']);
+const PRESERVE = new Set(['updater-token.json', 'updater-pending.json', 'ai-config.json', 'music']);
 
 function pad(n) { return String(n).padStart(2, '0'); }
 
@@ -202,7 +202,7 @@ function restoreBackup(baseDir, name) {
       preserve.add(relFolder.split(path.sep)[0]);
     }
     for (const entry of fs.readdirSync(baseDir)) {
-      if (preserve.has(entry)) continue;
+      if (preserve.has(entry) || entry.startsWith('.update-backup-')) continue;
       fs.rmSync(path.join(baseDir, entry), { recursive: true, force: true });
     }
     for (const entry of fs.readdirSync(staging)) {

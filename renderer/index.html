@@ -165,6 +165,16 @@
       <span id="music-volume-label" class="music-time">80%</span>
     </div>
     <p id="music-status" class="music-status hidden" role="status"></p>
+    <div id="music-pack" class="music-pack hidden">
+      <b>Soundtrack not downloaded yet</b>
+      <p class="muted small" id="music-pack-text">This light install keeps the
+        focus-music soundtrack separate so updates stay small. Download it once
+        and it plays fully offline after that.</p>
+      <div class="music-pack-row">
+        <button id="music-pack-btn" class="pill-btn solid">Download music pack</button>
+        <span id="music-pack-progress" class="muted small" role="status"></span>
+      </div>
+    </div>
     <h3 class="music-list-head">Soundtrack</h3>
     <div id="music-empty" class="music-empty hidden">
       <b>Add a music source</b>
@@ -177,7 +187,8 @@
       <input id="music-add-url" type="url" placeholder="https://…/stream.mp3" aria-label="Source URL">
       <button id="music-add-btn" class="pill-btn solid">＋ Add source</button>
     </div>
-    <p class="muted small">The bundled soundtrack plays fully offline. You can also add
+    <p class="muted small">The soundtrack plays fully offline once it is on this Mac
+      (bundled with the full download, or fetched once as the music pack). You can also add
       your own direct stream URL above. Music keeps playing while you write — use the
       mini player at the bottom of the screen to pause or stop it.</p>
   </section>

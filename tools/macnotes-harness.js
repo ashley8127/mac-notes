@@ -485,6 +485,81 @@ function drawChecks() {
       'shape corner (100,300) did not remain');
     return 'highlighter split in 2; rect outline split, corners remain';
   });
+  check('draw: full page writable to all four edges at any zoom (no double zoom)', () => {
+    // Regression: the ink canvas CSS size used to shrink/grow with
+    // zoom on top of the host sheet transform, so at 82% zoom only
+    // the top-left 82% of the paper accepted ink and strokes cut
+    // off before the right/bottom edges. The canvas must always
+    // cover the whole 794x1123 page; zoom only sets resolution.
+    const listeners = {};
+    const ctx2 = {
+      beginPath() {}, moveTo() {}, lineTo() {}, quadraticCurveTo() {},
+      stroke() {}, clearRect() {}, setTransform() {}, save() {}, restore() {},
+      closePath() {}, ellipse() {}, arc() {}, fill() {}, fillRect() {},
+    };
+    let rect = { left: 0, top: 0, width: 794, height: 1123 };
+    const canvas2 = {
+      style: {}, width: 0, height: 0,
+      getContext: () => ctx2,
+      addEventListener(name, fn) { listeners[name] = fn; },
+      setPointerCapture() {},
+      getBoundingClientRect: () => rect,
+    };
+    const sandbox2 = { window: { devicePixelRatio: 2 }, console, setTimeout, clearTimeout };
+    sandbox2.window.window = sandbox2.window;
+    vm.createContext(sandbox2);
+    vm.runInContext(src, sandbox2, { filename: 'renderer/draw.js' });
+    const eng = new sandbox2.window.DrawEngine(canvas2, { beautify: false });
+    eng.resize(794, 1123);
+    for (const z of [0.35, 0.82, 1, 1.5, 2.5]) {
+      eng.setZoom(z);
+      assert(canvas2.style.width === '794px' && canvas2.style.height === '1123px',
+        'canvas CSS size at zoom ' + z + ' = ' + canvas2.style.width + 'x' + canvas2.style.height);
+      assert(canvas2.width === Math.round(794 * z * 2),
+        'backing width at zoom ' + z + ' = ' + canvas2.width);
+      // Host sheet transform scales the page by z: the canvas rect
+      // on screen is 794z x 1123z, and its four corners must map
+      // to the four page corners exactly.
+      rect = { left: 100, top: 50, width: 794 * z, height: 1123 * z };
+      const corners = [
+        [100, 50, 0, 0], [100 + 794 * z, 50, 794, 0],
+        [100, 50 + 1123 * z, 0, 1123], [100 + 794 * z, 50 + 1123 * z, 794, 1123],
+      ];
+      for (const [cx, cy, px, py] of corners) {
+        const pos = eng._toPageCoords({ clientX: cx, clientY: cy });
+        assert(Math.abs(pos.x - px) < 0.01 && Math.abs(pos.y - py) < 0.01,
+          'zoom ' + z + ' corner maps to ' + pos.x + ',' + pos.y + ' want ' + px + ',' + py);
+      }
+    }
+    // End to end: a stroke drawn corner to corner at 82% zoom is
+    // stored reaching every edge (spread uses a second engine with
+    // the same sizing; scratch maps through its content box).
+    eng.setZoom(0.82);
+    rect = { left: 0, top: 0, width: 794 * 0.82, height: 1123 * 0.82 };
+    eng.loadStrokes([]);
+    eng.setTool('pen');
+    const ev = (x, y) => ({
+      clientX: x * 0.82, clientY: y * 0.82, pointerId: 1, pointerType: 'pen',
+      button: 0, pressure: 0.6, timeStamp: Date.now(), preventDefault() {},
+    });
+    listeners.pointerdown(ev(0, 0));
+    listeners.pointermove(ev(794, 0));
+    listeners.pointermove(ev(794, 1123));
+    listeners.pointermove(ev(0, 1123));
+    listeners.pointerup(ev(0, 1123));
+    const strokes = eng.getStrokes();
+    assert(strokes.length === 1, 'edge stroke not stored: ' + JSON.stringify(strokes));
+    const pts = strokes[0].points;
+    const xs = pts.map((q) => q.x), ys = pts.map((q) => q.y);
+    assert(Math.min(...xs) <= 1 && Math.max(...xs) >= 793 &&
+      Math.min(...ys) <= 1 && Math.max(...ys) >= 1122,
+      'stroke does not reach all edges: x ' + Math.min(...xs) + '..' + Math.max(...xs) +
+      ' y ' + Math.min(...ys) + '..' + Math.max(...ys));
+    const appJs = readRepo('renderer/app.js');
+    assert(appJs.includes('cv.clientWidth') && appJs.includes('borderX'),
+      'scratch paper does not map through its content box');
+    return 'canvas covers 794x1123 at zoom 0.35-2.5; corner-to-corner stroke stored';
+  });
   check('eraser: untouched stroke is not deleted or densified', () => {
     engine.loadStrokes([longStroke]);
     engine.setSize(10);
@@ -699,6 +774,7 @@ function packageChecks() {
     assert(files.length > 0, 'build.files empty');
     const missing = [];
     for (const entry of files) {
+      if (entry.startsWith('!')) continue; // exclusion pattern, nothing to exist
       if (entry.includes('**')) {
         const dir = entry.split('/**')[0];
         if (!fs.existsSync(path.join(repoRoot, dir))) missing.push(entry + ' (dir missing)');
@@ -1913,8 +1989,12 @@ function musicChecks() {
     assert(!pixelSrc.includes('spinningLeaningDisc'),
       'leaning disc in the record stack must stay still (only platter spins)');
     const iconsSrc = readRepo('renderer/icons.js');
-    assert(iconsSrc.includes('M8.8 5.5v13l11-6.5z'),
-      'play icon must be optically centred (ink centroid ~12.4)');
+    // Owner still saw the old play (bbox 8.8..19.8, centre +2.3
+    // right) as off-centre against the centred pause icon; the
+    // optically centred triangle is bbox 7.7..18.1 (centre 12.9,
+    // +0.9 right). Measured in tools/render-play-center-demo.js.
+    assert(iconsSrc.includes('M7.7 5.5v13L18.1 12z'),
+      'play icon must be optically centred (ink bbox centre ~12.9)');
     assert(iconsSrc.includes('<rect x="7.2" y="6" width="3.4"') &&
       iconsSrc.includes('<rect x="13.4" y="6" width="3.4"'),
       'pause bars must be symmetric about centre x=12 (7.2..16.8)');
@@ -3042,6 +3122,183 @@ async function updaterChecks() {
       assert(res.cleaned === true && res.backupPath === null, JSON.stringify(res));
       assert(fs.existsSync(path.join(victim, 'keep.txt')), 'tampered marker deleted a folder');
       return 'only .MacNotes-backup-*.app siblings are ever removed';
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  check('updater: light zip preferred; delta/music-pack zips never picked as app', () => {
+    const assets = [
+      { id: 1, name: 'MacNotes-0.7.4-arm64-mac.zip', size: 356000000, url: 'https://api.github.com/x/1' },
+      { id: 2, name: 'MacNotes-0.7.4-arm64-mac-light.zip', size: 129000000, url: 'https://api.github.com/x/2' },
+      { id: 3, name: 'MacNotes-0.7.4-delta-from-0.7.3.zip', size: 900000, url: 'https://api.github.com/x/3' },
+      { id: 4, name: 'MacNotes-music-pack-v1.zip', size: 227000000, url: 'https://api.github.com/x/4' },
+      { id: 5, name: 'MacNotes-0.7.4-manifest.json', size: 120000, url: 'https://api.github.com/x/5' },
+      { id: 6, name: 'MacNotes-0.7.4-x64-mac-light.zip', size: 129000000, url: 'https://api.github.com/x/6' },
+    ];
+    const picked = Updater.selectAsset(assets, { version: '0.7.4', arch: 'arm64' });
+    assert(picked && picked.id === 2 && picked.light === true, 'picked ' + JSON.stringify(picked));
+    const delta = Updater.selectDeltaAssets(assets, { version: '0.7.4', currentVersion: '0.7.3' });
+    assert(delta && delta.manifest.id === 5 && delta.delta.id === 3, JSON.stringify(delta));
+    assert(Updater.selectDeltaAssets(assets, { version: '0.7.4', currentVersion: '0.7.2' }) === null,
+      'delta for a skipped version must not be offered');
+    const check = Updater.interpretRelease(fakeRelease('v0.7.4', assets), '0.7.3', 'arm64');
+    assert(check.asset.id === 2 && check.delta.delta.id === 3 &&
+      check.musicPack && check.musicPack.id === 4, JSON.stringify(check));
+    return 'light > full; delta+manifest paired by base version; music pack separate';
+  });
+
+  await check('updater: delta diff hashes bundle, skips music, apply+delete+verify', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-delta-'));
+    try {
+      const app = path.join(tmp, 'MacNotes.app');
+      writeFakeApp(app, '0.7.3', 'old');
+      const codeDir = path.join(app, 'Contents', 'Resources', 'app');
+      fs.mkdirSync(path.join(codeDir, 'renderer', 'music'), { recursive: true });
+      fs.writeFileSync(path.join(codeDir, 'main.js'), 'old code');
+      fs.writeFileSync(path.join(codeDir, 'gone.js'), 'to delete');
+      fs.writeFileSync(path.join(codeDir, 'renderer', 'music', 'track.opus'), 'music bytes');
+      fs.symlinkSync('main.js', path.join(codeDir, 'link.js'));
+      const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
+      const plist = fs.readFileSync(path.join(app, 'Contents', 'Info.plist'), 'utf8')
+        .replace('0.7.3', '0.7.4');
+      const manifest = Updater.parseManifest(JSON.stringify({
+        format: 1, version: '0.7.4',
+        files: [
+          { path: 'Contents/Info.plist', size: Buffer.byteLength(plist), sha256: sha(plist), mode: 0o644 },
+          { path: 'Contents/MacOS/MacNotes', size: fs.statSync(path.join(app, 'Contents', 'MacOS', 'MacNotes')).size,
+            sha256: sha(fs.readFileSync(path.join(app, 'Contents', 'MacOS', 'MacNotes'))), mode: 0o755 },
+          { path: 'Contents/Resources/app/main.js', size: 8, sha256: sha('new code'), mode: 0o644 },
+          { path: 'Contents/Resources/app/added.js', size: 5, sha256: sha('added'), mode: 0o644 },
+          { path: 'Contents/Resources/app/link.js', type: 'symlink', target: 'added.js' },
+          { path: 'Contents/Resources/app/renderer/music/track.opus', size: 999,
+            sha256: sha('different music'), pack: 'music' },
+        ],
+      }), '0.7.4');
+      const current = await Updater.hashBundleFiles(app);
+      const diff = Updater.diffManifest(current, manifest);
+      const changedPaths = diff.changed.map((f) => f.path).sort();
+      assert(JSON.stringify(changedPaths) === JSON.stringify([
+        'Contents/Info.plist', 'Contents/Resources/app/added.js',
+        'Contents/Resources/app/link.js', 'Contents/Resources/app/main.js',
+      ]), 'changed = ' + JSON.stringify(changedPaths));
+      assert(diff.deleted.includes('Contents/Resources/app/gone.js') &&
+        diff.deleted.includes('Contents/marker.txt'), 'deleted = ' + JSON.stringify(diff.deleted));
+      assert(!diff.deleted.some((p) => p.includes('music')), 'music file in deleted');
+      const deltaDir = path.join(tmp, 'delta');
+      fs.mkdirSync(path.join(deltaDir, 'Contents', 'Resources', 'app'), { recursive: true });
+      fs.writeFileSync(path.join(deltaDir, 'Contents', 'Info.plist'), plist);
+      fs.writeFileSync(path.join(deltaDir, 'Contents', 'Resources', 'app', 'main.js'), 'new code');
+      fs.writeFileSync(path.join(deltaDir, 'Contents', 'Resources', 'app', 'added.js'), 'added');
+      const backupDir = path.join(tmp, '.update-backup-test');
+      const res = await Updater.applyDelta({
+        currentAppPath: app, manifest, diff, deltaDir, backupDir });
+      assert(res.changedFiles === 4 && res.deletedFiles === 2, JSON.stringify(res));
+      assert(fs.readFileSync(path.join(codeDir, 'main.js'), 'utf8') === 'new code', 'main.js not updated');
+      assert(fs.readFileSync(path.join(codeDir, 'added.js'), 'utf8') === 'added', 'added.js missing');
+      assert(!fs.existsSync(path.join(codeDir, 'gone.js')), 'gone.js not deleted');
+      assert(fs.readlinkSync(path.join(codeDir, 'link.js')) === 'added.js', 'symlink not updated');
+      assert(fs.readFileSync(path.join(codeDir, 'renderer', 'music', 'track.opus'), 'utf8') === 'music bytes',
+        'music file touched by delta');
+      assert(fs.readFileSync(path.join(backupDir, 'Contents', 'Resources', 'app', 'main.js'), 'utf8') === 'old code',
+        'backup does not hold the old file');
+      // Rollback restores the pre-delta bundle exactly.
+      await Updater.rollbackDelta({ currentAppPath: app, backupDir });
+      assert(fs.readFileSync(path.join(codeDir, 'main.js'), 'utf8') === 'old code', 'rollback main.js');
+      assert(!fs.existsSync(path.join(codeDir, 'added.js')), 'rollback kept added.js');
+      assert(fs.existsSync(path.join(codeDir, 'gone.js')), 'rollback lost gone.js');
+      assert(fs.readlinkSync(path.join(codeDir, 'link.js')) === 'main.js', 'rollback symlink');
+      return 'diff/apply/delete/symlink/music-skip/verify/rollback all exact';
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  await check('updater: incomplete delta and bad manifest fail before touching the app', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-delta2-'));
+    try {
+      const app = path.join(tmp, 'MacNotes.app');
+      writeFakeApp(app, '0.7.3', 'old');
+      const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
+      const manifest = Updater.parseManifest(JSON.stringify({
+        format: 1, version: '0.7.4',
+        files: [{ path: 'Contents/Resources/app/main.js', size: 8, sha256: sha('new code') }],
+      }), '0.7.4');
+      const diff = Updater.diffManifest(await Updater.hashBundleFiles(app), manifest);
+      const emptyDelta = path.join(tmp, 'empty');
+      fs.mkdirSync(emptyDelta, { recursive: true });
+      await expectUpdateError(Updater.applyDelta({
+        currentAppPath: app, manifest, diff, deltaDir: emptyDelta,
+        backupDir: path.join(tmp, '.update-backup-x'),
+      }), 'delta-incomplete');
+      assert(fs.readFileSync(path.join(app, 'Contents', 'marker.txt'), 'utf8') === 'old',
+        'app touched by incomplete delta');
+      for (const bad of ['not json', '{"format":2,"files":[]}',
+        JSON.stringify({ format: 1, version: '0.7.4', files: [{ path: '../evil', size: 1, sha256: sha('x') }] }),
+        JSON.stringify({ format: 1, version: '0.7.4', files: [{ path: 'a.js', size: 1, sha256: 'nope' }] })]) {
+        let err = null;
+        try { Updater.parseManifest(bad, '0.7.4'); } catch (e) { err = e; }
+        assert(err && err.code === 'bad-manifest', 'bad manifest accepted: ' + bad);
+      }
+      let err = null;
+      try { Updater.parseManifest(JSON.stringify(manifest), '0.7.5'); } catch (e) { err = e; }
+      assert(err && err.code === 'bad-manifest', 'version-mismatched manifest accepted');
+      return 'delta-incomplete + bad-manifest leave the bundle untouched';
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  await check('music pack: manifest matches disk, migrate + install verify hashes', async () => {
+    const MusicPack = require(path.join(repoRoot, 'main', 'music-pack.js'));
+    const music = require(path.join(repoRoot, 'renderer', 'music.js'));
+    const rendererFiles = music._bundledTracks.map((t) => t.url.split('/').pop()).sort();
+    const packFiles = MusicPack.TRACKS.map((t) => t.file).sort();
+    assert(JSON.stringify(rendererFiles) === JSON.stringify(packFiles),
+      'renderer tracks != music-pack manifest');
+    for (const t of MusicPack.TRACKS) {
+      const file = path.join(repoRoot, 'renderer', 'music', t.file);
+      assert(fs.statSync(file).size === t.size, t.file + ' size drifted from manifest');
+    }
+    // Hash-verify one small track end to end (the rest are size-checked).
+    const small = MusicPack.TRACKS.slice().sort((a, b) => a.size - b.size)[0];
+    assert(await MusicPack.verifyTrackFile(
+      path.join(repoRoot, 'renderer', 'music', small.file), small), 'small track hash mismatch');
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-musicpack-'));
+    try {
+      // Fake bundle with one real track + the rest absent: migration
+      // copies what exists, reports the rest, never throws.
+      const bundle = path.join(tmp, 'MacNotes.app');
+      const musicDir = path.join(bundle, 'Contents', 'Resources', 'app', 'renderer', 'music');
+      fs.mkdirSync(musicDir, { recursive: true });
+      fs.copyFileSync(path.join(repoRoot, 'renderer', 'music', small.file),
+        path.join(musicDir, small.file));
+      const userData = path.join(tmp, 'userData');
+      const mig = await MusicPack.migrateFromBundle(userData, bundle);
+      assert(mig.copied.includes(small.file) && mig.missing.length === MusicPack.TRACKS.length - 1,
+        JSON.stringify(mig));
+      const state = MusicPack.packState(userData, null, bundle);
+      const smallState = state.tracks.find((t) => t.file === small.file);
+      assert(smallState.source === 'cache' && /^file:\/\//.test(smallState.url),
+        'cached track not resolved from cache: ' + JSON.stringify(smallState));
+      assert(state.ready === false && state.missingBytes > 0, 'pack should be incomplete');
+      // A corrupt pack install is rejected and the cache keeps the good track.
+      const extract = path.join(tmp, 'extract');
+      fs.mkdirSync(path.join(extract, 'music'), { recursive: true });
+      fs.writeFileSync(path.join(extract, 'music', MusicPack.TRACKS[0].file), 'corrupt');
+      let err = null;
+      try { await MusicPack.installExtractedPack(extract, userData); } catch (e) { err = e; }
+      assert(err && /corrupt|missing/.test(err.message), 'corrupt pack accepted');
+      assert(fs.existsSync(path.join(userData, 'music', small.file)), 'good cached track lost');
+      // Backup zips must not swallow the 227 MB cache.
+      const storage = require(path.join(repoRoot, 'main', 'storage.js'));
+      fs.mkdirSync(path.join(userData, 'bookcases'), { recursive: true });
+      const zipPath = path.join(tmp, 'backup.zip');
+      storage.exportLibraryZip(userData, zipPath);
+      const listing = require('child_process')
+        .execFileSync('unzip', ['-Z1', zipPath], { encoding: 'utf8' });
+      assert(!listing.includes('.opus'), 'music cache leaked into library backup');
+      return 'manifest in sync; migrate/cache/corrupt-pack/backup-exclusion verified';
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }

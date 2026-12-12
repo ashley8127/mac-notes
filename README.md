@@ -1,12 +1,14 @@
 # MacNotes
 
-## ⬇️ [Download MacNotes 0.7.3](https://github.com/ashley8127/mac-notes/releases/tag/v0.7.3)
+## ⬇️ [Download MacNotes 0.7.4](https://github.com/ashley8127/mac-notes/releases/tag/v0.7.4)
 
-Download `MacNotes-0.7.3-arm64-mac.zip` from the release page, unzip it, then
-right-click `MacNotes.app` → **Open** on first launch (unsigned app). Apple
-Silicon (arm64) macOS. The zip is large (~260 MB) because 0.6.0 bundles a
-offline focus-music soundtrack (8 tracks, listed under Focus music
-below) — it plays with no network at all.
+Download `MacNotes-0.7.4-arm64-mac.zip` (full, music bundled) or
+`MacNotes-0.7.4-arm64-mac-light.zip` (no music — the player downloads the
+soundtrack pack once, then plays offline) from the release page, unzip it,
+then right-click `MacNotes.app` → **Open** on first launch (unsigned app).
+Apple Silicon (arm64) macOS. Existing installs update in-app with a
+per-file delta (only changed files, hash-verified — see Updating
+MacNotes), so updates no longer re-download the soundtrack.
 
 A local-first note-taking app for macOS. Notebooks, handwriting
 with pen-tablet pressure support, PDF annotation, autosave — no account
@@ -115,9 +117,10 @@ folder.
     Screenshots: `docs/shots/pinboard-light.png` / `pinboard-dark.png`.
   - **Focus music**: click the vinyl crate (colourful sleeves + a black
     disc, under the whiteboard beside the tulips; hover tooltip “Focus
-    music”). A bundled soundtrack ships inside the app
-    (`renderer/music/*.opus`, audio-only, ~80 kbps) and plays **fully
-    offline** — 8 tracks, 238 MB total:
+    music”). The soundtrack (audio-only `.opus`, ~80 kbps) plays **fully
+    offline** — bundled inside the full download, or fetched once as the
+    music pack into the app-data cache on light installs, so updates
+    never re-download it — 8 tracks, 238 MB total:
     1. Fountain of Belleau · Disc 1: Chanson of Justice and Impartiality
        (Genshin Impact · Fontaine OST, 61:49)
     2. Where Roads Are Pledged to Cross · Disc 1: Nordic Spring
@@ -585,6 +588,10 @@ network, no key).
   notebook header stays on one row down to 900px; before/after audit
   screenshots `docs/shots/buttons-{before,after}-*.png` (regenerate
   with `node tools/render-buttons-demo.js [prefix]`).
+- **0.7.4 (2026-12-13):** delta updates (per-file, hash-verified; music
+  never re-downloaded), light update package + separate music pack,
+  writing reaches all four page edges at every zoom (double-zoom canvas
+  fix), play icon optically centred (ink centre +2.3 → +0.9 grid units).
 - **0.7.3 (2026-12-13):** Settings ends with a cute "Support the little creator" section with the creator's MoMo/VietQR code.
 - **0.7.2 (2026-12-13):** only the disc on the gramophone spins
   while music plays — the leaning disc in the record stack stays
@@ -670,7 +677,7 @@ network, no key).
   ~260 MB with the bundled soundtrack).
 
 ## Install
-1. Download and unzip `MacNotes-0.7.3-arm64-mac.zip` → `MacNotes.app`.
+1. Download and unzip `MacNotes-0.7.4-arm64-mac.zip` (or the `-light` zip) → `MacNotes.app`.
 2. The app is unsigned, so on first launch **right-click the app → Open**
    (don't double-click), then confirm **Open** in the dialog. If macOS
    still blocks it: System Settings → Privacy & Security → **Open Anyway**.
@@ -690,23 +697,55 @@ Instead it updates itself from GitHub Releases:
 2. **No token needed** — the repository is public, so update checks
    and downloads are unauthenticated. (Older versions asked for a
    GitHub token because the repo was private; that field is gone.)
-3. **Update** — when a newer version exists, Settings shows its version,
-   a release-notes snippet and the download size. **Update to x.y.z**
-   downloads the release zip with a progress bar, verifies the byte
-   count (and the SHA-256 digest when GitHub provides one), unpacks it,
-   and checks the new bundle really is MacNotes at that version
-   (Info.plist version + bundle id + executable) before touching
-   anything.
-4. **Swap with a safety net** — the current app is renamed to a hidden
-   `.MacNotes-backup-<date>.app` next to it, the new bundle takes its
-   place, the quarantine flag is stripped, and MacNotes relaunches.
-   The backup is deleted automatically once the new version has
-   launched successfully, so a build that crashes on launch never
-   strands you. Any failure before or during the swap leaves the old
-   app untouched or restores it, with a plain-language error. Your
-   library data is never part of the update.
-5. Manual fallback always works: download the zip from the release
-   page, unzip, and replace `MacNotes.app` yourself.
+3. **Delta update (0.7.4+)** — when a newer version exists, Settings
+   shows its version, a release-notes snippet and the download size.
+   Each release publishes a **manifest**
+   (`MacNotes-<version>-manifest.json`) listing every file in
+   `MacNotes.app` with its size and SHA-256, plus a **delta zip**
+   (`MacNotes-<version>-delta-from-<previous>.zip`) holding only the
+   files whose hash changed since the previous release. The updater
+   downloads the manifest, hashes the installed bundle, diffs the two,
+   and downloads only the delta zip: every file is verified against
+   the manifest before anything is touched, the files about to change
+   are backed up under the app-data folder, new files are written
+   (temp + rename), removed files deleted, and the result re-verified
+   before relaunch. A code-only update is therefore a few hundred KB
+   instead of the full zip (measured 0.7.3 → 0.7.4: 33 changed files,
+   delta zip 572,046 bytes + manifest 97,076 bytes = 669,122 bytes
+   total, vs the 356,618,902-byte 0.7.3 full zip; the 0.7.4 light
+   zip is 105,802,007 bytes and the full zip 343,790,639 bytes). The focus-music soundtrack is
+   excluded from the bundle diff — it lives in the app-data cache
+   (`music/`, downloaded once as `MacNotes-music-pack-v1.zip` on light
+   installs, hash-verified per track) and is never re-downloaded for
+   an update; after that first download playback is fully offline.
+   Manifest format: `{ "format": 1, "version": "x.y.z", "files": [
+   { "path": "Contents/…", "size": N, "sha256": "…", "mode": 420 },
+   { "path": "…", "type": "symlink", "target": "…" },
+   { "path": "…/renderer/music/….opus", …, "pack": "music" } ] }`
+   with bundle-relative paths; delta zip entries use the same paths.
+4. **Fallbacks** — if there is no delta for the installed version
+   (skipped releases), the manifest is unreadable, the delta does not
+   cover every differing file, or anything fails mid-apply (the
+   backup is restored first), the updater falls back to the **light
+   zip** (`MacNotes-<version>-arm64-mac-light.zip`, the app without
+   the soundtrack; bundled music is copied into the cache before the
+   swap), and then to the full zip. The zip swap keeps the current
+   app as a hidden `.MacNotes-backup-<date>.app` next to it until the
+   new version has launched successfully, strips the quarantine flag,
+   and relaunches. Any failure leaves the old app untouched or
+   restores it, with a plain-language error. Your library data is
+   never part of the update, and the music cache is excluded from
+   library backups. (The 0.7.3 → 0.7.4 transition itself uses the
+   light zip once, because 0.7.3 predates the delta updater and kept
+   its code inside `app.asar`; from 0.7.4 on, updates are deltas.)
+5. Manual fallback always works: download the full or light zip from
+   the release page, unzip, and replace `MacNotes.app` yourself. On a
+   light install with an empty music cache, open Focus music and press
+   **Download music pack** once.
+6. Release tooling: `node tools/build-release.js --prev-bundle
+   <previous MacNotes.app> --prev-version <x.y.z>` builds the full +
+   light zips, music pack, manifest and delta zip into `dist/` and
+   prints their sizes.
 
 Screenshots: `docs/shots/updater-settings-light.png` /
 `updater-settings-dark.png` (regenerate with
