@@ -1,11 +1,11 @@
 # MacNotes
 
-## ⬇️ [Download MacNotes 0.6.7](https://github.com/ashley8127/mac-notes/releases/tag/v0.6.7)
+## ⬇️ [Download MacNotes 0.7.0](https://github.com/ashley8127/mac-notes/releases/tag/v0.7.0)
 
-Download `MacNotes-0.6.7-arm64-mac.zip` from the release page, unzip it, then
+Download `MacNotes-0.7.0-arm64-mac.zip` from the release page, unzip it, then
 right-click `MacNotes.app` → **Open** on first launch (unsigned app). Apple
 Silicon (arm64) macOS. The zip is large (~260 MB) because 0.6.0 bundles a
-145.7 MB offline focus-music soundtrack (6 tracks, listed under Focus music
+offline focus-music soundtrack (8 tracks, listed under Focus music
 below) — it plays with no network at all.
 
 A CollaNote-style, local-first note-taking app for macOS. Notebooks, handwriting
@@ -585,6 +585,20 @@ network, no key).
   notebook header stays on one row down to 900px; before/after audit
   screenshots `docs/shots/buttons-{before,after}-*.png` (regenerate
   with `node tools/render-buttons-demo.js [prefix]`).
+- **0.7.0 (2026-12-13):** flashcard folders (~10 sets per folder,
+  set colours, template input — word / pronunciation / meaning /
+  example, blank line between cards, ESP-style), 3D flip cards +
+  spaced repetition, share notebook (file/QR) + story image export,
+  shape-beautify, seasonal room (Tết sakura fall), interactive cat,
+  semester goals on the pinboard, timed mock exams, auto table of
+  contents, weekly timetable, calligraphy pens, clipboard paste,
+  custom sticker library, reading mode, achievement badges unlocking
+  room decor, mood diary, AI mind map + study-advisor chatbot in AI
+  tools, subject ranking, scheduled versioned backups, morning quote
+  card. Fixes: room vinyl record spins while music plays, two more
+  bundled soundtrack tracks, play icon centred, Deco 640 shortcut
+  combo capture, PDF export footer watermark with the real profile
+  name. Harness **264/264**.
 - **0.6.7 (2026-12-13):** record stack moved tight against the
   gramophone cabinet.
 - **0.6.6 (2026-12-13):** owner-approved golden gramophone artwork
@@ -645,7 +659,7 @@ network, no key).
   ~260 MB with the bundled soundtrack).
 
 ## Install
-1. Download and unzip `MacNotes-0.6.7-arm64-mac.zip` → `MacNotes.app`.
+1. Download and unzip `MacNotes-0.7.0-arm64-mac.zip` → `MacNotes.app`.
 2. The app is unsigned, so on first launch **right-click the app → Open**
    (don't double-click), then confirm **Open** in the dialog. If macOS
    still blocks it: System Settings → Privacy & Security → **Open Anyway**.
