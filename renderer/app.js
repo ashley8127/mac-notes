@@ -184,6 +184,7 @@
       catch (e) { state.notebooksByBc[bc.id] = []; }
     }
     if (window.PixelHome) window.PixelHome.setData({ bookcases: state.bookcases, notebooksByBc: state.notebooksByBc });
+    if (window.MacNotesStudy) window.MacNotesStudy.refreshBadge();
   }
 
   /* Notebook cover preview (used by the cover picker in notebookModal). */
@@ -239,6 +240,7 @@
     actions.append(
       mk('＋ New notebook', () => notebookModal(bc, null), true),
       mk('📕 Add PDF book', async () => { closeModal(); await importPdfBookFlow(bc); }),
+      mk('📥 Import shared', () => { if (window.MacNotesShare) window.MacNotesShare.importFlow(bc); }),
       mk('✎ Rename & palette', () => bookcaseModal(bc)),
       mk('🗑 Delete bookcase', async () => {
         if (!window.confirm('Delete the bookcase “' + bc.title + '” and every notebook in it? This cannot be undone.')) return;
@@ -2172,6 +2174,8 @@
 
     // AI status (zero setup for the owner; Mie provisions the key file)
     if (window.MacNotesAI) window.MacNotesAI.renderSettingsSection(modal.body);
+    if (window.MacNotesStudy) window.MacNotesStudy.renderSettingsSection(modal.body);
+    if (window.MacNotesShare) window.MacNotesShare.renderSettingsSection(modal.body);
 
     modal.body.appendChild(field('Deco 640 shortcuts (8 hardware keys) — click a key box, then press a key combo',
       el('div', 'muted small', 'Choose an action for each key; combos apply right away while you draw.')));
@@ -2281,6 +2285,24 @@
             text, fontSize: 16, color: '#2B2135' });
           renderOverlay(page);
           markDirty();
+        },
+      });
+    }
+    const notebookContext = () => (state.currentNb && state.currentBc)
+      ? { bcId: state.currentBc, nbId: state.currentNb.meta.id, title: state.currentNb.meta.title }
+      : null;
+    if (window.MacNotesStudy) {
+      window.MacNotesStudy.init({ el, openModal, closeModal, toast, getContext: notebookContext });
+    }
+    if (window.MacNotesShare) {
+      window.MacNotesShare.init({
+        el, openModal, closeModal, toast, field,
+        getContext: notebookContext,
+        listBookcases: () => Store.listBookcases(),
+        refreshLibrary,
+        compositeStoryPage: async () => {
+          await saveCurrentPage();
+          return compositePageCanvas(currentPage());
         },
       });
     }

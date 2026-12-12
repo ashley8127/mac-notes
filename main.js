@@ -1,13 +1,15 @@
 // MacNotes — Electron main process.
 // Window + native menu + IPC bridge. Storage logic lives in ./main/storage.js
 // (written by a teammate); this file only delegates to it.
-const { app, BrowserWindow, Menu, ipcMain, dialog, Notification, safeStorage, shell } = require('electron');
+const { app, BrowserWindow, Menu, ipcMain, dialog, Notification, safeStorage, shell, clipboard } = require('electron');
 const path = require('path');
 const fs = require('fs/promises');
 const fsSync = require('fs');
 const Store = require('./main/storage.js');
 const Updater = require('./main/updater.js');
 const Ai = require('./main/ai.js');
+const Cards = require('./main/cards.js');
+const Share = require('./main/share.js');
 
 let mainWindow = null;
 
@@ -58,7 +60,32 @@ function fireReminder(id) {
   }
 }
 
+/* Flashcard due reminder: at most once a day, never in quiet hours
+   (main/cards.js owns the gate). Clicking opens the study modal. */
+function checkCardsDue() {
+  try {
+    if (!Notification.isSupported()) return;
+    const res = Cards.checkDueReminder(getBaseDir());
+    if (!res.notify) return;
+    const n = new Notification({
+      title: 'MacNotes flashcards',
+      body: res.due + (res.due === 1 ? ' card is' : ' cards are') + ' due for review 🃏',
+    });
+    n.on('click', () => {
+      if (mainWindow) {
+        if (mainWindow.isMinimized()) mainWindow.restore();
+        mainWindow.focus();
+        mainWindow.webContents.send('cards:open-study');
+      }
+    });
+    n.show();
+  } catch (err) {
+    console.error('Flashcard due check failed:', err);
+  }
+}
+
 function checkDueReminders() {
+  checkCardsDue();
   try {
     if (!Notification.isSupported()) return;
     const now = Date.now();
@@ -559,6 +586,77 @@ function registerIpc() {
   ipcMain.handle('ai:summarize', safe((e, input) => Ai.summarize(baseDir, input)));
   ipcMain.handle('ai:chat', safe((e, input) => Ai.chatAboutNotebook(baseDir, input)));
   ipcMain.handle('ai:flashcards', safe((e, input) => Ai.makeFlashcards(baseDir, input)));
+
+  /* Flashcards + spaced repetition (main/cards.js). */
+  ipcMain.handle('cards:get-state', safe(() => Cards.getState(baseDir)));
+  ipcMain.handle('cards:add-cards', safe((e, input) => Cards.addCards(baseDir, input)));
+  ipcMain.handle('cards:grade-card', safe((e, cardId, grade) => Cards.gradeCard(baseDir, cardId, grade)));
+  ipcMain.handle('cards:update-card', safe((e, cardId, patch) => Cards.updateCard(baseDir, cardId, patch)));
+  ipcMain.handle('cards:delete-card', safe((e, cardId) => Cards.deleteCard(baseDir, cardId)));
+  ipcMain.handle('cards:delete-deck', safe((e, nbId) => Cards.deleteDeck(baseDir, nbId)));
+  ipcMain.handle('cards:save-settings', safe((e, patch) => Cards.saveSettings(baseDir, patch)));
+
+  /* Share notebook (main/share.js): prepare builds the .macnotes
+     package once so the QR checksum matches the exported file. */
+  let pendingShare = null; // {key, text, fileName, importInfo}
+  function shareFileName(title) {
+    return (String(title || 'notebook').replace(/[\\/:*?"<>|]/g, '_') || 'notebook') + '.macnotes';
+  }
+  function prepareShare(bcId, nbId) {
+    const deck = Cards.getState(baseDir).cards
+      .filter((c) => c.nbId === nbId)
+      .map((c) => ({ front: c.front, back: c.back }));
+    const pkg = Share.buildPackage(baseDir, bcId, nbId, deck);
+    const text = Share.packageToText(pkg);
+    const fileName = shareFileName(pkg.notebook.title);
+    pendingShare = { key: bcId + '/' + nbId, text, fileName };
+    return {
+      title: pkg.notebook.title,
+      pageCount: pkg.notebook.pages.length,
+      cardCount: deck.length,
+      fileName,
+      bytes: Buffer.byteLength(text, 'utf8'),
+      importInfo: Share.importInfoText(pkg, fileName),
+    };
+  }
+  ipcMain.handle('share:prepare', safe((e, bcId, nbId) => prepareShare(bcId, nbId)));
+  ipcMain.handle('share:export-notebook', safe(async (e, bcId, nbId) => {
+    if (!pendingShare || pendingShare.key !== bcId + '/' + nbId) prepareShare(bcId, nbId);
+    const { canceled, filePath } = await dialog.showSaveDialog(mainWindow, {
+      defaultPath: pendingShare.fileName,
+      filters: [{ name: 'MacNotes shared notebook', extensions: ['macnotes'] }],
+    });
+    if (canceled || !filePath) return { canceled: true };
+    await fs.writeFile(filePath, pendingShare.text, 'utf8');
+    return { canceled: false, filePath };
+  }));
+  ipcMain.handle('share:import-notebook', safe(async (e, bcId) => {
+    const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
+      filters: [{ name: 'MacNotes shared notebook', extensions: ['macnotes', 'json'] }],
+      properties: ['openFile'],
+    });
+    if (canceled || !filePaths.length) return { canceled: true };
+    const text = await fs.readFile(filePaths[0], 'utf8');
+    const res = Share.importPackage(baseDir, bcId, text);
+    let cardCount = 0;
+    if (res.flashcards.length) {
+      const added = Cards.addCards(baseDir, {
+        bcId: res.bcId, nbId: res.nbId, notebookTitle: res.title,
+        source: 'shared', cards: res.flashcards,
+      });
+      cardCount = added.added.length;
+    }
+    return { canceled: false, title: res.title, pageCount: res.pageCount, cardCount };
+  }));
+  ipcMain.handle('share:reveal', safe((e, filePath) => {
+    if (typeof filePath !== 'string' || !filePath) throw new Error('Nothing to reveal yet');
+    shell.showItemInFolder(filePath);
+    return { ok: true };
+  }));
+  ipcMain.handle('share:copy-text', safe((e, text) => {
+    clipboard.writeText(String(text || ''));
+    return { ok: true };
+  }));
 
   ipcMain.handle('dialog:open-pdf', safe(async () => {
     const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
