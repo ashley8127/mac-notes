@@ -1,11 +1,12 @@
 // MacNotes — Electron main process.
 // Window + native menu + IPC bridge. Storage logic lives in ./main/storage.js
 // (written by a teammate); this file only delegates to it.
-const { app, BrowserWindow, Menu, ipcMain, dialog, Notification } = require('electron');
+const { app, BrowserWindow, Menu, ipcMain, dialog, Notification, safeStorage, shell } = require('electron');
 const path = require('path');
 const fs = require('fs/promises');
 const fsSync = require('fs');
 const Store = require('./main/storage.js');
+const Updater = require('./main/updater.js');
 
 let mainWindow = null;
 
@@ -129,6 +130,253 @@ function scheduleAutoBackup() {
   runAutoBackup('daily');
   if (!autoBackupTimer) {
     autoBackupTimer = setInterval(() => runAutoBackup('daily'), 60 * 60 * 1000);
+  }
+}
+
+/* ---- In-app updater ----
+   Unsigned app, so no Squirrel: main/updater.js checks GitHub
+   Releases, downloads + verifies the zip, swaps the .app bundle
+   with a backup, strips quarantine and relaunches. The repo is
+   private; the owner's optional GitHub token is stored only on
+   this Mac (safeStorage-encrypted when available), is excluded
+   from library backups, and is never sent to the renderer.
+   A quiet check runs shortly after launch: an available update
+   only puts a dot on the Settings button — no popup, and any
+   failure (no token, no network) stays silent. */
+let tokenStore = null;
+let lastUpdateCheck = null; // full result incl. asset URL (main only)
+let updateCheckPromise = null;
+let updateInstalling = false;
+
+function getTokenStore() {
+  if (!tokenStore) {
+    const canEncrypt = safeStorage && typeof safeStorage.isEncryptionAvailable === 'function' &&
+      safeStorage.isEncryptionAvailable();
+    tokenStore = Updater.createTokenStore({
+      dir: getBaseDir(),
+      encrypt: canEncrypt ? (plain) => safeStorage.encryptString(plain) : null,
+      decrypt: canEncrypt ? (buf) => safeStorage.decryptString(buf) : null,
+    });
+  }
+  return tokenStore;
+}
+
+function publicUpdateCheck(check) {
+  if (!check) return null;
+  return {
+    status: check.status,
+    code: check.code || null,
+    message: check.message || null,
+    currentVersion: check.currentVersion,
+    latestVersion: check.latestVersion || null,
+    releaseName: check.releaseName || null,
+    notes: check.notes || '',
+    publishedAt: check.publishedAt || null,
+    checkedAt: check.checkedAt || null,
+    asset: check.asset ? { name: check.asset.name, size: check.asset.size } : null,
+  };
+}
+
+function updaterState() {
+  return {
+    currentVersion: app.getVersion(),
+    hasToken: getTokenStore().hasToken(),
+    packaged: app.isPackaged,
+    platform: process.platform,
+    installing: updateInstalling,
+    lastCheck: publicUpdateCheck(lastUpdateCheck),
+  };
+}
+
+function broadcastUpdaterState() {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('updater:state', updaterState());
+  }
+}
+
+function sendUpdateProgress(payload) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('updater:progress', payload);
+  }
+}
+
+// One check at a time; concurrent callers share the same promise.
+// Manual checks surface a structured error state for the Settings
+// dialog; the quiet launch check swallows every failure. A manual
+// check that arrives while the quiet one is in flight waits for it,
+// then runs again so its result (or error) is actually reported.
+let updateCheckQuiet = false;
+function runUpdateCheck(quiet) {
+  if (updateCheckPromise) {
+    if (quiet || !updateCheckQuiet) return updateCheckPromise;
+    return updateCheckPromise.catch(() => null).then(() => runUpdateCheck(false));
+  }
+  updateCheckQuiet = !!quiet;
+  updateCheckPromise = (async () => {
+    const store = getTokenStore();
+    const token = store.load();
+    if (store.hasToken() && !token && store.lastError) {
+      const err = new Updater.UpdateError('token-unreadable',
+        'The saved GitHub token could not be read on this Mac. Paste the token again below.');
+      if (quiet) return null;
+      lastUpdateCheck = {
+        status: 'error', code: err.code, message: err.message,
+        currentVersion: app.getVersion(), checkedAt: new Date().toISOString(),
+      };
+      broadcastUpdaterState();
+      return publicUpdateCheck(lastUpdateCheck);
+    }
+    try {
+      const check = await Updater.checkForUpdates({
+        token, currentVersion: app.getVersion(), arch: process.arch,
+      });
+      lastUpdateCheck = check;
+    } catch (err) {
+      if (quiet) return null; // no token / no network: stay silent
+      lastUpdateCheck = {
+        status: 'error',
+        code: err.code || 'error',
+        message: err.message || String(err),
+        currentVersion: app.getVersion(),
+        checkedAt: new Date().toISOString(),
+      };
+    }
+    broadcastUpdaterState();
+    return publicUpdateCheck(lastUpdateCheck);
+  })();
+  const mine = updateCheckPromise;
+  mine.finally(() => {
+    if (updateCheckPromise === mine) updateCheckPromise = null;
+  }).catch(() => { /* the caller handles the rejection */ });
+  return mine;
+}
+
+function scheduleQuietUpdateCheck() {
+  const timer = setTimeout(() => {
+    runUpdateCheck(true).catch(() => { /* quiet by design */ });
+  }, 4000);
+  if (timer.unref) timer.unref();
+}
+
+// If the previous version installed an update and this launch is
+// that new version running, the backup bundle can go.
+async function cleanupPendingUpdate() {
+  try {
+    const result = await Updater.cleanupPendingUpdate({
+      dir: getBaseDir(),
+      currentVersion: app.getVersion(),
+      currentAppPath: Updater.currentAppBundlePath(app.getPath('exe')),
+    });
+    if (result.cleaned) console.log('Updater: cleaned up previous-version backup', result.backupPath || '');
+  } catch (err) {
+    console.error('Updater backup cleanup failed:', err);
+  }
+}
+
+// Guard wrapper: the flag is claimed synchronously so two install
+// calls can never race past the fresh check into a double swap.
+async function installUpdate() {
+  if (updateInstalling) {
+    return { status: 'error', code: 'busy', message: 'An update is already being installed.' };
+  }
+  updateInstalling = true;
+  broadcastUpdaterState();
+  try {
+    return await installUpdateInner();
+  } finally {
+    updateInstalling = false;
+    broadcastUpdaterState();
+  }
+}
+
+async function installUpdateInner() {
+  if (process.platform !== 'darwin' || !app.isPackaged) {
+    return {
+      status: 'error', code: 'not-packaged',
+      message: 'In-app updating works in the packaged MacNotes.app on macOS. ' +
+        'This copy is running unpackaged, so download the new version from GitHub Releases instead.',
+    };
+  }
+  const currentAppPath = Updater.currentAppBundlePath(app.getPath('exe'));
+  if (!currentAppPath) {
+    return {
+      status: 'error', code: 'no-bundle',
+      message: 'MacNotes could not find its own app bundle, so it cannot update itself. ' +
+        'Download the new version from GitHub Releases instead.',
+    };
+  }
+  if (currentAppPath.includes('/AppTranslocation/')) {
+    return {
+      status: 'error', code: 'translocated',
+      message: 'MacNotes is running from a temporary translocated location. ' +
+        'Move MacNotes.app into your Applications folder, launch it from there, then update.',
+    };
+  }
+  try {
+    await fs.access(path.dirname(currentAppPath), fsSync.constants.W_OK);
+  } catch (e) {
+    return {
+      status: 'error', code: 'not-writable',
+      message: 'MacNotes cannot write to the folder it lives in (' + path.dirname(currentAppPath) +
+        '), so it cannot replace itself. Move MacNotes.app somewhere you own, like Applications, then try again.',
+    };
+  }
+
+  // Always re-check here: the asset that gets downloaded comes from
+  // this fresh API response in the main process, never from the
+  // renderer.
+  const fresh = await runUpdateCheck(false);
+  if (!fresh || fresh.status === 'error') return fresh;
+  if (fresh.status === 'up-to-date') return fresh;
+  if (!lastUpdateCheck || !lastUpdateCheck.asset) {
+    return {
+      status: 'error', code: 'no-asset',
+      message: 'MacNotes ' + fresh.latestVersion + ' is available, but that release has no ' +
+        'downloadable macOS zip, so it cannot be installed from inside the app.',
+      latestVersion: fresh.latestVersion,
+    };
+  }
+
+  try {
+    const store = getTokenStore();
+    const result = await Updater.performUpdate({
+      check: lastUpdateCheck,
+      token: store.load(),
+      currentAppPath,
+      tmpRoot: app.getPath('temp'),
+      onProgress: sendUpdateProgress,
+      // ditto copy preserves the bundle exactly (symlinks, xattrs).
+      copyImpl: (src, dest) => new Promise((resolve, reject) => {
+        require('child_process').execFile('/usr/bin/ditto', [src, dest],
+          (err) => (err ? reject(err) : resolve()));
+      }),
+    });
+    try {
+      Updater.writePending(getBaseDir(), {
+        newVersion: result.version,
+        previousVersion: app.getVersion(),
+        backupPath: result.backupPath,
+        installedAt: new Date().toISOString(),
+      });
+    } catch (pendingErr) {
+      // The update is installed either way; a missing marker only
+      // means the backup bundle is not auto-cleaned next launch.
+      console.error('Updater: could not write pending marker:', pendingErr);
+    }
+    sendUpdateProgress({ stage: 'restarting', message: 'Update installed. Restarting MacNotes…' });
+    // Give the renderer a moment to show the restarting state.
+    setTimeout(() => {
+      app.relaunch();
+      app.quit();
+    }, 900);
+    return { status: 'restarting', version: result.version };
+  } catch (err) {
+    sendUpdateProgress({ stage: 'error', message: err.message || String(err) });
+    return {
+      status: 'error',
+      code: err.code || 'install-failed',
+      message: err.message || String(err),
+    };
   }
 }
 
@@ -281,6 +529,27 @@ function registerIpc() {
   ipcMain.handle('organizer:update-pin-note', safe((e, id, patch) => org().updatePinNote(baseDir, id, patch)));
   ipcMain.handle('organizer:delete-pin-note', safe((e, id) => org().deletePinNote(baseDir, id)));
 
+  ipcMain.handle('updater:get-state', safe(() => updaterState()));
+  ipcMain.handle('updater:set-token', safe((e, token) => {
+    getTokenStore().save(token); // validates; throws a clear message
+    lastUpdateCheck = null;
+    broadcastUpdaterState();
+    return updaterState();
+  }));
+  ipcMain.handle('updater:clear-token', safe(() => {
+    getTokenStore().clear();
+    lastUpdateCheck = null;
+    broadcastUpdaterState();
+    return updaterState();
+  }));
+  ipcMain.handle('updater:check', safe(() => runUpdateCheck(false)));
+  ipcMain.handle('updater:install', safe(() => installUpdate()));
+  ipcMain.handle('updater:open-token-page', safe(async () => {
+    // Hardcoded destination only; the renderer cannot choose the URL.
+    await shell.openExternal('https://github.com/settings/personal-access-tokens/new');
+    return { ok: true };
+  }));
+
   ipcMain.handle('dialog:open-pdf', safe(async () => {
     const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
       filters: [{ name: 'PDF', extensions: ['pdf'] }],
@@ -336,7 +605,9 @@ app.whenReady().then(() => {
   registerIpc();
   scheduleReminders();
   scheduleAutoBackup();
+  cleanupPendingUpdate();
   createWindow();
+  scheduleQuietUpdateCheck();
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
