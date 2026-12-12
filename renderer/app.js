@@ -991,31 +991,58 @@
   }
   function pinDrawModal(note) {
     const modal = openModal('Draw on the sticky note', 'Draw freely — your strokes are saved right on the pinned note.');
-    const wrap = el('div');
-    wrap.style.cssText = 'position:relative;width:480px;aspect-ratio:4/3;max-width:100%;border-radius:12px;overflow:hidden;box-shadow:var(--shadow-sm)';
+    /* Narrower than the default modal so the 480px canvas, its toolbar
+       and the footer all share the same left/right edges. */
+    modal.box.classList.add('pin-draw-modal');
+    const root = el('div', 'pin-draw');
+    const wrap = el('div', 'pin-draw-canvas');
     wrap.style.background = note.color || '#FFE8A3';
     if (note.image && note.image.dataUrl) {
-      const img = document.createElement('img'); img.src = note.image.dataUrl;
-      img.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:.85';
+      const img = document.createElement('img'); img.src = note.image.dataUrl; img.alt = '';
       wrap.appendChild(img);
     }
     const cv = document.createElement('canvas');
-    cv.style.cssText = 'position:absolute;inset:0;width:100%;height:100%';
     wrap.appendChild(cv);
-    modal.body.appendChild(wrap);
-    const tools = el('div', 'row-gap'); tools.style.marginTop = '12px';
+    root.appendChild(wrap);
     const engine = new DrawEngine(cv, { onChange: () => {} });
     engine.resize(480, 360); engine.setTool('pen'); engine.setColor(state.color); engine.setSize(3);
     engine.loadStrokes(note.strokes || []);
-    [['pen', '✒️ Pen'], ['highlighter', '🖍️ Highlighter'], ['eraser', '🧽 Eraser']].forEach(([t, label]) => {
-      const b = el('button', 'pill-btn', label); b.onclick = () => engine.setTool(t); tools.appendChild(b);
+    /* Row 1: drawing tools + undo. Row 2: the 8 ink colours, labelled.
+       (One shared flex row used to spill 2 dots + undo onto a second
+       line, because tools + dots + undo are wider than the dialog.) */
+    const tools = el('div', 'pin-draw-tools');
+    tools.setAttribute('role', 'group'); tools.setAttribute('aria-label', 'Drawing tools');
+    [['pen', '✒️ Pen'], ['highlighter', '🖍️ Highlight'], ['eraser', '🧽 Eraser']].forEach(([t, label]) => {
+      const b = el('button', 'pill-btn' + (t === 'pen' ? ' active' : ''), label);
+      b.type = 'button';
+      b.onclick = () => {
+        engine.setTool(t);
+        tools.querySelectorAll('.pill-btn[data-tool]').forEach((x) => x.classList.toggle('active', x === b));
+      };
+      b.dataset.tool = t;
+      tools.appendChild(b);
     });
+    const undo = el('button', 'pill-btn pin-draw-undo', '↩ Undo');
+    undo.type = 'button'; undo.title = 'Undo the last stroke';
+    undo.onclick = () => engine.undo(); tools.appendChild(undo);
+    root.appendChild(tools);
+    const colors = el('div', 'pin-draw-colors');
+    colors.appendChild(el('span', 'pin-draw-colors-label', 'Ink'));
+    const dots = el('div', 'pin-draw-dots');
+    dots.setAttribute('role', 'group'); dots.setAttribute('aria-label', 'Ink colour');
     INK_COLORS.slice(0, 8).forEach((hex) => {
-      const b = el('button', 'swatch'); b.style.setProperty('--sw', hex);
-      b.onclick = () => engine.setColor(hex); tools.appendChild(b);
+      const b = el('button', 'swatch' + (hex === state.color ? ' active' : ''));
+      b.type = 'button'; b.style.setProperty('--sw', hex);
+      b.title = hex; b.setAttribute('aria-label', 'Ink colour ' + hex);
+      b.onclick = () => {
+        engine.setColor(hex);
+        dots.querySelectorAll('.swatch').forEach((x) => x.classList.toggle('active', x === b));
+      };
+      dots.appendChild(b);
     });
-    const undo = el('button', 'pill-btn', '↩'); undo.onclick = () => engine.undo(); tools.appendChild(undo);
-    modal.body.appendChild(tools);
+    colors.appendChild(dots);
+    root.appendChild(colors);
+    modal.body.appendChild(root);
     modalButtons(modal, 'Save drawing', async () => {
       await Organizer.updatePinNote(note.id, { strokes: engine.getStrokes() });
       closeModal(); await refreshPinboard(); toast('Drawing saved 📌');
