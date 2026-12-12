@@ -693,21 +693,13 @@
     R(x + 2, y + 6, s.w - 4, 1, 'rgba(255,255,255,0.8)');
     R(x + 2, y + s.h - 7, s.w - 4, 1, 'rgba(255,255,255,0.8)');
     var ink = luminance(color) > 0.62 ? '#5A3A4A' : '#FFF9F2';
-    /* No notebook/book title text on the spine (tooltip only) and no
-       heart motif (owner 0.4.1) — just a tiny diamond at mid-spine. */
+    /* Clean spine (owner): no title text, no heart motif, no lock /
+       PDF badges — just a tiny diamond at mid-spine. Locked/PDF state
+       still shows in the hover tooltip. */
     ctx.globalAlpha = 0.55;
     var dcx = x + Math.floor(s.w / 2), dcy = y + Math.floor(s.h / 2);
     px(dcx, dcy - 2, ink); R(dcx - 1, dcy - 1, 3, 3, ink); px(dcx, dcy + 2, ink);
     ctx.globalAlpha = 1;
-    if (s.nb.locked || s.nb.kind === 'book') {
-      var bx = x + 2, by = y + s.h - 15;
-      R(bx, by, 7, 7, 'rgba(255,249,251,0.95)');
-      if (s.nb.locked) {
-        R(bx + 2, by + 1, 3, 2, '#8A4A63'); R(bx + 1, by + 3, 5, 3, '#C65D7B'); px(bx + 3, by + 4, '#FFF9FB');
-      } else {
-        drawText('P', bx + 3.5, by + 3.5, '#C65D7B', { size: 6.5, weight: 800 });
-      }
-    }
     if (hover && hover.id === id) outline(x - 1, y - 1, s.w + 2, s.h + 2, '#FFFFFF');
   }
 
