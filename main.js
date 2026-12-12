@@ -552,7 +552,7 @@ function registerIpc() {
     await shell.openExternal('https://github.com/settings/personal-access-tokens/new');
     return { ok: true };
   }));
-  /* AI (Gemini / OpenAI-compatible): provider, endpoint, model and key
+  /* AI (Gemini / Claude / OpenAI-compatible): provider, endpoint, model and key
      live in ai-config.json (real userData dir, with a sibling-folder
      fallback for the provisioned key — see main/ai.js header). The key
      is never sent to the renderer. Content goes to the chosen provider

@@ -76,7 +76,7 @@ new releases.
   page to insert it.
 - Search across notebooks from the header; autosave; export page PNG /
   notebook PDF (template + stickers composited).
-- **AI tools (Gemini / OpenAI-compatible)** — the **✨ AI** button in a
+- **AI tools (Gemini / Claude / OpenAI-compatible)** — the **✨ AI** button in a
   notebook opens a panel with handwriting recognition, page/notebook
   summary, Q&A chat about the notebook, and flashcards + a short quiz.
   Zero setup for the owner (Mie provisions the Gemini key file), and
@@ -84,7 +84,7 @@ new releases.
   custom) and key. See "AI features" below. Screenshots:
   `docs/shots/ai-panel.png` / `ai-flashcards.png` /
   `ai-settings-light.png` / `ai-settings-dark.png` /
-  `ai-settings-openai.png`.
+  `ai-settings-claude.png` / `ai-settings-openai.png`.
 - Settings: check for updates (see Updating MacNotes below; a quiet
   launch check only dots the Settings button when an update is waiting),
   export library zip, auto-backup toggle + folder display,
@@ -102,7 +102,7 @@ new releases.
 Deferred (not in this round): two-page spread view. Out of scope:
 lecture audio recording.
 
-## AI features (Gemini / OpenAI-compatible)
+## AI features (Gemini / Claude / OpenAI-compatible)
 
 Open any notebook and tap **✨ AI** (top right, next to Export PNG):
 
@@ -135,16 +135,26 @@ directly on the Mac after install (defaults: Gemini,
 exists, the AI panel shows a friendly "ask Mie to set it up" message
 instead of demanding a key.
 
-**Settings → AI (optional, for switching providers):** provider choice
-(Gemini / OpenAI-compatible — OpenAI, OpenRouter, Ollama, LM Studio,
-...), API endpoint/base URL, model (dropdown of sensible defaults plus
-"Custom model…" free text), and API key (blank keeps the saved key;
-local endpoints usually need none). Each provider's endpoint/model/key
-are remembered separately in `ai-config.json` (0600, excluded from
-backups). Handwriting recognition needs a vision-capable model.
+**Settings → AI (optional, for switching providers):** a prominent
+**Current model** card at the top always names the exact model AI
+tools will use (e.g. "Claude (Anthropic) · claude-sonnet-4-5"); it
+updates live while you edit provider/model/key, and the AI tools
+dialog header names the model too. Provider choice (Gemini /
+Claude (Anthropic) — key from console.anthropic.com, models
+`claude-sonnet-4-5` (default), `claude-haiku-4-5`, `claude-opus-4-5`,
+`claude-sonnet-4-6` / OpenAI-compatible — OpenAI, OpenRouter, Ollama,
+LM Studio, ...), API endpoint/base URL, model (dropdown of sensible
+defaults plus "Custom model…" free text), and API key (blank keeps
+the saved key; local endpoints usually need none). Each provider's
+endpoint/model/key are remembered separately in `ai-config.json`
+(0600, excluded from backups). Handwriting recognition needs a
+vision-capable model (all listed Claude models are).
 Screenshots: `docs/shots/ai-settings-light.png`,
-`ai-settings-dark.png`, `ai-settings-openai.png` (regenerate with
+`ai-settings-dark.png`, `ai-settings-claude.png`,
+`ai-settings-openai.png` (regenerate with
 `node tools/render-ai-settings.js`, mocked bridge — no network, no key).
+A Claude key can also be provisioned as `{"anthropicApiKey": "..."}`
+in the same file (selects Claude + `claude-sonnet-4-5` by default).
 
 For Mie (provisioning): get a free Gemini API key from Google AI Studio
 (https://aistudio.google.com/apikey), then write it to the app data
@@ -253,6 +263,13 @@ no key).
   gained provider (Gemini / OpenAI-compatible), endpoint, model
   dropdown + custom model, and key fields. Harness 112/112 (mocked
   fetch, both providers). Screenshots `docs/shots/ai-settings-*.png`.
+- **Claude provider + current-model display (2026-12-13,
+  `feat/ai-claude`, unreleased):** Claude (Anthropic) added as a
+  third AI provider (Messages API, vision, model dropdown + custom);
+  Settings → AI shows a prominent Current model card naming the
+  exact model in use, live-updated while editing, and the AI tools
+  dialog header names the model too. Harness 119/119 (mocked fetch,
+  all three providers). Screenshot `docs/shots/ai-settings-claude.png`.
 - **0.5.0 in-app updater (2026-12-12):** Settings → **Check for
   updates** checks GitHub Releases for `ashley8127/mac-notes` (quiet
   launch check only dots the Settings button), downloads the release

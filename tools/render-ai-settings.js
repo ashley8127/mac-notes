@@ -3,9 +3,11 @@
    renderer/index.html + app.js + ai.js + styles.css, mocked preload
    bridge reporting a provisioned Gemini key — no network, no real
    key), in light and dark, plus the OpenAI-compatible provider
-   selected. Headless Electron, like render-updater-settings.js.
+   selected, and Claude (Anthropic) selected + saved so the
+   prominent Current model card names claude-sonnet-4-5.
+   Headless Electron, like render-updater-settings.js.
    Usage: node tools/render-ai-settings.js [outDir]
-   Writes docs/shots/ai-settings-{light,dark,openai}.png */
+   Writes docs/shots/ai-settings-{light,dark,openai,claude}.png */
 'use strict';
 const fs = require('fs');
 const os = require('os');
@@ -41,7 +43,7 @@ const { contextBridge } = require('electron');
 const bookcases = [
   { id: 'bc1', title: 'Study', palette: ['#102B53', '#50698D', '#CEB5D4', '#4E7AB1', '#7D9FC0'] },
 ];
-const aiStatus = {
+let aiStatus = {
   configured: true, provider: 'gemini', providerLabel: 'Gemini',
   model: 'gemini-3.5-flash',
   endpoint: 'https://generativelanguage.googleapis.com/v1beta',
@@ -50,6 +52,8 @@ const aiStatus = {
   saved: {
     gemini: { endpoint: 'https://generativelanguage.googleapis.com/v1beta',
       model: 'gemini-3.5-flash', hasKey: true },
+    claude: { endpoint: 'https://api.anthropic.com/v1',
+      model: 'claude-sonnet-4-5', hasKey: true },
     openai: { endpoint: 'https://openrouter.ai/api/v1',
       model: 'meta-llama/llama-3.2-11b-vision-instruct', hasKey: true },
   },
@@ -58,6 +62,10 @@ const aiStatus = {
       defaultEndpoint: 'https://generativelanguage.googleapis.com/v1beta',
       defaultModel: 'gemini-3.5-flash',
       modelOptions: ['gemini-3.5-flash', 'gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.0-flash'] },
+    claude: { label: 'Claude (Anthropic)',
+      defaultEndpoint: 'https://api.anthropic.com/v1',
+      defaultModel: 'claude-sonnet-4-5',
+      modelOptions: ['claude-sonnet-4-5', 'claude-haiku-4-5', 'claude-opus-4-5', 'claude-sonnet-4-6'] },
     openai: { label: 'OpenAI-compatible',
       defaultEndpoint: 'https://api.openai.com/v1',
       defaultModel: 'gpt-4o-mini',
@@ -84,7 +92,15 @@ contextBridge.exposeInMainWorld('macNotes', {
   ai: {
     status: async () => aiStatus,
     setKey: async () => aiStatus,
-    setSettings: async () => aiStatus,
+    setSettings: async (patch) => {
+      const meta = aiStatus.providers[patch.provider];
+      aiStatus = { ...aiStatus, configured: true, provider: patch.provider,
+        providerLabel: meta.label, model: patch.model, endpoint: patch.endpoint,
+        hasKey: true,
+        saved: { ...aiStatus.saved,
+          [patch.provider]: { endpoint: patch.endpoint, model: patch.model, hasKey: true } } };
+      return aiStatus;
+    },
     recognize: async () => ({ error: 'Demo only' }),
     summarize: async () => ({ error: 'Demo only' }),
     chat: async () => ({ error: 'Demo only' }),
@@ -141,6 +157,8 @@ app.whenReady().then(async () => {
         model: q('.ai-settings select').value,
         customModel: q('.ai-custom-model').value,
         customVisible: !q('.ai-custom-model').classList.contains('hidden'),
+        currentModel: (q('.ai-current-model-name') || {}).textContent || '',
+        currentModelSub: (q('.ai-current-model .muted') || {}).textContent || '',
         keyValue: q('.ai-settings input[type=password]').value,
         keyPlaceholder: q('.ai-settings input[type=password]').placeholder,
       };
@@ -163,6 +181,10 @@ app.whenReady().then(async () => {
       throw new Error(theme + ': endpoint = ' + p.endpoint);
     }
     if (p.model !== 'gemini-3.5-flash') throw new Error(theme + ': model = ' + p.model);
+    if (!/Gemini · gemini-3\.5-flash/.test(p.currentModel) ||
+        !/model AI tools use/.test(p.currentModelSub)) {
+      throw new Error(theme + ': current-model card wrong: ' + p.currentModel + ' / ' + p.currentModelSub);
+    }
     if (p.keyValue !== '' || !/key is saved/.test(p.keyPlaceholder)) {
       throw new Error(theme + ': key field must be blank with saved-key placeholder');
     }
@@ -190,6 +212,42 @@ app.whenReady().then(async () => {
   }
   await shot('ai-settings-openai.png');
   console.log('openai custom-endpoint+model-ok');
+  // Claude (Anthropic) selected, then saved: the Current model card
+  // must prominently name claude-sonnet-4-5 as the model in use.
+  await openSettingsAtAi('light');
+  await win.webContents.executeJavaScript(
+    "[...document.querySelectorAll('.ai-provider-row .choice')]" +
+    ".find((b) => b.textContent === 'Claude (Anthropic)').click()");
+  await sleep(350);
+  let pc = await probe();
+  if (pc.selectedProvider !== 'Claude (Anthropic)') throw new Error('claude: provider = ' + pc.selectedProvider);
+  if (pc.endpoint !== 'https://api.anthropic.com/v1') throw new Error('claude: endpoint = ' + pc.endpoint);
+  if (pc.model !== 'claude-sonnet-4-5') throw new Error('claude: model = ' + pc.model);
+  if (!/Claude \\(Anthropic\\) · claude-sonnet-4-5/.test(pc.currentModel)) {
+    throw new Error('claude: current-model card does not name the model: ' + pc.currentModel);
+  }
+  if (!/Not saved yet/.test(pc.currentModelSub) || !/gemini-3\.5-flash/.test(pc.currentModelSub)) {
+    throw new Error('claude: unsaved-selection note wrong: ' + pc.currentModelSub);
+  }
+  await win.webContents.executeJavaScript(
+    "[...document.querySelectorAll('.ai-settings-actions .pill-btn')]" +
+    ".find((b) => b.textContent === 'Save AI settings').click()");
+  await sleep(450);
+  await win.webContents.executeJavaScript(
+    "document.querySelector('.ai-settings').scrollIntoView({block:'start'})");
+  await sleep(250);
+  pc = await probe();
+  if (!/Claude \\(Anthropic\\) · claude-sonnet-4-5/.test(pc.currentModel) ||
+      !/model AI tools use/.test(pc.currentModelSub) ||
+      !/API key saved/.test(pc.currentModelSub)) {
+    throw new Error('claude: saved current-model card wrong: ' +
+      pc.currentModel + ' / ' + pc.currentModelSub);
+  }
+  if (pc.keyValue !== '' || !/key is saved/.test(pc.keyPlaceholder)) {
+    throw new Error('claude: key field must stay blank with saved-key placeholder');
+  }
+  await shot('ai-settings-claude.png');
+  console.log('claude selected+saved, current-model card ok');
   app.quit();
 }).catch((e) => { console.error(e); app.exit(1); });
 `);

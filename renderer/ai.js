@@ -1,4 +1,4 @@
-/* MacNotes AI panel (renderer) — Gemini / OpenAI-compatible features.
+/* MacNotes AI panel (renderer) — Gemini / Claude / OpenAI-compatible.
    Handwriting recognition, summary, Q&A chat and flashcards/quiz for
    the open notebook. All network + key handling lives in the main
    process (main/ai.js); this file only renders UI and passes note
@@ -501,9 +501,11 @@
     try {
       var status = await callAi('status');
       if (status && status.configured) {
-        banner.textContent = 'AI is ready ✓ (' + (status.providerLabel || 'Gemini') + ' · ' +
-          (status.model || 'flash') + ') — no setup needed.';
-        banner.classList.add('ai-banner-ok');
+        // Model name up front in the dialog header area, so it is
+        // always clear which model will answer.
+        banner.textContent = '🤖 Model: ' + (status.model || 'flash') +
+          ' (' + (status.providerLabel || 'Gemini') + ') — AI is ready ✓';
+        banner.classList.add('ai-banner-ok', 'ai-banner-model');
       } else {
         banner.textContent = 'AI isn’t set up yet — ask Mie to set it up for you, or add an API key in Settings → AI 🌸';
         banner.classList.add('ai-banner-warn');
@@ -522,13 +524,19 @@
   /* ---------------- Settings section ----------------
      Zero setup required from the owner (Mie provisions the Gemini
      key; defaults just work). This section additionally allows:
-     provider (Gemini / OpenAI-compatible), API endpoint/base URL,
+     provider (Gemini / Claude / OpenAI-compatible), API endpoint,
      model (dropdown + free-text custom), and API key. The saved key
-     is never shown — the field only replaces it, blank keeps it. */
+     is never shown — the field only replaces it, blank keeps it.
+     The model in use is shown prominently in a card at the top of
+     the section and updates live as provider/model/key are edited,
+     so entering a key always shows which model it will run. */
   var FALLBACK_PROVIDERS = {
     gemini: { label: 'Gemini', defaultEndpoint: 'https://generativelanguage.googleapis.com/v1beta',
       defaultModel: 'gemini-3.5-flash',
       modelOptions: ['gemini-3.5-flash', 'gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.0-flash'] },
+    claude: { label: 'Claude (Anthropic)', defaultEndpoint: 'https://api.anthropic.com/v1',
+      defaultModel: 'claude-sonnet-4-5',
+      modelOptions: ['claude-sonnet-4-5', 'claude-haiku-4-5', 'claude-opus-4-5', 'claude-sonnet-4-6'] },
     openai: { label: 'OpenAI-compatible', defaultEndpoint: 'https://api.openai.com/v1',
       defaultModel: 'gpt-4o-mini',
       modelOptions: ['gpt-4o-mini', 'gpt-4o', 'gpt-4.1-mini', 'gpt-4.1', 'o4-mini'] },
@@ -550,6 +558,15 @@
     head.appendChild(headText);
     wrap.appendChild(head);
 
+    /* Prominent current-model card: the exact model name AI tools
+       will use, live-updated while editing (see paintCurrentModel). */
+    var modelCard = el('div', 'ai-current-model');
+    modelCard.appendChild(el('div', 'ai-current-model-label', 'Current model'));
+    var modelCardName = el('div', 'ai-current-model-name', '…');
+    var modelCardSub = el('div', 'muted small', '');
+    modelCard.append(modelCardName, modelCardSub);
+    wrap.appendChild(modelCard);
+
     function field(labelText, control, hint) {
       var row = el('div', 'ai-setting-field');
       row.appendChild(el('label', 'ai-setting-label', labelText));
@@ -562,7 +579,7 @@
     /* Provider choice */
     var providerRow = el('div', 'row-gap ai-provider-row');
     var providerBtns = {};
-    ['gemini', 'openai'].forEach(function (name) {
+    ['gemini', 'claude', 'openai'].forEach(function (name) {
       var btn = el('button', 'choice', FALLBACK_PROVIDERS[name].label);
       btn.type = 'button';
       btn.onclick = function () { selectProvider(name, true); };
@@ -570,7 +587,8 @@
       providerRow.appendChild(btn);
     });
     field('Provider', providerRow,
-      'Gemini is set up for you by Mie. OpenAI-compatible works with OpenAI, OpenRouter, Ollama, LM Studio and similar endpoints.');
+      'Gemini is set up for you by Mie. Claude uses an Anthropic API key (console.anthropic.com). ' +
+      'OpenAI-compatible works with OpenAI, OpenRouter, Ollama, LM Studio and similar endpoints.');
 
     /* Endpoint */
     var endpointInput = el('input', 'ai-setting-input');
@@ -594,14 +612,19 @@
     modelSelect.onchange = function () {
       customModelInput.classList.toggle('hidden', modelSelect.value !== '__custom__');
       if (modelSelect.value === '__custom__') customModelInput.focus();
+      paintCurrentModel();
     };
+    customModelInput.addEventListener('input', paintCurrentModel);
 
     /* API key (replace-only; never echoed back) */
     var keyInput = el('input', 'ai-setting-input');
     keyInput.type = 'password';
     keyInput.autocomplete = 'off';
-    field('API key', keyInput,
+    var keyHint = el('div', 'muted small',
       'Stored only on this Mac. Leave blank to keep the saved key. Local endpoints (Ollama / LM Studio) usually need no key.');
+    var keyField = field('API key', keyInput);
+    keyField.appendChild(keyHint);
+    keyInput.addEventListener('input', paintCurrentModel);
 
     var actions = el('div', 'row-gap ai-settings-actions');
     var saveBtn = el('button', 'pill-btn solid', 'Save AI settings');
@@ -658,7 +681,43 @@
         ? 'A key is saved — paste a new one to replace it'
         : 'Paste your ' + meta.label + ' API key…';
       removeBtn.classList.toggle('hidden', !saved.hasKey);
+      customModelInput.placeholder = name === 'claude'
+        ? 'Custom model id, e.g. claude-sonnet-4-5-20250929'
+        : 'Custom model id, e.g. qwen2.5-vl:7b';
+      keyHint.textContent = name === 'claude'
+        ? 'Anthropic API key from console.anthropic.com (starts with sk-ant-). Stored only on this Mac; leave blank to keep the saved key.'
+        : 'Stored only on this Mac. Leave blank to keep the saved key. Local endpoints (Ollama / LM Studio) usually need no key.';
+      paintCurrentModel();
       if (fromClick) paintStatusLine();
+    }
+    /* The card always names the model the form currently selects;
+       when that differs from what is saved it says so plainly and
+       names the saved model too, so a key being entered is never
+       ambiguous about which model it will run. */
+    function paintCurrentModel() {
+      var meta = providers()[provider] || FALLBACK_PROVIDERS[provider];
+      var model = chosenModel() || meta.defaultModel;
+      modelCardName.textContent = meta.label + ' · ' + model;
+      var saved = savedFor(provider);
+      var keyEntered = !!keyInput.value.trim();
+      var isSavedSelection = !!status && status.provider === provider &&
+        status.model === model && !keyEntered;
+      if (isSavedSelection && status.configured) {
+        modelCardSub.textContent = '✓ This is the model AI tools use' +
+          (status.hasKey ? ' — API key saved.' : ' — local endpoint, no key needed.');
+      } else if (isSavedSelection) {
+        modelCardSub.textContent = 'Selected model — add an API key below and press Save AI settings to turn AI on.';
+      } else if (keyEntered) {
+        modelCardSub.textContent = 'Key entered for ' + meta.label + ' — press Save AI settings ' +
+          'and AI tools will use ' + model + '.';
+      } else if (status && status.configured) {
+        modelCardSub.textContent = 'Not saved yet — press Save AI settings to use this model. ' +
+          'Currently in use: ' + (status.providerLabel || 'Gemini') + ' · ' + status.model + '.';
+      } else {
+        modelCardSub.textContent = 'Press Save AI settings to use this model' +
+          (saved.hasKey ? ' (a key is already saved for ' + meta.label + ').'
+            : ' — add an API key below first.');
+      }
     }
     function paintStatusLine() {
       if (!status) return;

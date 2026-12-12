@@ -29,7 +29,7 @@
  *       (file:line + text) so the translation pass can work from it.
  *       Scope is exactly those two files per the round-3 spec; other
  *       files (paper.js, palettes.js, pdf.js, main/*) are not scanned.
- *   (k) AI (Gemini + OpenAI-compatible): ai-config.json status/key
+ *   (k) AI (Gemini + Claude + OpenAI-compatible): ai-config.json status/key
  *       handling (0600, key never returned), provisioned-key lookup
  *       across the mac-notes/MacNotes app-data folders (0.5.0 bug),
  *       defensive config parsing (alt field names, BOM, smart
@@ -1113,12 +1113,17 @@ async function aiChecks() {
         'app.js does not wire the AI panel/settings section');
       for (const label of ['Recognize handwriting', 'Summarize', 'Ask a question', 'Flashcards & quiz',
         'Insert as text box', 'ask Mie to set it up',
-        'Provider', 'OpenAI-compatible', 'API endpoint (base URL)', 'Model',
+        'Provider', 'Claude (Anthropic)', 'OpenAI-compatible', 'API endpoint (base URL)', 'Model',
+        'Current model', 'claude-sonnet-4-5', 'claude-haiku-4-5',
         'Custom model', 'API key', 'Save AI settings', 'Remove key']) {
         assert(panel.includes(label), 'AI panel/settings missing: ' + label);
       }
       assert(/sent to your AI provider only when you press an AI button/.test(panel),
         'privacy note missing from AI panel/settings');
+      assert(panel.includes('ai-current-model') && panel.includes('paintCurrentModel'),
+        'prominent current-model card missing from AI settings');
+      assert(/Model: ' \+ \(status\.model/.test(panel),
+        'AI tools dialog header does not name the model');
       assert(readRepo('.gitignore').includes('ai-config.json'), 'ai-config.json not gitignored');
       for (const file of ['main/ai.js', 'renderer/ai.js', 'renderer/app.js', 'renderer/index.html', 'README.md']) {
         assert(!/AIza[0-9A-Za-z_\-]{20,}/.test(readRepo(file)), 'possible real API key in ' + file);
@@ -1402,6 +1407,212 @@ async function aiChecks() {
       });
     } finally {
       fs.rmSync(oaiDir, { recursive: true, force: true });
+    }
+
+    // ---- Claude (Anthropic) provider (mocked fetch only)
+    const claudeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-claude-'));
+    const CLAUDE_KEY = 'sk-ant-api03-FAKEfakeFAKEfake0123456789';
+    const claudeResponse = (text, model) => ({
+      ok: true, status: 200,
+      json: async () => ({ id: 'msg_fake', type: 'message', role: 'assistant',
+        model: model || 'claude-sonnet-4-5', stop_reason: 'end_turn',
+        content: [{ type: 'text', text }] }),
+    });
+    try {
+      await check('ai: Claude settings persist; status names provider + model, no leak', () => {
+        const status = ai.setAiSettings(claudeDir, {
+          provider: 'claude',
+          endpoint: 'https://api.anthropic.com/v1/messages',
+          model: 'claude-sonnet-4-5',
+          apiKey: CLAUDE_KEY,
+        });
+        assert(status.configured === true && status.provider === 'claude', JSON.stringify(status));
+        assert(status.providerLabel === 'Claude (Anthropic)', 'label = ' + status.providerLabel);
+        assert(status.model === 'claude-sonnet-4-5', 'model = ' + status.model);
+        assert(status.endpoint === 'https://api.anthropic.com/v1',
+          'pasted /messages URL not reduced to base: ' + status.endpoint);
+        assert(!JSON.stringify(status).includes(CLAUDE_KEY), 'status leaked the Claude key');
+        assert(status.saved.claude.hasKey === true && status.saved.claude.model === 'claude-sonnet-4-5' &&
+          status.saved.gemini.hasKey === false && status.saved.openai.hasKey === false,
+          'per-provider saved wrong: ' + JSON.stringify(status.saved));
+        assert(status.providers.claude.modelOptions.includes('claude-haiku-4-5'),
+          'Claude model dropdown options missing haiku');
+        assert((fs.statSync(path.join(claudeDir, 'ai-config.json')).mode & 0o777) === 0o600,
+          'ai-config.json not 0600');
+        return 'Claude (Anthropic) · claude-sonnet-4-5 saved owner-only, key hidden';
+      });
+      await check('ai: Claude recognize sends base64 image block + x-api-key/anthropic-version (mocked)', async () => {
+        let seen = null;
+        const out = await ai.recognizeHandwriting(claudeDir, 'aGVsbG8=', {
+          fetchImpl: async (url, opts) => { seen = { url, opts }; return claudeResponse('transcribed by claude'); },
+        });
+        assert(out.text === 'transcribed by claude' && out.provider === 'claude' &&
+          out.model === 'claude-sonnet-4-5', JSON.stringify(out));
+        assert(seen.url === 'https://api.anthropic.com/v1/messages', 'url = ' + seen.url);
+        assert(seen.opts.headers['x-api-key'] === CLAUDE_KEY, 'x-api-key header missing');
+        assert(seen.opts.headers['anthropic-version'] === '2023-06-01',
+          'anthropic-version = ' + seen.opts.headers['anthropic-version']);
+        assert(!seen.url.includes(CLAUDE_KEY), 'key must not ride in the URL');
+        const body = JSON.parse(seen.opts.body);
+        assert(body.model === 'claude-sonnet-4-5' && body.max_tokens >= 4096,
+          'model/max_tokens wrong: ' + JSON.stringify({ model: body.model, max_tokens: body.max_tokens }));
+        const content = body.messages[0].content;
+        assert(Array.isArray(content) && content[0].type === 'image' &&
+          content[0].source.type === 'base64' && content[0].source.media_type === 'image/png' &&
+          content[0].source.data === 'aGVsbG8=', 'image block missing: ' + JSON.stringify(content));
+        assert(content.some((c) => c.type === 'text' && /Transcribe ALL handwriting/.test(c.text)),
+          'transcription prompt missing');
+        return 'Messages API vision shape verified against mock';
+      });
+      await check('ai: Claude summarize/chat/flashcards + custom model id (mocked)', async () => {
+        ai.setAiSettings(claudeDir, {
+          provider: 'claude', endpoint: '', model: 'claude-sonnet-4-5-20250929', apiKey: '',
+        });
+        const bodies = [];
+        const fetchImpl = async (url, opts) => {
+          const body = JSON.parse(opts.body);
+          bodies.push(body);
+          const prompt = body.messages[0].content.map((c) => c.text || '').join('');
+          if (/flashcards/.test(prompt)) {
+            return claudeResponse(JSON.stringify({
+              cards: [{ front: 'Q', back: 'A' }],
+              quiz: [{ question: 'Q?', choices: ['a', 'b', 'c', 'd'], answerIndex: 1, explanation: 'b' }],
+            }), 'claude-sonnet-4-5-20250929');
+          }
+          return claudeResponse('ok', 'claude-sonnet-4-5-20250929');
+        };
+        await ai.summarize(claudeDir, { scope: 'notebook', title: 'OS', text: 'Paging notes' }, { fetchImpl });
+        await ai.chatAboutNotebook(claudeDir, {
+          title: 'OS', text: 'Paging notes', history: [], question: 'What is paging?',
+        }, { fetchImpl });
+        const cards = await ai.makeFlashcards(claudeDir,
+          { scope: 'page', title: 'OS', text: 'Paging notes' }, { fetchImpl });
+        assert(bodies.every((b) => b.model === 'claude-sonnet-4-5-20250929'),
+          'custom Claude model not sent: ' + bodies.map((b) => b.model));
+        assert(bodies[0].messages[0].content[0].text.includes('Paging notes'), 'summary prompt wrong');
+        assert(bodies[1].messages[0].content[0].text.includes('What is paging?'), 'chat question missing');
+        assert(/ONLY a JSON object/.test(bodies[2].messages[0].content[0].text),
+          'flashcards JSON instruction missing');
+        assert(cards.cards.length === 1 && cards.quiz.length === 1 && cards.provider === 'claude',
+          'flashcards not parsed: ' + JSON.stringify(cards));
+        return 'text features work through Claude; custom dated model id respected';
+      });
+      await check('ai: Claude errors are clear + key redacted, refusal handled (mocked)', async () => {
+        const cases = [
+          [401, /refused the API key \(401\)/],
+          [404, /could not find the model/],
+          [429, /rate limit/],
+          [529, /overloaded/],
+        ];
+        for (const [status, re] of cases) {
+          let threw = null;
+          try {
+            await ai.summarize(claudeDir, { text: 'notes' }, {
+              fetchImpl: async () => ({ ok: false, status,
+                json: async () => ({ type: 'error',
+                  error: { type: 'api_error', message: 'bad key ' + CLAUDE_KEY } }) }),
+            });
+          } catch (err) { threw = err; }
+          assert(threw && re.test(threw.message), status + ' message: ' + (threw && threw.message));
+          assert(!threw.message.includes(CLAUDE_KEY), status + ' error leaked the key');
+        }
+        let threw = null;
+        try {
+          await ai.summarize(claudeDir, { text: 'notes' }, {
+            fetchImpl: async () => ({ ok: true, status: 200,
+              json: async () => ({ model: 'claude-sonnet-4-5', stop_reason: 'refusal', content: [] }) }),
+          });
+        } catch (err) { threw = err; }
+        assert(threw && /Claude declined/.test(threw.message), 'refusal message: ' + (threw && threw.message));
+        threw = null;
+        try {
+          await ai.summarize(claudeDir, { text: 'notes' }, {
+            fetchImpl: async () => { throw new Error('ECONNREFUSED'); },
+          });
+        } catch (err) { threw = err; }
+        assert(threw && /Could not reach Claude \(Anthropic\)/.test(threw.message) &&
+          threw.message.includes('api.anthropic.com'), 'network message: ' + (threw && threw.message));
+        return '401/404/429/529/refusal/network messages name Claude + model; key redacted';
+      });
+      await check('ai: switching among Gemini/Claude/OpenAI keeps each key+model; removing Claude key only', async () => {
+        ai.setAiKey(claudeDir, FAKE_KEY); // Gemini key alongside Claude
+        let status = ai.setAiSettings(claudeDir, {
+          provider: 'openai', endpoint: '', model: 'gpt-4o-mini', apiKey: 'sk-fake-openai-key-0123456789',
+        });
+        assert(status.saved.gemini.hasKey && status.saved.claude.hasKey && status.saved.openai.hasKey,
+          'all three keys should be remembered: ' + JSON.stringify(status.saved));
+        status = ai.setAiSettings(claudeDir, {
+          provider: 'claude', endpoint: status.saved.claude.endpoint,
+          model: 'claude-haiku-4-5', apiKey: '',
+        });
+        assert(status.provider === 'claude' && status.configured === true &&
+          status.model === 'claude-haiku-4-5',
+          'switching back to Claude lost key/model: ' + JSON.stringify(status));
+        let seen = null;
+        const out = await ai.summarize(claudeDir, { text: 'notes' }, {
+          fetchImpl: async (url, opts) => { seen = { url, opts }; return claudeResponse('haiku answer', 'claude-haiku-4-5'); },
+        });
+        assert(out.model === 'claude-haiku-4-5' && seen.opts.headers['x-api-key'] === CLAUDE_KEY,
+          'saved Claude key/model not used after switches');
+        status = ai.setAiSettings(claudeDir, {
+          provider: 'claude', endpoint: status.endpoint, model: status.model, clearKey: true,
+        });
+        assert(status.configured === false && status.saved.claude.hasKey === false &&
+          status.saved.gemini.hasKey === true && status.saved.openai.hasKey === true,
+          'removing Claude key disturbed other providers: ' + JSON.stringify(status.saved));
+        assert(!fs.readFileSync(path.join(claudeDir, 'ai-config.json'), 'utf8').includes(CLAUDE_KEY),
+          'removed Claude key still on disk');
+        status = ai.setAiSettings(claudeDir, {
+          provider: 'gemini', endpoint: '', model: 'gemini-3.5-flash', apiKey: '',
+        });
+        assert(status.configured === true, 'Gemini should still work after Claude key removal');
+        return 'per-provider settings independent across all three providers';
+      });
+      await check('ai: provisioned anthropicApiKey-only config selects Claude zero-setup', async () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-claude-prov-'));
+        try {
+          fs.writeFileSync(path.join(dir, 'ai-config.json'),
+            JSON.stringify({ anthropicApiKey: CLAUDE_KEY }) + '\n', { mode: 0o600 });
+          const status = ai.getAiStatus(dir);
+          assert(status.configured === true && status.provider === 'claude' &&
+            status.model === 'claude-sonnet-4-5',
+            'anthropic-only provision not recognized: ' + JSON.stringify(status));
+          assert(!JSON.stringify(status).includes(CLAUDE_KEY), 'status leaked provisioned key');
+          let seen = null;
+          const out = await ai.summarize(dir, { text: 'notes' }, {
+            fetchImpl: async (url, opts) => { seen = { url, opts }; return claudeResponse('provisioned claude'); },
+          });
+          assert(out.text === 'provisioned claude' && seen.opts.headers['x-api-key'] === CLAUDE_KEY,
+            'provisioned Claude key not used');
+          fs.writeFileSync(path.join(dir, 'ai-config.json'),
+            JSON.stringify({ provider: 'anthropic', apiKey: CLAUDE_KEY, model: 'claude-haiku-4-5' }));
+          const alias = ai.getAiStatus(dir);
+          assert(alias.provider === 'claude' && alias.model === 'claude-haiku-4-5' && alias.configured,
+            'provider alias "anthropic" not accepted: ' + JSON.stringify(alias));
+          return '{"anthropicApiKey":...} and provider:"anthropic" both work';
+        } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+      });
+      await check('ai: local Anthropic-compatible endpoint works with no key (mocked)', async () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-claude-local-'));
+        try {
+          const status = ai.setAiSettings(dir, {
+            provider: 'claude', endpoint: 'http://localhost:8787/v1',
+            model: 'claude-sonnet-4-5', apiKey: '',
+          });
+          assert(status.configured === true && status.keyOptional === true,
+            'local Claude endpoint should not need a key: ' + JSON.stringify(status));
+          let seen = null;
+          const out = await ai.recognizeHandwriting(dir, 'aGVsbG8=', {
+            fetchImpl: async (url, opts) => { seen = { url, opts }; return claudeResponse('local claude'); },
+          });
+          assert(out.text === 'local claude', 'local Claude recognize failed');
+          assert(!seen.opts.headers['x-api-key'], 'no x-api-key header without a key');
+          assert(seen.url === 'http://localhost:8787/v1/messages', 'url = ' + seen.url);
+          return 'local proxy configured keyless, vision request sent';
+        } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+      });
+    } finally {
+      fs.rmSync(claudeDir, { recursive: true, force: true });
     }
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
