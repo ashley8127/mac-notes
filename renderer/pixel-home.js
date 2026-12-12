@@ -70,7 +70,8 @@
   /* ---------- state ---------- */
   var canvas = null, ctx = null, cb = {};
   var data = { bookcases: [], notebooksByBc: {}, pinNotes: [], remindCount: 0,
-    musicPlaying: false, flashcardCount: 0, exams: [], timerRunning: false };
+    musicPlaying: false, flashcardCount: 0, exams: [], timerRunning: false,
+    gramophoneVariant: 1 };
   var hover = null;          // hovered hit-zone
   var pop = null;            // {id, start} click bounce
   var sparkles = [];         // click sparkle particles
@@ -811,14 +812,12 @@
 
     var lay = spineLayout(cell);
     if (!lay.notebooks.length) {
-      // Empty shelf: hint + "+" share one centre line, no overlap.
+      // Empty shelf: dashed "+" spine + hint share one centre line.
+      // (owner 13/12: no "An empty shelf" label)
       var cxm = x + Math.floor(w / 2), cym = y + Math.floor(h / 2);
-      pill(cxm, cym - 32, 'An empty shelf', '#FFE9D2',
-        { size: 9, weight: LABEL_WEIGHT, maxW: w - 20, minSize: 6.5, padX: 12, h: 15,
-          bg: 'rgba(46,26,18,0.45)', border: 'rgba(255,233,210,0.4)' });
       var pid = 'plus:' + bc.id;
       var pdy = (hover && hover.id === pid) ? -3 : liftFor(pid, now);
-      var bx = cxm - 7, by = cym - 15 + pdy;
+      var bx = cxm - 7, by = cym - 28 + pdy;
       ctx.globalAlpha = 0.25; R(bx, by, 15, 30, '#FFF3E2'); ctx.globalAlpha = 1;
       for (var i = 0; i < 15; i += 3) { px(bx + i, by, '#FFE9D2'); px(bx + i, by + 29, '#FFE9D2'); }
       for (var j = 0; j < 30; j += 3) { px(bx, by + j, '#FFE9D2'); px(bx + 14, by + j, '#FFE9D2'); }
@@ -903,94 +902,211 @@
     R(x + 4, y - 8, 3, 2, color);
     R(x + 5, y - 6, 2, 2, color);
   }
-  function drawVinylShelf(P, step, now) {
-    // Gramophone drawn from scratch in the room's own pixel style
-    // (owner 0.6.5: the pasted artwork never fit the room). Same
-    // pastel palette + soft-brown outlines as the furniture, brass
-    // horn facing RIGHT into the room, far left; a stack of records
-    // sits immediately to its RIGHT, tight against the machine.
-    // Clicking opens the focus-music player; while playing a marker
-    // spins on the disc and music notes stream out of the horn.
-    var dy = liftFor('vinyl', now);
-    var dark = isDark();
-    var brassA = dark ? '#C98F4E' : '#F7D9A8';   // horn highlight
-    var brassB = dark ? '#B07A3E' : '#F2C879';   // horn body
-    var brassC = dark ? '#8F6130' : '#E3A857';   // horn shade
-    var bellIn = dark ? '#6E2F42' : '#B8546E';   // bell opening
-    var bellDeep = dark ? '#4E2130' : '#8A3A52';
-    var edge = dark ? '#3A2A20' : '#8A5A3B';     // soft furniture outline
-    ellipse(48, 285, 54, 4, 'rgba(90,45,30,0.25)');
-    // ---- horn cone (behind cabinet top): throat -> flared bell ----
-    for (var hx = 42; hx <= 66; hx++) {
-      var t = (hx - 42) / 24;
-      var cy = Math.round(226 - 28 * t * t);
-      var half = Math.round(3 + 19 * Math.pow(t, 1.5));
-      R(hx, cy - half + dy, 1, half * 2, t < 0.35 ? brassA : (t < 0.75 ? brassB : brassC));
-      R(hx, cy + Math.round(half * 0.45) + dy, 1, half - Math.round(half * 0.45), brassC);
-      R(hx, cy - half + dy, 1, 2, brassA);
-      px(hx, cy - half - 1 + dy, edge);
-      px(hx, cy + half + dy, edge);
+  /* Gramophone corner, far left; record stack tight to its right.
+     Three owner-choice variants (data.gramophoneVariant 1|2|3),
+     all drawn in the room's pastel pixel style, horn facing RIGHT.
+     Clicking opens the focus-music player; while playing the disc
+     marker spins and music notes stream from the bell. */
+  function gramoCommon(P, dy, step, dark, bellX, bellY, discX, discY) {
+    if (!data.musicPlaying) return;
+    var ang = (step % 12) * Math.PI / 6;
+    px(Math.round(discX + Math.cos(ang) * 12), Math.round(discY + dy + Math.sin(ang) * 3), '#FFF3E2');
+    px(Math.round(discX + Math.cos(ang + 2.4) * 8), Math.round(discY + dy + Math.sin(ang + 2.4) * 2), '#E8D9B0');
+    [0, 1, 2].forEach(function (i) {
+      var phase = (step + i * 4) % 12;
+      ctx.globalAlpha = Math.max(0, 0.95 - phase * 0.08);
+      musicNote(Math.round(bellX + 8 + phase * 3),
+        Math.round(bellY + dy - 6 - phase * 2 + (i % 2 ? 7 : -3)),
+        dark ? '#F3C6D3' : '#C65D7B');
+    });
+    ctx.globalAlpha = 1;
+  }
+  function recordStack(dy, cx) {
+    var cols = ['#2B2135', '#3A2E47', '#2B2135', '#453254', '#2B2135'];
+    var labels = ['#C65D7B', '#E8A13C', '#7FC8B5', '#CEB5D4', '#E88CA0'];
+    for (var si = 0; si < 5; si++) {
+      var sy = 279 - si * 4 + dy;
+      ellipse(cx, sy, 15, 4, cols[si]);
+      ellipse(cx, sy - 1, 15, 4, si % 2 ? '#4A3A5E' : '#3A2E47');
+      ellipse(cx, sy - 1, 5, 2, labels[si]);
     }
-    // bell rim + opening (facing right)
-    ellipse(67, 198 + dy, 10, 23, brassC);
-    ellipse(68, 198 + dy, 9, 22, brassB);
-    ellipse(69, 198 + dy, 7, 20, bellIn);
-    ellipse(70, 198 + dy, 5, 16, bellDeep);
-    ellipse(66, 186 + dy, 2, 5, brassA);
-    // horn support post down to the cabinet
-    R(52, 216 + dy, 3, 20, P.woodDark);
-    circle(53, 215 + dy, 3, brassC);
-    // ---- cabinet ----
-    R(14, 272 + dy, 5, 10, P.woodDark); R(52, 272 + dy, 5, 10, P.woodDark);
-    R(10, 240 + dy, 54, 34, P.wood); outline(10, 240 + dy, 54, 34, P.woodDark);
-    R(15, 246 + dy, 44, 22, shade(P.wood, -0.07)); outline(15, 246 + dy, 44, 22, P.woodDark);
-    // little pink diamond inlay on the cabinet front
-    [[37, 252], [35, 254], [37, 254], [39, 254], [33, 256], [35, 256], [37, 256], [39, 256], [41, 256],
-     [35, 258], [37, 258], [39, 258], [37, 260]].forEach(function (p) {
+    circle(cx + 13, 257 + dy, 11, '#2B2135');
+    circle(cx + 13, 257 + dy, 7, '#3A2E47');
+    circle(cx + 13, 257 + dy, 4, '#E8A13C');
+    px(cx + 13, 257 + dy, '#FFF3E2');
+  }
+  function turntable(dy, cx, cy, label) {
+    ellipse(cx, cy + 1 + dy, 18, 5, '#241A30');
+    ellipse(cx, cy + dy, 17, 5, '#2B2135');
+    ellipse(cx, cy - 1 + dy, 12, 3, '#453254');
+    ellipse(cx, cy - 1 + dy, 5, 2, label);
+    px(cx, cy - 1 + dy, '#FFF3E2');
+  }
+
+  /* Variant 1 — classic brass: big fluted bell, gooseneck tube,
+     walnut cabinet with brass corners. */
+  function gramoV1(P, step, now) {
+    var dy = liftFor('vinyl', now), dark = isDark();
+    var hi = dark ? '#E8B878' : '#FBE3B4', body = dark ? '#C98F4E' : '#F2C879',
+        sh = dark ? '#9A6A34' : '#DE9E4E', deep = dark ? '#6E4A24' : '#B87A34',
+        bellIn = dark ? '#5E2A3C' : '#A64A63', bellDeep = dark ? '#3E1C28' : '#7C3349',
+        edge = dark ? '#3A2A20' : '#8A5A3B';
+    ellipse(50, 286, 56, 4, 'rgba(90,45,30,0.25)');
+    // gooseneck: curved tube from cabinet up to the bell throat
+    for (var i = 0; i <= 20; i++) {
+      var t = i / 20;
+      var gx = Math.round(26 + 30 * t), gy = Math.round(232 - 36 * Math.sin(t * Math.PI * 0.62));
+      circle(gx, gy + dy, 4, body);
+      px(gx - 1, gy - 2 + dy, hi); px(gx + 2, gy + 2 + dy, sh);
+    }
+    // fluted cone: widening bands from throat to bell
+    for (var hx = 36; hx <= 70; hx++) {
+      var u = (hx - 36) / 34;
+      var cy = Math.round(216 - 16 * u * u);
+      var half = Math.round(4 + 21 * Math.pow(u, 1.35));
+      var flute = Math.floor(hx / 3) % 2;
+      R(hx, cy - half + dy, 1, half * 2, flute ? body : hi);
+      R(hx, cy + Math.round(half * 0.35) + dy, 1, half - Math.round(half * 0.35), flute ? sh : body);
+      R(hx, cy - half + dy, 1, 2, hi);
+      px(hx, cy - half - 1 + dy, edge); px(hx, cy + half + dy, edge);
+    }
+    // bell: rim, inner rings, deep throat
+    ellipse(72, 200 + dy, 12, 26, sh);
+    ellipse(73, 200 + dy, 11, 25, body);
+    ellipse(74, 200 + dy, 9, 22, bellIn);
+    ellipse(75, 200 + dy, 6, 17, bellDeep);
+    ellipse(76, 200 + dy, 3, 10, dark ? '#2A121C' : '#5E2438');
+    ellipse(69, 186 + dy, 2, 7, hi);
+    // cabinet
+    R(12, 272 + dy, 5, 11, P.woodDark); R(50, 272 + dy, 5, 11, P.woodDark);
+    R(8, 242 + dy, 56, 32, P.wood); outline(8, 242 + dy, 56, 32, P.woodDark);
+    R(13, 248 + dy, 46, 20, shade(P.wood, -0.08)); outline(13, 248 + dy, 46, 20, P.woodDark);
+    [[13, 248], [56, 248], [13, 265], [56, 265]].forEach(function (p) {
+      R(p[0], p[1] + dy, 3, 3, body);
+    });
+    [[36, 253], [34, 255], [36, 255], [38, 255], [32, 257], [34, 257], [36, 257],
+     [38, 257], [40, 257], [34, 259], [36, 259], [38, 259], [36, 261]].forEach(function (p) {
       px(p[0], p[1] + dy, dark ? '#E88CA0' : '#C65D7B');
     });
-    circle(54, 257 + dy, 2, brassC);
-    // crank on the right side
-    line(64, 256 + dy, 69, 256 + dy, P.woodDark, 2);
-    R(69, 250 + dy, 3, 7, P.woodDark);
-    circle(70, 249 + dy, 2, dark ? '#E88CA0' : '#C65D7B');
-    // top slab
-    R(7, 234 + dy, 60, 7, P.woodLight); outline(7, 234 + dy, 60, 7, P.woodDark);
-    R(7, 234 + dy, 60, 2, shade(P.woodLight, 0.25));
-    // turntable disc + tonearm
-    ellipse(32, 233 + dy, 19, 5, '#2B2135');
-    ellipse(32, 232 + dy, 13, 3, dark ? '#453254' : '#3A2E47');
-    ellipse(32, 232 + dy, 5, 2, dark ? '#E88CA0' : '#C65D7B');
-    px(32, 232 + dy, '#FFF3E2');
-    line(57, 229 + dy, 41, 227 + dy, P.woodDark, 2);
-    circle(57, 229 + dy, 3, brassC);
-    px(40, 227 + dy, edge);
-    if (data.musicPlaying) {
-      var ang = (step % 12) * Math.PI / 6;
-      px(Math.round(32 + Math.cos(ang) * 13), Math.round(232 + dy + Math.sin(ang) * 3), '#FFF3E2');
-      px(Math.round(32 + Math.cos(ang + 2.4) * 9), Math.round(232 + dy + Math.sin(ang + 2.4) * 2), '#E8D9B0');
-      // music notes streaming from the bell
-      [0, 1, 2].forEach(function (i) {
-        var phase = (step + i * 4) % 12;
-        ctx.globalAlpha = Math.max(0, 0.95 - phase * 0.08);
-        musicNote(Math.round(80 + phase * 3), Math.round(192 + dy - phase * 2 + (i % 2 ? 6 : -4)),
-          dark ? '#F3C6D3' : '#C65D7B');
-      });
-      ctx.globalAlpha = 1;
+    line(64, 258 + dy, 70, 258 + dy, P.woodDark, 2);
+    R(70, 252 + dy, 3, 7, P.woodDark); circle(71, 251 + dy, 2, dark ? '#E88CA0' : '#C65D7B');
+    R(5, 236 + dy, 62, 7, P.woodLight); outline(5, 236 + dy, 62, 7, P.woodDark);
+    R(5, 236 + dy, 62, 2, shade(P.woodLight, 0.25));
+    turntable(dy, 30, 234, dark ? '#E88CA0' : '#C65D7B');
+    line(56, 231 + dy, 41, 229 + dy, P.woodDark, 2);
+    circle(56, 231 + dy, 3, sh); px(40, 229 + dy, edge);
+    recordStack(dy, 88);
+    gramoCommon(P, dy, step, dark, 82, 200, 30, 233);
+  }
+
+  /* Variant 2 — sakura: scalloped petal bell in blush pink, cream
+     cabinet with pink trim, falling-petal details. */
+  function gramoV2(P, step, now) {
+    var dy = liftFor('vinyl', now), dark = isDark();
+    var hi = dark ? '#F3C6D3' : '#FFF0F4', body = dark ? '#E88CA0' : '#F6B8C8',
+        sh = dark ? '#C65D7B' : '#E88CA0', deep = dark ? '#8A3A52' : '#C65D7B',
+        bellIn = dark ? '#7C3349' : '#EFA8BE', bellDeep = dark ? '#4E2130' : '#B8546E',
+        edge = dark ? '#4A2A38' : '#A65A72',
+        cream = dark ? '#5A4A5E' : '#FFF3E2', creamSh = dark ? '#453850' : '#F2DCC4';
+    ellipse(50, 286, 56, 4, 'rgba(90,45,30,0.25)');
+    // slender curved stem
+    for (var i = 0; i <= 20; i++) {
+      var t = i / 20;
+      var gx = Math.round(28 + 26 * t), gy = Math.round(230 - 32 * Math.sin(t * Math.PI * 0.6));
+      circle(gx, gy + dy, 3, sh);
+      px(gx - 1, gy - 1 + dy, hi);
     }
-    // ---- stack of records immediately right of the machine ----
-    var stackCols = ['#2B2135', '#3A2E47', '#2B2135', '#453254', '#2B2135'];
-    for (var si = 0; si < 5; si++) {
-      var sy2 = 278 - si * 4 + dy;
-      ellipse(86, sy2, 16, 4, stackCols[si]);
-      ellipse(86, sy2 - 1, 16, 4, si % 2 ? '#4A3A5E' : '#3A2E47');
-      ellipse(86, sy2 - 1, 6, 2, ['#C65D7B', '#E8A13C', '#7FC8B5', '#CEB5D4', '#E88CA0'][si]);
+    // petal cone with soft scallops
+    for (var hx = 36; hx <= 68; hx++) {
+      var u = (hx - 36) / 32;
+      var cy = Math.round(214 - 14 * u * u);
+      var half = Math.round(4 + 19 * Math.pow(u, 1.3)) + (Math.floor(hx / 4) % 2);
+      R(hx, cy - half + dy, 1, half * 2, Math.floor(hx / 4) % 2 ? body : hi);
+      R(hx, cy + Math.round(half * 0.4) + dy, 1, half - Math.round(half * 0.4), sh);
+      px(hx, cy - half - 1 + dy, edge); px(hx, cy + half + dy, edge);
     }
-    // one record leaning against the stack, tight to the machine
-    circle(100, 256 + dy, 12, '#2B2135');
-    circle(100, 256 + dy, 8, '#3A2E47');
-    circle(100, 256 + dy, 4, '#E8A13C');
-    circle(100, 256 + dy, 1, '#FFF3E2');
+    // scalloped bell rim: five petal bumps around the opening
+    for (var a = 0; a < 10; a++) {
+      var ang = a / 10 * Math.PI * 2;
+      circle(Math.round(71 + Math.cos(ang) * 4), Math.round(200 + Math.sin(ang) * 22) + dy, 4, body);
+    }
+    ellipse(71, 200 + dy, 10, 23, sh);
+    ellipse(72, 200 + dy, 9, 21, bellIn);
+    ellipse(73, 200 + dy, 6, 16, bellDeep);
+    ellipse(74, 200 + dy, 3, 9, deep);
+    ellipse(68, 188 + dy, 2, 6, hi);
+    // cream cabinet, pink trim, heart knob
+    R(12, 272 + dy, 5, 11, edge); R(50, 272 + dy, 5, 11, edge);
+    R(8, 242 + dy, 56, 32, cream); outline(8, 242 + dy, 56, 32, edge);
+    R(13, 248 + dy, 46, 20, creamSh); outline(13, 248 + dy, 46, 20, sh);
+    [[34, 254], [38, 254], [33, 256], [35, 256], [37, 256], [39, 256],
+     [34, 258], [36, 258], [38, 258], [36, 260]].forEach(function (p) {
+      px(p[0], p[1] + dy, deep);
+    });
+    line(64, 258 + dy, 70, 258 + dy, edge, 2);
+    R(70, 252 + dy, 3, 7, edge); circle(71, 251 + dy, 2, sh);
+    R(5, 236 + dy, 62, 7, body); outline(5, 236 + dy, 62, 7, edge);
+    R(5, 236 + dy, 62, 2, hi);
+    turntable(dy, 30, 234, sh);
+    line(56, 231 + dy, 41, 229 + dy, edge, 2);
+    circle(56, 231 + dy, 3, sh); px(40, 229 + dy, edge);
+    recordStack(dy, 88);
+    gramoCommon(P, dy, step, dark, 80, 200, 30, 233);
+  }
+
+  /* Variant 3 — mint retro: concentric-ring bell, teal cabinet,
+     gold trim, records in a little crate. */
+  function gramoV3(P, step, now) {
+    var dy = liftFor('vinyl', now), dark = isDark();
+    var hi = dark ? '#BFE3D8' : '#E4F5EE', body = dark ? '#7FC8B5' : '#A8DFCF',
+        sh = dark ? '#4FA98F' : '#7FC8B5', deep = dark ? '#2E7D6B' : '#4FA98F',
+        bellIn = dark ? '#1E4A42' : '#2E7D6B', bellDeep = dark ? '#12302B' : '#1E5A4E',
+        gold = dark ? '#C98F4E' : '#E8A13C', edge = dark ? '#24382F' : '#3E6B5E',
+        cab = dark ? '#3E6B5E' : '#7FB8A8', cabSh = dark ? '#2E5247' : '#5E9C8A';
+    ellipse(50, 286, 56, 4, 'rgba(90,45,30,0.25)');
+    // straight-ish brass arm
+    line(30, 232 + dy, 48, 208 + dy, gold, 4);
+    line(30, 230 + dy, 48, 206 + dy, dark ? '#E8B878' : '#F2C879', 1);
+    circle(48, 207 + dy, 4, gold);
+    // ringed cone
+    for (var hx = 38; hx <= 68; hx++) {
+      var u = (hx - 38) / 30;
+      var cy = Math.round(210 - 10 * u);
+      var half = Math.round(5 + 18 * Math.pow(u, 1.25));
+      var ring = Math.floor(hx / 4) % 2;
+      R(hx, cy - half + dy, 1, half * 2, ring ? body : hi);
+      R(hx, cy + Math.round(half * 0.4) + dy, 1, half - Math.round(half * 0.4), ring ? sh : body);
+      if (hx % 8 === 0) R(hx, cy - half + dy, 1, half * 2, gold);
+      px(hx, cy - half - 1 + dy, edge); px(hx, cy + half + dy, edge);
+    }
+    ellipse(70, 200 + dy, 11, 24, gold);
+    ellipse(71, 200 + dy, 10, 23, sh);
+    ellipse(72, 200 + dy, 8, 20, bellIn);
+    ellipse(73, 200 + dy, 5, 14, bellDeep);
+    ellipse(67, 187 + dy, 2, 6, hi);
+    // teal cabinet with speaker grille dots
+    R(12, 272 + dy, 5, 11, edge); R(50, 272 + dy, 5, 11, edge);
+    R(8, 242 + dy, 56, 32, cab); outline(8, 242 + dy, 56, 32, edge);
+    R(13, 248 + dy, 30, 20, cabSh); outline(13, 248 + dy, 30, 20, edge);
+    for (var gy2 = 251; gy2 < 266; gy2 += 3)
+      for (var gx2 = 16; gx2 < 41; gx2 += 3) px(gx2, gy2 + dy, deep);
+    circle(52, 254 + dy, 3, gold); circle(52, 262 + dy, 2, gold);
+    line(64, 258 + dy, 70, 258 + dy, edge, 2);
+    R(70, 252 + dy, 3, 7, edge); circle(71, 251 + dy, 2, gold);
+    R(5, 236 + dy, 62, 7, hi); outline(5, 236 + dy, 62, 7, edge);
+    R(5, 236 + dy, 62, 2, '#FFFFFF');
+    turntable(dy, 30, 234, gold);
+    line(56, 231 + dy, 41, 229 + dy, edge, 2);
+    circle(56, 231 + dy, 3, gold); px(40, 229 + dy, edge);
+    recordStack(dy, 88);
+    gramoCommon(P, dy, step, dark, 80, 200, 30, 233);
+  }
+
+  function drawVinylShelf(P, step, now) {
+    var v = data.gramophoneVariant || 1;
+    if (v === 2) gramoV2(P, step, now);
+    else if (v === 3) gramoV3(P, step, now);
+    else gramoV1(P, step, now);
   }
 
   function drawLamp(P, step) {
@@ -1365,6 +1481,7 @@
       if (typeof d.flashcardCount === 'number') data.flashcardCount = d.flashcardCount;
       if (d.exams) data.exams = d.exams;
       if (typeof d.timerRunning === 'boolean') data.timerRunning = d.timerRunning;
+      if (d.gramophoneVariant) data.gramophoneVariant = d.gramophoneVariant;
       buildZones();
       if (ctx) drawScene(performance.now(), new Date());
     },
