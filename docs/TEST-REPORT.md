@@ -434,3 +434,16 @@ pill; other tags unchanged; titles readable/centred in both shots.
 
 Merged to main, packaged `MacNotes-0.4.2-arm64-mac.zip`, GitHub
 Release v0.4.2. Real-Mac smoke test remains the owner's.
+
+## 0.4.3 polish QA (2026-12-12)
+
+Owner follow-up right after 0.4.2 shipped: remove the spine-foot
+badges (lock icon for locked notebooks, "P" for PDF books) — clean
+spines. Fix on `fix/spine-badges` (8c5df68): badge drawing block
+deleted from `drawSpine`; hover tooltip still reports locked/PDF
+state. Demo seed still includes a locked notebook + PDF book on
+the Study bottom shelf, so the re-rendered light/dark screenshots
+prove the badges are gone. Independent verifier: APPROVE (diff
+limited to pixel-home.js + screenshots, node --check clean,
+harness 56/56, shots read as images). Merged to main, packaged
+`MacNotes-0.4.3-arm64-mac.zip`, GitHub Release v0.4.3.

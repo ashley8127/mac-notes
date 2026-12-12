@@ -1,8 +1,8 @@
 # MacNotes
 
-## ⬇️ [Download MacNotes 0.4.2](https://github.com/ashley8127/mac-notes/releases/tag/v0.4.2)
+## ⬇️ [Download MacNotes 0.4.3](https://github.com/ashley8127/mac-notes/releases/tag/v0.4.3)
 
-Download `MacNotes-0.4.2-arm64-mac.zip` from the release page, unzip it, then
+Download `MacNotes-0.4.3-arm64-mac.zip` from the release page, unzip it, then
 right-click `MacNotes.app` → **Open** on first launch (unsigned app). Apple
 Silicon (arm64) macOS.
 
@@ -131,10 +131,15 @@ features, lecture audio recording.
   plant sway stay. Bookcase nameplates are smaller and tidier with
   much less corner rounding. Harness 56/56; screenshots
   `docs/shots/pixel-home-{light,dark}.png`.
-- Packaged build: `MacNotes-0.4.2-arm64-mac.zip` (macOS arm64, unsigned).
+- **0.4.3 polish (2026-12-12):** book spines are fully clean — the
+  lock icon (locked notebooks) and "P" badge (PDF books) at the
+  spine foot are gone; locked/PDF state still shows in the hover
+  tooltip. Harness 56/56; screenshots
+  `docs/shots/pixel-home-{light,dark}.png`.
+- Packaged build: `MacNotes-0.4.3-arm64-mac.zip` (macOS arm64, unsigned).
 
 ## Install
-1. Download and unzip `MacNotes-0.4.2-arm64-mac.zip` → `MacNotes.app`.
+1. Download and unzip `MacNotes-0.4.3-arm64-mac.zip` → `MacNotes.app`.
 2. The app is unsigned, so on first launch **right-click the app → Open**
    (don't double-click), then confirm **Open** in the dialog. If macOS
    still blocks it: System Settings → Privacy & Security → **Open Anyway**.
@@ -157,7 +162,7 @@ features, lecture audio recording.
   owner's smoke test (draw with the pen, open + annotate a PDF, export).
 
 ## Roadmap
-1. Owner smoke-tests 0.4.2 on a real Mac (pixel room, flip, pen pressure).
+1. Owner smoke-tests 0.4.3 on a real Mac (pixel room, flip, pen pressure).
 2. Two-page spread view (deferred).
 3. Polish: known small issues from the verifier's list (id validation,
    undo/redo init guard, sort order, IPC error surfacing, date checks).
