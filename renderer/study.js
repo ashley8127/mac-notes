@@ -36,14 +36,14 @@
     return days === 1 ? 'tomorrow' : 'in ' + days + ' days';
   }
 
-  /* Notebook-header Study button badge: "🃏 Study · 12 due". */
+ /* Notebook-header Study button badge:"Study · 12 due". */
   async function refreshBadge() {
     var btn = document.getElementById('btn-study');
     if (!btn) return;
     try {
       var state = await call('getState');
       var due = state.summary.due;
-      btn.textContent = due > 0 ? '🃏 Study · ' + due + ' due' : '🃏 Study';
+ btn.textContent = due > 0 ?'Study ·'+ due +'due':'Study';
       btn.classList.toggle('study-due', due > 0);
     } catch (e) { /* older backend: leave the plain label */ }
   }
@@ -62,7 +62,7 @@
 
   /* ---------------- study home modal ---------------- */
   async function openStudy() {
-    var modal = deps.openModal('🃏 Flashcards & review',
+ var modal = deps.openModal('Flashcards & review',
       'Cards come back when they are due — grade honestly and the schedule does the rest.', true);
     var body = modal.body;
     body.appendChild(el('p', 'muted', 'Loading your decks…'));
@@ -74,7 +74,7 @@
       renderHome(modal, state);
     } catch (err) {
       body.innerHTML = '';
-      body.appendChild(el('p', 'muted', '⚠️ ' + err.message));
+ body.appendChild(el('p','muted',''+ err.message));
     }
   }
 
@@ -120,7 +120,7 @@
 
     if (!state.cards.length) {
       body.appendChild(el('div', 'ai-empty',
-        'No flashcards yet. Open a notebook, tap ✨ AI → Flashcards & quiz, then “Save deck” — or add cards by hand with ＋ Add a card.'));
+'No flashcards yet. Open a notebook, tap AI → Flashcards & quiz, then “Save deck” — or add cards by hand with ＋ Add a card.'));
     }
 
     /* decks */
@@ -135,7 +135,7 @@
           deck.total + ' cards · ' + deck.due + ' due'));
         var study = el('button', null, deck.due > 0 ? 'Review due' : 'Study all');
         study.onclick = function () { startSession(modal, state, deck.nbId, deck.due === 0); };
-        var del = el('button', null, '🗑');
+ var del = el('button', null,'');
         del.title = 'Delete this deck';
         del.onclick = async function () {
           if (!window.confirm('Delete all ' + deck.total + ' cards in “' + deck.notebookTitle + '”?')) return;
@@ -191,7 +191,7 @@
           quietStart: quietStart.value || '22:00',
           quietEnd: quietEnd.value || '08:00',
         });
-        deps.toast('Reminder settings saved 🔔');
+ deps.toast('Reminder settings saved');
       } catch (err) { deps.toast(err.message); }
     };
     settingsRow.append(remindLabel,
@@ -228,7 +228,7 @@
           cards: [{ front: front.value, back: back.value }],
         });
         refreshBadge();
-        deps.toast('Card added 🃏');
+ deps.toast('Card added');
         renderHome(modal, await call('getState'));
       } catch (err) { deps.toast(err.message); }
     };
@@ -247,7 +247,7 @@
       .filter(function (c) { return includeUpcoming || Date.parse(c.srs.dueAt) <= now; })
       .sort(function (a, b) { return Date.parse(a.srs.dueAt) - Date.parse(b.srs.dueAt); })
       .slice(0, 100);
-    if (!queue.length) { deps.toast('Nothing due — all caught up 🌿'); return; }
+ if (!queue.length) { deps.toast('Nothing due — all caught up'); return; }
 
     var idx = 0, flipped = false;
     var graded = {}; // cardId -> grade label, this session
@@ -316,13 +316,13 @@
       counter.textContent = 'Done';
       progressBar.style.width = '100%';
       var done = el('div', 'ai-quiz-done');
-      done.appendChild(el('h4', 'ai-heading', '🎉 Session complete'));
+ done.appendChild(el('h4','ai-heading','Session complete'));
       done.appendChild(el('p', 'ai-score',
         counts.know + ' known · ' + counts.again + ' to relearn'));
       done.appendChild(el('p', 'muted',
         counts.again > 0
           ? 'The ones you missed come back in about 10 minutes. The rest are scheduled days ahead.'
-          : 'Lovely — every card is scheduled ahead. See you at the next review 🌸'));
+ :'Lovely — every card is scheduled ahead. See you at the next review'));
       var row = el('div', 'row-gap ai-actions ai-study-nav');
       var againBtn = el('button', 'pill-btn', 'Study again');
       againBtn.onclick = async function () {
@@ -359,7 +359,7 @@
       back.appendChild(el('p', null, card.back || '(no answer written)'));
       inner.append(front, back);
       flipEl.appendChild(inner);
-      var badgeKnow = el('span', 'study-swipe-badge know', 'KNOW ✓');
+ var badgeKnow = el('span','study-swipe-badge know','KNOW');
       var badgeAgain = el('span', 'study-swipe-badge again', 'DON’T KNOW');
       flipEl.append(badgeKnow, badgeAgain);
       stage.appendChild(flipEl);
@@ -404,9 +404,9 @@
 
       var grades = el('div', 'row-gap ai-actions ai-study-nav study-grades');
       [
-        ['again', '✗ Don’t know', 'study-grade-again'],
+ ['again','Don’t know','study-grade-again'],
         ['hard', 'Hard', ''],
-        ['good', '✓ Know', 'study-grade-know'],
+ ['good','Know','study-grade-know'],
         ['easy', 'Easy', ''],
       ].forEach(function (spec) {
         var btn = el('button', 'pill-btn ' + spec[2], spec[1]);
@@ -422,9 +422,9 @@
       prev.onclick = function () { go(-1); };
       var next = el('button', 'pill-btn', idx >= queue.length - 1 ? 'Finish ›' : 'Next ›');
       next.onclick = function () { go(1); };
-      var edit = el('button', 'pill-btn', '✎ Edit');
+ var edit = el('button','pill-btn','Edit');
       edit.onclick = function () { renderEditCard(stage, card, render); };
-      var del = el('button', 'pill-btn danger', '🗑 Delete card');
+ var del = el('button','pill-btn danger','Delete card');
       del.onclick = async function () {
         if (!window.confirm('Delete this card?')) return;
         try {
@@ -445,7 +445,7 @@
      and the session head survive. */
   function renderEditCard(stage, card, render) {
     stage.innerHTML = '';
-    stage.appendChild(el('h4', 'ai-heading', '✎ Edit card'));
+ stage.appendChild(el('h4','ai-heading','Edit card'));
     var front = el('textarea', 'ai-textarea'); front.rows = 3; front.value = card.front;
     front.setAttribute('aria-label', 'Card front');
     var back = el('textarea', 'ai-textarea'); back.rows = 3; back.value = card.back;
@@ -459,7 +459,7 @@
       try {
         var res = await call('updateCard', card.id, { front: front.value, back: back.value });
         card.front = res.card.front; card.back = res.card.back;
-        deps.toast('Card saved ✓');
+ deps.toast('Card saved');
         render();
       } catch (err) { deps.toast(err.message); }
     };
@@ -475,7 +475,7 @@
     text.appendChild(el('b', null, 'Flashcards & review'));
     var line = el('div', 'muted small', 'Loading due counts…');
     text.appendChild(line);
-    var btn = el('button', 'pill-btn', '🃏 Open study');
+ var btn = el('button','pill-btn','Open study');
     btn.onclick = openStudy;
     row.append(text, btn);
     container.appendChild(row);

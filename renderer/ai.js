@@ -731,15 +731,15 @@
     quizTab.disabled = !quiz.length;
     tabs.append(cardsTab, quizTab);
     if (cards.length && window.MacNotesStudy) {
-      var saveDeck = el('button', 'pill-btn solid', '💾 Save deck for review');
+ var saveDeck = el('button','pill-btn solid','Save deck for review');
       saveDeck.title = 'Save these cards to this notebook’s flashcard deck (spaced repetition)';
       saveDeck.onclick = async function () {
         saveDeck.disabled = true;
         try {
           var res = await window.MacNotesStudy.saveAiCards(cards);
           deps.toast('Saved ' + res.added.length + ' cards to your deck' +
-            (res.skipped ? ' (' + res.skipped + ' already there)' : '') + ' 🃏');
-          saveDeck.textContent = '✓ Deck saved';
+ (res.skipped ?'('+ res.skipped +'already there)':'') +'');
+ saveDeck.textContent ='Deck saved';
         } catch (err) {
           saveDeck.disabled = false;
           deps.toast(err.message);
@@ -747,7 +747,7 @@
       };
       tabs.appendChild(saveDeck);
     }
-    var saveSet = el('button', 'choice', '⏱️ Save set for mock exam');
+ var saveSet = el('button','choice','⏱ Save set for mock exam');
     saveSet.disabled = !cards.length && !quiz.length;
     saveSet.onclick = async function () {
       var title = await new Promise(function (resolve) {
@@ -774,7 +774,7 @@
           title: title.trim(), source: 'ai', cards: cards, quiz: quiz,
         });
         if (res && res.error) throw new Error(res.error);
-        deps.toast('Set saved — find it under ⏱️ Mock exam');
+ deps.toast('Set saved — find it under ⏱ Mock exam');
       } catch (e) { deps.toast(e.message); }
     };
     tabs.append(cardsTab, quizTab, saveSet);
@@ -1469,17 +1469,17 @@
     var layout = null;
 
     result.innerHTML = '';
-    result.appendChild(el('h4', 'ai-heading', '🗺️ Mind map — ' + map.title));
+ result.appendChild(el('h4','ai-heading','Mind map —'+ map.title));
     result.appendChild(el('p', 'muted small',
       'Drag to pan, scroll to zoom, click a node with ＋/− to fold its branch.'));
 
     var toolbar = el('div', 'row-gap ai-actions');
     var radialBtn = el('button', 'choice selected', '◎ Radial');
-    var treeBtn = el('button', 'choice', '🌳 Tree');
+ var treeBtn = el('button','choice','Tree');
     var zoomOut = el('button', 'pill-btn', '−');
     var zoomIn = el('button', 'pill-btn', '＋');
     var reset = el('button', 'pill-btn', 'Reset view');
-    var exportBtn = el('button', 'pill-btn', '📷 Export PNG');
+ var exportBtn = el('button','pill-btn','Export PNG');
     var saveBtn = el('button', 'pill-btn solid', 'Save into notebook');
     toolbar.append(radialBtn, treeBtn, zoomOut, zoomIn, reset, exportBtn, saveBtn);
     result.appendChild(toolbar);
@@ -1673,7 +1673,7 @@
       var name = 'mind-map-' + map.title.replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-').toLowerCase() + '.png';
       if (deps.exportPng) {
         var saved = await deps.exportPng(dataUrl, name);
-        if (saved) deps.toast('Mind map PNG exported 📷');
+ if (saved) deps.toast('Mind map PNG exported');
       } else {
         var a = document.createElement('a');
         a.href = dataUrl; a.download = name; a.click();
@@ -1683,7 +1683,7 @@
       if (!deps.insertImage) { deps.toast('Saving into the notebook needs a newer MacNotes'); return; }
       var dataUrl = renderPngCanvas().toDataURL('image/png');
       await deps.insertImage('mind-map.png', dataUrl);
-      deps.toast('Mind map saved onto this page 🗺️');
+ deps.toast('Mind map saved onto this page');
       deps.closeModal();
     };
 
@@ -1842,13 +1842,13 @@
     var bits = [];
     if (ctx.exams.length) {
       var next = ctx.exams[0];
-      bits.push('📅 Next exam: ' + next.title + ' on ' + next.date +
+ bits.push('Next exam:'+ next.title +'on'+ next.date +
         ' (' + next.daysLeft + ' day' + (next.daysLeft === 1 ? '' : 's') + ' left)');
     } else {
-      bits.push('📅 No exam date found in your calendar yet — add one there and I will count down to it');
+ bits.push('No exam date found in your calendar yet — add one there and I will count down to it');
     }
     if (ctx.flashcards) {
-      bits.push('🃏 ' + ctx.flashcards.due + ' of ' + ctx.flashcards.total + ' flashcards due');
+ bits.push(''+ ctx.flashcards.due +'of'+ ctx.flashcards.total +'flashcards due');
       if (ctx.flashcards.weakAreas.length) {
         bits.push('Weak areas: ' + ctx.flashcards.weakAreas.join('; '));
       }
@@ -1865,7 +1865,7 @@
     var context = null;
 
     result.innerHTML = '';
-    result.appendChild(el('h4', 'ai-heading', '🧭 Study advisor — “' + notebookTitle(nb) + '”'));
+ result.appendChild(el('h4','ai-heading','Study advisor — “'+ notebookTitle(nb) +'”'));
     var contextLine = el('p', 'muted small ai-advisor-context', 'Checking your calendar and flashcards…');
     result.appendChild(contextLine);
     var suggestions = el('div', 'row-gap ai-actions ai-suggestions');
@@ -1882,24 +1882,24 @@
 
     function planActions(text) {
       var row = el('div', 'row-gap ai-actions ai-plan-actions');
-      var copyBtn = el('button', 'pill-btn', '📋 Copy');
+ var copyBtn = el('button','pill-btn','Copy');
       copyBtn.onclick = function () { copyText(text, 'Plan'); };
-      var saveBtn = el('button', 'pill-btn', '💾 Save to this page');
+ var saveBtn = el('button','pill-btn','Save to this page');
       saveBtn.title = 'Insert this plan as a text box on the current page';
       saveBtn.onclick = function () {
         deps.insertTextBox(text);
-        deps.toast('Saved as a text box on this page ✓');
+ deps.toast('Saved as a text box on this page');
       };
       row.append(copyBtn, saveBtn);
       if (window.Organizer && typeof window.Organizer.addPinNote === 'function') {
-        var pinBtn = el('button', 'pill-btn', '📌 Pin to pinboard');
+ var pinBtn = el('button','pill-btn','Pin to pinboard');
         pinBtn.onclick = async function () {
           pinBtn.disabled = true;
           try {
-            var pinned = '🧭 Study plan — ' + notebookTitle(nb) + '\n' +
+ var pinned ='Study plan —'+ notebookTitle(nb) +'\n'+
               (text.length > 700 ? text.slice(0, 700) + '…' : text);
             await window.Organizer.addPinNote(pinned, '#FFC9D6', 24, 24);
-            deps.toast('Pinned to your pinboard 📌');
+ deps.toast('Pinned to your pinboard');
           } catch (err) {
             deps.toast('Could not pin: ' + (err.message || String(err)));
             pinBtn.disabled = false;
@@ -1921,7 +1921,7 @@
     }
     if (!history.length) {
       bubble('model', 'Hi! I can build you a revision plan from this notebook, ' +
-        'your exam dates and your flashcards. Tap a suggestion below or ask your own question. 🌸');
+'your exam dates and your flashcards. Tap a suggestion below or ask your own question.');
     } else {
       history.forEach(function (h) { bubble(h.role, h.text); });
     }
@@ -1968,7 +1968,7 @@
       } catch (err) {
         thinking.remove();
         var errBubble = el('div', 'ai-bubble model');
-        errBubble.appendChild(el('p', 'ai-para', '⚠️ ' + (err.message || String(err))));
+ errBubble.appendChild(el('p','ai-para',''+ (err.message || String(err))));
         var retryBtn = el('button', 'pill-btn', 'Try again');
         retryBtn.onclick = function () { errBubble.remove(); send(q); };
         errBubble.appendChild(retryBtn);
@@ -2114,13 +2114,13 @@
     var result = el('div', 'ai-result');
     result.setAttribute('aria-live', 'polite');
     var actionRow = el('div', 'row-gap ai-actions');
-    var recognizeBtn = el('button', 'pill-btn solid', '✍️ Recognize handwriting');
-    var summarizeBtn = el('button', 'pill-btn', '📝 Summarize');
-    var chatBtn = el('button', 'pill-btn', '💬 Ask a question');
-    var cardsBtn = el('button', 'pill-btn', '🃏 Flashcards & quiz');
-    var mindBtn = el('button', 'pill-btn', '🗺️ Mind map');
+ var recognizeBtn = el('button','pill-btn solid','Recognize handwriting');
+ var summarizeBtn = el('button','pill-btn','Summarize');
+ var chatBtn = el('button','pill-btn','Ask a question');
+ var cardsBtn = el('button','pill-btn','Flashcards & quiz');
+ var mindBtn = el('button','pill-btn','Mind map');
     var actionBtns = [recognizeBtn, summarizeBtn, chatBtn, cardsBtn, mindBtn];
-    var advisorBtn = el('button', 'pill-btn', '🧭 Study advisor');
+ var advisorBtn = el('button','pill-btn','Study advisor');
     var actionBtns = [recognizeBtn, summarizeBtn, chatBtn, cardsBtn, advisorBtn];
     recognizeBtn.title = 'Transcribe the handwriting on the current page';
     recognizeBtn.onclick = function () { if (!busy) runRecognize(result, actionBtns); };

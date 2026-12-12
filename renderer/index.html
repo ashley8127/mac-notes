@@ -33,22 +33,17 @@
           <div id="search-results" class="search-results hidden"></div>
         </div>
         <span id="status" class="status room-status">Ready</span>
+        <select id="season-select" class="pill-btn season-select" title="Seasonal room decor" aria-label="Seasonal room decor">
+          <option value="default">Cozy default</option>
+          <option value="tet">Tet</option>
+          <option value="christmas">Christmas</option>
+          <option value="halloween">Halloween</option>
+        </select>
+        <button id="btn-cat" class="pill-btn" title="Mochi the cat — treats, feeding and meow settings"><span class="mn-ic" data-icon="cat"></span> Mochi</button>
+        <button id="btn-journey" class="pill-btn" title="Achievement badges and mood diary"><span class="mn-ic" data-icon="trophy"></span> Journey</button>
+        <button id="btn-leaderboard" class="pill-btn" title="Subject leaderboard: study time and pages edited"><span class="mn-ic" data-icon="chart"></span> Ranking</button>
         <button id="btn-settings" class="pill-btn" title="Backup &amp; settings"><span class="mn-ic" data-icon="gear"></span> Settings<span id="settings-update-dot" class="settings-update-dot hidden" aria-hidden="true"></span></button>
         <button id="theme-toggle" class="pill-btn" title="Switch between day and evening"><span class="mn-ic" data-icon="moon"></span> Evening</button>
-      </div>
-    </header>
-
-        <select id="season-select" class="pill-btn season-select" title="Seasonal room decor" aria-label="Seasonal room decor">
-          <option value="default">🏠 Cozy default</option>
-          <option value="tet">🌸 Tet</option>
-          <option value="christmas">🎄 Christmas</option>
-          <option value="halloween">🎃 Halloween</option>
-        </select>
-        <button id="btn-cat" class="pill-btn" title="Mochi the cat — treats, feeding and meow settings">🐱 Mochi</button>
-        <button id="btn-journey" class="pill-btn" title="Achievement badges and mood diary">🏆 Journey</button>
-        <button id="btn-leaderboard" class="pill-btn" title="Subject leaderboard: study time and pages edited">🏆 Ranking</button>
-        <button id="btn-settings" class="pill-btn" title="Backup &amp; settings">⚙️ Settings<span id="settings-update-dot" class="settings-update-dot hidden" aria-hidden="true"></span></button>
-        <button id="theme-toggle" class="pill-btn" title="Switch between day and evening">🌙 Evening</button>
       </div>
     </header>
 
@@ -117,7 +112,7 @@
 
   <section class="card zone-panel zone-journey hidden" id="zone-journey" aria-label="Journey panel: badges and mood diary">
     <div class="card-head">
-      <h2>🏆 Journey</h2>
+      <h2><span class="mn-ic" data-icon="trophy"></span> Journey</h2>
       <button class="pill-btn panel-close" data-close-panel>← Back to room</button>
     </div>
     <div id="journey-body"></div>
@@ -129,10 +124,9 @@
       <div class="row-gap">
         <button id="btn-add-pin" class="pill-btn">＋ Sticky note</button>
         <button id="btn-pin-picture" class="pill-btn"><span class="mn-ic" data-icon="image"></span> Pin a picture</button>
-        <button id="btn-pin-picture" class="pill-btn">🖼️ Pin a picture</button>
-        <button id="btn-add-goal" class="pill-btn">🎯 Semester goal</button>
-        <button id="btn-timetable" class="pill-btn">📅 Timetable</button>
-        <button id="btn-mock-exam" class="pill-btn">⏱️ Mock exam</button>
+        <button id="btn-add-goal" class="pill-btn"><span class="mn-ic" data-icon="target"></span> Semester goal</button>
+        <button id="btn-timetable" class="pill-btn"><span class="mn-ic" data-icon="calendar"></span> Timetable</button>
+        <button id="btn-mock-exam" class="pill-btn"><span class="mn-ic" data-icon="timer"></span> Mock exam</button>
         <button class="pill-btn panel-close" data-close-panel>← Back to room</button>
       </div>
     </div>
@@ -242,9 +236,11 @@
   <button id="music-mini-next" class="music-btn" title="Next track"><span class="mn-ic" data-icon="next"></span></button>
   <button id="music-mini-stop" class="music-btn" title="Stop"><span class="mn-ic" data-icon="stop"></span></button>
   <button id="music-mini-open" class="pill-btn" title="Open the focus music player">Open</button>
-  <section class="card zone-panel zone-cat hidden" id="zone-cat" aria-label="Mochi the cat panel">
+</div>
+
+<section class="card zone-panel zone-cat hidden" id="zone-cat" aria-label="Mochi the cat panel">
     <div class="card-head">
-      <h2>🐱 Mochi</h2>
+      <h2><span class="mn-ic" data-icon="cat"></span> Mochi</h2>
       <button class="pill-btn panel-close" data-close-panel>← Back to room</button>
     </div>
     <p id="cat-mood" class="muted">Mochi is curled up on the sofa.</p>
@@ -256,14 +252,13 @@
     </div>
     <p id="cat-treats" class="cat-treats"></p>
     <div class="row-gap">
-      <button id="btn-cat-feed" class="pill-btn solid">🐟 Feed a treat</button>
-      <button id="btn-cat-pet" class="pill-btn">🤚 Pet her</button>
-      <button id="btn-cat-mute" class="pill-btn" aria-pressed="false">🔊 Meow on</button>
+      <button id="btn-cat-feed" class="pill-btn solid"><span class="mn-ic" data-icon="fish"></span> Feed a treat</button>
+      <button id="btn-cat-pet" class="pill-btn"><span class="mn-ic" data-icon="hand"></span> Pet her</button>
+      <button id="btn-cat-mute" class="pill-btn" aria-pressed="false"><span class="mn-ic" data-icon="volume"></span> Meow on</button>
     </div>
     <p class="muted small">Studying earns treats: 1 per 10 minutes in a notebook or on the whiteboard, 1 per 5 pages edited. Click Mochi in the room to pet her — she meows.</p>
-    <p class="muted small">Drag to move · ✎ to draw on a note · double-click to edit its text · 🎯 goal cards track semester progress</p>
-  </section>
-</div>
+    <p class="muted small">Goal cards on the pinboard track semester progress.</p>
+</section>
 
 <!-- ================= NOTEBOOK / BOOK ================= -->
 <div id="view-notebook" class="view hidden">
@@ -285,13 +280,9 @@
     <button id="btn-study" class="pill-btn" title="Flashcard decks and spaced-repetition review"><span class="mn-ic" data-icon="cards"></span> Study</button>
     <button id="btn-share" class="pill-btn" title="Share this notebook as a .macnotes file with a QR code"><span class="mn-ic" data-icon="share"></span> Share</button>
     <button id="btn-story" class="pill-btn" title="Export this page as a pretty 9:16 story image"><span class="mn-ic" data-icon="image"></span> Story</button>
-    <button id="btn-overview" class="pill-btn" title="View all pages">▦ Overview</button>
-    <button id="btn-toc" class="pill-btn" title="Auto table of contents">📑 Contents</button>
-    <button id="btn-nb-exam" class="pill-btn" title="Timed mock exam from this notebook or a saved quiz set">⏱️ Mock exam</button>
-    <button id="btn-reading" class="pill-btn" title="Reading mode — flip through this notebook like a book">📖 Read</button>
-    <span id="nb-status" class="status">Saved</span>
-    <button id="btn-lock-notebook" class="pill-btn hidden" title="Lock this notebook again">🔒 Lock</button>
-    <button id="btn-ai" class="pill-btn" title="AI tools: recognize handwriting, summarize, ask, flashcards, study advisor">✨ AI</button>
+    <button id="btn-toc" class="pill-btn" title="Auto table of contents"><span class="mn-ic" data-icon="list"></span> Contents</button>
+    <button id="btn-nb-exam" class="pill-btn" title="Timed mock exam from this notebook or a saved quiz set"><span class="mn-ic" data-icon="timer"></span> Mock exam</button>
+    <button id="btn-reading" class="pill-btn" title="Reading mode — flip through this notebook like a book"><span class="mn-ic" data-icon="book"></span> Read</button>
     <button id="btn-export-png" class="pill-btn">Export PNG</button>
     <button id="btn-export-pdf" class="pill-btn solid">Export PDF</button>
   </header>
@@ -303,12 +294,7 @@
       <button class="tool-btn" data-tool="inkpen" title="Ink pen"><span class="mn-ic" data-icon="ink"></span><span>Ink</span></button>
       <button class="tool-btn" data-tool="highlighter" title="Highlighter (H)"><span class="mn-ic" data-icon="highlight"></span><span>Highlight</span></button>
       <button class="tool-btn" data-tool="eraser" title="Eraser (E)"><span class="mn-ic" data-icon="eraser"></span><span>Eraser</span></button>
-      <button class="tool-btn active" data-tool="pen" title="Ballpoint pen (P)">✒️<span>Pen</span></button>
-      <button class="tool-btn" data-tool="pencil" title="Pencil">✏️<span>Pencil</span></button>
-      <button class="tool-btn" data-tool="inkpen" title="Ink pen">🖋️<span>Ink</span></button>
-      <button class="tool-btn" data-tool="calligraphy" title="Calligraphy pen (C) — ink shifts colour with writing speed">🖌️<span>Calligraphy</span></button>
-      <button class="tool-btn" data-tool="highlighter" title="Highlighter (H)">🖍️<span>Highlight</span></button>
-      <button class="tool-btn" data-tool="eraser" title="Eraser (E)">🧽<span>Eraser</span></button>
+      <button class="tool-btn" data-tool="calligraphy" title="Calligraphy pen (C) — ink shifts colour with writing speed"><span class="mn-ic" data-icon="brush"></span><span>Calligraphy</span></button>
       <button class="tool-btn" data-tool="text" title="Text box (T) — double-click the page">T<span>Text</span></button>
       <button class="tool-btn" data-tool="image" title="Insert image (I)"><span class="mn-ic" data-icon="image"></span><span>Image</span></button>
       <button class="tool-btn" data-tool="shape-line" title="Straight line"><span class="mn-ic" data-icon="line"></span><span>Line</span></button>
@@ -317,16 +303,9 @@
       <button class="tool-btn" data-tool="shape-triangle" title="Triangle"><span class="mn-ic" data-icon="triangle"></span><span>Triangle</span></button>
       <button class="tool-btn" data-tool="lasso" title="Lasso — circle strokes to select"><span class="mn-ic" data-icon="lasso"></span><span>Lasso</span></button>
       <button class="tool-btn" data-tool="ruler" title="Ruler"><span class="mn-ic" data-icon="ruler"></span><span>Ruler</span></button>
-      <button class="tool-btn" data-tool="image" title="Insert image (I)">🖼️<span>Image</span></button>
-      <button class="tool-btn" data-tool="shape-line" title="Straight line">╱<span>Line</span></button>
-      <button class="tool-btn" data-tool="shape-rect" title="Rectangle">▭<span>Rectangle</span></button>
-      <button class="tool-btn" data-tool="shape-circle" title="Circle">○<span>Circle</span></button>
-      <button class="tool-btn" data-tool="shape-triangle" title="Triangle">△<span>Triangle</span></button>
-      <button class="tool-btn" data-tool="shape-arrow" title="Arrow">➜<span>Arrow</span></button>
-      <button class="tool-btn" data-tool="shape-star" title="Star">☆<span>Star</span></button>
-      <button class="tool-btn" data-tool="shape-heart" title="Heart">♡<span>Heart</span></button>
-      <button class="tool-btn" data-tool="lasso" title="Lasso — circle strokes to select">◌<span>Lasso</span></button>
-      <button class="tool-btn" data-tool="ruler" title="Ruler">📏<span>Ruler</span></button>
+      <button class="tool-btn" data-tool="shape-arrow" title="Arrow"><span class="mn-ic" data-icon="arrow"></span><span>Arrow</span></button>
+      <button class="tool-btn" data-tool="shape-star" title="Star"><span class="mn-ic" data-icon="star"></span><span>Star</span></button>
+      <button class="tool-btn" data-tool="shape-heart" title="Heart"><span class="mn-ic" data-icon="heart"></span><span>Heart</span></button>
     </div>
     <div class="tool-group nib-group hidden" id="nib-group">
       <label class="size-label" for="nib-select">Nib</label>
@@ -334,7 +313,7 @@
       <span class="nib-hint" title="Slow writing lays deep ink; fast flicks go lighter and shift hue">slow = deep · fast = light</span>
     </div>
     <div class="tool-group">
-      <button id="btn-beautify" class="tool-btn active" aria-pressed="true" title="Shape beautify: rough circle / rectangle / triangle / line / arrow / star / heart drawn with the pen snaps to a clean shape. Undo once to get the rough stroke back.">✨<span>Beautify</span></button>
+      <button id="btn-beautify" class="tool-btn active" aria-pressed="true" title="Shape beautify: rough circle / rectangle / triangle / line / arrow / star / heart drawn with the pen snaps to a clean shape. Undo once to get the rough stroke back."><span class="mn-ic" data-icon="sparkles"></span><span>Beautify</span></button>
       <button id="btn-undo" class="tool-btn" title="Undo (⌘Z)">↩</button>
       <button id="btn-redo" class="tool-btn" title="Redo (⌘⇧Z)">↪</button>
     </div>
@@ -358,9 +337,8 @@
   </div>
 
   <div class="nb-body">
-    <aside class="page-strip" id="page-strip">
     <aside id="toc-panel" class="toc-panel hidden" aria-label="Table of contents">
-      <div class="card-head"><h3>📑 Contents</h3>
+      <div class="card-head"><h3><span class="mn-ic" data-icon="list"></span> Contents</h3>
         <span class="row-gap">
           <button id="btn-toc-regen" class="pill-btn" title="Rebuild from page titles, headings and text boxes">↻ Regenerate</button>
           <button id="btn-toc-close" class="icon-btn" title="Close contents">×</button>
@@ -369,7 +347,7 @@
       <div id="toc-list" class="toc-list"></div>
       <p class="muted small">Built from page titles, headings and text boxes. Click an entry to jump to its page.</p>
     </aside>
-    <aside class="page-strip">
+    <aside class="page-strip" id="page-strip">
       <div class="card-head"><h3>Pages</h3><button id="btn-add-page" class="icon-btn" title="Add page">＋</button></div>
       <div id="page-list" class="page-list"></div>
       <button id="btn-add-page-pdf" class="pill-btn">＋ Page from PDF</button>
@@ -429,8 +407,7 @@
     </div>
     <div class="tool-group">
       <button id="btn-wb-image" class="tool-btn" title="Insert image"><span class="mn-ic" data-icon="image"></span><span>Image</span></button>
-      <button id="btn-wb-image" class="tool-btn" title="Insert image">🖼️<span>Image</span></button>
-      <button id="btn-wb-beautify" class="tool-btn active" aria-pressed="true" title="Shape beautify: rough shapes drawn with the pen snap clean. Undo once to get the rough stroke back.">✨<span>Beautify</span></button>
+      <button id="btn-wb-beautify" class="tool-btn active" aria-pressed="true" title="Shape beautify: rough shapes drawn with the pen snap clean. Undo once to get the rough stroke back."><span class="mn-ic" data-icon="sparkles"></span><span>Beautify</span></button>
       <button id="wb-undo" class="tool-btn" title="Undo">↩</button>
       <button id="wb-redo" class="tool-btn" title="Redo">↪</button>
       <button id="wb-clear" class="tool-btn" title="Clear the whole board"><span class="mn-ic" data-icon="trash"></span></button>
@@ -466,7 +443,7 @@
     <span id="reading-title" class="reading-title">Reading</span>
     <span id="reading-page-label" class="reading-page-label"></span>
     <span class="reading-spacer"></span>
-    <button id="btn-reading-sound" class="pill-btn" title="Page-turn sound on/off">🔊 Sound on</button>
+    <button id="btn-reading-sound" class="pill-btn" title="Page-turn sound on/off"><span class="mn-ic" data-icon="volume"></span> Sound on</button>
     <button id="btn-reading-exit" class="pill-btn solid" title="Back to writing (Esc)">✕ Exit reading</button>
   </div>
   <div class="reading-stage" id="reading-stage">

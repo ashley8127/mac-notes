@@ -57,7 +57,7 @@
     if (deps && deps.onDecorations) deps.onDecorations(next.decorations || []);
     if (!quiet && fresh.length && deps) {
       var b = fresh[0];
-      deps.toast('🏆 Badge unlocked: ' + b.name + ' — ' + b.decorName + ' appeared in your room!');
+ deps.toast('Badge unlocked:'+ b.name +'—'+ b.decorName +'appeared in your room!');
     }
     renderPrompt();
     var panel = document.getElementById('journey-body');
@@ -89,7 +89,7 @@
     if (!show || box.dataset.built) return;
     box.dataset.built = '1';
     box.innerHTML = '';
-    box.appendChild(el('span', 'mood-prompt-text', '🌸 How are you feeling today?'));
+ box.appendChild(el('span','mood-prompt-text','How are you feeling today?'));
     var faces = el('span', 'mood-prompt-faces');
     (summary.moods || []).forEach(function (m) {
       var btn = el('button', 'mood-face-btn', m.face);
@@ -145,7 +145,7 @@
         var next = await call('record', 'timer', elapsedMin);
         applySummary(next);
         deps.toast(completed
-          ? '🎉 Focus session done — ' + elapsedMin + ' minutes logged.'
+ ?'Focus session done —'+ elapsedMin +'minutes logged.'
           : 'Focus time logged: ' + elapsedMin + ' minutes.');
       } catch (e) { deps.toast(e.message); }
     } else if (!completed) {
@@ -178,12 +178,12 @@
     var stats = summary.stats;
     var chips = el('div', 'journey-stats');
     chips.append(
-      statChip('🔥', stats.currentStreak, 'day streak'),
-      statChip('📅', stats.studyDays, 'study days'),
-      statChip('📄', stats.pages, 'pages'),
-      statChip('🃏', stats.flashcards, 'flashcards'),
+ statChip('', stats.currentStreak,'day streak'),
+ statChip('', stats.studyDays,'study days'),
+ statChip('', stats.pages,'pages'),
+ statChip('', stats.flashcards,'flashcards'),
       statChip('⏰', stats.timerHours + 'h', 'focus time'),
-      statChip('🌸', stats.moodDays, 'mood check-ins'),
+ statChip('', stats.moodDays,'mood check-ins'),
     );
     body.appendChild(chips);
     body.appendChild(el('p', 'muted small',
@@ -193,7 +193,7 @@
     var grid = el('div', 'badge-grid');
     summary.badges.forEach(function (b) {
       var card = el('div', 'badge-card' + (b.unlocked ? ' unlocked' : ' locked'));
-      card.appendChild(el('div', 'badge-icon', b.unlocked ? b.icon : '🔒'));
+ card.appendChild(el('div','badge-icon', b.unlocked ? b.icon :''));
       var text = el('div', 'badge-text');
       text.appendChild(el('b', null, b.name));
       text.appendChild(el('small', 'muted',
@@ -327,12 +327,12 @@
     var actions = el('div', 'row-gap');
     var save = el('button', 'pill-btn solid', 'Save check-in');
     save.onclick = async function () {
-      if (!picked) { deps.toast('Pick a face first 🌸'); return; }
+ if (!picked) { deps.toast('Pick a face first'); return; }
       try {
         var nextSummary = await call('setMood', moodSelected, picked, note.value);
         await loadMoodMonth();
         applySummary(nextSummary);
-        deps.toast('Mood saved 🌸');
+ deps.toast('Mood saved');
       } catch (e) { deps.toast(e.message); }
     };
     actions.appendChild(save);
@@ -362,7 +362,7 @@
       return;
     }
     var tabs = el('div', 'row-gap journey-tabs');
-    [['badges', '🏆 Badges'], ['mood', '🌸 Mood diary']].forEach(function (pair) {
+ [['badges','Badges'], ['mood','Mood diary']].forEach(function (pair) {
       var btn = el('button', 'choice' + (tab === pair[0] ? ' selected' : ''), pair[1]);
       btn.onclick = async function () {
         tab = pair[0];
