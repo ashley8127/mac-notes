@@ -425,7 +425,11 @@ input[type=color].swatch-input{width:27px;height:27px;padding:1px;border-radius:
 .modal-actions .pill-btn{max-width:100%;white-space:normal;text-align:center;overflow-wrap:anywhere}
 @media(max-width:460px){.modal-actions .pill-btn{flex:1 1 0}}
 .palette-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;
-  max-height:min(44vh,349px);overflow-y:auto;overflow-x:hidden;padding:6px 4px}
+  max-height:min(44vh,349px);overflow-y:auto;overflow-x:hidden;padding:6px 4px;
+  scrollbar-width:none}
+/* No chunky scrollbar inside the dialog palette picker (owner round 4);
+   the list still scrolls by wheel/trackpad and selected scrolls into view. */
+.palette-list::-webkit-scrollbar{display:none;width:0;height:0}
 .palette-option{display:flex;align-items:center;gap:10px;border:2px solid var(--border);background:var(--input);
   border-radius:15px;padding:9px 11px;text-align:left;color:var(--text);min-width:0}
 .palette-option:hover{border-color:var(--accent)}
