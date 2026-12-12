@@ -6,9 +6,15 @@
    the open notebook. All network + key handling lives in the main
    process (main/ai.js); this file only renders UI and passes note
    text / a page image over IPC when the owner presses an AI button.
-   Generated flashcard/quiz sets are saved to
+   Flashcard sets are saved to
    localStorage['macnotes-flashcard-sets'] so the desk stack in the
-   room (Flashcard sets) can list and re-open them later.
+   room (Flashcard sets) can list and re-open them later. Sets live
+   in folders (localStorage['macnotes-flashcard-folders'], ~10 sets
+   per folder, like files in a folder); AI-generated sets and sets
+   from deleted folders sit in "Loose sets". The owner can also add
+   a set by hand with a 4-line-per-card template (word /
+   pronunciation / meaning / example, cards split by a blank line)
+   and pick the set's colour.
    Zero setup by default: Mie provisions ai-config.json on the Mac
    (Gemini + gemini-3.5-flash). Settings → AI additionally lets the
    owner switch provider, endpoint, model and key; the saved key
@@ -67,21 +73,69 @@
     return collectNotebookText(nb);
   }
 
-  /* ---------------- saved flashcard sets ----------------
-     Every generated set is persisted (newest first, capped) so it
-     shows up in the Flashcard sets library on the desk. Storage is
-     renderer localStorage, like the theme and pen settings. */
+  /* ---------------- saved flashcard sets + folders ----------------
+     Every set is persisted (newest first, capped) so it shows up in
+     the Flashcard sets library on the desk. Storage is renderer
+     localStorage, like the theme and pen settings.
+
+     Folders are "books" on the desk: each holds up to
+     FLASHCARD_FOLDER_SET_CAP sets, like files in a folder. A set
+     points at its folder with folderId; sets without one (every
+     AI-generated set, and sets whose folder was deleted) are shown
+     under "Loose sets" so nothing ever disappears. Old stored sets
+     (front/back cards only, no folderId/colour/source) normalize
+     into that shape unchanged, and manual vocabulary cards keep a
+     derived front/back so older builds still read them. */
   var FLASHCARD_STORAGE_KEY = 'macnotes-flashcard-sets';
-  var FLASHCARD_SET_CAP = 50;
+  var FLASHCARD_FOLDER_STORAGE_KEY = 'macnotes-flashcard-folders';
+  var FLASHCARD_SET_CAP = 200;
+  var FLASHCARD_FOLDER_CAP = 50;
+  var FLASHCARD_FOLDER_SET_CAP = 10; // ~10 sets per folder/book
+  var FLASHCARD_CARD_CAP = 100;
+  var FLASHCARD_COLORS = ['#E88CA0', '#F2B183', '#EFD08A', '#A8DFCF',
+    '#8FB8DD', '#CEB5D4', '#F3C6D3', '#9DB89A', '#63A8B0', '#DE8FA3'];
+  var FLASHCARD_DEFAULT_COLOR = FLASHCARD_COLORS[0];
 
   function cleanText(v, cap) {
     return String(v == null ? '' : v).trim().slice(0, cap || 2000);
   }
+  /* A stored colour must be a plain #rrggbb (it is painted into
+     styles); anything else falls back to a stable colour picked
+     from the palette by the seed text, so old sets still get one. */
+  function normalizeFlashcardColor(v, seed) {
+    var hex = String(v == null ? '' : v).trim();
+    if (/^#[0-9a-fA-F]{6}$/.test(hex)) return hex.toUpperCase();
+    var text = String(seed || '');
+    var hash = 0;
+    for (var i = 0; i < text.length; i++) hash = (hash * 31 + text.charCodeAt(i)) >>> 0;
+    return FLASHCARD_COLORS[hash % FLASHCARD_COLORS.length];
+  }
   function normalizeCards(cards) {
     if (!Array.isArray(cards)) return [];
     return cards.map(function (c) {
-      return { front: cleanText(c && c.front), back: cleanText(c && c.back) };
-    }).filter(function (c) { return c.front || c.back; }).slice(0, 100);
+      var card = { front: cleanText(c && c.front), back: cleanText(c && c.back) };
+      /* Manual vocabulary cards carry the four template fields; the
+         front (word + pronunciation) and back (meaning + example)
+         are derived when missing so the card still reads as a plain
+         front/back card everywhere else. */
+      var word = cleanText(c && c.word, 500);
+      var pronunciation = cleanText(c && c.pronunciation, 500);
+      var meaning = cleanText(c && c.meaning);
+      var example = cleanText(c && c.example);
+      if (word || pronunciation || meaning || example) {
+        card.word = word;
+        card.pronunciation = pronunciation;
+        card.meaning = meaning;
+        card.example = example;
+        if (!card.front) {
+          card.front = [word, pronunciation].filter(Boolean).join('\n');
+        }
+        if (!card.back) {
+          card.back = [meaning, example].filter(Boolean).join('\n');
+        }
+      }
+      return card;
+    }).filter(function (c) { return c.front || c.back; }).slice(0, FLASHCARD_CARD_CAP);
   }
   function normalizeQuiz(quiz) {
     if (!Array.isArray(quiz)) return [];
@@ -107,11 +161,16 @@
     var quiz = normalizeQuiz(raw.quiz);
     if (!cards.length && !quiz.length) return null;
     var createdAt = Number(raw.createdAt);
+    var title = cleanText(raw.title, 200) || 'Flashcard set';
+    var manual = raw.source === 'manual' || raw.scope === 'manual';
     return {
       id: cleanText(raw.id, 80) ||
         ('set-' + Date.now() + '-' + Math.random().toString(36).slice(2, 9)),
-      title: cleanText(raw.title, 200) || 'Flashcard set',
-      scope: raw.scope === 'page' ? 'page' : 'notebook',
+      title: title,
+      scope: manual ? 'manual' : (raw.scope === 'page' ? 'page' : 'notebook'),
+      source: manual ? 'manual' : 'ai',
+      folderId: cleanText(raw.folderId, 80) || null,
+      color: normalizeFlashcardColor(raw.color, title),
       createdAt: isFinite(createdAt) && createdAt > 0 ? createdAt : Date.now(),
       cards: cards,
       quiz: quiz,
@@ -125,6 +184,33 @@
       .filter(function (set) { return !!set; })
       .sort(function (a, b) { return b.createdAt - a.createdAt; })
       .slice(0, FLASHCARD_SET_CAP);
+  }
+  function normalizeFlashcardFolder(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    var name = cleanText(raw.name || raw.title, 120);
+    if (!name) return null;
+    var createdAt = Number(raw.createdAt);
+    return {
+      id: cleanText(raw.id, 80) ||
+        ('folder-' + Date.now() + '-' + Math.random().toString(36).slice(2, 9)),
+      name: name,
+      color: normalizeFlashcardColor(raw.color, name),
+      createdAt: isFinite(createdAt) && createdAt > 0 ? createdAt : Date.now(),
+    };
+  }
+  function parseFlashcardFolders(raw) {
+    var parsed;
+    try { parsed = JSON.parse(raw || '[]'); } catch (e) { return []; }
+    if (!Array.isArray(parsed)) return [];
+    var seen = {};
+    return parsed.map(normalizeFlashcardFolder)
+      .filter(function (folder) {
+        if (!folder || seen[folder.id]) return false;
+        seen[folder.id] = true;
+        return true;
+      })
+      .sort(function (a, b) { return a.createdAt - b.createdAt; })
+      .slice(0, FLASHCARD_FOLDER_CAP);
   }
   function flashcardStorage() {
     try {
@@ -146,15 +232,51 @@
       return true;
     } catch (e) { return false; }
   }
+  function listFlashcardFolders() {
+    var store = flashcardStorage();
+    if (!store) return [];
+    try { return parseFlashcardFolders(store.getItem(FLASHCARD_FOLDER_STORAGE_KEY)); }
+    catch (e) { return []; }
+  }
+  function writeFlashcardFolders(folders) {
+    var store = flashcardStorage();
+    if (!store) return false;
+    try {
+      store.setItem(FLASHCARD_FOLDER_STORAGE_KEY,
+        JSON.stringify(folders.slice(0, FLASHCARD_FOLDER_CAP)));
+      return true;
+    } catch (e) { return false; }
+  }
+  function notifyFlashcardSetsChanged(count) {
+    if (deps && typeof deps.onFlashcardSetsChanged === 'function') {
+      try { deps.onFlashcardSetsChanged(count); } catch (e) { /* host */ }
+    }
+  }
+  /* Sets in one folder (folderId null = loose sets), newest first.
+     A folderId that no longer exists counts as loose, never lost. */
+  function flashcardSetsInFolder(folderId, sets, folders) {
+    var all = sets || listFlashcardSets();
+    if (folderId) return all.filter(function (s) { return s.folderId === folderId; });
+    var known = {};
+    (folders || listFlashcardFolders()).forEach(function (f) { known[f.id] = true; });
+    return all.filter(function (s) { return !s.folderId || !known[s.folderId]; });
+  }
   function saveFlashcardSet(input) {
     var set = normalizeFlashcardSet(input);
     if (!set) return null;
-    var sets = listFlashcardSets().filter(function (s) { return s.id !== set.id; });
+    var sets = listFlashcardSets();
+    var existing = sets.some(function (s) { return s.id === set.id; });
+    /* Refuse rather than silently dropping the oldest set / an
+       11th set in a folder: the caller tells the owner instead. */
+    if (!existing && sets.length >= FLASHCARD_SET_CAP) return null;
+    if (set.folderId &&
+        flashcardSetsInFolder(set.folderId, sets).filter(function (s) {
+          return s.id !== set.id;
+        }).length >= FLASHCARD_FOLDER_SET_CAP) return null;
+    sets = sets.filter(function (s) { return s.id !== set.id; });
     sets.unshift(set);
     if (!writeFlashcardSets(sets)) return null;
-    if (deps && typeof deps.onFlashcardSetsChanged === 'function') {
-      try { deps.onFlashcardSetsChanged(listFlashcardSets().length); } catch (e) { /* host */ }
-    }
+    notifyFlashcardSetsChanged(listFlashcardSets().length);
     return set;
   }
   function deleteFlashcardSet(id) {
@@ -162,10 +284,146 @@
     var next = sets.filter(function (s) { return s.id !== id; });
     if (next.length === sets.length) return false;
     var ok = writeFlashcardSets(next);
-    if (ok && deps && typeof deps.onFlashcardSetsChanged === 'function') {
-      try { deps.onFlashcardSetsChanged(next.length); } catch (e) { /* host */ }
-    }
+    if (ok) notifyFlashcardSetsChanged(next.length);
     return ok;
+  }
+  function createFlashcardFolder(name) {
+    var folders = listFlashcardFolders();
+    if (folders.length >= FLASHCARD_FOLDER_CAP) return null;
+    var folder = normalizeFlashcardFolder({
+      name: name,
+      color: FLASHCARD_COLORS[folders.length % FLASHCARD_COLORS.length],
+    });
+    if (!folder) return null;
+    folders.push(folder);
+    if (!writeFlashcardFolders(folders)) return null;
+    return folder;
+  }
+  function renameFlashcardFolder(id, name) {
+    var clean = cleanText(name, 120);
+    if (!clean) return null;
+    var folders = listFlashcardFolders();
+    var folder = null;
+    folders.forEach(function (f) { if (f.id === id) folder = f; });
+    if (!folder) return null;
+    folder.name = clean;
+    if (!writeFlashcardFolders(folders)) return null;
+    return folder;
+  }
+  /* Deleting a folder never deletes its sets: they become loose. */
+  function deleteFlashcardFolder(id) {
+    var folders = listFlashcardFolders();
+    var next = folders.filter(function (f) { return f.id !== id; });
+    if (next.length === folders.length) return null;
+    var sets = listFlashcardSets();
+    var moved = 0;
+    sets.forEach(function (s) {
+      if (s.folderId === id) { s.folderId = null; moved++; }
+    });
+    if (moved && !writeFlashcardSets(sets)) return null;
+    if (!writeFlashcardFolders(next)) return null;
+    return { deleted: true, moved: moved };
+  }
+
+  /* ---------------- manual set template ----------------
+     One card = exactly 4 lines, cards split by a blank line:
+       word
+       pronunciation
+       meaning
+       example
+       <blank line>
+       next word
+       ...
+     Returns {cards, errors, warnings, ok}; every error/warning
+     names the 1-based line it is about so the owner can fix the
+     exact line. Cards with a wrong line count are left out of
+     `cards` (and block saving) instead of being guessed at. */
+  function parseFlashcardTemplate(text) {
+    var errors = [];
+    var warnings = [];
+    var cards = [];
+    var blocks = [];
+    var block = [];
+    String(text == null ? '' : text).replace(/\r\n?/g, '\n')
+      .split('\n').forEach(function (raw, i) {
+        var line = raw.trim();
+        if (!line) {
+          if (block.length) { blocks.push(block); block = []; }
+          return;
+        }
+        block.push({ line: i + 1, text: line });
+      });
+    if (block.length) blocks.push(block);
+    if (!blocks.length) {
+      errors.push({ line: 1, message: 'No cards yet — type at least one card: ' +
+        '4 lines (word / pronunciation / meaning / example).' });
+      return { cards: cards, errors: errors, warnings: warnings, ok: false };
+    }
+    if (blocks.length > FLASHCARD_CARD_CAP) {
+      errors.push({ line: blocks[FLASHCARD_CARD_CAP][0].line,
+        message: 'Too many cards — a set holds at most ' + FLASHCARD_CARD_CAP +
+          ' cards. Split the rest into another set.' });
+    }
+    var seenWords = {};
+    blocks.slice(0, FLASHCARD_CARD_CAP).forEach(function (lines, idx) {
+      var first = lines[0].line;
+      var last = lines[lines.length - 1].line;
+      if (lines.length !== 4) {
+        errors.push({ line: first, endLine: last, card: idx + 1,
+          message: 'Card ' + (idx + 1) + ' (line' + (first === last ? ' ' + first :
+            's ' + first + '–' + last) + ') has ' + lines.length +
+            (lines.length === 1 ? ' line' : ' lines') +
+            ' — each card needs exactly 4 lines: word / pronunciation / ' +
+            'meaning / example, then a blank line before the next card.' });
+        return;
+      }
+      var word = lines[0].text;
+      var key = word.toLowerCase();
+      if (seenWords[key]) {
+        warnings.push({ line: first, card: idx + 1,
+          message: 'Card ' + (idx + 1) + ' (line ' + first + '): “' + word +
+            '” already appears on line ' + seenWords[key] + '.' });
+      } else {
+        seenWords[key] = first;
+      }
+      cards.push({
+        word: word,
+        pronunciation: lines[1].text,
+        meaning: lines[2].text,
+        example: lines[3].text,
+        front: word + '\n' + lines[1].text,
+        back: lines[2].text + '\n' + lines[3].text,
+      });
+    });
+    return { cards: cards, errors: errors, warnings: warnings,
+      ok: !errors.length && cards.length > 0 };
+  }
+  /* Add a hand-typed set into a folder. Returns {set} on success or
+     {error, errors?} with a message the UI can show as-is. */
+  function addManualFlashcardSet(input) {
+    input = input || {};
+    var folderId = cleanText(input.folderId, 80) || null;
+    if (folderId && !listFlashcardFolders().some(function (f) { return f.id === folderId; })) {
+      return { error: 'That folder no longer exists — go back and pick a folder again.' };
+    }
+    if (folderId &&
+        flashcardSetsInFolder(folderId).length >= FLASHCARD_FOLDER_SET_CAP) {
+      return { error: 'This folder already holds ' + FLASHCARD_FOLDER_SET_CAP +
+        ' sets — make a new folder for more.' };
+    }
+    var parsed = parseFlashcardTemplate(input.text);
+    if (!parsed.ok) {
+      return { error: 'Fix the highlighted lines first, then save.', errors: parsed.errors };
+    }
+    var set = saveFlashcardSet({
+      title: cleanText(input.title, 200) || 'Vocabulary set',
+      scope: 'manual', source: 'manual',
+      folderId: folderId,
+      color: input.color,
+      cards: parsed.cards, quiz: [],
+    });
+    if (!set) return { error: 'Could not save the set on this Mac — storage may be full.' };
+    return { set: set, warnings: parsed.warnings };
   }
 
   /* ---------------- small helpers ---------------- */
@@ -464,7 +722,7 @@
     result.innerHTML = '';
     if (opts.saved) {
       result.appendChild(el('p', 'muted small ai-saved-note',
-       'Saved to Flashcard sets — find it on the book stack on your desk. '));
+       'Saved to Flashcard sets (Loose sets) — find it on the book stack on your desk. '));
     }
     var tabs = el('div', 'row-gap ai-actions');
     var cardsTab = el('button', 'choice', ' Flashcards (' + cards.length + ')');
@@ -540,12 +798,37 @@
       flip.title = 'Click to flip';
       var inner = el('div', 'ai-flip-inner');
       var front = el('div', 'ai-flip-face ai-flip-front');
-      front.appendChild(el('span', 'ai-flip-label', 'Question'));
-      front.appendChild(el('p', null, card.front));
-      front.appendChild(el('span', 'muted small', 'Click to flip ↻'));
       var back = el('div', 'ai-flip-face ai-flip-back');
-      back.appendChild(el('span', 'ai-flip-label', 'Answer'));
-      back.appendChild(el('p', null, card.back));
+      if (opts.color) {
+        /* The set's chosen colour tints both faces. */
+        front.style.borderColor = opts.color;
+        back.style.borderColor = opts.color;
+        front.style.background =
+          'linear-gradient(150deg, ' + opts.color + '40, var(--card))';
+        back.style.background =
+          'linear-gradient(150deg, ' + opts.color + '59, var(--accent-soft))';
+      }
+      if (card.word || card.meaning) {
+        /* Vocabulary card: front = word + pronunciation,
+           back = meaning + example. */
+        front.appendChild(el('span', 'ai-flip-label', 'Word'));
+        front.appendChild(el('p', 'ai-card-word', card.word || card.front));
+        if (card.pronunciation) {
+          front.appendChild(el('span', 'ai-card-pron', card.pronunciation));
+        }
+        front.appendChild(el('span', 'muted small', 'Click to flip ↻'));
+        back.appendChild(el('span', 'ai-flip-label', 'Meaning'));
+        back.appendChild(el('p', null, card.meaning || card.back));
+        if (card.example) {
+          back.appendChild(el('p', 'ai-card-example', card.example));
+        }
+      } else {
+        front.appendChild(el('span', 'ai-flip-label', 'Question'));
+        front.appendChild(el('p', null, card.front));
+        front.appendChild(el('span', 'muted small', 'Click to flip ↻'));
+        back.appendChild(el('span', 'ai-flip-label', 'Answer'));
+        back.appendChild(el('p', null, card.back));
+      }
       inner.append(front, back);
       flip.appendChild(inner);
       flip.onclick = function () {
@@ -630,69 +913,426 @@
   }
 
   /* ---------------- Flashcard sets library ----------------
-     Opened from the book/card stack on the desk. Lists every saved
-     AI-generated set; Study re-opens the flip cards + quiz. */
+     Opened from the book/card stack on the desk. Folders ("books")
+     hold ~10 sets each; loose sets (AI-made, or from a deleted
+     folder) get their own shelf so nothing is hidden. Inside a
+     folder the owner adds a set by hand (template + colour), and
+     Study re-opens the flip cards + quiz. */
   function flashcardSetMeta(set) {
     var parts = [];
     if (set.cards.length) parts.push(set.cards.length + (set.cards.length === 1 ? ' card' : ' cards'));
     if (set.quiz.length) parts.push(set.quiz.length + (set.quiz.length === 1 ? ' quiz question' : ' quiz questions'));
-    parts.push(set.scope === 'page' ? 'from one page' : 'whole notebook');
+    parts.push(set.source === 'manual' ? 'added by you' :
+      (set.scope === 'page' ? 'AI · from one page' : 'AI · whole notebook'));
     parts.push(new Date(set.createdAt).toLocaleDateString('en-GB',
       { day: 'numeric', month: 'short', year: 'numeric' }));
     return parts.join(' · ');
   }
+  var FLASHCARD_TEMPLATE_EXAMPLE =
+    'apple\n/AP-uhl/\na round fruit with red or green skin\n' +
+    'She eats an apple every morning.\n\n' +
+    'library\n/LY-brer-ee/\na place where you can borrow books\n' +
+    'The library closes at nine tonight.';
   function openFlashcardLibrary() {
     var modal = deps.openModal(' Flashcard sets',
-     'Sets the AI made for you, saved on this Mac. Pick one to study again.', true);
+     'Folders on your desk, each holding about ' + FLASHCARD_FOLDER_SET_CAP +
+     ' sets. Open a folder to study or add a set of your own.', true);
     var close = el('button', 'pill-btn', '← Back to room');
     close.onclick = deps.closeModal;
     modal.actions.appendChild(close);
 
-    function renderList() {
+    function shortLabel(name) {
+      return name.length > 26 ? name.slice(0, 25) + '…' : name;
+    }
+    function folderById(id) {
+      var found = null;
+      listFlashcardFolders().forEach(function (f) { if (f.id === id) found = f; });
+      return found;
+    }
+    function headRow(backLabel, onBack, titleText, metaText, color) {
+      var head = el('div', 'row-gap ai-actions study-head');
+      var back = el('button', 'pill-btn', backLabel);
+      back.onclick = onBack;
+      head.appendChild(back);
+      if (color) {
+        var dot = el('span', 'study-color-dot');
+        dot.style.background = color;
+        head.appendChild(dot);
+      }
+      head.appendChild(el('b', 'study-head-title', titleText));
+      if (metaText) head.appendChild(el('span', 'muted small', metaText));
+      return head;
+    }
+
+    /* ----- shelf of folders ----- */
+    function renderFolders(showNewFolder) {
       modal.body.innerHTML = '';
+      var folders = listFlashcardFolders();
       var sets = listFlashcardSets();
-      if (!sets.length) {
+      var loose = flashcardSetsInFolder(null, sets, folders);
+
+      var toolbar = el('div', 'row-gap ai-actions');
+      var newFolderBtn = el('button', 'pill-btn solid', '+ New folder');
+      toolbar.appendChild(newFolderBtn);
+      toolbar.appendChild(el('span', 'muted small',
+        folders.length + (folders.length === 1 ? ' folder' : ' folders') +
+        ' · ' + sets.length + (sets.length === 1 ? ' set' : ' sets')));
+      modal.body.appendChild(toolbar);
+
+      var formSlot = el('div');
+      modal.body.appendChild(formSlot);
+      function showFolderForm() {
+        formSlot.innerHTML = '';
+        var form = el('div', 'study-inline-form');
+        var input = el('input', 'study-name-input');
+        input.type = 'text';
+        input.placeholder = 'Folder name, e.g. English for IT';
+        input.maxLength = 120;
+        var create = el('button', 'pill-btn solid', 'Create folder');
+        var cancel = el('button', 'pill-btn', 'Cancel');
+        var error = el('p', 'study-form-error hidden');
+        function submit() {
+          var folder = createFlashcardFolder(input.value);
+          if (!folder) {
+            error.textContent = input.value.trim()
+              ? 'Could not create the folder — you may already have ' +
+                FLASHCARD_FOLDER_CAP + ' folders.'
+              : 'Give the folder a name first.';
+            error.classList.remove('hidden');
+            input.focus();
+            return;
+          }
+          deps.toast('Folder “' + folder.name + '” created');
+          renderFolder(folder.id);
+        }
+        create.onclick = submit;
+        cancel.onclick = function () { formSlot.innerHTML = ''; };
+        input.addEventListener('keydown', function (e) {
+          if (e.key === 'Enter') submit();
+          if (e.key === 'Escape') formSlot.innerHTML = '';
+        });
+        form.append(input, create, cancel);
+        formSlot.append(form, error);
+        input.focus();
+      }
+      newFolderBtn.onclick = showFolderForm;
+
+      if (!folders.length && !loose.length) {
         var empty = el('div', 'ai-empty study-empty');
         empty.appendChild(el('p', null, 'No flashcard sets yet. '));
         empty.appendChild(el('p', 'muted',
-         'Open a notebook, tap  AI, then “Flashcards & quiz” — the set you make will be saved here on the desk stack.'));
+         'Make a folder above, then add your own set inside it — or open a ' +
+         'notebook, tap  AI, then “Flashcards & quiz” and the AI set will ' +
+         'be saved here under Loose sets.'));
+        modal.body.appendChild(empty);
+        if (showNewFolder) showFolderForm();
+        return;
+      }
+
+      var grid = el('div', 'study-folder-grid');
+      folders.forEach(function (folder) {
+        var count = flashcardSetsInFolder(folder.id, sets, folders).length;
+        var card = el('button', 'study-folder-card');
+        card.type = 'button';
+        var spine = el('span', 'study-folder-spine');
+        spine.style.background = folder.color;
+        var text = el('span', 'study-folder-text');
+        text.appendChild(el('b', null, folder.name));
+        text.appendChild(el('small', 'muted',
+          count + ' / ' + FLASHCARD_FOLDER_SET_CAP + ' sets'));
+        card.append(spine, text);
+        card.onclick = function () { renderFolder(folder.id); };
+        grid.appendChild(card);
+      });
+      if (loose.length) {
+        var looseCard = el('button', 'study-folder-card study-folder-loose');
+        looseCard.type = 'button';
+        var looseSpine = el('span', 'study-folder-spine');
+        looseSpine.style.background = 'var(--border)';
+        var looseText = el('span', 'study-folder-text');
+        looseText.appendChild(el('b', null, 'Loose sets'));
+        looseText.appendChild(el('small', 'muted', loose.length +
+          (loose.length === 1 ? ' set' : ' sets') +
+          ' · AI-made, or from a deleted folder'));
+        looseCard.append(looseSpine, looseText);
+        looseCard.onclick = function () { renderFolder(null); };
+        grid.appendChild(looseCard);
+      }
+      modal.body.appendChild(grid);
+      if (showNewFolder) showFolderForm();
+    }
+
+    /* ----- one folder (folderId null = Loose sets) ----- */
+    function renderFolder(folderId) {
+      modal.body.innerHTML = '';
+      var folder = folderId ? folderById(folderId) : null;
+      if (folderId && !folder) { renderFolders(); return; }
+      var sets = flashcardSetsInFolder(folderId);
+      var full = !!folder && sets.length >= FLASHCARD_FOLDER_SET_CAP;
+      modal.body.appendChild(headRow('‹ All folders', function () { renderFolders(); },
+        folder ? folder.name : 'Loose sets',
+        folder ? sets.length + ' / ' + FLASHCARD_FOLDER_SET_CAP + ' sets'
+               : sets.length + (sets.length === 1 ? ' set' : ' sets'),
+        folder ? folder.color : null));
+
+      var actions = el('div', 'row-gap ai-actions');
+      if (folder) {
+        var newSet = el('button', 'pill-btn solid', '+ New set');
+        newSet.disabled = full;
+        newSet.onclick = function () { renderNewSet(folder.id); };
+        actions.appendChild(newSet);
+        if (full) {
+          actions.appendChild(el('span', 'muted small',
+            'This folder is full (' + FLASHCARD_FOLDER_SET_CAP +
+            ' sets) — make a new folder for more.'));
+        }
+        var rename = el('button', 'pill-btn', 'Rename folder');
+        rename.onclick = function () { showRenameForm(); };
+        var delFolder = el('button', 'pill-btn danger', 'Delete folder');
+        delFolder.onclick = function () {
+          var msg = sets.length
+            ? 'Delete the folder “' + folder.name + '”? Its ' + sets.length +
+              (sets.length === 1 ? ' set moves' : ' sets move') +
+              ' to Loose sets — no cards are deleted.'
+            : 'Delete the empty folder “' + folder.name + '”?';
+          if (typeof window !== 'undefined' && window.confirm &&
+              !window.confirm(msg)) return;
+          var out = deleteFlashcardFolder(folder.id);
+          if (!out) { deps.toast('Could not delete the folder'); return; }
+          deps.toast(out.moved
+            ? 'Folder deleted — ' + out.moved +
+              (out.moved === 1 ? ' set is' : ' sets are') + ' in Loose sets'
+            : 'Folder deleted');
+          renderFolders();
+        };
+        actions.append(rename, delFolder);
+      } else {
+        actions.appendChild(el('span', 'muted small',
+          'AI-made sets live here. Add your own sets inside a folder.'));
+      }
+      modal.body.appendChild(actions);
+
+      var formSlot = el('div');
+      modal.body.appendChild(formSlot);
+      function showRenameForm() {
+        formSlot.innerHTML = '';
+        var form = el('div', 'study-inline-form');
+        var input = el('input', 'study-name-input');
+        input.type = 'text';
+        input.value = folder.name;
+        input.maxLength = 120;
+        var save = el('button', 'pill-btn solid', 'Save name');
+        var cancel = el('button', 'pill-btn', 'Cancel');
+        var error = el('p', 'study-form-error hidden');
+        function submit() {
+          if (!renameFlashcardFolder(folder.id, input.value)) {
+            error.textContent = 'Give the folder a name first.';
+            error.classList.remove('hidden');
+            input.focus();
+            return;
+          }
+          deps.toast('Folder renamed');
+          renderFolder(folder.id);
+        }
+        save.onclick = submit;
+        cancel.onclick = function () { formSlot.innerHTML = ''; };
+        input.addEventListener('keydown', function (e) {
+          if (e.key === 'Enter') submit();
+          if (e.key === 'Escape') formSlot.innerHTML = '';
+        });
+        form.append(input, save, cancel);
+        formSlot.append(form, error);
+        input.focus();
+        input.select();
+      }
+
+      if (!sets.length) {
+        var empty = el('div', 'ai-empty study-empty');
+        empty.appendChild(el('p', null, folder
+          ? 'This folder is empty. Tap “+ New set” and type your cards ' +
+            'with the template — word, pronunciation, meaning, example.'
+          : 'No loose sets right now.'));
         modal.body.appendChild(empty);
         return;
       }
       var list = el('div', 'study-set-list');
       sets.forEach(function (set) {
         var row = el('div', 'study-set-row');
+        var spine = el('span', 'study-set-spine');
+        spine.style.background = set.color;
         var grow = el('div', 'grow');
         grow.appendChild(el('b', null, set.title));
         grow.appendChild(el('small', 'muted', flashcardSetMeta(set)));
         var study = el('button', 'pill-btn solid', 'Study');
-        study.onclick = function () { renderSet(set); };
+        study.onclick = function () { renderSet(set, folderId); };
         var del = el('button', 'pill-btn danger', 'Delete');
         del.onclick = function () {
           if (typeof window !== 'undefined' && window.confirm &&
               !window.confirm('Delete the flashcard set “' + set.title + '”?')) return;
           deleteFlashcardSet(set.id);
           deps.toast('Flashcard set deleted');
-          renderList();
+          renderFolder(folderId);
         };
-        row.append(grow, study, del);
+        row.append(spine, grow, study, del);
         list.appendChild(row);
       });
       modal.body.appendChild(list);
     }
-    function renderSet(set) {
+
+    /* ----- add a set by hand, inside a folder ----- */
+    function renderNewSet(folderId) {
+      var folder = folderById(folderId);
+      if (!folder) { renderFolders(); return; }
       modal.body.innerHTML = '';
-      var head = el('div', 'row-gap ai-actions');
-      var back = el('button', 'pill-btn', '‹ All sets');
-      back.onclick = renderList;
-      head.append(back, el('b', null, set.title),
-        el('span', 'muted small', flashcardSetMeta(set)));
-      modal.body.appendChild(head);
+      modal.body.appendChild(headRow('‹ ' + shortLabel(folder.name),
+        function () { renderFolder(folder.id); },
+        'New set', 'in “' + folder.name + '”', folder.color));
+
+      var titleInput = el('input', 'study-name-input study-set-title');
+      titleInput.type = 'text';
+      titleInput.placeholder = 'Set title, e.g. Topic 1 — Computer types';
+      titleInput.maxLength = 200;
+      modal.body.appendChild(el('label', 'ai-setting-label', 'Set title'));
+      modal.body.appendChild(titleInput);
+
+      var color = FLASHCARD_DEFAULT_COLOR;
+      modal.body.appendChild(el('label', 'ai-setting-label', 'Set colour'));
+      var colorRow = el('div', 'color-row study-color-row');
+      modal.body.appendChild(colorRow);
+      function paintColors() {
+        colorRow.innerHTML = '';
+        FLASHCARD_COLORS.forEach(function (hex) {
+          var b = el('button', 'swatch' + (hex === color ? ' active' : ''));
+          b.type = 'button';
+          b.style.setProperty('--sw', hex);
+          b.title = hex;
+          b.setAttribute('aria-label', 'Colour ' + hex);
+          b.onclick = function () { color = hex; paintColors(); paintPreview(); };
+          colorRow.appendChild(b);
+        });
+        var custom = el('input', 'swatch-input');
+        custom.type = 'color';
+        custom.value = color;
+        custom.title = 'Custom colour';
+        custom.oninput = function () { color = custom.value.toUpperCase(); paintPreview(); };
+        colorRow.appendChild(custom);
+      }
+      paintColors();
+
+      var guide = el('div', 'study-template-guide');
+      guide.appendChild(el('b', null, 'Template — one card is 4 lines, ' +
+        'then a blank line before the next card:'));
+      var guideList = el('ol', 'study-template-lines');
+      ['Word', 'Pronunciation (e.g. /AP-uhl/ — IPA works too)', 'Meaning', 'Example sentence']
+        .forEach(function (line) { guideList.appendChild(el('li', null, line)); });
+      guide.appendChild(guideList);
+      guide.appendChild(el('p', 'muted small',
+        'Front of the card: word + pronunciation. Back: meaning + example. ' +
+        'Leave exactly one blank line between cards.'));
+      var examplePre = el('pre', 'study-template-example', FLASHCARD_TEMPLATE_EXAMPLE);
+      guide.appendChild(examplePre);
+      var insertExample = el('button', 'pill-btn', 'Insert this example');
+      guide.appendChild(insertExample);
+      modal.body.appendChild(guide);
+
+      var area = el('textarea', 'ai-textarea study-template-input');
+      area.rows = 10;
+      area.spellcheck = false;
+      area.placeholder = FLASHCARD_TEMPLATE_EXAMPLE;
+      modal.body.appendChild(el('label', 'ai-setting-label', 'Your cards'));
+      modal.body.appendChild(area);
+      insertExample.onclick = function () {
+        area.value = FLASHCARD_TEMPLATE_EXAMPLE;
+        paintPreview();
+        area.focus();
+      };
+
+      var preview = el('div', 'study-template-preview');
+      modal.body.appendChild(preview);
+
+      var saveRow = el('div', 'row-gap ai-actions');
+      var save = el('button', 'pill-btn solid', 'Save set');
+      var cancel = el('button', 'pill-btn', 'Cancel');
+      cancel.onclick = function () { renderFolder(folder.id); };
+      saveRow.append(save, cancel);
+      modal.body.appendChild(saveRow);
+
+      function paintPreview() {
+        var parsed = parseFlashcardTemplate(area.value);
+        preview.innerHTML = '';
+        if (!area.value.trim()) {
+          preview.appendChild(el('p', 'muted small',
+            'Preview: type or paste your cards above and they will appear here.'));
+        } else {
+          parsed.errors.forEach(function (err) {
+            preview.appendChild(el('p', 'study-template-error',
+              'Line ' + err.line + ': ' + err.message));
+          });
+          parsed.warnings.forEach(function (warn) {
+            preview.appendChild(el('p', 'study-template-warning',
+              'Line ' + warn.line + ': ' + warn.message));
+          });
+          if (parsed.cards.length) {
+            preview.appendChild(el('p', 'study-template-count',
+              parsed.cards.length + (parsed.cards.length === 1 ? ' card' : ' cards') +
+              ' ready' + (parsed.errors.length ? ' — fix the lines above to save.' : '.')));
+            var mini = el('div', 'study-preview-list');
+            parsed.cards.slice(0, 5).forEach(function (card) {
+              var row = el('div', 'study-preview-row');
+              row.style.borderLeftColor = color;
+              var front = el('span', 'study-preview-front');
+              front.appendChild(el('b', null, card.word));
+              front.appendChild(el('small', 'muted', card.pronunciation));
+              var back = el('span', 'study-preview-back');
+              back.appendChild(el('span', null, card.meaning));
+              back.appendChild(el('small', 'muted', card.example));
+              row.append(front, back);
+              mini.appendChild(row);
+            });
+            if (parsed.cards.length > 5) {
+              mini.appendChild(el('p', 'muted small',
+                '…and ' + (parsed.cards.length - 5) + ' more.'));
+            }
+            preview.appendChild(mini);
+          }
+        }
+        save.disabled = !parsed.ok || !titleInput.value.trim();
+        save.title = !titleInput.value.trim()
+          ? 'Give the set a title first'
+          : (parsed.ok ? '' : 'Fix the template lines first');
+        return parsed;
+      }
+      area.addEventListener('input', paintPreview);
+      titleInput.addEventListener('input', paintPreview);
+      paintPreview();
+      save.onclick = function () {
+        var out = addManualFlashcardSet({
+          title: titleInput.value, color: color,
+          folderId: folder.id, text: area.value,
+        });
+        if (!out.set) {
+          deps.toast(out.error || 'Could not save the set');
+          paintPreview();
+          return;
+        }
+        deps.toast('Set “' + out.set.title + '” saved in “' + folder.name + '”');
+        renderFolder(folder.id);
+      };
+      titleInput.focus();
+    }
+
+    function renderSet(set, folderId) {
+      modal.body.innerHTML = '';
+      var folder = folderId ? folderById(folderId) : null;
+      modal.body.appendChild(headRow(
+        folder ? '‹ ' + shortLabel(folder.name) : '‹ Loose sets',
+        function () { renderFolder(folderId); },
+        set.title, flashcardSetMeta(set), set.color));
       var stage = el('div');
       modal.body.appendChild(stage);
-      renderStudy(stage, set.cards.slice(), set.quiz.slice());
+      renderStudy(stage, set.cards.slice(), set.quiz.slice(), { color: set.color });
     }
-    renderList();
+    renderFolders();
     return modal;
   }
 
@@ -1813,12 +2453,22 @@
     listFlashcardSets: listFlashcardSets,
     saveFlashcardSet: saveFlashcardSet,
     deleteFlashcardSet: deleteFlashcardSet,
+    listFlashcardFolders: listFlashcardFolders,
+    createFlashcardFolder: createFlashcardFolder,
+    renameFlashcardFolder: renameFlashcardFolder,
+    deleteFlashcardFolder: deleteFlashcardFolder,
+    flashcardSetsInFolder: flashcardSetsInFolder,
+    parseFlashcardTemplate: parseFlashcardTemplate,
+    addManualFlashcardSet: addManualFlashcardSet,
     renderSettingsSection: renderSettingsSection,
     _internals: {
       collectPageText: collectPageText,
       collectNotebookText: collectNotebookText,
       normalizeFlashcardSet: normalizeFlashcardSet,
       parseFlashcardSets: parseFlashcardSets,
+      normalizeFlashcardFolder: normalizeFlashcardFolder,
+      parseFlashcardFolders: parseFlashcardFolders,
+      normalizeFlashcardColor: normalizeFlashcardColor,
       FLASHCARD_STORAGE_KEY: FLASHCARD_STORAGE_KEY,
       layoutMindMap: layoutMindMap,
       renderMindMap: renderMindMap,
@@ -1826,6 +2476,10 @@
       summarizeFlashcards: summarizeFlashcards,
       advisorContextSummary: advisorContextSummary,
       ADVISOR_SUGGESTIONS: ADVISOR_SUGGESTIONS,
+      FLASHCARD_FOLDER_STORAGE_KEY: FLASHCARD_FOLDER_STORAGE_KEY,
+      FLASHCARD_SET_CAP: FLASHCARD_SET_CAP,
+      FLASHCARD_FOLDER_SET_CAP: FLASHCARD_FOLDER_SET_CAP,
+      FLASHCARD_COLORS: FLASHCARD_COLORS,
     },
   };
 })();

@@ -75,12 +75,26 @@ folder.
   - **Whiteboard**: infinite canvas with pan/zoom camera
     (strokes in world coordinates), pen/highlighter/eraser/text/images,
     undo/redo, autosave.
-  - **Flashcard sets**: every AI-generated flashcard/quiz set is saved
-    (`localStorage['macnotes-flashcard-sets']`, newest first, max 50)
-    and listed here with card/quiz counts and date — Study re-opens the
-    flip cards + quiz, Delete removes a set. Empty state explains how
-    to make the first set. Sets are renderer-local (like the theme),
-    so they are not part of the library backup zip.
+  - **Flashcard sets**: a small library on the desk — folders (books)
+    each hold about 10 sets, like files in a folder. Create, rename and
+    delete folders (deleting one moves its sets to **Loose sets**, it
+    never deletes cards), and inside a folder add your own set: pick a
+    title and a **colour**, then type cards with the template — one
+    card is 4 lines (word / pronunciation / meaning / example), cards
+    split by a blank line — with a guide, a live preview and
+    line-numbered errors for blocks that are not exactly 4 lines.
+    Vocabulary cards flip word + pronunciation → meaning + example,
+    tinted with the set colour. AI-generated flashcard/quiz sets are
+    saved too and listed under Loose sets with card/quiz counts and
+    date; Study re-opens the flip cards + quiz, Delete removes a set.
+    Storage is renderer-local (like the theme):
+    `localStorage['macnotes-flashcard-sets']` (newest first, max 200)
+    plus `localStorage['macnotes-flashcard-folders']`, so sets are not
+    part of the library backup zip. Sets saved by older versions
+    (front/back only) open unchanged under Loose sets. Screenshots:
+    `docs/shots/flashcard-folders.png` / `flashcard-folder.png` /
+    `flashcard-new-set.png` / `flashcard-study.png` (regenerate with
+    `node tools/render-flashcard-folders-demo.js`).
   - **Pen settings** (pen cup): smoothness/stabilization, pressure
     sensitivity (0–200% around the mouse midpoint), and min/max width
     (% of pen size), with a live preview stroke. Persisted in
