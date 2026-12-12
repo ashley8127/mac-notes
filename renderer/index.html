@@ -32,12 +32,19 @@
           <div id="search-results" class="search-results hidden"></div>
         </div>
         <span id="status" class="status room-status">Ready</span>
+        <select id="season-select" class="pill-btn season-select" title="Seasonal room decor" aria-label="Seasonal room decor">
+          <option value="default">🏠 Cozy default</option>
+          <option value="tet">🌸 Tet</option>
+          <option value="christmas">🎄 Christmas</option>
+          <option value="halloween">🎃 Halloween</option>
+        </select>
+        <button id="btn-cat" class="pill-btn" title="Mochi the cat — treats, feeding and meow settings">🐱 Mochi</button>
         <button id="btn-settings" class="pill-btn" title="Backup &amp; settings">⚙️ Settings<span id="settings-update-dot" class="settings-update-dot hidden" aria-hidden="true"></span></button>
         <button id="theme-toggle" class="pill-btn" title="Switch between day and evening">🌙 Evening</button>
       </div>
     </header>
 
-    <p class="room-hint">Click a spine to open it · nameplate for options · drop a PDF on a shelf</p>
+    <p class="room-hint">Click a spine to open it · nameplate for options · drop a PDF on a shelf · click Mochi to pet her</p>
     <div id="room-tooltip" class="room-tooltip hidden" role="tooltip"></div>
   </div>
 
@@ -100,6 +107,26 @@
     <div id="pinboard" class="pinboard"></div>
     <p class="muted small">Drag to move · ✎ to draw on a note · double-click to edit its text</p>
   </section>
+  <section class="card zone-panel zone-cat hidden" id="zone-cat" aria-label="Mochi the cat panel">
+    <div class="card-head">
+      <h2>🐱 Mochi</h2>
+      <button class="pill-btn panel-close" data-close-panel>← Back to room</button>
+    </div>
+    <p id="cat-mood" class="muted">Mochi is curled up on the sofa.</p>
+    <div class="cat-bars">
+      <label>Fullness <span id="cat-fullness-label"></span></label>
+      <div class="cat-bar"><div id="cat-fullness-bar"></div></div>
+      <label>Happiness <span id="cat-happiness-label"></span></label>
+      <div class="cat-bar"><div id="cat-happiness-bar"></div></div>
+    </div>
+    <p id="cat-treats" class="cat-treats"></p>
+    <div class="row-gap">
+      <button id="btn-cat-feed" class="pill-btn solid">🐟 Feed a treat</button>
+      <button id="btn-cat-pet" class="pill-btn">🤚 Pet her</button>
+      <button id="btn-cat-mute" class="pill-btn" aria-pressed="false">🔊 Meow on</button>
+    </div>
+    <p class="muted small">Studying earns treats: 1 per 10 minutes in a notebook or on the whiteboard, 1 per 5 pages edited. Click Mochi in the room to pet her — she meows.</p>
+  </section>
 </div>
 
 <!-- ================= NOTEBOOK / BOOK ================= -->
@@ -133,10 +160,14 @@
       <button class="tool-btn" data-tool="shape-rect" title="Rectangle">▭<span>Rectangle</span></button>
       <button class="tool-btn" data-tool="shape-circle" title="Circle">○<span>Circle</span></button>
       <button class="tool-btn" data-tool="shape-triangle" title="Triangle">△<span>Triangle</span></button>
+      <button class="tool-btn" data-tool="shape-arrow" title="Arrow">➜<span>Arrow</span></button>
+      <button class="tool-btn" data-tool="shape-star" title="Star">☆<span>Star</span></button>
+      <button class="tool-btn" data-tool="shape-heart" title="Heart">♡<span>Heart</span></button>
       <button class="tool-btn" data-tool="lasso" title="Lasso — circle strokes to select">◌<span>Lasso</span></button>
       <button class="tool-btn" data-tool="ruler" title="Ruler">📏<span>Ruler</span></button>
     </div>
     <div class="tool-group">
+      <button id="btn-beautify" class="tool-btn active" aria-pressed="true" title="Shape beautify: rough circle / rectangle / triangle / line / arrow / star / heart drawn with the pen snaps to a clean shape. Undo once to get the rough stroke back.">✨<span>Beautify</span></button>
       <button id="btn-undo" class="tool-btn" title="Undo (⌘Z)">↩</button>
       <button id="btn-redo" class="tool-btn" title="Redo (⌘⇧Z)">↪</button>
     </div>
@@ -199,6 +230,7 @@
     </div>
     <div class="tool-group">
       <button id="btn-wb-image" class="tool-btn" title="Insert image">🖼️<span>Image</span></button>
+      <button id="btn-wb-beautify" class="tool-btn active" aria-pressed="true" title="Shape beautify: rough shapes drawn with the pen snap clean. Undo once to get the rough stroke back.">✨<span>Beautify</span></button>
       <button id="wb-undo" class="tool-btn" title="Undo">↩</button>
       <button id="wb-redo" class="tool-btn" title="Redo">↪</button>
       <button id="wb-clear" class="tool-btn" title="Clear the whole board">🗑️</button>
@@ -232,6 +264,7 @@
 <script src="pdf.js"></script>
 <script src="storage.js"></script>
 <script src="pixel-home.js"></script>
+<script src="room-life.js"></script>
 <script src="ai.js"></script>
 <script src="app.js"></script>
 </body>

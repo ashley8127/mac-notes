@@ -40,6 +40,12 @@
  *       top-bar sizing stay), no decorative fake spines/stacks and
  *       exactly one lily-vase draw site, hanging sign lowered, sofa
  *       group shifted left.
+ *   (l) season + cat + shape beautify (feat/season-cat): freehand
+ *       recogniser accepts circle/rect/triangle/line/arrow/star/heart
+ *       and rejects scribbles/arcs/diamonds, engine snap + two-step
+ *       undo + toggle, room-life cat logic (decay/pet/feed/study/page
+ *       treats, synthesized meow with a fake AudioContext), seasonal
+ *       decor rendering per theme + cat hit zone, app wiring.
  *   (k) in-app updater (main/updater.js) with mocked fetch/fs only —
  *       no real network: version compare, asset selection, GitHub
  *       error states (private-repo 404, token, rate limit, network),
@@ -1697,6 +1703,268 @@ async function updaterChecks() {
   });
 }
 
+
+// ------------------------------------------- (l) season + cat + beautify
+function seasonCatChecks() {
+  const Draw = require(path.join(repoRoot, 'renderer', 'draw.js'));
+  const RoomLife = require(path.join(repoRoot, 'renderer', 'room-life.js'));
+  // Deterministic jitter so the synthetic traces are stable run to run.
+  let seed = 42;
+  const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+  const jitter = (pts, amt) => pts.map((q) => ({
+    x: q.x + (rnd() - 0.5) * 2 * (amt == null ? 4 : amt),
+    y: q.y + (rnd() - 0.5) * 2 * (amt == null ? 4 : amt), p: 0.5,
+  }));
+  const densify = (verts, per) => {
+    const out = [];
+    for (let i = 1; i < verts.length; i++) {
+      for (let k = 0; k < (per || 14); k++) {
+        out.push({ x: verts[i - 1].x + (verts[i].x - verts[i - 1].x) * k / (per || 14),
+          y: verts[i - 1].y + (verts[i].y - verts[i - 1].y) * k / (per || 14) });
+      }
+    }
+    out.push(verts[verts.length - 1]);
+    return out;
+  };
+  const traces = {
+    circle: jitter(Array.from({ length: 70 }, (_, i) => {
+      const a = i / 69 * Math.PI * 2 + 0.7;
+      return { x: 300 + Math.cos(a) * 90, y: 300 + Math.sin(a) * 78 };
+    })),
+    rect: jitter(densify([{ x: 200, y: 220 }, { x: 410, y: 215 }, { x: 415, y: 360 },
+      { x: 205, y: 365 }, { x: 202, y: 222 }])),
+    triangle: jitter(densify([{ x: 300, y: 200 }, { x: 190, y: 380 },
+      { x: 420, y: 375 }, { x: 302, y: 205 }])),
+    line: jitter(densify([{ x: 150, y: 420 }, { x: 460, y: 250 }], 40), 2.5),
+    arrow: jitter(densify([{ x: 160, y: 360 }, { x: 440, y: 240 }, { x: 385, y: 225 },
+      { x: 440, y: 240 }, { x: 420, y: 300 }], 16), 3),
+    star: jitter(densify(Array.from({ length: 11 }, (_, i) => {
+      const r = i % 2 ? 42 : 100; const a = -Math.PI / 2 + i / 10 * Math.PI * 2;
+      return { x: 300 + Math.cos(a) * r, y: 300 + Math.sin(a) * r };
+    }), 8), 3.5),
+    heart: jitter(Array.from({ length: 80 }, (_, i) => {
+      const t = i / 79 * Math.PI * 2;
+      return { x: 300 + 16 * Math.pow(Math.sin(t), 3) * 5.6,
+        y: 300 - ((13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) -
+          Math.cos(4 * t)) + 2.5) * 6.2 };
+    }), 3.5),
+  };
+  check('beautify: rough circle/rect/triangle/line/arrow/star/heart snap clean', () => {
+    const got = {};
+    for (const [kind, pts] of Object.entries(traces)) {
+      const hit = Draw.recognizeFreehandShape(pts, '#C65D7B', 3);
+      assert(hit, kind + ' trace not recognised');
+      assert(hit.kind === kind, kind + ' trace recognised as ' + hit.kind);
+      assert(hit.stroke.tool === 'shape' && hit.stroke.shape === kind &&
+        hit.stroke.color === '#C65D7B' && hit.stroke.size === 3,
+        kind + ' stroke malformed: ' + JSON.stringify(hit.stroke));
+      got[kind] = hit.score.toFixed(3);
+    }
+    return 'scores ' + Object.entries(got).map(([k, v]) => k + '=' + v).join(' ');
+  });
+  check('beautify: scribble/arc/zigzag/diamond/house/tiny stay freehand', () => {
+    const negatives = {
+      scribble: jitter(Array.from({ length: 90 }, (_, i) => (
+        { x: 150 + i * 3.4, y: 300 + Math.sin(i / 4.5) * 55 + Math.sin(i / 1.7) * 14 })), 2),
+      arc: jitter(Array.from({ length: 50 }, (_, i) => {
+        const a = i / 49 * Math.PI * 1.1;
+        return { x: 300 + Math.cos(a) * 100, y: 300 + Math.sin(a) * 90 };
+      }), 3),
+      zigzag: jitter(densify([{ x: 150, y: 350 }, { x: 220, y: 240 }, { x: 290, y: 350 },
+        { x: 360, y: 240 }, { x: 430, y: 350 }], 12), 3),
+      diamond: jitter(densify([{ x: 300, y: 190 }, { x: 410, y: 300 }, { x: 300, y: 410 },
+        { x: 190, y: 300 }, { x: 300, y: 190 }])),
+      house: jitter(densify([{ x: 210, y: 400 }, { x: 210, y: 270 }, { x: 300, y: 190 },
+        { x: 390, y: 270 }, { x: 390, y: 400 }, { x: 210, y: 400 }])),
+      tiny: jitter(Array.from({ length: 40 }, (_, i) => {
+        const a = i / 39 * Math.PI * 2;
+        return { x: 300 + Math.cos(a) * 7, y: 300 + Math.sin(a) * 7 };
+      }), 1),
+    };
+    for (const [name, pts] of Object.entries(negatives)) {
+      const hit = Draw.recognizeFreehandShape(pts, '#111111', 3);
+      assert(!hit, name + ' wrongly beautified to ' + (hit && hit.kind));
+    }
+    return '6 negative traces rejected';
+  });
+  check('beautify: engine snaps on pen-up, undo=rough, undo=gone, toggle off', () => {
+    const handlers = {};
+    const ctx = { beginPath() {}, moveTo() {}, lineTo() {}, quadraticCurveTo() {},
+      stroke() {}, clearRect() {}, setTransform() {}, save() {}, restore() {},
+      closePath() {}, ellipse() {}, arc() {}, fill() {}, fillRect() {} };
+    const canvas = { style: {}, width: 0, height: 0, getContext: () => ctx,
+      addEventListener: (name, fn) => { handlers[name] = fn; },
+      setPointerCapture() {},
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: 794, height: 1123 }) };
+    const engine = new Draw.DrawEngine(canvas, {});
+    const drawTrace = (pts) => {
+      const ev = (q) => ({ pointerId: 1, pointerType: 'pen', button: 0,
+        pressure: 0.5, clientX: q.x, clientY: q.y, preventDefault() {} });
+      handlers.pointerdown(ev(pts[0]));
+      pts.slice(1).forEach((q) => handlers.pointermove(ev(q)));
+      handlers.pointerup(ev(pts[pts.length - 1]));
+    };
+    assert(engine.isBeautify() === true, 'beautify should default on');
+    drawTrace(traces.circle);
+    let strokes = engine.getStrokes();
+    assert(strokes.length === 1 && strokes[0].tool === 'shape' &&
+      strokes[0].shape === 'circle', 'circle did not snap: ' + JSON.stringify(strokes[0]));
+    engine.undo();
+    strokes = engine.getStrokes();
+    assert(strokes.length === 1 && strokes[0].tool === 'pen' && strokes[0].points.length > 20,
+      'first undo did not restore the rough stroke');
+    engine.undo();
+    assert(engine.getStrokes().length === 0, 'second undo did not remove the stroke');
+    engine.redo(); engine.redo();
+    strokes = engine.getStrokes();
+    assert(strokes.length === 1 && strokes[0].shape === 'circle', 'redo did not replay to clean shape');
+    engine.setBeautify(false);
+    assert(engine.isBeautify() === false, 'toggle off failed');
+    engine.loadStrokes([]);
+    drawTrace(traces.circle);
+    strokes = engine.getStrokes();
+    assert(strokes.length === 1 && strokes[0].tool === 'pen',
+      'beautify off still snapped the stroke');
+    return 'snap + two-step undo/redo + toggle verified via pointer events';
+  });
+  check('beautify: arrow/star/heart shapes render, erase and persist as JSON', () => {
+    for (const kind of ['arrow', 'star', 'heart']) {
+      const shape = { tool: 'shape', shape: kind, x1: 100, y1: 100, x2: 300, y2: 280,
+        color: '#111111', size: 3 };
+      const verts = Draw.shapeVertices(shape);
+      assert(verts.length >= 5, kind + ' vertices = ' + verts.length);
+      const pts = Draw.shapeToPoints(shape);
+      assert(pts.length > verts.length, kind + ' outline not densified');
+      const round = JSON.parse(JSON.stringify(shape));
+      assert(JSON.stringify(Draw.shapeVertices(round)) === JSON.stringify(verts),
+        kind + ' vertices changed after JSON round-trip');
+      const erased = Draw.eraseFromStrokes([shape], 200, 100, 200, 280, 12);
+      assert(erased.changed && erased.strokes.every((s) => s.tool === 'pen'),
+        kind + ' did not split into pen pieces under the eraser');
+    }
+    return 'vertices + densified outline + eraser split + JSON round-trip';
+  });
+  check('cat: seasons, normalize garbage, decay, mood', () => {
+    assert(RoomLife.SEASONS.map((s) => s.id).join(',') ===
+      'default,tet,christmas,halloween', 'season list wrong');
+    const st = RoomLife.normalize({ season: 'nope', fullness: 999, treats: -3,
+      creditedPages: 'x' }, 1000000);
+    assert(st.season === 'default' && st.fullness === 100 && st.treats === 2,
+      'normalize did not sanitise: ' + JSON.stringify(st));
+    const t0 = 1700000000000;
+    const cat = RoomLife.normalize(null, t0);
+    RoomLife.applyDecay(cat, t0 + 24 * 3600000);
+    assert(cat.fullness < 72 && cat.fullness > 0, 'fullness did not decay: ' + cat.fullness);
+    cat.fullness = 10;
+    assert(RoomLife.mood(cat) === 'hungry', 'hungry mood missing');
+    cat.fullness = 90; cat.happiness = 95;
+    assert(RoomLife.mood(cat) === 'delighted', 'delighted mood missing');
+    return '4 seasons; garbage sanitised; 24h decay; hungry/delighted moods';
+  });
+  check('cat: pet cooldown, feed rules, study + page treats (deduped)', () => {
+    const t0 = 1700000000000;
+    const cat = RoomLife.normalize(null, t0);
+    const h0 = cat.happiness;
+    assert(RoomLife.pet(cat, t0).boosted && cat.happiness > h0, 'pet did not boost');
+    assert(!RoomLife.pet(cat, t0 + 1000).boosted, 'pet cooldown missing');
+    cat.treats = 0;
+    assert(RoomLife.feed(cat, t0).reason === 'no-treats', 'feed without treats allowed');
+    cat.treats = 1; cat.fullness = 99;
+    assert(RoomLife.feed(cat, t0).reason === 'full', 'feed when full allowed');
+    cat.fullness = 40;
+    const fed = RoomLife.feed(cat, t0);
+    assert(fed.ok && cat.treats === 0 && cat.fullness > 70, 'feed did not restore fullness');
+    assert(RoomLife.creditStudy(cat, 9, t0) === 0 && cat.treats === 0,
+      'treat earned before 10 study minutes');
+    assert(RoomLife.creditStudy(cat, 1, t0) === 1 && cat.treats === 1,
+      '10th study minute did not earn a treat');
+    for (let i = 0; i < 4; i++) {
+      assert(RoomLife.creditPage(cat, 'nb/page' + i, t0, '2026-12-13') === 0,
+        'page treat earned early at page ' + i);
+    }
+    assert(RoomLife.creditPage(cat, 'nb/page0', t0, '2026-12-13') === 0 &&
+      cat.pagesEdited === 4, 'same page credited twice in a day');
+    assert(RoomLife.creditPage(cat, 'nb/page4', t0, '2026-12-13') === 1,
+      '5th distinct page did not earn a treat');
+    return 'pet/feed/study(10min)/pages(5, deduped) rules verified';
+  });
+  check('cat: synthesized meow schedules oscillators, mute silences it', () => {
+    const made = { osc: 0, filter: 0, gain: 0, started: 0 };
+    const param = () => ({ value: 0, setValueAtTime() {},
+      exponentialRampToValueAtTime() {} });
+    const fakeCtx = {
+      currentTime: 0, destination: {},
+      createOscillator: () => { made.osc++; return { type: '', frequency: param(),
+        connect() {}, start() { made.started++; }, stop() {} }; },
+      createBiquadFilter: () => { made.filter++; return { type: '', Q: param(),
+        frequency: param(), connect() {} }; },
+      createGain: () => { made.gain++; return { gain: param(), connect() {} }; },
+    };
+    assert(RoomLife.playMeow(fakeCtx, { muted: true }) === false && made.osc === 0,
+      'muted meow still made sound');
+    assert(RoomLife.playMeow(fakeCtx, {}) === true, 'meow did not schedule');
+    assert(made.osc === 2 && made.filter === 1 && made.started === 2,
+      'meow graph incomplete: ' + JSON.stringify(made));
+    assert(RoomLife.playMeow(null, {}) === false, 'meow without context should no-op');
+    return 'osc+vibrato LFO through bandpass; muted = silent';
+  });
+  check('season: pixel room renders decor per theme + cat hit zone', () => {
+    const PixelHome = require(path.join(repoRoot, 'renderer', 'pixel-home.js'));
+    const demo = { bookcases: [{ id: 'bc1', title: 'Study',
+        palette: ['#102B53', '#50698D', '#CEB5D4', '#4E7AB1', '#7D9FC0'] }],
+      notebooksByBc: { bc1: [{ id: 'n1', title: 'DSA', pageCount: 24 }] },
+      pinNotes: [], remindCount: 0 };
+    const render = (season) => {
+      const colors = new Set();
+      const ctx = { fillStyle: '', strokeStyle: '', globalAlpha: 1, font: '',
+        textAlign: '', textBaseline: '',
+        fillRect() { colors.add(String(this.fillStyle)); },
+        fillText() {}, measureText: (t) => ({ width: String(t).length * 24 }),
+        beginPath() {}, moveTo() {}, arcTo() {}, closePath() {},
+        fill() { colors.add(String(this.fillStyle)); },
+        stroke() { colors.add(String(this.strokeStyle)); },
+        save() {}, restore() {}, translate() {}, rotate() {} };
+      PixelHome._draw(ctx, { data: JSON.parse(JSON.stringify(demo)),
+        season, now: 140 * 37, date: new Date(2026, 11, 12, 11, 24),
+        cat: { fullness: 80, happiness: 90, treats: 3 }, catHappy: true,
+        callbacks: { paletteOf: (bc) => bc.palette } });
+      return colors;
+    };
+    const tet = render('tet');
+    assert(tet.has('#D6455B') && (tet.has('#F2A7BC') || tet.has('#FBDCE6')),
+      'Tet lantern red / peach-blossom pink missing');
+    const xmas = render('christmas');
+    assert(xmas.has('#FFFFFF') && xmas.has('#2E7D4F'),
+      'Christmas snow white / pine green missing');
+    const halloween = render('halloween');
+    assert(halloween.has('#F08C00') && halloween.has('#2B2135'),
+      'Halloween pumpkin orange / bat black missing');
+    const zones = PixelHome._zones();
+    const catZone = zones.find((z) => z.id === 'cat');
+    assert(catZone && /Mochi/.test(catZone.tip) && /pet her/.test(catZone.tip),
+      'cat hit zone / tooltip missing');
+    assert(typeof PixelHome.setSeason === 'function' &&
+      typeof PixelHome.petCat === 'function' &&
+      typeof PixelHome.feedCat === 'function', 'season/cat API missing');
+    return 'tet/christmas/halloween decor colours drawn; Mochi zone present';
+  });
+  check('season: app wiring (picker, cat panel, beautify toggles, credit)', () => {
+    const html = readRepo('renderer/index.html');
+    const app = readRepo('renderer/app.js');
+    for (const id of ['season-select', 'btn-cat', 'zone-cat', 'btn-cat-feed',
+      'btn-cat-pet', 'btn-cat-mute', 'btn-beautify', 'btn-wb-beautify']) {
+      assert(html.includes('id="' + id + '"'), id + ' missing from index.html');
+    }
+    assert(html.includes('room-life.js'), 'room-life.js not loaded by index.html');
+    for (const needle of ['RoomLife.creditStudy', 'RoomLife.creditPage',
+      'RoomLife.playMeow', 'onCat:', 'recognizeFreehandShape',
+      "s.tool === 'shape'", 'macnotes-room-life-v1', 'macnotes-beautify']) {
+      assert(app.includes(needle), 'app.js wiring missing: ' + needle);
+    }
+    return 'picker + panel + toggles + study/page credit + persistence wired';
+  });
+}
+
 // ------------------------------------------------------------------- main
 async function main() {
   console.log(`MacNotes QA harness — repo: ${repoRoot}`);
@@ -1712,6 +1980,7 @@ async function main() {
   englishUiChecks();
   await aiChecks();
   roomPolishChecks();
+  seasonCatChecks();
   await updaterChecks();
 
   const passed = results.filter((r) => r.status === 'PASS').length;

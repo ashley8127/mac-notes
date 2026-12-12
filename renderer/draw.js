@@ -36,6 +36,15 @@
  *   'shape-circle'   drag = ellipse; hold = snap to a true circle
  *   'shape-triangle' drag = triangle (apex top-centre of the drag box);
  *                    hold = snap to equilateral proportions
+ *   'shape-arrow'    drag = arrow (tail -> tip, head at the tip)
+ *   'shape-star'     drag = five-point star outline in the drag box
+ *   'shape-heart'    drag = heart outline in the drag box
+ * Freehand shape beautify (opts.beautify / setBeautify(bool), default
+ * ON): a pen/pencil/inkpen stroke that recognisably traces a circle,
+ * rectangle, triangle, line, arrow, star or heart snaps to the clean
+ * shape on release (template matching, see recognizeFreehandShape).
+ * Undo once restores the rough freehand stroke, undo again removes it;
+ * redo replays rough -> clean. Highlighter strokes never beautify.
  *   'lasso'          freehand loop selects strokes (>= half their points
  *                    inside the loop); drag inside the selection box to
  *                    move, Delete/Backspace deletes, Ctrl/Cmd+D duplicates
@@ -82,11 +91,14 @@
  *     in), so reload renders identically even without timestamps. If w is
  *     missing (hand-made stroke), width is recomputed deterministically
  *     from points + p + t (t defaults to 16ms steps).
- *   shape: { tool:'shape', shape:'line'|'rect'|'circle'|'triangle',
- *            x1, y1, x2, y2, color, size }
- *     (x1,y1)-(x2,y2) is the drag box / line endpoints; circle = ellipse
- *     inscribed in the box (a true circle when |x2-x1| == |y2-y1|).
- *     Outline only, stroke width = size.
+ *   shape: { tool:'shape',
+ *            shape:'line'|'rect'|'circle'|'triangle'|'arrow'|'star'|'heart',
+ *            x1, y1, x2, y2, color, size [, rot] }
+ *     (x1,y1)-(x2,y2) is the drag box / line endpoints / arrow tail->tip;
+ *     circle = ellipse inscribed in the box (a true circle when
+ *     |x2-x1| == |y2-y1|). rot (degrees, optional) rotates triangle /
+ *     star / heart about the box centre (beautified shapes drawn
+ *     pointing another way). Outline only, stroke width = size.
  * v1 pages (pen/highlighter points {x,y,p}) render exactly as before.
  *
  * ------------------------------------------------------------ stickers
@@ -139,7 +151,7 @@
   var RULER_GUIDE_DIST = 80;    // stroke must start this close to the edge
   var TOOLS = ['pen', 'pencil', 'inkpen', 'highlighter', 'eraser',
     'shape-line', 'shape-rect', 'shape-circle', 'shape-triangle',
-    'lasso', 'ruler'];
+    'shape-arrow', 'shape-star', 'shape-heart', 'lasso', 'ruler'];
   var PEN_LIKE = { pen: 1, pencil: 1, inkpen: 1, highlighter: 1 };
   // Highlighter: strokes are painted OPAQUE onto a per-colour offscreen
   // layer and composited ONCE at this fixed alpha (multiply). Overlapping
@@ -149,8 +161,10 @@
   var HIGHLIGHT_ALPHA = 0.22;
   var SHAPE_TOOLS = {
     'shape-line': 'line', 'shape-rect': 'rect',
-    'shape-circle': 'circle', 'shape-triangle': 'triangle'
+    'shape-circle': 'circle', 'shape-triangle': 'triangle',
+    'shape-arrow': 'arrow', 'shape-star': 'star', 'shape-heart': 'heart'
   };
+  var BEAUTIFY_TOOLS = { pen: 1, pencil: 1, inkpen: 1 };
 
   function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
 
@@ -193,26 +207,73 @@
     return inside;
   }
 
-  // Outline sample points of a shape stroke (for hit-testing / lasso).
-  function shapeOutlinePoints(s) {
+  // Vertices of a shape stroke outline (closed shapes repeat the first
+  // point at the end; circle is sampled). Single source of truth for
+  // rendering, hit-testing, lasso, eraser conversion and thumbnails.
+  function shapeVertices(s) {
     var x1 = s.x1, y1 = s.y1, x2 = s.x2, y2 = s.y2;
-    if (s.shape === 'line') return [{ x: x1, y: y1 }, { x: x2, y: y2 }];
-    if (s.shape === 'rect') {
-      return [{ x: x1, y: y1 }, { x: x2, y: y1 }, { x: x2, y: y2 }, { x: x1, y: y2 }];
-    }
-    if (s.shape === 'triangle') {
-      return [{ x: (x1 + x2) / 2, y: y1 }, { x: x1, y: y2 }, { x: x2, y: y2 }];
-    }
-    // circle = ellipse inscribed in the box, sampled
     var cx = (x1 + x2) / 2, cy = (y1 + y2) / 2;
-    var rx = Math.abs(x2 - x1) / 2, ry = Math.abs(y2 - y1) / 2;
+    var w = Math.abs(x2 - x1), h = Math.abs(y2 - y1);
     var pts = [];
-    for (var i = 0; i < 40; i++) {
-      var a = (i / 40) * Math.PI * 2;
-      pts.push({ x: cx + rx * Math.cos(a), y: cy + ry * Math.sin(a) });
+    var i, a;
+    if (s.shape === 'line') {
+      return [{ x: x1, y: y1 }, { x: x2, y: y2 }];
+    }
+    if (s.shape === 'arrow') {
+      var dx = x2 - x1, dy = y2 - y1;
+      var len = Math.hypot(dx, dy) || 1;
+      var ux = dx / len, uy = dy / len;
+      var head = Math.min(len * 0.38, Math.max(11, len * 0.2));
+      var spread = 0.48; // barb offset perpendicular, as a fraction of head
+      var bx = x2 - ux * head, by = y2 - uy * head;
+      return [
+        { x: x1, y: y1 }, { x: x2, y: y2 },
+        { x: bx - uy * head * spread, y: by + ux * head * spread },
+        { x: x2, y: y2 },
+        { x: bx + uy * head * spread, y: by - ux * head * spread }
+      ];
+    }
+    if (s.shape === 'rect') {
+      pts = [{ x: x1, y: y1 }, { x: x2, y: y1 }, { x: x2, y: y2 },
+        { x: x1, y: y2 }, { x: x1, y: y1 }];
+    } else if (s.shape === 'triangle') {
+      pts = [{ x: cx, y: Math.min(y1, y2) },
+        { x: Math.min(x1, x2), y: Math.max(y1, y2) },
+        { x: Math.max(x1, x2), y: Math.max(y1, y2) },
+        { x: cx, y: Math.min(y1, y2) }];
+    } else if (s.shape === 'star') {
+      for (i = 0; i <= 10; i++) {
+        var r = (i % 2 === 0) ? 0.5 : 0.22;
+        a = -Math.PI / 2 + (i / 10) * Math.PI * 2;
+        pts.push({ x: cx + Math.cos(a) * r * w, y: cy + Math.sin(a) * r * h });
+      }
+    } else if (s.shape === 'heart') {
+      for (i = 0; i <= 56; i++) {
+        var t = (i / 56) * Math.PI * 2;
+        var hx = 16 * Math.pow(Math.sin(t), 3);
+        var hy = 13 * Math.cos(t) - 5 * Math.cos(2 * t) -
+          2 * Math.cos(3 * t) - Math.cos(4 * t);
+        pts.push({ x: cx + (hx / 32) * w, y: cy - ((hy + 2.5) / 29) * h });
+      }
+    } else { // circle = ellipse inscribed in the box, sampled
+      for (i = 0; i <= 56; i++) {
+        a = (i / 56) * Math.PI * 2;
+        pts.push({ x: cx + (w / 2) * Math.cos(a), y: cy + (h / 2) * Math.sin(a) });
+      }
+    }
+    if (s.rot) {
+      var rad = s.rot * Math.PI / 180;
+      var cos = Math.cos(rad), sin = Math.sin(rad);
+      pts = pts.map(function (q) {
+        var ox = q.x - cx, oy = q.y - cy;
+        return { x: cx + ox * cos - oy * sin, y: cy + ox * sin + oy * cos };
+      });
     }
     return pts;
   }
+
+  // Outline sample points of a shape stroke (for hit-testing / lasso).
+  function shapeOutlinePoints(s) { return shapeVertices(s); }
 
   function strokeSamplePoints(stroke) {
     if (!stroke) return [];
@@ -327,30 +388,10 @@
   // repeat the first point at the end. Densified at ~5px so the pen
   // renderer's midpoint smoothing does not round the corners away.
   function shapeToPoints(s) {
-    var verts;
-    if (s.shape === 'circle') {
-      var cx = (s.x1 + s.x2) / 2, cy = (s.y1 + s.y2) / 2;
-      var rx = Math.abs(s.x2 - s.x1) / 2, ry = Math.abs(s.y2 - s.y1) / 2;
-      var n = Math.max(24, Math.min(220,
-        Math.ceil(Math.PI * (rx + ry) / 5)));
-      verts = [];
-      for (var i = 0; i <= n; i++) {
-        var a = (i / n) * Math.PI * 2;
-        verts.push({ x: cx + rx * Math.cos(a), y: cy + ry * Math.sin(a), p: 1 });
-      }
-      return verts;
-    }
-    if (s.shape === 'line') {
-      verts = [{ x: s.x1, y: s.y1, p: 1 }, { x: s.x2, y: s.y2, p: 1 }];
-    } else if (s.shape === 'triangle') {
-      verts = [{ x: (s.x1 + s.x2) / 2, y: s.y1, p: 1 },
-        { x: s.x1, y: s.y2, p: 1 }, { x: s.x2, y: s.y2, p: 1 },
-        { x: (s.x1 + s.x2) / 2, y: s.y1, p: 1 }];
-    } else { // rect
-      verts = [{ x: s.x1, y: s.y1, p: 1 }, { x: s.x2, y: s.y1, p: 1 },
-        { x: s.x2, y: s.y2, p: 1 }, { x: s.x1, y: s.y2, p: 1 },
-        { x: s.x1, y: s.y1, p: 1 }];
-    }
+    var verts = shapeVertices(s).map(function (q) {
+      return { x: q.x, y: q.y, p: 1 };
+    });
+    if (verts.length < 2) return verts;
     var pts = [verts[0]];
     for (var j = 1; j < verts.length; j++) {
       var a2 = verts[j - 1], b2 = verts[j];
@@ -427,7 +468,7 @@
       var piece = {};
       Object.keys(stroke).forEach(function (key) {
         if (key !== 'points' && key !== 'shape' &&
-            key !== 'x1' && key !== 'y1' && key !== 'x2' && key !== 'y2') {
+            key !== 'x1' && key !== 'y1' && key !== 'x2' && key !== 'y2' && key !== 'rot') {
           piece[key] = stroke[key];
         }
       });
@@ -457,12 +498,12 @@
   }
 
   // Snap a shape box to its "perfect" form (hold-to-snap):
-  // line -> angle to nearest 15deg (length kept), rect -> square,
-  // circle -> equal axes, triangle -> equilateral height. Drag direction
+  // line/arrow -> angle to nearest 15deg (length kept), rect/star/heart
+  // -> square, circle -> equal axes, triangle -> equilateral height. Drag direction
   // (signs) is preserved; (x1,y1) stays the anchor corner.
   function snapShape(shape, x1, y1, x2, y2) {
     var dx = x2 - x1, dy = y2 - y1;
-    if (shape === 'line') {
+    if (shape === 'line' || shape === 'arrow') {
       var len = Math.sqrt(dx * dx + dy * dy);
       var step = Math.PI / 12; // 15 degrees
       var ang = Math.round(Math.atan2(dy, dx) / step) * step;
@@ -470,7 +511,7 @@
     }
     var sx = dx < 0 ? -1 : 1, sy = dy < 0 ? -1 : 1;
     var w = Math.abs(dx), h = Math.abs(dy);
-    if (shape === 'rect' || shape === 'circle') {
+    if (shape === 'rect' || shape === 'circle' || shape === 'star' || shape === 'heart') {
       var side = Math.max(w, h);
       return { x1: x1, y1: y1, x2: x1 + sx * side, y2: y1 + sy * side };
     }
@@ -485,7 +526,7 @@
     if (!points || points.length === 0) return null;
     var first = points[0], last = points[points.length - 1];
     var x1, y1, x2, y2;
-    if (shape === 'line') {
+    if (shape === 'line' || shape === 'arrow') {
       x1 = first.x; y1 = first.y; x2 = last.x; y2 = last.y;
     } else {
       var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
@@ -507,6 +548,362 @@
       x1 = s.x1; y1 = s.y1; x2 = s.x2; y2 = s.y2;
     }
     return { tool: 'shape', shape: shape, x1: x1, y1: y1, x2: x2, y2: y2, color: color, size: size };
+  }
+
+
+  // ------------------------------------------------- freehand beautify
+  // Template-matching shape recognition for a single freehand stroke.
+  // The trace is resampled to N points by arc length, centred and
+  // scaled by its RMS radius (similarity normalisation, so size and
+  // position do not matter), then compared with clean templates for
+  // circle / rect / triangle / star / heart / arrow. Closed templates
+  // are tried at every cyclic start offset and in both directions (you
+  // may start a circle anywhere and go either way round); arrow and
+  // triangle are also tried at rotations (an arrow may point anywhere,
+  // a triangle may point sideways). A straight trace is a line by a
+  // chord-deviation test instead (any direction). The best template
+  // must beat a strict score threshold AND clearly beat the runner-up
+  // kind, so handwriting and scribbles stay freehand. Pure + exported
+  // for tests; the engine applies it on pen-up when beautify is on.
+
+  var BEAUTIFY_N = 64;
+  var BEAUTIFY_MAX_SCORE = 0.30;   // mean normalised distance ceiling
+  var BEAUTIFY_MARGIN = 0.82;      // best must be <= 82% of runner-up
+
+  function resamplePoints(points, n) {
+    var pts = [];
+    var total = 0;
+    var i;
+    for (i = 1; i < points.length; i++) {
+      total += Math.hypot(points[i].x - points[i - 1].x,
+        points[i].y - points[i - 1].y);
+    }
+    if (!(total > 0)) return null;
+    var step = total / (n - 1);
+    var acc = 0;
+    var prev = points[0];
+    pts.push({ x: prev.x, y: prev.y });
+    for (i = 1; i < points.length && pts.length < n; i++) {
+      var cur = points[i];
+      var seg = Math.hypot(cur.x - prev.x, cur.y - prev.y);
+      while (seg > 0 && acc + seg >= step && pts.length < n) {
+        var t = (step - acc) / seg;
+        var q = { x: prev.x + (cur.x - prev.x) * t, y: prev.y + (cur.y - prev.y) * t };
+        pts.push(q);
+        seg = Math.hypot(cur.x - q.x, cur.y - q.y);
+        prev = q;
+        acc = 0;
+      }
+      acc += seg;
+      prev = cur;
+    }
+    while (pts.length < n) {
+      var last = points[points.length - 1];
+      pts.push({ x: last.x, y: last.y });
+    }
+    return pts;
+  }
+
+  // Centre on the centroid and scale so the RMS radius is 1.
+  function normalizeTrace(pts) {
+    var cx = 0, cy = 0, i;
+    for (i = 0; i < pts.length; i++) { cx += pts[i].x; cy += pts[i].y; }
+    cx /= pts.length; cy /= pts.length;
+    var ss = 0;
+    for (i = 0; i < pts.length; i++) {
+      ss += (pts[i].x - cx) * (pts[i].x - cx) + (pts[i].y - cy) * (pts[i].y - cy);
+    }
+    var rms = Math.sqrt(ss / pts.length);
+    if (!(rms > 0)) return null;
+    return pts.map(function (q) {
+      return { x: (q.x - cx) / rms, y: (q.y - cy) / rms };
+    });
+  }
+
+  function templateTrace(kind) {
+    // Clean template in a unit box, resampled + normalised exactly like
+    // a user trace. Arrow points +x (tail left, tip right); the
+    // pentagram variant is the one-stroke star people actually draw.
+    var raw = [];
+    var i, a;
+    if (kind === 'circle') {
+      for (i = 0; i <= 72; i++) {
+        a = (i / 72) * Math.PI * 2;
+        raw.push({ x: Math.cos(a) * 0.5, y: Math.sin(a) * 0.5 });
+      }
+    } else if (kind === 'rect') {
+      raw = [{ x: -0.5, y: -0.5 }, { x: 0.5, y: -0.5 }, { x: 0.5, y: 0.5 },
+        { x: -0.5, y: 0.5 }, { x: -0.5, y: -0.5 }];
+    } else if (kind === 'triangle') {
+      raw = [{ x: 0, y: -0.5 }, { x: -0.5, y: 0.5 }, { x: 0.5, y: 0.5 },
+        { x: 0, y: -0.5 }];
+    } else if (kind === 'star' || kind === 'pentagram') {
+      var verts = [];
+      for (i = 0; i < 5; i++) {
+        a = -Math.PI / 2 + (i / 5) * Math.PI * 2;
+        verts.push({ x: Math.cos(a) * 0.5, y: Math.sin(a) * 0.5 });
+      }
+      if (kind === 'pentagram') {
+        [0, 2, 4, 1, 3, 0].forEach(function (idx) { raw.push(verts[idx]); });
+      } else {
+        for (i = 0; i <= 10; i++) {
+          var r = (i % 2 === 0) ? 0.5 : 0.22;
+          a = -Math.PI / 2 + (i / 10) * Math.PI * 2;
+          raw.push({ x: Math.cos(a) * r, y: Math.sin(a) * r });
+        }
+      }
+    } else if (kind === 'heart') {
+      for (i = 0; i <= 72; i++) {
+        var t = (i / 72) * Math.PI * 2;
+        raw.push({
+          x: (16 * Math.pow(Math.sin(t), 3)) / 32,
+          y: -((13 * Math.cos(t) - 5 * Math.cos(2 * t) -
+            2 * Math.cos(3 * t) - Math.cos(4 * t)) + 2.5) / 29
+        });
+      }
+    } else if (kind.indexOf('arrow') === 0) {
+      // arrow / arrow2 / arrow3: head-length variants, retraced barbs;
+      // arrow4: barbs joined without retracing to the tip.
+      var headX = kind === 'arrow2' ? 0.34 : kind === 'arrow3' ? 0.12 : 0.22;
+      var spread = kind === 'arrow3' ? 0.3 : 0.24;
+      raw = kind === 'arrow4'
+        ? [{ x: -0.5, y: 0 }, { x: 0.5, y: 0 }, { x: 0.24, y: -0.24 },
+            { x: 0.24, y: 0.24 }]
+        : [{ x: -0.5, y: 0 }, { x: 0.5, y: 0 }, { x: headX, y: -spread },
+            { x: 0.5, y: 0 }, { x: headX, y: spread }];
+    }
+    var sampled = resamplePoints(raw, BEAUTIFY_N);
+    // Closed shapes are compared aspect-free (a wide rectangle is
+    // still a rectangle; the output keeps the trace's own box), so
+    // they are bbox-normalised; arrows keep true proportions.
+    return kind.indexOf('arrow') === 0
+      ? normalizeTrace(sampled) : normalizeBBox(sampled);
+  }
+
+  // Aspect-free normalisation for closed shapes: centre on the bbox
+  // centre, scale each axis by the bbox size, then RMS-normalise.
+  function normalizeBBox(pts) {
+    var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    pts.forEach(function (q) {
+      minX = Math.min(minX, q.x); maxX = Math.max(maxX, q.x);
+      minY = Math.min(minY, q.y); maxY = Math.max(maxY, q.y);
+    });
+    var w = maxX - minX, h = maxY - minY;
+    if (!(w > 0) || !(h > 0)) return null;
+    var cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
+    return normalizeTrace(pts.map(function (q) {
+      return { x: (q.x - cx) / w, y: (q.y - cy) / h };
+    }));
+  }
+
+  var BEAUTIFY_TEMPLATES = {};
+  ['circle', 'rect', 'triangle', 'star', 'pentagram', 'heart',
+   'arrow', 'arrow2', 'arrow3', 'arrow4']
+    .forEach(function (kind) { BEAUTIFY_TEMPLATES[kind] = templateTrace(kind); });
+
+  function traceScore(trace, template, closed) {
+    // Mean point distance; closed templates try every start offset.
+    var n = trace.length;
+    var best = Infinity;
+    var shifts = closed ? n : 1;
+    for (var shift = 0; shift < shifts; shift++) {
+      var sum = 0;
+      for (var i = 0; i < n; i++) {
+        var q = template[(i + shift) % n];
+        sum += Math.hypot(trace[i].x - q.x, trace[i].y - q.y);
+        if (sum / n >= best) break; // early-out, cannot win
+      }
+      if (sum / n < best) best = sum / n;
+    }
+    return best;
+  }
+
+  function rotateTrace(trace, deg) {
+    var rad = deg * Math.PI / 180;
+    var cos = Math.cos(rad), sin = Math.sin(rad);
+    return trace.map(function (q) {
+      return { x: q.x * cos - q.y * sin, y: q.x * sin + q.y * cos };
+    });
+  }
+
+  // Sharp-corner count of a resampled trace (direction change over a
+  // +/-3 sample window). A circle/ellipse has ~0, a diamond/house
+  // outline has 4-5 even though both can score like a circle under
+  // template matching — the corner gate keeps those freehand.
+  function countCorners(rawSampled, closed) {
+    // Smooth first (moving average) so hand jitter on a flat ellipse
+    // does not read as corners; true corners survive smoothing.
+    var n0 = rawSampled.length;
+    var sampled = rawSampled.map(function (q, i) {
+      var sx = 0, sy = 0, cnt = 0;
+      for (var k = -2; k <= 2; k++) {
+        var idx = closed ? (i + k + n0) % n0 : i + k;
+        if (idx >= 0 && idx < n0) { sx += rawSampled[idx].x; sy += rawSampled[idx].y; cnt++; }
+      }
+      return { x: sx / cnt, y: sy / cnt };
+    });
+    var n = sampled.length;
+    var angles = [];
+    for (var i = 0; i < n; i++) {
+      var a = sampled[closed ? (i - 3 + n) % n : Math.max(0, i - 3)];
+      var b = sampled[i];
+      var c = sampled[closed ? (i + 3) % n : Math.min(n - 1, i + 3)];
+      var v1x = b.x - a.x, v1y = b.y - a.y;
+      var v2x = c.x - b.x, v2y = c.y - b.y;
+      var m1 = Math.hypot(v1x, v1y), m2 = Math.hypot(v2x, v2y);
+      if (!(m1 > 0) || !(m2 > 0)) { angles.push(0); continue; }
+      var cos = (v1x * v2x + v1y * v2y) / (m1 * m2);
+      angles.push(Math.acos(Math.max(-1, Math.min(1, cos))) * 180 / Math.PI);
+    }
+    var corners = 0;
+    var lastCorner = -10;
+    for (var j = 0; j < n; j++) {
+      if (angles[j] < 52) continue;
+      var isPeak = true;
+      for (var k = -3; k <= 3; k++) {
+        var idx = closed ? (j + k + n) % n : j + k;
+        if (idx >= 0 && idx < n && angles[idx] > angles[j]) { isPeak = false; break; }
+      }
+      if (isPeak && j - lastCorner >= 5) { corners++; lastCorner = j; }
+    }
+    return corners;
+  }
+
+  // recognizeFreehandShape(points, color, size)
+  //   -> { stroke, kind, score } | null
+  // stroke is a clean shape stroke in the trace's own coordinates.
+  function recognizeFreehandShape(points, color, size) {
+    if (!points || points.length < 8) return null;
+    var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    var pathLen = 0;
+    var i;
+    for (i = 0; i < points.length; i++) {
+      minX = Math.min(minX, points[i].x); maxX = Math.max(maxX, points[i].x);
+      minY = Math.min(minY, points[i].y); maxY = Math.max(maxY, points[i].y);
+      if (i > 0) pathLen += Math.hypot(points[i].x - points[i - 1].x,
+        points[i].y - points[i - 1].y);
+    }
+    var w = maxX - minX, h = maxY - minY;
+    var diag = Math.hypot(w, h);
+    if (diag < 22 || pathLen < 30) return null; // too small to judge
+    var first = points[0], last = points[points.length - 1];
+    var chord = Math.hypot(last.x - first.x, last.y - first.y);
+    var closed = chord < diag * 0.38;
+
+    // Straight line: long chord, tiny deviation from it. (An arrow's
+    // barbs deviate far more, and its chord is much shorter than its
+    // path, so arrows fall through to template matching.)
+    if (!closed && chord > diag * 0.82 && pathLen < chord * 1.18) {
+      var maxDev = 0;
+      for (i = 0; i < points.length; i++) {
+        maxDev = Math.max(maxDev, distToSegment(points[i].x, points[i].y,
+          first.x, first.y, last.x, last.y));
+      }
+      if (maxDev < Math.max(3.5, chord * 0.045)) {
+        return {
+          kind: 'line', score: maxDev / chord,
+          stroke: { tool: 'shape', shape: 'line',
+            x1: first.x, y1: first.y, x2: last.x, y2: last.y,
+            color: color, size: size }
+        };
+      }
+    }
+
+    var sampled = resamplePoints(points, BEAUTIFY_N);
+    var trace = sampled && normalizeTrace(sampled);
+    if (!trace) return null;
+    var reversed = trace.slice().reverse();
+
+    // Candidate kinds: closed traces match closed shapes (+ arrow drawn
+    // back to its tail is rare); open traces match arrow only, unless
+    // they nearly close. This stops open handwriting matching a circle.
+    var candidates = [];
+    function consider(kind, score, rot) {
+      candidates.push({ kind: kind === 'pentagram' ? 'star' : kind,
+        score: score, rot: rot || 0 });
+    }
+    function scoreKind(kind, rotations) {
+      var isClosed = kind !== 'arrow';
+      var templates = isClosed ? [BEAUTIFY_TEMPLATES[kind]]
+        : ['arrow', 'arrow2', 'arrow3', 'arrow4'].map(function (k) {
+            return BEAUTIFY_TEMPLATES[k];
+          });
+      var best = Infinity, bestRot = 0;
+      rotations.forEach(function (deg) {
+        var t1, t2;
+        if (isClosed) {
+          // Rotate the raw sampled trace first, then aspect-normalise,
+          // so a sideways triangle matches the upright template.
+          var rotPts = deg ? rotateTrace(sampled, deg) : sampled;
+          t1 = normalizeBBox(rotPts);
+          t2 = normalizeBBox(rotPts.slice().reverse());
+        } else {
+          t1 = deg ? rotateTrace(trace, deg) : trace;
+          t2 = deg ? rotateTrace(reversed, deg) : reversed;
+        }
+        if (!t1 || !t2) return;
+        templates.forEach(function (template) {
+          var sc = Math.min(traceScore(t1, template, isClosed),
+            traceScore(t2, template, isClosed));
+          if (sc < best) { best = sc; bestRot = deg; }
+        });
+      });
+      consider(kind, best, bestRot);
+    }
+    if (closed) {
+      scoreKind('circle', [0]);
+      scoreKind('rect', [0]);
+      scoreKind('triangle', [0, 90, 180, 270]);
+      scoreKind('star', [0]);
+      scoreKind('pentagram', [0]);
+      scoreKind('heart', [0]);
+    }
+    scoreKind('arrow', [0, 15, 30, 45, 60, 75, 90, 105, 120, 135, 150, 165,
+      180, 195, 210, 225, 240, 255, 270, 285, 300, 315, 330, 345]);
+
+    candidates.sort(function (a, b) { return a.score - b.score; });
+    var best = candidates[0];
+    // Runner-up of a DIFFERENT kind (star vs pentagram is one kind).
+    var runner = null;
+    for (i = 1; i < candidates.length; i++) {
+      if (candidates[i].kind !== best.kind) { runner = candidates[i]; break; }
+    }
+    if (!best || best.score > BEAUTIFY_MAX_SCORE) return null;
+    var corners = countCorners(sampled, closed);
+    if (best.kind === 'circle' && corners >= 3) return null;
+    if (best.kind === 'heart' && corners >= 5) return null;
+    if (runner && best.score > runner.score * BEAUTIFY_MARGIN &&
+        best.score > 0.13) return null; // ambiguous: leave it freehand
+
+    var stroke;
+    if (best.kind === 'arrow') {
+      // Tail = trace start, tip = farthest point from the start.
+      var tip = first, tipDist = -1;
+      points.forEach(function (q) {
+        var d = Math.hypot(q.x - first.x, q.y - first.y);
+        if (d > tipDist) { tipDist = d; tip = q; }
+      });
+      if (tipDist < 24) return null;
+      stroke = { tool: 'shape', shape: 'arrow',
+        x1: first.x, y1: first.y, x2: tip.x, y2: tip.y,
+        color: color, size: size };
+    } else {
+      stroke = { tool: 'shape', shape: best.kind,
+        x1: minX, y1: minY, x2: maxX, y2: maxY,
+        color: color, size: size };
+      // Template was matched after rotating the TRACE by best.rot, so
+      // the clean shape itself is rotated the opposite way. Triangle
+      // rotations are quarter turns; normalise into (-180, 180].
+      if (best.rot) {
+        var rot = -best.rot;
+        while (rot <= -180) rot += 360;
+        while (rot > 180) rot -= 360;
+        if (rot) stroke.rot = rot;
+      }
+    }
+    return { kind: best.kind, score: best.score, stroke: stroke,
+      corners: corners,
+      runnerUp: runner ? { kind: runner.kind, score: runner.score } : null };
   }
 
   // Pencil: thinner than pen, pressure -> width + darkness.
@@ -619,6 +1016,7 @@
     this._rulerDrag = null;
     this._prevPenTool = 'pen';
     this._zoomBox = null; // {rect, scale, el, detach}
+    this._beautify = this.opts.beautify !== false; // freehand -> clean shape
 
     this._changeTimer = null;
     this._paintPending = false;
@@ -669,6 +1067,12 @@
     if (isFinite(px)) this.size = Math.max(1, Math.min(20, px));
     this._updateEraserCursor();
   };
+
+  // Freehand shape beautify toggle (pen/pencil/inkpen strokes that
+  // trace a recognisable shape snap clean on release). Default on;
+  // hosts persist the user's choice and call this on startup/change.
+  DrawEngine.prototype.setBeautify = function (on) { this._beautify = !!on; };
+  DrawEngine.prototype.isBeautify = function () { return !!this._beautify; };
 
   DrawEngine.prototype.setZoom = function (z) {
     z = Number(z);
@@ -987,31 +1391,11 @@
     ctx = ctx || this.ctx;
     this._applyStrokeStyle(s, ctx);
     ctx.lineWidth = s.size;
+    var pts = shapeVertices(s);
+    if (pts.length < 2) return;
     ctx.beginPath();
-    if (s.shape === 'line') {
-      ctx.moveTo(s.x1, s.y1);
-      ctx.lineTo(s.x2, s.y2);
-    } else if (s.shape === 'rect') {
-      ctx.moveTo(s.x1, s.y1);
-      ctx.lineTo(s.x2, s.y1);
-      ctx.lineTo(s.x2, s.y2);
-      ctx.lineTo(s.x1, s.y2);
-      ctx.closePath();
-    } else if (s.shape === 'triangle') {
-      ctx.moveTo((s.x1 + s.x2) / 2, s.y1);
-      ctx.lineTo(s.x1, s.y2);
-      ctx.lineTo(s.x2, s.y2);
-      ctx.closePath();
-    } else { // circle = ellipse inscribed in the box
-      var cx = (s.x1 + s.x2) / 2, cy = (s.y1 + s.y2) / 2;
-      var rx = Math.max(0.01, Math.abs(s.x2 - s.x1) / 2);
-      var ry = Math.max(0.01, Math.abs(s.y2 - s.y1) / 2);
-      if (ctx.ellipse) {
-        ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
-      } else if (ctx.arc) {
-        ctx.arc(cx, cy, Math.max(rx, ry), 0, Math.PI * 2);
-      }
-    }
+    ctx.moveTo(pts[0].x, pts[0].y);
+    for (var i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
     ctx.stroke();
   };
 
@@ -1471,11 +1855,23 @@
       }
       this.strokes.push(stroke);
       this._pushHistory();
-      this._scheduleChange();
-      if (stroke.tool === 'pencil' || stroke.tool === 'inkpen' ||
+      // Shape beautify: a recognisable freehand shape snaps clean.
+      // The rough stroke stays as its own history step, so one undo
+      // restores the rough trace and a second undo removes it.
+      var beautified = null;
+      if (this._beautify && BEAUTIFY_TOOLS[stroke.tool]) {
+        var hit = recognizeFreehandShape(stroke.points, stroke.color, stroke.size);
+        if (hit) beautified = hit.stroke;
+      }
+      if (beautified) {
+        this.strokes[this.strokes.length - 1] = beautified;
+        this._pushHistory();
+        this.redraw();
+      } else if (stroke.tool === 'pencil' || stroke.tool === 'inkpen' ||
           stroke.tool === 'highlighter') {
         this.redraw(); // final tail/taper / highlight layer composite
       }
+      this._scheduleChange();
     }
   };
 
@@ -2084,6 +2480,9 @@
 
   DrawEngine.TOOLS = TOOLS.slice();
   DrawEngine.eraseFromStrokes = eraseFromStrokes;
+  DrawEngine.recognizeFreehandShape = recognizeFreehandShape;
+  DrawEngine.shapeToPoints = shapeToPoints;
+  DrawEngine.shapeVertices = shapeVertices;
   DrawEngine.SHAPE_HOLD_MS = SHAPE_HOLD_MS;
   DrawEngine.HIGHLIGHT_ALPHA = HIGHLIGHT_ALPHA;
 
@@ -2113,7 +2512,10 @@
       pageToZoomBoxPoint: pageToZoomBoxPoint,
       distToSegment: distToSegment,
       eraseFromStrokes: eraseFromStrokes,
-      eraseFromStroke: eraseFromStroke
+      eraseFromStroke: eraseFromStroke,
+      recognizeFreehandShape: recognizeFreehandShape,
+      shapeToPoints: shapeToPoints,
+      shapeVertices: shapeVertices
     };
   }
 })();

@@ -67,7 +67,14 @@ new releases.
   template + pattern + strokes.
 - Drawing toolbar: pen, pencil, ink pen, highlighter, area eraser
   (erases where it passes, splitting strokes; Size sets its disc), text, image,
-  line/rect/circle/triangle shapes, lasso, ruler — all via draw.js `setTool`;
+  line/rect/circle/triangle/arrow/star/heart shapes, lasso, ruler — all via
+  draw.js `setTool`;
+  **✨ Shape beautify** (toggle in the notebook + whiteboard toolbars,
+  persisted): a rough circle / rectangle / triangle / line / arrow / star /
+  heart drawn freehand with the pen snaps to the clean shape on release
+  (template matching in `renderer/draw.js`; scribbles and handwriting stay
+  freehand). Undo once restores the rough stroke, undo again removes it.
+  Screenshot: `docs/shots/shape-beautify.png`.
   colors + custom color, sizes, undo/redo, zoom. Zoom box: draggable page
   region with a magnified writing panel. Stickers + washi tape: place, drag,
   rotate, resize, delete (stored in `page.stickers`).
@@ -81,6 +88,21 @@ new releases.
   notebook, and flashcards + a short quiz. Zero setup for the owner (Mie
   provisions the key file; see "AI features" below). Screenshots:
   `docs/shots/ai-panel.png` / `ai-flashcards.png`.
+- **Seasonal room + Mochi the cat** (`renderer/room-life.js`): a header
+  picker dresses the pixel room — Cozy default, **Tet** (lanterns,
+  peach-blossom branches with falling petals, red couplets, kumquat tree),
+  Christmas (garland lights, wreath, stockings, pine tree, falling snow),
+  Halloween (pumpkins, bats, cobweb, ghost) — manual choice, persisted.
+  Mochi the cat sleeps on the sofa: click her to pet her (synthesized
+  local meow, mutable in her panel + happy bounce with sparkles/notes).
+  Studying earns treats (1 per 10 minutes in a notebook/whiteboard,
+  1 per 5 distinct pages edited per day); feeding restores her fullness
+  and happiness, which decay slowly in real time. Her panel (🐱 Mochi
+  button) shows fullness/happiness bars, treats, Feed/Pet and the meow
+  mute. State persists in `localStorage['macnotes-room-life-v1']`.
+  Screenshots: `docs/shots/season-tet.png`, `season-christmas.png`,
+  `season-halloween.png` (regenerate with
+  `node tools/render-season-cat-demo.js`).
 - Settings: check for updates (see Updating MacNotes below; a quiet
   launch check only dots the Settings button when an update is waiting),
   export library zip, auto-backup toggle + folder display,

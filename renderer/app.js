@@ -10,7 +10,8 @@
   const $ = (id) => document.getElementById(id);
   const PAGE_W = 794, PAGE_H = 1123;
   const TOOLS = ['pen', 'pencil', 'inkpen', 'highlighter', 'eraser', 'text', 'image',
-    'shape-line', 'shape-rect', 'shape-circle', 'shape-triangle', 'lasso', 'ruler'];
+    'shape-line', 'shape-rect', 'shape-circle', 'shape-triangle',
+    'shape-arrow', 'shape-star', 'shape-heart', 'lasso', 'ruler'];
   const INK_COLORS = ['#2B2135', '#C65D7B', '#E03131', '#F08C00', '#E9C46A', '#2F9E44',
     '#1971C2', '#4E7AB1', '#7048E8', '#9B5FA6', '#8A6D4B', '#FFFFFF'];
   const PIN_COLORS = ['#FFE8A3', '#FFC9D6', '#C9E8D8', '#C5DBF5', '#E3D4F5', '#FFD9BE'];
@@ -123,6 +124,177 @@
     applyTheme(saved === 'dark' ? 'dark' : 'light');
     $('theme-toggle').onclick = () =>
       applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
+  }
+
+  /* ---------------- room life: season + Mochi the cat ----------------
+     State + rules live in room-life.js (pure, unit-tested); here we
+     persist to localStorage (same pattern as the day/evening theme),
+     feed the pixel room, play the synthesized meow, and credit study
+     time / edited pages as cat treats. */
+  const ROOM_LIFE_KEY = 'macnotes-room-life-v1';
+  const BEAUTIFY_KEY = 'macnotes-beautify';
+  let roomLife = null;
+  let beautifyOn = true;
+  let audioCtx = null;
+  try { beautifyOn = localStorage.getItem(BEAUTIFY_KEY) !== 'off'; } catch (e) { /* noop */ }
+  function loadRoomLife() {
+    let raw = null;
+    try { raw = JSON.parse(localStorage.getItem(ROOM_LIFE_KEY) || 'null'); } catch (e) { /* noop */ }
+    roomLife = window.RoomLife.normalize(raw, Date.now());
+    window.RoomLife.applyDecay(roomLife, Date.now());
+    saveRoomLife();
+    return roomLife;
+  }
+  function saveRoomLife() {
+    try { localStorage.setItem(ROOM_LIFE_KEY, JSON.stringify(roomLife)); } catch (e) { /* noop */ }
+  }
+  function catSnapshot() {
+    return { fullness: roomLife.fullness, happiness: roomLife.happiness,
+      treats: roomLife.treats, mood: window.RoomLife.mood(roomLife) };
+  }
+  function syncRoomLife() {
+    if (!roomLife) return;
+    if (window.PixelHome) {
+      window.PixelHome.setData({ season: roomLife.season, cat: catSnapshot() });
+    }
+    const sel = $('season-select');
+    if (sel && sel.value !== roomLife.season) sel.value = roomLife.season;
+    const btn = $('btn-cat');
+    if (btn) btn.textContent = '🐱 Mochi' + (roomLife.treats ? ' · ' + roomLife.treats + '🐟' : '');
+    renderCatPanel();
+  }
+  function renderCatPanel() {
+    if (!roomLife || !$('cat-mood')) return;
+    const mood = window.RoomLife.mood(roomLife);
+    $('cat-mood').textContent = {
+      hungry: 'Mochi is hungry and dreaming of fish. A treat would help!',
+      delighted: 'Mochi is delighted — purring on the sofa.',
+      content: 'Mochi is content, curled up on the sofa.',
+      sleepy: 'Mochi is sleepy. A pet or a treat would cheer her up.',
+    }[mood];
+    $('cat-fullness-bar').style.width = Math.round(roomLife.fullness) + '%';
+    $('cat-happiness-bar').style.width = Math.round(roomLife.happiness) + '%';
+    $('cat-fullness-label').textContent = Math.round(roomLife.fullness) + '%';
+    $('cat-happiness-label').textContent = Math.round(roomLife.happiness) + '%';
+    $('cat-treats').textContent = '🐟 ' + roomLife.treats +
+      (roomLife.treats === 1 ? ' treat' : ' treats') + ' saved up · ' +
+      roomLife.studyMinutes + ' study minutes · ' + roomLife.pagesEdited + ' pages edited';
+    $('btn-cat-feed').disabled = roomLife.treats <= 0;
+    const mute = $('btn-cat-mute');
+    mute.textContent = roomLife.muted ? '🔇 Meow off' : '🔊 Meow on';
+    mute.setAttribute('aria-pressed', roomLife.muted ? 'true' : 'false');
+  }
+  function meow() {
+    if (!roomLife || roomLife.muted) return;
+    try {
+      if (!audioCtx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return;
+        audioCtx = new AC();
+      }
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+      window.RoomLife.playMeow(audioCtx, { muted: roomLife.muted });
+    } catch (e) { /* no audio: the bounce still happens */ }
+  }
+  function petCat() {
+    if (!roomLife) return;
+    window.RoomLife.pet(roomLife, Date.now());
+    saveRoomLife();
+    meow();
+    if (window.PixelHome) window.PixelHome.petCat();
+    syncRoomLife();
+  }
+  function feedCat() {
+    if (!roomLife) return;
+    const res = window.RoomLife.feed(roomLife, Date.now());
+    if (!res.ok) {
+      toast(res.reason === 'full'
+        ? 'Mochi is full — save the treat for later 🐱'
+        : 'No treats yet — study a little to earn one 📚');
+      syncRoomLife();
+      return;
+    }
+    saveRoomLife();
+    meow();
+    if (window.PixelHome) window.PixelHome.feedCat();
+    toast('Mochi loved that treat 🐟');
+    syncRoomLife();
+  }
+  function earnTreatsToast(earned) {
+    if (earned > 0) {
+      toast('Mochi earned ' + earned + (earned === 1 ? ' treat' : ' treats') +
+        ' from your studying 🐟');
+    }
+  }
+  /* Study credit: one tick a minute while a notebook or the whiteboard
+     is open and the window is visible. Page credit: first edit of a
+     distinct page each day (wired into markDirty). */
+  function wireStudyCredit() {
+    setInterval(() => {
+      if (!roomLife || document.hidden) return;
+      if (state.view !== 'notebook' && state.view !== 'whiteboard') return;
+      const earned = window.RoomLife.creditStudy(roomLife, 1, Date.now());
+      saveRoomLife();
+      earnTreatsToast(earned);
+      if (earned) syncRoomLife();
+    }, 60000);
+  }
+  function creditPageEdit() {
+    if (!roomLife || state.view !== 'notebook' || !state.currentNb) return;
+    const page = currentPage();
+    if (!page) return;
+    if (Date.now() < (state.suppressPageCreditUntil || 0)) return;
+    const key = state.currentBc + '/' + state.currentNb.meta.id + '/' + page.id;
+    const before = roomLife.pagesEdited;
+    const earned = window.RoomLife.creditPage(roomLife, key, Date.now(), dateKey(new Date()));
+    if (earned || roomLife.pagesEdited !== before) saveRoomLife();
+    earnTreatsToast(earned);
+    if (earned) syncRoomLife();
+  }
+  function wireRoomLife() {
+    loadRoomLife();
+    $('season-select').onchange = (e) => {
+      roomLife.season = window.RoomLife.isSeason(e.target.value)
+        ? e.target.value : 'default';
+      saveRoomLife();
+      syncRoomLife();
+      const label = window.RoomLife.SEASONS.find((x) => x.id === roomLife.season);
+      toast('Room decor: ' + (label ? label.icon + ' ' + label.label : roomLife.season));
+    };
+    $('btn-cat').onclick = () => { renderCatPanel(); openPanel('cat'); };
+    $('btn-cat-pet').onclick = petCat;
+    $('btn-cat-feed').onclick = feedCat;
+    $('btn-cat-mute').onclick = () => {
+      roomLife.muted = !roomLife.muted;
+      saveRoomLife();
+      syncRoomLife();
+      if (!roomLife.muted) meow();
+    };
+    syncRoomLife();
+    wireStudyCredit();
+  }
+  /* Shape beautify toggle, shared by notebook + whiteboard. */
+  function syncBeautifyButtons() {
+    ['btn-beautify', 'btn-wb-beautify'].forEach((id) => {
+      const b = $(id);
+      if (!b) return;
+      b.classList.toggle('active', beautifyOn);
+      b.setAttribute('aria-pressed', beautifyOn ? 'true' : 'false');
+    });
+    if (state.engine) state.engine.setBeautify(beautifyOn);
+  }
+  function wireBeautify() {
+    const toggle = () => {
+      beautifyOn = !beautifyOn;
+      try { localStorage.setItem(BEAUTIFY_KEY, beautifyOn ? 'on' : 'off'); } catch (e) { /* noop */ }
+      syncBeautifyButtons();
+      toast(beautifyOn
+        ? 'Shape beautify on ✨ rough shapes snap clean (undo restores the rough stroke)'
+        : 'Shape beautify off — freehand stays freehand');
+    };
+    $('btn-beautify').onclick = toggle;
+    $('btn-wb-beautify').onclick = toggle;
+    syncBeautifyButtons();
   }
 
   /* ---------------- views ---------------- */
@@ -585,15 +757,20 @@
     ctx.lineCap = 'round'; ctx.lineJoin = 'round';
     ctx.lineWidth = Math.max(0.6, (s.size || 3) * scale * (s.tool === 'highlighter' ? 3 : 1));
     ctx.beginPath();
-    s.points.forEach((p, i) => {
+    // Clean shapes (shape tools + beautified freehand) render from
+    // their outline vertices, so thumbnails/whiteboard/pin previews
+    // match the page exactly.
+    const pts = s.tool === 'shape'
+      ? window.DrawEngine.shapeVertices(s) : (s.points || []);
+    pts.forEach((p, i) => {
       const x = p.x * scale, y = p.y * scale;
       if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
     });
-    if (s.points.length === 1) ctx.lineTo(s.points[0].x * scale + 0.1, s.points[0].y * scale);
+    if (pts.length === 1) ctx.lineTo(pts[0].x * scale + 0.1, pts[0].y * scale);
     ctx.stroke(); ctx.restore();
   }
   function renderStrokesTo(ctx, strokes, scale) {
-    const all = (strokes || []).filter((s) => s.points && s.points.length);
+    const all = (strokes || []).filter((s) => s.tool === 'shape' || (s.points && s.points.length));
     all.filter((s) => s.tool !== 'highlighter')
       .forEach((s) => strokePathTo(ctx, s, scale));
     // Highlighter: opaque per-colour layer, composited ONCE at fixed
@@ -713,7 +890,7 @@
     const cv = document.createElement('canvas');
     wrap.appendChild(cv);
     root.appendChild(wrap);
-    const engine = new DrawEngine(cv, { onChange: () => {} });
+    const engine = new DrawEngine(cv, { beautify: false, onChange: () => {} });
     engine.resize(480, 360); engine.setTool('pen'); engine.setColor(state.color); engine.setSize(3);
     engine.loadStrokes(note.strokes || []);
     /* Row 1: drawing tools + undo. Row 2: the 8 ink colours, labelled.
@@ -966,8 +1143,18 @@
       if (wb.panning) { wb.panning = null; wbMarkDirty(); }
       if (wb.erasing) { wb.erasing = false; wb.eraseLast = null; wbSnapshot(); }
       if (wb.drawing) {
-        wb.data.strokes.push(wb.drawing); wb.drawing = null;
-        wbSnapshot(); drawWhiteboard(); wbMarkDirty();
+        const rough = wb.drawing; wb.drawing = null;
+        wb.data.strokes.push(rough);
+        wbSnapshot(); // rough stroke = its own undo step
+        if (beautifyOn && rough.tool === 'pen') {
+          const hit = window.DrawEngine.recognizeFreehandShape(
+            rough.points, rough.color, rough.size);
+          if (hit) {
+            wb.data.strokes[wb.data.strokes.length - 1] = hit.stroke;
+            wbSnapshot(); // clean shape: undo once -> rough, again -> gone
+          }
+        }
+        drawWhiteboard(); wbMarkDirty();
       }
     };
     cv.addEventListener('pointerup', finish);
@@ -991,6 +1178,7 @@
   }
   function markDirty() {
     if (!state.currentNb) return;
+    creditPageEdit();
     setStatus('Saving…');
     clearTimeout(state.saveTimer);
     state.saveTimer = setTimeout(saveCurrentPage, 800);
@@ -1063,7 +1251,7 @@
   }
   function ensureEngine() {
     if (state.engine) return;
-    state.engine = new DrawEngine($('draw-canvas'), { onChange: () => { markDirty(); drawZoombox(); } });
+    state.engine = new DrawEngine($('draw-canvas'), { beautify: beautifyOn, onChange: () => { markDirty(); drawZoombox(); } });
     state.engine.resize(PAGE_W, PAGE_H);
     state.engine.setColor(state.color); state.engine.setSize(state.size);
   }
@@ -1076,6 +1264,7 @@
       ' / ' + state.currentNb.pages.length;
     renderPageList();
     ensureEngine();
+    state.suppressPageCreditUntil = Date.now() + 700;
     state.engine.loadStrokes(page.strokes || []);
     setTool(state.tool);
     renderPaper();
@@ -2218,7 +2407,7 @@
   /* ---------------- init ---------------- */
   /* Zone panels float over the room; room objects open them. */
   function openPanel(name) {
-    ['calendar', 'reminds', 'pinboard'].forEach((zone) => {
+    ['calendar', 'reminds', 'pinboard', 'cat'].forEach((zone) => {
       $('zone-' + zone).classList.toggle('hidden', zone !== name);
     });
     $('panel-backdrop').classList.toggle('hidden', !name);
@@ -2234,6 +2423,7 @@
       onNewNotebook: (bc) => notebookModal(bc, null),
       onNewBookcase: () => bookcaseModal(null),
       onOverflow: () => allBookcasesModal(),
+      onCat: () => petCat(),
       onZone: (zone) => {
         if (zone === 'whiteboard') { closePanels(); showView('whiteboard'); return; }
         openPanel(zone);
@@ -2287,6 +2477,8 @@
     wireTheme();
     wireSearch();
     wireHome();
+    wireRoomLife();
+    wireBeautify();
     wireCalendar();
     wireReminders();
     wirePinboard();
