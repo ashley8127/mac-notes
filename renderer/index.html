@@ -113,6 +113,8 @@
     <button id="btn-page-prev" class="pill-btn" title="Previous page">‹ Prev</button>
     <button id="btn-page-next" class="pill-btn" title="Next page">Next ›</button>
     <button id="btn-overview" class="pill-btn" title="View all pages">▦ Overview</button>
+    <button id="btn-toggle-sidebar" class="pill-btn" title="Show or hide the pages sidebar (⌘\)" aria-pressed="true">☰ Pages</button>
+    <button id="btn-spread" class="pill-btn" title="Two-page spread view, like an open book" aria-pressed="false">📖 Spread</button>
     <span id="nb-status" class="status">Saved</span>
     <button id="btn-lock-notebook" class="pill-btn hidden" title="Lock this notebook again">🔒 Lock</button>
     <button id="btn-ai" class="pill-btn" title="AI tools: recognize handwriting, summarize, ask, flashcards">✨ AI</button>
@@ -150,6 +152,7 @@
       <button id="btn-page-template" class="tool-btn" title="This page's paper">▤<span>Paper</span></button>
       <button id="btn-zoombox" class="tool-btn" title="Zoom box for writing small">🔍<span>Zoom box</span></button>
       <button id="btn-versions" class="tool-btn" title="Page version history">🕘<span>History</span></button>
+      <button id="btn-scratch" class="tool-btn" title="Scratch paper for rough work — not saved" aria-pressed="false">📝<span>Scratch paper</span></button>
     </div>
     <div class="tool-group">
       <button id="tool-zoom-out" class="tool-btn" title="Zoom out">−</button>
@@ -159,7 +162,7 @@
   </div>
 
   <div class="nb-body">
-    <aside class="page-strip">
+    <aside class="page-strip" id="page-strip">
       <div class="card-head"><h3>Pages</h3><button id="btn-add-page" class="icon-btn" title="Add page">＋</button></div>
       <div id="page-list" class="page-list"></div>
       <button id="btn-add-page-pdf" class="pill-btn">＋ Page from PDF</button>
@@ -170,13 +173,33 @@
         <div class="zoombox-head"><span>🔍 Write in this box — it appears enlarged on the page</span><button id="btn-zoombox-close" class="icon-btn">×</button></div>
         <canvas id="zoombox-canvas" width="640" height="190"></canvas>
       </div>
-      <div id="page-scaler">
-        <div id="page-wrap">
-          <canvas id="paper-canvas" width="794" height="1123"></canvas>
-          <canvas id="pdf-canvas"></canvas>
-          <canvas id="draw-canvas"></canvas>
-          <div id="overlay"></div>
+      <div id="page-row">
+        <div id="page-scaler">
+          <div id="page-wrap">
+            <canvas id="paper-canvas" width="794" height="1123"></canvas>
+            <canvas id="pdf-canvas"></canvas>
+            <canvas id="draw-canvas"></canvas>
+            <div id="overlay"></div>
+          </div>
         </div>
+        <div id="page-scaler-r" class="hidden">
+          <div id="page-wrap-r">
+            <canvas id="paper-canvas-r" width="794" height="1123"></canvas>
+            <canvas id="pdf-canvas-r"></canvas>
+            <canvas id="draw-canvas-r"></canvas>
+            <div id="overlay-r"></div>
+            <div id="spread-end" class="spread-end hidden">🌸<span>End of notebook</span></div>
+          </div>
+        </div>
+        <section id="scratch-panel" class="scratch-panel hidden" aria-label="Scratch paper">
+          <div class="scratch-head">
+            <span>📝 Scratch paper</span>
+            <span class="scratch-note">rough work · not saved</span>
+            <button id="btn-scratch-clear" class="pill-btn" title="Clear the scratch paper">Clear</button>
+            <button id="btn-scratch-close" class="icon-btn" title="Close scratch paper">×</button>
+          </div>
+          <canvas id="scratch-canvas" width="440" height="660"></canvas>
+        </section>
       </div>
     </div>
   </div>
@@ -229,6 +252,7 @@
 <script src="palettes.js"></script>
 <script src="paper.js"></script>
 <script src="draw.js"></script>
+<script src="spread.js"></script>
 <script src="pdf.js"></script>
 <script src="storage.js"></script>
 <script src="pixel-home.js"></script>

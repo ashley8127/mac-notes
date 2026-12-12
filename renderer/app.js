@@ -41,7 +41,10 @@
     view: 'home', bookcases: [], notebooksByBc: {},
     currentBc: null, currentNb: null, currentNbListItem: null, currentPageIdx: 0,
     tool: 'pen', color: INK_COLORS[0], size: 3, zoom: 0.82,
-    engine: null, pdfDoc: null, saveTimer: null, flipping: false,
+    engine: null, engineR: null, pdfDoc: null, pdfDocR: null,
+    saveTimer: null, flipping: false,
+    spread: false, sidebar: true,
+    scratch: { on: false, strokes: [], drawing: null, erasing: null },
     calCursor: null, calSelected: null, calNotes: {}, calEvents: [],
     pinNotes: [], settings: { autoBackup: false, backupFolder: '', shortcuts: [] },
     updater: { currentVersion: '', hasToken: false, lastCheck: null, busy: false, installing: false },
@@ -995,15 +998,82 @@
     clearTimeout(state.saveTimer);
     state.saveTimer = setTimeout(saveCurrentPage, 800);
   }
+  /* ---- spread slots: 'l' is the classic single page, 'r' the facing
+     page shown only in spread view. state.currentPageIdx is always the
+     ACTIVE page (paper/sticker/history/export/AI act on it); clicking
+     or drawing on either sheet makes it active. ---- */
+  function slotEls(slot) {
+    return slot === 'r'
+      ? { scaler: $('page-scaler-r'), wrap: $('page-wrap-r'), paper: $('paper-canvas-r'),
+          pdf: $('pdf-canvas-r'), draw: $('draw-canvas-r'), overlay: $('overlay-r') }
+      : { scaler: $('page-scaler'), wrap: $('page-wrap'), paper: $('paper-canvas'),
+          pdf: $('pdf-canvas'), draw: $('draw-canvas'), overlay: $('overlay') };
+  }
+  function engineForSlot(slot) { return slot === 'r' ? state.engineR : state.engine; }
+  function visibleLeftIdx() {
+    if (!state.currentNb) return state.currentPageIdx;
+    return state.spread
+      ? window.SpreadView.spreadStart(state.currentPageIdx, state.currentNb.pages.length)
+      : state.currentPageIdx;
+  }
+  function slotIdx(slot) { return slot === 'r' ? visibleLeftIdx() + 1 : visibleLeftIdx(); }
+  function slotOfIdx(idx) {
+    if (!state.spread || !state.currentNb) return 'l';
+    return idx === visibleLeftIdx() + 1 ? 'r' : 'l';
+  }
+  function visiblePages() {
+    if (!state.currentNb) return [];
+    const out = [{ idx: visibleLeftIdx(), slot: 'l' }];
+    if (state.spread && visibleLeftIdx() + 1 < state.currentNb.pages.length) {
+      out.push({ idx: visibleLeftIdx() + 1, slot: 'r' });
+    }
+    return out;
+  }
+  function activeEngine() { return engineForSlot(slotOfIdx(state.currentPageIdx)); }
+  function syncVisibleIntoPages() {
+    visiblePages().forEach(({ idx, slot }) => {
+      const page = state.currentNb.pages[idx]; if (!page) return;
+      const eng = engineForSlot(slot);
+      if (eng) page.strokes = eng.getStrokes();
+      collectOverlayIntoPage(page, slot);
+    });
+  }
   async function saveCurrentPage() {
     if (!state.currentNb || state.view !== 'notebook') return;
-    const page = currentPage(); if (!page) return;
-    if (state.engine) page.strokes = state.engine.getStrokes();
-    collectOverlayIntoPage(page);
+    if (!currentPage()) return;
+    syncVisibleIntoPages();
     try {
-      await Store.savePage(state.currentBc, state.currentNb.meta.id, page);
+      for (const { idx } of visiblePages()) {
+        await Store.savePage(state.currentBc, state.currentNb.meta.id, state.currentNb.pages[idx]);
+      }
       setStatus('Saved ✓ ' + new Date().toLocaleTimeString('en-US'));
     } catch (e) { setStatus('Save failed: ' + e.message); }
+  }
+  function pageTitleText() {
+    const page = currentPage(); if (!page) return '';
+    const total = state.currentNb.pages.length;
+    const icon = page.kind === 'pdf' ? '📄 ' : '';
+    if (state.spread) {
+      const [l, r] = window.SpreadView.spreadPages(state.currentPageIdx, total);
+      return icon + (r == null
+        ? 'Page ' + (l + 1) + ' / ' + total
+        : 'Pages ' + (l + 1) + '–' + (r + 1) + ' / ' + total);
+    }
+    return icon + (page.title || ('Page ' + (state.currentPageIdx + 1))) + ' / ' + total;
+  }
+  function setActivePage(idx) {
+    if (!state.currentNb || idx === state.currentPageIdx) return;
+    if (idx < 0 || idx >= state.currentNb.pages.length) return;
+    syncVisibleIntoPages();
+    state.currentPageIdx = idx;
+    $('page-title').textContent = pageTitleText();
+    renderPageList();
+    // Only the zoom-box region lives on the active sheet; re-rendering
+    // overlays otherwise would replace the element being clicked/dragged.
+    if (state.zoombox.on) {
+      visiblePages().forEach(({ idx: i, slot }) => renderOverlay(state.currentNb.pages[i], slot));
+    }
+    drawZoombox();
   }
   function unlockModal(bcId, nbId, title, onUnlocked) {
     const modal = openModal('🔒 Notebook is locked', '“' + (title || 'Notebook') + '” needs a password to open. This is a private in-app lock.');
@@ -1062,45 +1132,72 @@
     await selectPage(state.currentPageIdx, true);
   }
   function ensureEngine() {
-    if (state.engine) return;
-    state.engine = new DrawEngine($('draw-canvas'), { onChange: () => { markDirty(); drawZoombox(); } });
-    state.engine.resize(PAGE_W, PAGE_H);
-    state.engine.setColor(state.color); state.engine.setSize(state.size);
+    if (!state.engine) {
+      state.engine = new DrawEngine($('draw-canvas'), { onChange: () => { markDirty(); drawZoombox(); } });
+      state.engine.resize(PAGE_W, PAGE_H);
+    }
+    if (!state.engineR) {
+      state.engineR = new DrawEngine($('draw-canvas-r'), { onChange: () => { markDirty(); drawZoombox(); } });
+      state.engineR.resize(PAGE_W, PAGE_H);
+    }
+    [state.engine, state.engineR].forEach((eng) => {
+      eng.setColor(state.color); eng.setSize(state.size); eng.setZoom(state.zoom);
+    });
   }
   async function selectPage(idx, skipSave) {
     if (!skipSave) await saveCurrentPage();
-    if (!state.currentNb || !state.currentNb.pages[idx]) return;
-    state.currentPageIdx = idx;
-    const page = currentPage();
-    $('page-title').textContent = (page.kind === 'pdf' ? '📄 ' : '') + (page.title || ('Page ' + (idx + 1))) +
-      ' / ' + state.currentNb.pages.length;
+    if (!state.currentNb || !state.currentNb.pages.length) return;
+    state.currentPageIdx = window.SpreadView.clampIdx(idx, state.currentNb.pages.length);
+    $('page-title').textContent = pageTitleText();
     renderPageList();
     ensureEngine();
-    state.engine.loadStrokes(page.strokes || []);
+    $('stage').classList.toggle('spread', state.spread);
+    $('page-scaler-r').classList.toggle('hidden', !state.spread);
+    const vis = visiblePages();
+    for (const slot of ['l', 'r']) {
+      const hit = vis.find((v) => v.slot === slot);
+      const els = slotEls(slot);
+      if (!hit) {
+        // Empty right slot: odd page count, last spread. Show the
+        // end-of-notebook sheet; nothing there is editable.
+        if (state.engineR) state.engineR.loadStrokes([]);
+        els.paper.getContext('2d').clearRect(0, 0, PAGE_W, PAGE_H);
+        els.pdf.style.display = 'none';
+        els.overlay.innerHTML = '';
+        if (slot === 'r') $('spread-end').classList.toggle('hidden', !state.spread);
+        continue;
+      }
+      if (slot === 'r') $('spread-end').classList.add('hidden');
+      const page = state.currentNb.pages[hit.idx];
+      engineForSlot(slot).loadStrokes(page.strokes || []);
+      renderPaper(slot);
+      renderOverlay(page, slot);
+      await renderPdfBackground(page, slot);
+    }
     setTool(state.tool);
-    renderPaper();
-    renderOverlay(page);
-    await renderPdfBackground(page);
     applyZoom();
     drawZoombox();
   }
-  function renderPaper() {
-    const page = currentPage(); if (!page) return;
-    const cv = $('paper-canvas');
+  function renderPaper(slot) {
+    slot = slot || slotOfIdx(state.currentPageIdx);
+    const page = state.currentNb && state.currentNb.pages[slotIdx(slot)];
+    if (!page) return;
+    const cv = slotEls(slot).paper;
     if (page.kind === 'pdf') { cv.getContext('2d').clearRect(0, 0, PAGE_W, PAGE_H); return; }
     window.Paper.draw(cv.getContext('2d'), PAGE_W, PAGE_H, pagePaper(page));
   }
-  async function renderPdfBackground(page) {
-    const cv = $('pdf-canvas');
+  async function renderPdfBackground(page, slot) {
+    slot = slot || slotOfIdx(state.currentPageIdx);
+    const cv = slotEls(slot).pdf;
     const ctx = cv.getContext('2d');
     ctx.clearRect(0, 0, cv.width, cv.height);
     cv.style.display = page.kind === 'pdf' ? 'block' : 'none';
-    state.pdfDoc = null;
+    if (slot === 'r') state.pdfDocR = null; else state.pdfDoc = null;
     if (page.kind !== 'pdf' || !page.pdf) return;
     try {
       const b64 = await Store.readAsset(state.currentBc, state.currentNb.meta.id, page.pdf.file);
       const doc = await window.PDF.load(b64ToBytes(b64));
-      state.pdfDoc = doc;
+      if (slot === 'r') state.pdfDocR = doc; else state.pdfDoc = doc;
       const size = await window.PDF.getPageSize(doc, page.pdf.pageIndex || 0);
       await window.PDF.renderPage(doc, page.pdf.pageIndex || 0, cv, PAGE_W / size.width);
       cv.style.width = PAGE_W + 'px'; cv.style.height = PAGE_H + 'px';
@@ -1108,43 +1205,228 @@
   }
   function applyZoom() {
     const z = state.zoom;
-    $('page-scaler').style.width = PAGE_W * z + 'px';
-    $('page-scaler').style.height = PAGE_H * z + 'px';
-    const wrap = $('page-wrap');
-    if (!state.flipping) wrap.style.transform = 'scale(' + z + ')';
+    ['l', 'r'].forEach((slot) => {
+      const els = slotEls(slot);
+      els.scaler.style.width = PAGE_W * z + 'px';
+      els.scaler.style.height = PAGE_H * z + 'px';
+      if (!state.flipping) els.wrap.style.transform = 'scale(' + z + ')';
+    });
     $('zoom-label').textContent = Math.round(z * 100) + '%';
-    if (state.engine) state.engine.setZoom(z);
+    [state.engine, state.engineR].forEach((eng) => { if (eng) eng.setZoom(z); });
   }
-  /* Page flip: rotate the sheet in 3D, swap the page mid-flip. */
+  /* Shrink-only fit so spread / scratch opening never pushes the page
+     off-screen; the user can zoom back in afterwards. */
+  function fitZoomToRow() {
+    const stage = $('stage'); if (!stage || !stage.clientWidth) return;
+    const sheets = state.spread ? 2 : 1;
+    const scratchW = state.scratch.on ? 500 : 0;
+    const fit = (stage.clientWidth - 70 - scratchW) / (sheets * PAGE_W);
+    if (fit < state.zoom) { state.zoom = Math.max(0.35, fit); applyZoom(); }
+  }
+  /* Page flip: rotate the sheet in 3D, swap the page mid-flip. In
+     spread view both sheets fold toward the centre spine (book
+     closing) and the next spread unfolds the same way. Jumping to
+     the facing page of the current spread just makes it active. */
   async function flipTo(idx) {
     if (state.flipping || !state.currentNb) return;
-    if (idx < 0 || idx >= state.currentNb.pages.length || idx === state.currentPageIdx) return;
+    const count = state.currentNb.pages.length;
+    if (idx < 0 || idx >= count) return;
+    if (state.spread &&
+        window.SpreadView.spreadStart(idx, count) === visibleLeftIdx()) {
+      setActivePage(idx); return;
+    }
+    if (idx === state.currentPageIdx) return;
     const dir = idx > state.currentPageIdx ? 1 : -1;
     state.flipping = true;
     await saveCurrentPage();
-    const wrap = $('page-wrap'), z = state.zoom;
-    const dx = dir > 0 ? 0 : -(PAGE_W - PAGE_W * z);
-    const tf = (deg) => 'translateX(' + dx + 'px) scale(' + z + ') rotateY(' + deg + 'deg)';
-    wrap.style.transition = 'transform 270ms ease-in';
-    wrap.style.transformOrigin = dir > 0 ? 'left top' : 'right top';
-    wrap.style.transform = tf(dir > 0 ? -72 : 72);
-    await new Promise((r) => setTimeout(r, 280));
+    const z = state.zoom;
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    if (!state.spread) {
+      const wrap = $('page-wrap');
+      const dx = dir > 0 ? 0 : -(PAGE_W - PAGE_W * z);
+      const tf = (deg) => 'translateX(' + dx + 'px) scale(' + z + ') rotateY(' + deg + 'deg)';
+      wrap.style.transition = 'transform 270ms ease-in';
+      wrap.style.transformOrigin = dir > 0 ? 'left top' : 'right top';
+      wrap.style.transform = tf(dir > 0 ? -72 : 72);
+      await sleep(280);
+      await selectPage(idx, true);
+      wrap.style.transition = 'none';
+      wrap.style.transform = tf(dir > 0 ? 72 : -72);
+      requestAnimationFrame(() => {
+        wrap.style.transition = 'transform 300ms ease-out';
+        wrap.style.transform = tf(0);
+        setTimeout(() => {
+          wrap.style.transition = ''; wrap.style.transformOrigin = 'top left';
+          state.flipping = false; applyZoom();
+        }, 320);
+      });
+      return;
+    }
+    const scalers = [$('page-scaler'), $('page-scaler-r')];
+    const fold = (deg, ms, ease) => {
+      scalers.forEach((sc, i) => {
+        sc.style.transition = ms ? 'transform ' + ms + 'ms ' + ease : 'none';
+        sc.style.transformOrigin = i === 0 ? 'right center' : 'left center';
+        sc.style.transform = 'rotateY(' + (i === 0 ? deg : -deg) + 'deg)';
+      });
+    };
+    fold(dir > 0 ? 62 : -62, 270, 'ease-in');
+    await sleep(280);
     await selectPage(idx, true);
-    wrap.style.transition = 'none';
-    wrap.style.transform = tf(dir > 0 ? 72 : -72);
+    fold(dir > 0 ? -62 : 62, 0, '');
     requestAnimationFrame(() => {
-      wrap.style.transition = 'transform 300ms ease-out';
-      wrap.style.transform = tf(0);
+      fold(0, 300, 'ease-out');
       setTimeout(() => {
-        wrap.style.transition = ''; wrap.style.transformOrigin = 'top left';
+        scalers.forEach((sc) => {
+          sc.style.transition = ''; sc.style.transform = ''; sc.style.transformOrigin = '';
+        });
         state.flipping = false; applyZoom();
       }, 320);
     });
   }
+  /* Prev/Next: one page in single view, one whole spread in spread. */
+  function navPage(dir) {
+    if (!state.currentNb) return;
+    if (!state.spread) { flipTo(state.currentPageIdx + dir); return; }
+    const count = state.currentNb.pages.length;
+    const target = dir > 0
+      ? window.SpreadView.nextSpreadStart(state.currentPageIdx, count)
+      : window.SpreadView.prevSpreadStart(state.currentPageIdx, count);
+    if (target != null) flipTo(target);
+  }
+
+  /* ---------------- spread / sidebar toggles ---------------- */
+  function sessionGet(key) {
+    try { return window.sessionStorage.getItem(key); } catch (e) { return null; }
+  }
+  function sessionSet(key, value) {
+    try { window.sessionStorage.setItem(key, value); } catch (e) { /* private mode */ }
+  }
+  async function setSpread(on) {
+    if (state.spread === on) return;
+    await saveCurrentPage();
+    state.spread = on;
+    sessionSet('macnotes-spread', on ? '1' : '0');
+    const btn = $('btn-spread');
+    btn.classList.toggle('active', on);
+    btn.setAttribute('aria-pressed', String(on));
+    btn.title = on ? 'Back to single-page view' : 'Two-page spread view, like an open book';
+    if (on) fitZoomToRow();
+    if (state.currentNb) await selectPage(state.currentPageIdx, true);
+  }
+  function setSidebar(on) {
+    state.sidebar = on;
+    sessionSet('macnotes-pages-sidebar', on ? '1' : '0');
+    $('page-strip').classList.toggle('hidden', !on);
+    const btn = $('btn-toggle-sidebar');
+    btn.classList.toggle('active', on);
+    btn.setAttribute('aria-pressed', String(on));
+    btn.title = (on ? 'Hide' : 'Show') + ' the pages sidebar (⌘\\)';
+  }
+  function wireSpreadSidebar() {
+    state.spread = sessionGet('macnotes-spread') === '1';
+    const spreadBtn = $('btn-spread');
+    spreadBtn.classList.toggle('active', state.spread);
+    spreadBtn.setAttribute('aria-pressed', String(state.spread));
+    spreadBtn.onclick = () => setSpread(!state.spread);
+    setSidebar(sessionGet('macnotes-pages-sidebar') !== '0');
+    $('btn-toggle-sidebar').onclick = () => setSidebar(!state.sidebar);
+    // Clicking/drawing on a sheet makes it the active page.
+    ['l', 'r'].forEach((slot) => {
+      slotEls(slot).wrap.addEventListener('pointerdown', () => {
+        if (state.spread) setActivePage(slotIdx(slot));
+      }, true);
+    });
+  }
+
+  /* ---------------- scratch paper (session-only) ----------------
+     Rough-work sheet right of the page. Strokes live only in
+     state.scratch: never written to the notebook, gone on reload. */
+  function drawScratch() {
+    const cv = $('scratch-canvas'); if (!cv) return;
+    const ctx = cv.getContext('2d');
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    const strokes = state.scratch.drawing
+      ? state.scratch.strokes.concat([state.scratch.drawing])
+      : state.scratch.strokes;
+    renderStrokesTo(ctx, strokes, 1);
+  }
+  function setScratch(on) {
+    state.scratch.on = on;
+    $('scratch-panel').classList.toggle('hidden', !on);
+    const btn = $('btn-scratch');
+    btn.classList.toggle('active', on);
+    btn.setAttribute('aria-pressed', String(on));
+    if (on) { fitZoomToRow(); drawScratch(); }
+  }
+  function wireScratch() {
+    $('btn-scratch').onclick = () => setScratch(!state.scratch.on);
+    $('btn-scratch-close').onclick = () => setScratch(false);
+    $('btn-scratch-clear').onclick = () => {
+      state.scratch.strokes = []; state.scratch.drawing = null; drawScratch();
+    };
+    const cv = $('scratch-canvas');
+    const pos = (e) => {
+      const r = cv.getBoundingClientRect();
+      return {
+        x: (e.clientX - r.left) / r.width * cv.width,
+        y: (e.clientY - r.top) / r.height * cv.height,
+        p: e.pressure > 0 ? e.pressure : 0.5,
+      };
+    };
+    cv.addEventListener('pointerdown', (e) => {
+      cv.setPointerCapture(e.pointerId);
+      const at = pos(e);
+      if (state.tool === 'eraser') {
+        state.scratch.erasing = at;
+        eraseScratchSegment(at, at);
+        return;
+      }
+      const tool = ['pen', 'pencil', 'inkpen', 'highlighter'].includes(state.tool)
+        ? state.tool : 'pen';
+      state.scratch.drawing = { tool, color: state.color, size: state.size, points: [at] };
+      drawScratch();
+    });
+    cv.addEventListener('pointermove', (e) => {
+      const at = pos(e);
+      if (state.scratch.erasing) {
+        eraseScratchSegment(state.scratch.erasing, at);
+        state.scratch.erasing = at;
+        return;
+      }
+      if (!state.scratch.drawing) return;
+      state.scratch.drawing.points.push(at);
+      drawScratch();
+    });
+    const finish = () => {
+      state.scratch.erasing = null;
+      if (state.scratch.drawing) {
+        state.scratch.strokes.push(state.scratch.drawing);
+        state.scratch.drawing = null;
+        drawScratch();
+      }
+    };
+    cv.addEventListener('pointerup', finish);
+    cv.addEventListener('pointercancel', finish);
+  }
+  function eraseScratchSegment(a, b) {
+    const radius = state.size / 2 + 4;
+    if (window.DrawEngine && window.DrawEngine.eraseFromStrokes) {
+      state.scratch.strokes = window.DrawEngine
+        .eraseFromStrokes(state.scratch.strokes, a.x, a.y, b.x, b.y, radius).strokes;
+    } else {
+      state.scratch.strokes = state.scratch.strokes.filter((s) =>
+        !(s.points || []).some((pt) => Math.hypot(pt.x - b.x, pt.y - b.y) < radius));
+    }
+    drawScratch();
+  }
 
   /* ---------------- page strip / overview / insert ---------------- */
   function pageThumb(page, idx, big) {
-    const wrap = el('div', 'page-thumb' + (idx === state.currentPageIdx ? ' active' : ''));
+    const inSpread = state.spread && idx !== state.currentPageIdx &&
+      visiblePages().some((v) => v.idx === idx);
+    const wrap = el('div', 'page-thumb' + (idx === state.currentPageIdx ? ' active' : '') +
+      (inSpread ? ' in-spread' : ''));
     const cv = document.createElement('canvas');
     cv.width = big ? 236 : 208; cv.height = big ? 334 : 294;
     const ctx = cv.getContext('2d');
@@ -1303,21 +1585,26 @@
   }
 
   /* ---------------- overlay: text / images / stickers ---------------- */
-  function renderOverlay(page) {
-    const ov = $('overlay'); ov.innerHTML = '';
-    (page.texts || []).forEach((t) => ov.appendChild(makeTextBox(t)));
-    (page.images || []).forEach((img) => ov.appendChild(makeImageBox(page, img)));
-    (page.stickers || []).forEach((st) => ov.appendChild(makeStickerBox(page, st)));
-    if (state.zoombox.on) ov.appendChild(makeZoomRegion());
+  function renderOverlay(page, slot) {
+    if (!page) return;
+    slot = slot || slotOfIdx(state.currentNb ? state.currentNb.pages.indexOf(page) : 0);
+    const ov = slotEls(slot).overlay; ov.innerHTML = '';
+    (page.texts || []).forEach((t) => ov.appendChild(makeTextBox(t, page, slot)));
+    (page.images || []).forEach((img) => ov.appendChild(makeImageBox(page, img, slot)));
+    (page.stickers || []).forEach((st) => ov.appendChild(makeStickerBox(page, st, slot)));
+    if (state.zoombox.on && slot === slotOfIdx(state.currentPageIdx)) {
+      ov.appendChild(makeZoomRegion());
+    }
   }
-  function collectOverlayIntoPage(page) {
-    const ov = $('overlay');
+  function collectOverlayIntoPage(page, slot) {
+    slot = slot || slotOfIdx(state.currentNb ? state.currentNb.pages.indexOf(page) : 0);
+    const ov = slotEls(slot).overlay;
     (page.texts || []).forEach((t) => {
       const box = ov.querySelector('[data-id="' + t.id + '"] .text-content');
       if (box) t.text = box.innerText;
     });
   }
-  function makeTextBox(t) {
+  function makeTextBox(t, page, slot) {
     const box = el('div', 'text-box');
     box.style.left = t.x + 'px'; box.style.top = t.y + 'px'; box.style.width = (t.w || 300) + 'px';
     box.dataset.id = t.id;
@@ -1331,16 +1618,15 @@
     const del = el('button', 'box-del', '×');
     del.onclick = (e) => {
       e.stopPropagation();
-      const page = currentPage();
       page.texts = page.texts.filter((x) => x.id !== t.id);
-      renderOverlay(page); markDirty();
+      renderOverlay(page, slot); markDirty();
     };
     box.appendChild(del);
     makeDraggable(box, t, (e) => e.target.classList.contains('text-content'));
     box.addEventListener('dblclick', () => content.focus());
     return box;
   }
-  function makeImageBox(page, img) {
+  function makeImageBox(page, img, slot) {
     const box = el('div', 'img-box');
     box.style.left = img.x + 'px'; box.style.top = img.y + 'px';
     box.style.width = img.w + 'px'; box.style.height = img.h + 'px';
@@ -1358,7 +1644,7 @@
     del.onclick = (e) => {
       e.stopPropagation();
       page.images = page.images.filter((x) => x.id !== img.id);
-      renderOverlay(page); markDirty();
+      renderOverlay(page, slot); markDirty();
     };
     box.appendChild(del);
     makeDraggable(box, img, () => false);
@@ -1375,7 +1661,7 @@
       default: return c;
     }
   }
-  function makeStickerBox(page, st) {
+  function makeStickerBox(page, st, slot) {
     const box = el('div', 'sticker-box');
     box.dataset.id = st.id;
     const place = () => {
@@ -1396,7 +1682,7 @@
     del.onclick = (e) => {
       e.stopPropagation();
       page.stickers = (page.stickers || []).filter((x) => x.id !== st.id);
-      renderOverlay(page); markDirty();
+      renderOverlay(page, slot); markDirty();
     };
     box.appendChild(del);
     const rotate = el('span', 'handle rotate', '↻'); rotate.title = 'Drag to rotate';
@@ -1405,7 +1691,7 @@
     makeDraggable(box, st, (e) => e.target.closest('.handle,.box-del'), place);
     rotate.addEventListener('pointerdown', (e) => {
       e.preventDefault(); e.stopPropagation();
-      const r = $('page-wrap').getBoundingClientRect();
+      const r = slotEls(slot || 'l').wrap.getBoundingClientRect();
       const cx = r.left + (st.x + st.w / 2) * state.zoom;
       const cy = r.top + (st.y + st.h / 2) * state.zoom;
       const move = (ev) => {
@@ -1513,7 +1799,8 @@
     const page = currentPage();
     if (page && page.kind !== 'pdf') window.Paper.draw(ctx, PAGE_W, PAGE_H, pagePaper(page));
     else { ctx.fillStyle = '#fff'; ctx.fillRect(r.x, r.y, r.w, r.h); }
-    const strokes = state.engine ? state.engine.getStrokes() : (page && page.strokes) || [];
+    const eng = activeEngine();
+    const strokes = eng ? eng.getStrokes() : (page && page.strokes) || [];
     renderStrokesTo(ctx, state.zoombox.drawing ? strokes.concat([state.zoombox.drawing]) : strokes, 1);
     ctx.restore();
   }
@@ -1522,7 +1809,8 @@
       state.zoombox.on = on;
       $('zoombox-panel').classList.toggle('hidden', !on);
       $('btn-zoombox').classList.toggle('active', on);
-      const page = currentPage(); if (page) renderOverlay(page);
+      visiblePages().forEach(({ idx, slot }) =>
+        renderOverlay(state.currentNb.pages[idx], slot));
       drawZoombox();
     };
     $('btn-zoombox').onclick = () => toggle(!state.zoombox.on);
@@ -1537,14 +1825,14 @@
       };
     };
     cv.addEventListener('pointerdown', (e) => {
-      if (!state.engine) return;
+      const eng = activeEngine(); if (!eng) return;
       cv.setPointerCapture(e.pointerId);
       const pos = toPage(e);
       if (state.tool === 'eraser') {
         // Area eraser, same disc as the page (Size control + 8px ring);
         // the drag is one undo step, finished in finish() below.
         state.zoombox.erasing = true;
-        state.engine.beginEraseGesture(pos.x, pos.y, state.size / 2 + 4);
+        eng.beginEraseGesture(pos.x, pos.y, state.size / 2 + 4);
         drawZoombox(); return;
       }
       const tool = ['pen', 'pencil', 'inkpen', 'highlighter'].includes(state.tool) ? state.tool : 'pen';
@@ -1553,9 +1841,9 @@
       drawZoombox();
     });
     cv.addEventListener('pointermove', (e) => {
-      if (state.zoombox.erasing && state.engine) {
+      if (state.zoombox.erasing && activeEngine()) {
         const pos = toPage(e);
-        state.engine.eraseGestureTo(pos.x, pos.y);
+        activeEngine().eraseGestureTo(pos.x, pos.y);
         drawZoombox(); return;
       }
       if (!state.zoombox.drawing) return;
@@ -1564,16 +1852,17 @@
       drawZoombox();
     });
     const finish = () => {
-      if (state.zoombox.erasing && state.engine) {
+      if (state.zoombox.erasing && activeEngine()) {
         state.zoombox.erasing = false;
-        if (state.engine.endEraseGesture()) markDirty();
+        if (activeEngine().endEraseGesture()) markDirty();
         drawZoombox(); return;
       }
-      if (!state.zoombox.drawing || !state.engine) return;
-      const strokes = state.engine.getStrokes();
+      const eng2 = activeEngine();
+      if (!state.zoombox.drawing || !eng2) return;
+      const strokes = eng2.getStrokes();
       strokes.push(state.zoombox.drawing);
       state.zoombox.drawing = null;
-      state.engine.loadStrokes(strokes);
+      eng2.loadStrokes(strokes);
       markDirty(); drawZoombox();
     };
     cv.addEventListener('pointerup', finish);
@@ -1585,9 +1874,14 @@
     state.tool = tool;
     document.querySelectorAll('#tool-buttons [data-tool]').forEach((b) =>
       b.classList.toggle('active', b.dataset.tool === tool));
-    if (state.engine) state.engine.setTool(tool === 'text' || tool === 'image' ? 'pen' : tool);
-    $('draw-canvas').style.pointerEvents = (tool === 'text' || tool === 'image') ? 'none' : 'auto';
-    $('overlay').style.pointerEvents = (tool === 'text' || tool === 'image') ? 'auto' : 'none';
+    [state.engine, state.engineR].forEach((eng) => {
+      if (eng) eng.setTool(tool === 'text' || tool === 'image' ? 'pen' : tool);
+    });
+    ['l', 'r'].forEach((slot) => {
+      const els = slotEls(slot);
+      els.draw.style.pointerEvents = (tool === 'text' || tool === 'image') ? 'none' : 'auto';
+      els.overlay.style.pointerEvents = (tool === 'text' || tool === 'image') ? 'auto' : 'none';
+    });
   }
   async function insertImageOnPage(name, dataBase64) {
     const page = currentPage(); if (!page) return;
@@ -1621,22 +1915,22 @@
       b.style.setProperty('--sw', hex); b.title = hex;
       b.onclick = () => {
         state.color = hex;
-        if (state.engine) state.engine.setColor(hex);
+        [state.engine, state.engineR].forEach((eng) => { if (eng) eng.setColor(hex); });
         colors.querySelectorAll('.swatch').forEach((x) => x.classList.toggle('active', x === b));
       };
       colors.appendChild(b);
     });
     const custom = el('input', 'swatch-input'); custom.type = 'color'; custom.value = '#C65D7B';
     custom.title = 'Custom colour';
-    custom.oninput = () => { state.color = custom.value; if (state.engine) state.engine.setColor(custom.value); };
+    custom.oninput = () => { state.color = custom.value; [state.engine, state.engineR].forEach((eng) => { if (eng) eng.setColor(custom.value); }); };
     colors.appendChild(custom);
 
-    $('btn-undo').onclick = () => { if (state.engine) { state.engine.undo(); markDirty(); } };
-    $('btn-redo').onclick = () => { if (state.engine) { state.engine.redo(); markDirty(); } };
+    $('btn-undo').onclick = () => { const eng = activeEngine(); if (eng) { eng.undo(); markDirty(); } };
+    $('btn-redo').onclick = () => { const eng = activeEngine(); if (eng) { eng.redo(); markDirty(); } };
     $('size-range').oninput = (e) => {
       state.size = parseInt(e.target.value, 10);
       $('size-label').textContent = state.size;
-      if (state.engine) state.engine.setSize(state.size);
+      [state.engine, state.engineR].forEach((eng) => { if (eng) eng.setSize(state.size); });
     };
     $('tool-zoom-in').onclick = () => { state.zoom = Math.min(2.2, state.zoom + 0.15); applyZoom(); };
     $('tool-zoom-out').onclick = () => { state.zoom = Math.max(0.35, state.zoom - 0.15); applyZoom(); };
@@ -1646,28 +1940,33 @@
       state.zoom = Math.max(0.35, Math.min(2.2, state.zoom + (e.deltaY < 0 ? 0.08 : -0.08)));
       applyZoom();
     }, { passive: false });
-    $('page-wrap').addEventListener('dblclick', (e) => {
-      if (state.tool !== 'text') return;
-      const r = $('page-wrap').getBoundingClientRect();
-      const page = currentPage(); if (!page) return;
-      page.texts = page.texts || [];
-      const t = { id: crypto.randomUUID(), x: (e.clientX - r.left) / state.zoom,
-        y: (e.clientY - r.top) / state.zoom, w: 300, text: '', fontSize: 17, color: state.color };
-      page.texts.push(t);
-      renderOverlay(page);
-      const box = $('overlay').querySelector('[data-id="' + t.id + '"] .text-content');
-      if (box) box.focus();
-      markDirty();
+    ['l', 'r'].forEach((slot) => {
+      const els = slotEls(slot);
+      els.wrap.addEventListener('dblclick', (e) => {
+        if (state.tool !== 'text' || !state.currentNb) return;
+        const idx = slotIdx(slot);
+        const page = state.currentNb.pages[idx]; if (!page) return;
+        setActivePage(idx);
+        const r = els.wrap.getBoundingClientRect();
+        page.texts = page.texts || [];
+        const t = { id: crypto.randomUUID(), x: (e.clientX - r.left) / state.zoom,
+          y: (e.clientY - r.top) / state.zoom, w: 300, text: '', fontSize: 17, color: state.color };
+        page.texts.push(t);
+        renderOverlay(page, slot);
+        const box = els.overlay.querySelector('[data-id="' + t.id + '"] .text-content');
+        if (box) box.focus();
+        markDirty();
+      });
     });
     // Click page edges to flip (only with pen-like tools, near the very edge).
     $('stage').addEventListener('pointerdown', (e) => {
       if (state.view !== 'notebook' || !e.altKey) return;
-      const r = $('page-wrap').getBoundingClientRect();
-      if (e.clientX < r.left + 26) flipTo(state.currentPageIdx - 1);
-      else if (e.clientX > r.right - 26) flipTo(state.currentPageIdx + 1);
+      const r = $('page-row').getBoundingClientRect();
+      if (e.clientX < r.left + 26) navPage(-1);
+      else if (e.clientX > r.right - 26) navPage(1);
     });
-    $('btn-page-prev').onclick = () => flipTo(state.currentPageIdx - 1);
-    $('btn-page-next').onclick = () => flipTo(state.currentPageIdx + 1);
+    $('btn-page-prev').onclick = () => navPage(-1);
+    $('btn-page-next').onclick = () => navPage(1);
     $('btn-overview').onclick = overviewModal;
     $('btn-sticker').onclick = stickerModal;
     $('btn-page-template').onclick = pageTemplateModal;
@@ -1728,16 +2027,18 @@
     const out = document.createElement('canvas');
     out.width = PAGE_W; out.height = PAGE_H;
     const ctx = out.getContext('2d');
-    if (page.kind === 'pdf' && state.pdfDoc) {
+    const slotDoc = slotOfIdx(state.currentNb.pages.indexOf(page)) === 'r'
+      ? state.pdfDocR : state.pdfDoc;
+    if (page.kind === 'pdf' && slotDoc) {
       ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, PAGE_W, PAGE_H);
       const tmp = document.createElement('canvas');
-      const psize = await window.PDF.getPageSize(state.pdfDoc, page.pdf.pageIndex || 0);
-      await window.PDF.renderPage(state.pdfDoc, page.pdf.pageIndex || 0, tmp, PAGE_W / psize.width);
+      const psize = await window.PDF.getPageSize(slotDoc, page.pdf.pageIndex || 0);
+      await window.PDF.renderPage(slotDoc, page.pdf.pageIndex || 0, tmp, PAGE_W / psize.width);
       ctx.drawImage(tmp, 0, 0, PAGE_W, PAGE_H);
     } else {
       window.Paper.draw(ctx, PAGE_W, PAGE_H, pagePaper(page));
     }
-    ctx.drawImage($('draw-canvas'), 0, 0, PAGE_W, PAGE_H);
+    ctx.drawImage(slotEls(slotOfIdx(state.currentNb.pages.indexOf(page))).draw, 0, 0, PAGE_W, PAGE_H);
     for (const img of page.images || []) {
       try {
         const src = img.dataUrl || ('data:' + mimeFromName(img.src) + ';base64,' +
@@ -1779,12 +2080,15 @@
     await saveCurrentPage();
     const pages = state.currentNb.pages;
     const keepIdx = state.currentPageIdx;
+    const wasSpread = state.spread;
+    if (wasSpread) await setSpread(false);
     const imgs = [];
     for (let i = 0; i < pages.length; i++) {
       await selectPage(i, true);
       imgs.push((await compositePageCanvas(pages[i])).toDataURL('image/png'));
     }
     await selectPage(keepIdx, true);
+    if (wasSpread) await setSpread(true);
     const printRoot = el('div'); printRoot.id = 'print-root';
     imgs.forEach((src, i) => {
       const im = document.createElement('img');
@@ -1832,11 +2136,11 @@
   function runShortcutAction(action) {
     if (TOOLS.includes(action)) { if (state.view === 'notebook') setTool(action); return; }
     switch (action) {
-      case 'undo': if (state.view === 'notebook' && state.engine) { state.engine.undo(); markDirty(); } break;
-      case 'redo': if (state.view === 'notebook' && state.engine) { state.engine.redo(); markDirty(); } break;
+      case 'undo': if (state.view === 'notebook' && activeEngine()) { activeEngine().undo(); markDirty(); } break;
+      case 'redo': if (state.view === 'notebook' && activeEngine()) { activeEngine().redo(); markDirty(); } break;
       case 'new-page': if (state.view === 'notebook') insertPageAt(state.currentNb.pages.length); break;
-      case 'prev-page': flipTo(state.currentPageIdx - 1); break;
-      case 'next-page': flipTo(state.currentPageIdx + 1); break;
+      case 'prev-page': navPage(-1); break;
+      case 'next-page': navPage(1); break;
       case 'overview': if (state.view === 'notebook') overviewModal(); break;
     }
   }
@@ -1844,10 +2148,13 @@
     document.addEventListener('keydown', (e) => {
       const typing = e.target.closest('input,textarea,select,[contenteditable="true"]');
       const mod = e.ctrlKey || e.metaKey;
-      if (mod && e.key.toLowerCase() === 'z' && state.view === 'notebook' && state.engine) {
+      if (mod && e.key.toLowerCase() === 'z' && state.view === 'notebook' && activeEngine()) {
         e.preventDefault();
-        if (e.shiftKey) state.engine.redo(); else state.engine.undo();
+        if (e.shiftKey) activeEngine().redo(); else activeEngine().undo();
         markDirty(); return;
+      }
+      if (mod && e.key === '\\' && state.view === 'notebook') {
+        e.preventDefault(); setSidebar(!state.sidebar); return;
       }
       if (typing) return;
       const combo = comboOf(e);
@@ -1856,8 +2163,8 @@
       if (state.view !== 'notebook') return;
       const keyMap = { p: 'pen', h: 'highlighter', e: 'eraser', t: 'text', l: 'lasso', r: 'ruler' };
       if (!mod && keyMap[e.key.toLowerCase()]) setTool(keyMap[e.key.toLowerCase()]);
-      if (e.key === 'ArrowLeft') flipTo(state.currentPageIdx - 1);
-      if (e.key === 'ArrowRight') flipTo(state.currentPageIdx + 1);
+      if (e.key === 'ArrowLeft') navPage(-1);
+      if (e.key === 'ArrowRight') navPage(1);
     });
   }
   /* ---------------- settings: in-app updater ----------------
@@ -2261,12 +2568,7 @@
         getCurrentPage: currentPage,
         getPageIndex: () => state.currentPageIdx,
         compositePageCanvas,
-        syncCurrentPage: () => {
-          const page = currentPage();
-          if (!page) return;
-          if (state.engine) page.strokes = state.engine.getStrokes();
-          collectOverlayIntoPage(page);
-        },
+        syncCurrentPage: () => { if (state.currentNb) syncVisibleIntoPages(); },
         onRecognized: (text) => {
           const page = currentPage();
           if (!page) return;
@@ -2293,6 +2595,8 @@
     wireWhiteboard();
     wireToolbar();
     wireZoombox();
+    wireSpreadSidebar();
+    wireScratch();
     wireKeyboard();
     setTool('pen');
     await loadSettings();

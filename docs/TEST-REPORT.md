@@ -506,3 +506,31 @@ tools/render-ai-demo.js (headless Electron, mocked bridge),
 inspected as images. Not yet verified: a real Gemini call with a
 provisioned key on the owner's Mac (needs Mie to provision + smoke
 test after merge/release).
+
+## Scratch paper + sidebar + spread QA (2026-12-12, feat/scratch-spread)
+
+- **📝 Scratch paper** toolbar item (next to Sticker/Paper/Zoom box/History)
+  opens a rough-work sheet right of the page: pen/pencil/ink/highlighter/
+  area-eraser with current colour+size, Clear + close. Strokes live only in
+  renderer state — never saved into the notebook, gone on reload.
+- **☰ Pages** header button (or ⌘\) hides/shows the pages sidebar; the
+  choice persists for the session (sessionStorage).
+- **📖 Spread** shows two facing A4 pages like an open book, pairs
+  (1,2),(3,4),…; an odd last page sits alone next to an "End of notebook"
+  sheet. Both sheets are fully editable (second DrawEngine + overlay);
+  clicking/drawing on a sheet makes it the active page for
+  paper/sticker/history/export/AI. Prev/next + arrow keys flip a whole
+  spread with a fold-to-spine animation; thumbnail/overview jumps land on
+  the right spread. PDF export temporarily drops to single-page and
+  restores spread afterwards.
+- Harness: 4 new checks (spread pairing/navigation math in
+  `renderer/spread.js`, UI wiring, scratch never touches the Store) —
+  **106/106 checks passed**. The A4 check now covers both spread sheets.
+- `tools/render-pages-demo.js` drives the real UI in headless Electron
+  (stubbed bridge, 5-page seed): scratch scribble with zero notebook
+  saves, drawing on the right sheet autosaving page 2, spread flips
+  1–2 → 3–4 → 5 (end sheet) → back, sidebar hide/show + session flag.
+  Screenshots: `docs/shots/scratch-paper.png`, `spread-view.png`,
+  `sidebar-hidden.png`.
+- Not verified: real tablet pressure on the right sheet / scratch canvas,
+  PDF-backed pages in spread (code path shared with single view).
