@@ -1675,9 +1675,12 @@
     }
     await selectPage(keepIdx, true);
     const printRoot = el('div'); printRoot.id = 'print-root';
-    imgs.forEach((src) => {
+    imgs.forEach((src, i) => {
       const im = document.createElement('img');
-      im.src = src; im.style.cssText = 'width:794px;height:1123px;page-break-after:always;display:block;';
+      // A4 at 96dpi; no break after the last page (would add a blank page).
+      im.style.cssText = 'width:794px;height:1123px;display:block;' +
+        (i < imgs.length - 1 ? 'page-break-after:always;' : '');
+      im.src = src;
       printRoot.appendChild(im);
     });
     document.body.classList.add('printing');

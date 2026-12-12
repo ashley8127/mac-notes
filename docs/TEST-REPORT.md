@@ -219,3 +219,101 @@ Deferred / known gaps (honest):
   Extending tools/macnotes-harness.js remains open.
 - Not verified on a real Mac: Electron launch, XP-Pen pressure feel,
   native notifications/dialogs, room-scene visuals. Owner smoke test next.
+
+## Round 3 QA (2026-12-12) — A4 pages + English-UI harness check
+
+Branch `test/qa`, off `main` @ `b0c4378` (release 0.2.0). Round 3 in
+parallel: interactive library-room home, all UI text to English, notebook
+pages auto-A4 (794x1123). This section is the QA side only; it does not
+merge anything.
+
+### How to run
+
+```sh
+cd ~/workspace/mac-notes-qa3   # or any checkout of test/qa
+node tools/macnotes-harness.js
+for f in main.js preload.js main/*.js renderer/*.js tools/*.js; do node --check "$f"; done
+```
+
+### Baseline
+
+Harness on unmodified `main` @ `b0c4378`: **44/44 checks passed**, exit 0.
+After the round-3 additions below: **52/53 passed, 1 FAILED** — the single
+failure is the new English-UI check, which is *expected to fail* until the
+round-3 i18n work lands (see below). All 44 pre-existing checks still pass,
+and `node --check` is clean on all 11 JS files (main.js, preload.js,
+main/*.js, renderer/*.js, tools/macnotes-harness.js).
+
+### A4 audit
+
+A4 = 210x297mm = 794x1123 CSS px at 96dpi (ratio 0.70703 vs A4 0.70707)
+= 595x842pt. Audited every place a page size is set or used:
+
+| Area | Finding |
+|---|---|
+| `renderer/app.js` `PAGE_W/PAGE_H` | 794/1123 ✓ — engine resize, paper/PDF rendering, page scaler, thumbnails, overlay clamps, export all derive from these constants |
+| `renderer/draw.js` defaults | `DEFAULT_PAGE_W/H` 794/1123 ✓; fresh engine starts A4 before any `resize()` |
+| `main/storage.js` `newPage` | 794x1123 ✓ for seed page, `addPage`, `insertPage`, and `kind:'pdf'` pages — **but** `normalizePage` did not force dims, so a legacy/corrupt page or a `savePage` payload with other width/height would persist. **Fixed** (below) |
+| `renderer/index.html` + `styles.css` | `paper-canvas` 794x1123; `#page-wrap` and stacked paper/pdf/draw canvases 794x1123px ✓ |
+| Page-size choice UI | None ✓ — no A3/A5/Letter/Legal/page-size picker in index.html or app.js (pen-size sliders only; paper *template/pattern* choice is not a size choice). `createNotebook` opts accept cover/paper only, no dims |
+| `renderer/paper.js` | Size-agnostic `draw(ctx, w, h, paper)`; all 5 call sites in app.js pass `PAGE_W, PAGE_H` ✓ |
+| `renderer/pdf.js` | Source PDFs scaled to fill A4 width (`PAGE_W / size.width`) and stretched to the full A4 page box on screen/export — a non-A4 source PDF is distorted to A4 by design (auto-A4) |
+| PNG export | `compositePageCanvas` is exactly 794x1123; `exportCurrentPagePng` exports it ✓ |
+| PDF export | `printToPDF({pageSize:'A4'})` ✓ (=595x842pt), page images styled 794x1123px ✓ — **but** no `margins` option, so Chromium's default margins would clip/shrink the full-bleed A4 image and spill onto extra pages. **Fixed** (below). Also `page-break-after:always` on the *last* page image would add a trailing blank page. **Fixed** (below) |
+| Whiteboard | Infinite canvas, not a notebook page — out of A4 scope |
+
+Small fixes made on `test/qa` (QA branch, for the verifier to merge):
+
+1. `main/storage.js` — `PAGE_W/PAGE_H` constants; `normalizePage` forces
+   `width:794, height:1123` on every read/save/restore, so non-A4 dims can
+   never persist. Harness proves it by saving US-Letter dims (612x792) and
+   reading back 794x1123.
+2. `main.js` — `printToPDF` now passes `margins: {marginType:'none'}` so
+   each 794x1123px page image fills the A4 page edge to edge.
+3. `renderer/app.js` — PDF-export images get `page-break-after:always`
+   only when not the last page (no trailing blank page).
+
+### New harness checks (44 → 53)
+
+Section (g) A4, 8 checks, all PASS:
+
+1. `a4: app.js PAGE_W/PAGE_H are 794x1123` (+ ratio vs 210/297)
+2. `a4: draw.js defaults + engine instance are 794x1123` (static + vm
+   instantiation; canvas backing store 794x1123 at zoom 1, DPR 1)
+3. `a4: storage seeds/adds/inserts only 794x1123 pages (dims forced)`
+   (real temp-dir API: seed, addPage, insertPage, pdf page, Letter-dims
+   save forced back to A4)
+4. `a4: index.html paper canvas + styles.css page box are 794x1123`
+5. `a4: no page-size choice UI (index.html + app.js)` (A3/A5/Letter/
+   Legal/page-size wording; `PDF.getPageSize()` API excluded)
+6. `a4: Paper.draw always called at PAGE_W x PAGE_H` (5 call sites)
+7. `a4: PNG export composites at 794x1123 (A4 ratio)`
+8. `a4: PDF export is A4 (printToPDF A4, no margins, 794x1123 images)`
+
+Section (h) English UI, 1 check, **FAIL as expected pre-i18n**:
+
+9. `english-ui: no Vietnamese diacritics in index.html + app.js strings` —
+   extracts HTML text nodes + attribute values and JS string literals
+   (comments and regex literals skipped; template-literal interpolations
+   excluded), flags U+00C0–U+024F / U+1E00–U+1EFF (×/÷ excluded), and
+   **lists every offender as `file:line: "text"`** before failing.
+   Current count on `main` @ `b0c4378`: **295 offenders**
+   (104 in `renderer/index.html`, 191 in `renderer/app.js`). This check
+   turns green only when the round-3 translation pass has replaced all of
+   them; until then the harness exits 1 with this as the only failure.
+   Scope note: per the round-3 spec only those two files are scanned.
+   Vietnamese strings also remain outside that scope and are *not*
+   counted here — `renderer/paper.js` (27, template/pattern names +
+   printed template headings), `renderer/palettes.js` (11),
+   `renderer/pdf.js` (8, error messages), `renderer/storage.js` (1),
+   `main/storage.js` (36, errors/default titles), `main/organizer.js`
+   (25), `main.js` (2) — the i18n pass should cover those too if "ALL UI
+   text to English" includes error toasts and default titles.
+
+### Not verified (round 3)
+
+Same Linux/headless limits as above: no real Electron window, so the
+printToPDF margin fix and PNG/PDF export pixels are verified statically
+(options + dimensions in code), not by rendering an actual exported file
+on macOS. The interactive library-room home (parallel work) is not
+covered by this harness yet.
