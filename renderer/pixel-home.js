@@ -162,10 +162,14 @@
     ctx.textBaseline = 'middle';
     if (opts.shadow) {
       ctx.fillStyle = opts.shadow;
-      ctx.fillText(fit.str, (cx + 0.7) * SS, (cy + 0.9) * SS);
+      ctx.fillText(fit.str, (cx + (opts.align === 'left' ? 0 : (opts.spacing || 0) / 2) + 0.7) * SS, (cy + 0.9) * SS);
     }
     ctx.fillStyle = color;
-    ctx.fillText(fit.str, cx * SS, cy * SS);
+    /* letterSpacing adds space after the last glyph too, which would
+       shift centred text half a step left — compensate so spaced
+       labels (tags, calendar month) sit dead centre. */
+    var tx = opts.align === 'left' ? cx : cx + (opts.spacing || 0) / 2;
+    ctx.fillText(fit.str, tx * SS, cy * SS);
     try { ctx.letterSpacing = '0px'; } catch (e) {}
     return fit;
   }
@@ -221,6 +225,14 @@
     px(cx, cy - 2, color); px(cx, cy + 2, color); px(cx - 2, cy, color); px(cx + 2, cy, color);
     px(cx, cy - 1, color); px(cx, cy + 1, color); px(cx - 1, cy, color); px(cx + 1, cy, color);
     px(cx, cy, '#FFFFFF');
+  }
+
+  /* Small centred "+" glyph (7x7, 3 thick) for add-notebook slots.
+     (cx, cy) is the exact centre pixel — the old 11x11 glyph filled
+     the whole dashed slot and looked oversized/off-centre. */
+  function plusGlyph(cx, cy, color) {
+    R(cx - 1, cy - 3, 3, 7, color);
+    R(cx - 3, cy - 1, 7, 3, color);
   }
 
   /* ---------- layout geometry (shared by drawing + hit zones) ---------- */
@@ -474,7 +486,7 @@
     line(x + 8, 0, x + 14, y, P.woodDark); line(x + w - 8, 0, x + w - 14, y, P.woodDark);
     roundedRect(x, y, w, h, 5, '#FFF3E2', P.woodDark);
     R(x + 4, y + 2, w - 8, 2, P.woodLight);
-    drawText('+ Bookcase', x + w / 2, y + h / 2 + 1, '#A63D57',
+    drawText('+ Bookcase', x + w / 2, y + h / 2 + 0.3, '#A63D57',
       { size: 9.5, weight: LABEL_WEIGHT, maxW: w - 26 });
     heart(x + 9, y + 8, '#E88CA0');
     heart(x + w - 9, y + 8, '#E88CA0');
@@ -521,18 +533,32 @@
     R(x + w - 24, ty - 4, 11, 4, '#7E6BB0'); R(x + w - 24, ty - 4, 11, 2, '#9B8AC9');
   }
 
+  /* One tulip head: cup with petal points, centred on (cx, cy). */
+  function tulip(cx, cy, color, dark) {
+    px(cx - 3, cy - 3, color); px(cx + 3, cy - 3, color); px(cx, cy - 2, color);
+    R(cx - 3, cy - 2, 2, 2, color); R(cx + 2, cy - 2, 2, 2, color);
+    R(cx - 3, cy, 7, 5, color);
+    R(cx - 2, cy + 5, 5, 2, color);
+    R(cx - 1, cy, 1, 6, dark);
+    px(cx + 2, cy + 1, dark);
+  }
   function drawPlant(P, step) {
+    /* Owner 0.4.1: the floor plant is a pot of tulips. */
     var sway = (step % 6 < 3) ? 0 : 1;
     ellipse(17, 222, 16, 3, 'rgba(90,45,30,0.25)');
+    // long tulip leaves
+    line(15, 198, 5 + sway, 176, '#5B8A5E', 2); line(19, 198, 29 + sway, 178, '#63996B', 2);
+    line(16, 198, 10 + sway, 184, '#7FB27E', 2); line(18, 198, 24 + sway, 186, '#5B8A5E', 2);
     // stems
-    line(17, 198, 8 + sway, 168, '#4E7A52'); line(17, 198, 26 + sway, 166, '#4E7A52');
-    line(17, 198, 17 + sway, 158, '#4E7A52'); line(17, 198, 4 + sway, 182, '#4E7A52');
-    line(17, 198, 29 + sway, 184, '#4E7A52');
-    // leaf clusters
-    ellipse(8 + sway, 164, 7, 4, '#63996B'); ellipse(26 + sway, 162, 7, 4, '#7FB27E');
-    ellipse(17 + sway, 153, 7, 5, '#8FC48E'); ellipse(4 + sway, 179, 6, 4, '#7FB27E');
-    ellipse(29 + sway, 181, 6, 4, '#63996B'); ellipse(12 + sway, 172, 6, 4, '#8FC48E');
-    ellipse(23 + sway, 173, 6, 4, '#5B8A5E');
+    line(17, 198, 8 + sway, 170, '#4E7A52'); line(17, 198, 26 + sway, 168, '#4E7A52');
+    line(17, 198, 17 + sway, 160, '#4E7A52'); line(17, 198, 4 + sway, 186, '#4E7A52');
+    line(17, 198, 30 + sway, 188, '#4E7A52');
+    // tulip heads
+    tulip(8 + sway, 164, '#E88CA0', '#C65D7B');
+    tulip(26 + sway, 162, '#D6455B', '#A63D57');
+    tulip(17 + sway, 153, '#F5C86B', '#D9A441');
+    tulip(4 + sway, 180, '#CEB5D4', '#A98BC0');
+    tulip(30 + sway, 182, '#F2A7BC', '#D97F9B');
     // terracotta pot
     R(5, 196, 24, 5, '#CE7E90'); outline(5, 196, 24, 5, '#9E5568');
     for (var r = 0; r < 19; r++) R(7 + Math.floor(r / 6), 201 + r, 20 - Math.floor(r / 3), 1, r < 4 ? '#C06A7E' : '#B56576');
@@ -573,7 +599,7 @@
       circle(x + w - 4, y + 2, 8, '#FFFFFF');
       circle(x + w - 4, y + 2, 7, '#D6455B');
       drawText(data.remindCount > 9 ? '9+' : String(data.remindCount),
-        x + w - 4, y + 2.3, '#FFFFFF', { size: 8.5, weight: 800 });
+        x + w - 4, y + 2, '#FFFFFF', { size: 8.5, weight: 800 });
     }
   }
 
@@ -613,14 +639,26 @@
     while (end - cx > 9) {
       var r = rand();
       if (r < 0.10 && end - cx > 20) {
-        // tiny vase with sprigs
-        var vx = cx + 7;
-        R(vx - 4, area.baseline - 9, 8, 9, '#CEB5D4');
-        R(vx - 3, area.baseline - 11, 6, 2, '#B79CC4');
-        line(vx, area.baseline - 11, vx - 6, area.baseline - 20, '#5B8A5E');
-        line(vx, area.baseline - 11, vx + 6, area.baseline - 21, '#5B8A5E');
-        ellipse(vx - 7, area.baseline - 21, 4, 2, '#7FB27E');
-        ellipse(vx + 7, area.baseline - 22, 4, 2, '#63996B');
+        // glass vase with lilies (owner 0.4.1)
+        var vx = cx + 7, vb = area.baseline;
+        line(vx, vb - 11, vx - 6, vb - 21, '#5B8A5E');
+        line(vx, vb - 11, vx + 6, vb - 22, '#5B8A5E');
+        line(vx, vb - 11, vx, vb - 24, '#63996B');
+        line(vx - 1, vb - 12, vx - 8, vb - 16, '#7FB27E', 2);
+        line(vx + 1, vb - 12, vx + 8, vb - 17, '#63996B', 2);
+        // lily heads: open white/pink petals + yellow stamens
+        [[vx - 7, vb - 22, '#FFF9F2'], [vx + 7, vb - 23, '#F9DCE6'], [vx, vb - 26, '#FFF9F2']]
+          .forEach(function (f) {
+            ellipse(f[0], f[1], 4, 2, f[2]);
+            px(f[0] - 4, f[1] - 2, f[2]); px(f[0] + 4, f[1] - 2, f[2]); px(f[0], f[1] - 3, f[2]);
+            px(f[0] - 1, f[1], '#E9C46A'); px(f[0] + 1, f[1], '#E9C46A'); px(f[0], f[1] + 1, '#D9A441');
+          });
+        // translucent glass vase + water line + highlight
+        R(vx - 4, vb - 10, 8, 10, 'rgba(190,225,240,0.45)');
+        R(vx - 3, vb - 6, 6, 5, 'rgba(140,200,230,0.45)');
+        outline(vx - 4, vb - 10, 8, 10, 'rgba(140,190,215,0.95)');
+        R(vx - 2, vb - 12, 5, 2, 'rgba(190,225,240,0.6)');
+        R(vx - 3, vb - 9, 1, 7, 'rgba(255,255,255,0.85)');
         cx += 17;
       } else if (r < 0.26 && end - cx > 24) {
         // horizontal stack
@@ -660,12 +698,11 @@
     R(x + 2, y + 6, s.w - 4, 1, 'rgba(255,255,255,0.8)');
     R(x + 2, y + s.h - 7, s.w - 4, 1, 'rgba(255,255,255,0.8)');
     var ink = luminance(color) > 0.62 ? '#5A3A4A' : '#FFF9F2';
-    /* Owner round 4: no notebook/book title text on the spine — colour
-       and decoration only. The title still shows in the hover tooltip
-       (hit-zone tip: 'Open "<title>"'). A small heart motif marks the
-       middle of the spine instead. */
+    /* No notebook/book title text on the spine (tooltip only) and no
+       heart motif (owner 0.4.1) — just a tiny diamond at mid-spine. */
     ctx.globalAlpha = 0.55;
-    heart(x + Math.floor(s.w / 2), y + Math.floor(s.h / 2), ink);
+    var dcx = x + Math.floor(s.w / 2), dcy = y + Math.floor(s.h / 2);
+    px(dcx, dcy - 2, ink); R(dcx - 1, dcy - 1, 3, 3, ink); px(dcx, dcy + 2, ink);
     ctx.globalAlpha = 1;
     if (s.nb.locked || s.nb.kind === 'book') {
       var bx = x + 2, by = y + s.h - 15;
@@ -673,7 +710,7 @@
       if (s.nb.locked) {
         R(bx + 2, by + 1, 3, 2, '#8A4A63'); R(bx + 1, by + 3, 5, 3, '#C65D7B'); px(bx + 3, by + 4, '#FFF9FB');
       } else {
-        drawText('P', bx + 3.5, by + 3.8, '#C65D7B', { size: 6.5, weight: 800 });
+        drawText('P', bx + 3.5, by + 3.5, '#C65D7B', { size: 6.5, weight: 800 });
       }
     }
     if (hover && hover.id === id) outline(x - 1, y - 1, s.w + 2, s.h + 2, '#FFFFFF');
@@ -690,8 +727,7 @@
     if (p.kind === 'overflow') {
       spineText('+' + p.count + ' more', x + p.w / 2, y + p.h / 2, Math.max(12, p.h - 12), '#FFE9D2');
     } else {
-      var cx = x + Math.floor(p.w / 2), cy = y + Math.floor(p.h / 2);
-      R(cx - 1, cy - 5, 3, 11, '#FFE9D2'); R(cx - 5, cy - 1, 11, 3, '#FFE9D2');
+      plusGlyph(x + Math.floor(p.w / 2), y + Math.floor(p.h / 2), '#FFE9D2');
     }
   }
 
@@ -717,7 +753,7 @@
         bg: '#FFF3E2', border: P.woodDark, shadow: false });
     // palette dots along the bottom frame
     palette.slice(0, 5).forEach(function (hex, i) {
-      circle(x + Math.floor(w / 2) + (i - 2) * 7, y + h - 4, 2, hex);
+      circle(x + Math.floor(w / 2) + (i - 2) * 6, y + h - 4, 1, hex);
     });
 
     var lay = spineLayout(cell);
@@ -730,11 +766,11 @@
           bg: 'rgba(46,26,18,0.45)', border: 'rgba(255,233,210,0.4)' });
       var pid = 'plus:' + bc.id;
       var pdy = (hover && hover.id === pid) ? -3 : liftFor(pid, now);
-      var bx = cxm - 8, by = cym - 16 + pdy;
-      ctx.globalAlpha = 0.25; R(bx, by, 16, 30, '#FFF3E2'); ctx.globalAlpha = 1;
-      for (var i = 0; i < 16; i += 3) { px(bx + i, by, '#FFE9D2'); px(bx + i, by + 29, '#FFE9D2'); }
-      for (var j = 0; j < 30; j += 3) { px(bx, by + j, '#FFE9D2'); px(bx + 15, by + j, '#FFE9D2'); }
-      R(cxm - 1, by + 10, 3, 11, '#FFE9D2'); R(cxm - 5, by + 14, 11, 3, '#FFE9D2');
+      var bx = cxm - 7, by = cym - 15 + pdy;
+      ctx.globalAlpha = 0.25; R(bx, by, 15, 30, '#FFF3E2'); ctx.globalAlpha = 1;
+      for (var i = 0; i < 15; i += 3) { px(bx + i, by, '#FFE9D2'); px(bx + i, by + 29, '#FFE9D2'); }
+      for (var j = 0; j < 30; j += 3) { px(bx, by + j, '#FFE9D2'); px(bx + 14, by + j, '#FFE9D2'); }
+      plusGlyph(cxm, by + 15, '#FFE9D2');
       drawText('Tap + to add', cxm, cym + 23, '#FFE9D2',
         { size: 8.5, weight: LABEL_WEIGHT, maxW: w - 16, shadow: 'rgba(46,26,18,0.8)' });
       drawText('a notebook', cxm, cym + 34, '#FFE9D2',
@@ -862,9 +898,9 @@
     R(calX, calY, 30, 34, '#FFFDF8'); outline(calX, calY, 30, 34, '#D9B98F');
     R(calX, calY, 30, 11, '#C65D7B');
     var months = ['JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC'];
-    drawText(months[date.getMonth()], calX + 15, calY + 5.8, '#FFFFFF',
+    drawText(months[date.getMonth()], calX + 15, calY + 5.5, '#FFFFFF',
       { size: 8, weight: 800, spacing: 0.6 });
-    drawText(String(date.getDate()), calX + 15, calY + 23, '#4A2B3A',
+    drawText(String(date.getDate()), calX + 15, calY + 22.5, '#4A2B3A',
       { size: 16, weight: 800 });
     circle(calX + 7, calY - 1, 2, P.woodDark); circle(calX + 23, calY - 1, 2, P.woodDark);
     // book stack

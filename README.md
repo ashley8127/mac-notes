@@ -1,8 +1,8 @@
 # MacNotes
 
-## ⬇️ [Download MacNotes 0.4.0](https://github.com/ashley8127/mac-notes/releases/tag/v0.4.0)
+## ⬇️ [Download MacNotes 0.4.1](https://github.com/ashley8127/mac-notes/releases/tag/v0.4.1)
 
-Download `MacNotes-0.4.0-arm64-mac.zip` from the release page, unzip it, then
+Download `MacNotes-0.4.1-arm64-mac.zip` from the release page, unzip it, then
 right-click `MacNotes.app` → **Open** on first launch (unsigned app). Apple
 Silicon (arm64) macOS.
 
@@ -110,10 +110,19 @@ features, lecture audio recording.
   notes; text stickies keep their colours). Merged to `main` after
   independent verifier integration check (harness 56/56); screenshots in
   `docs/shots/`.
-- Packaged build: `MacNotes-0.4.0-arm64-mac.zip` (macOS arm64, unsigned).
+- **0.4.1 polish (2026-12-12):** smaller, dead-centred "+" add-notebook
+  glyph on shelves (spine slot + empty shelf); desk-calendar day number
+  centred (letter-spacing compensation for room labels); uniform top
+  bar (search / status / + Bookcase / Settings / Day-Evening all the
+  same width and height); smaller palette dots under shelves; floor
+  plant is now a pot of tulips and the shelf decor vase is a glass vase
+  with lilies; no heart motif on spines (tiny diamond instead); brand
+  line reads "your cozy workspace". Harness 56/56; screenshots
+  `docs/shots/pixel-home-{light,dark}.png`, `topbar-{light,dark}.png`.
+- Packaged build: `MacNotes-0.4.1-arm64-mac.zip` (macOS arm64, unsigned).
 
 ## Install
-1. Download and unzip `MacNotes-0.4.0-arm64-mac.zip` → `MacNotes.app`.
+1. Download and unzip `MacNotes-0.4.1-arm64-mac.zip` → `MacNotes.app`.
 2. The app is unsigned, so on first launch **right-click the app → Open**
    (don't double-click), then confirm **Open** in the dialog. If macOS
    still blocks it: System Settings → Privacy & Security → **Open Anyway**.
@@ -136,7 +145,7 @@ features, lecture audio recording.
   owner's smoke test (draw with the pen, open + annotate a PDF, export).
 
 ## Roadmap
-1. Owner smoke-tests 0.4.0 on a real Mac (pixel room, flip, pen pressure).
+1. Owner smoke-tests 0.4.1 on a real Mac (pixel room, flip, pen pressure).
 2. Two-page spread view (deferred).
 3. Polish: known small issues from the verifier's list (id validation,
    undo/redo init guard, sort order, IPC error surfacing, date checks).
