@@ -655,6 +655,12 @@ html[data-theme="dark"] .pill-btn.active{color:#2A1830}
 .nb-header h1{min-width:0;flex:0 1 auto}
 .nb-header .titles .muted{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .nb-header .status{flex:0 1 auto;max-width:190px}
+@media(max-width:1420px){
+  .nb-header{gap:8px;padding-left:16px;padding-right:16px;flex-wrap:nowrap}
+  .nb-header .titles{flex:1 1 150px}
+  .nb-header .pill-btn{padding:8px 12px;white-space:nowrap}
+  .nb-header .status{max-width:92px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+}
 .toolbar{min-width:0}
 .tool-group{max-width:100%;flex-wrap:wrap}
 .tool-btn{flex:0 0 auto}

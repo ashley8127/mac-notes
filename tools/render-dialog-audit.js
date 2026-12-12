@@ -84,22 +84,29 @@ const notebooks = {
           paper: { template: 'blank', pattern: null } }],
   bc3: [], bc4: [], bc5: [], bc6: [], bc7: [], bc8: [], bc9: [],
 };
+const wavy = (y, x1, color) => ({ tool: 'pen', color: color || '#33526e', size: 3,
+  points: Array.from({ length: 25 }, (_, k) => ({
+    x: 72 + (x1 - 72) * k / 24, y: y + Math.sin(k / 2.4) * 4, p: 0.65 })) });
 const pages = Array.from({ length: 8 }, (_, i) => ({
   id: 'p' + (i + 1), kind: 'blank', template: i % 2 ? 'lined' : 'grid', pattern: null,
-  strokes: [], texts: i === 0 ? [{ x: 60, y: 60, w: 660, size: 16, color: '#2B2135',
-      text: 'Big-O notation describes how running time grows with input size.' }] : [],
+  strokes: i === 0 ? [wavy(170, 640), wavy(215, 690), wavy(260, 560, '#8a4b6e'),
+                      wavy(330, 660), wavy(375, 610), wavy(445, 680, '#2e7d6b')] : [],
+  texts: i === 0 ? [{ x: 60, y: 60, w: 660, size: 22, color: '#2B2135',
+      text: 'DSA revision — Big-O notation' },
+    { x: 60, y: 105, w: 660, size: 16, color: '#5b4a63',
+      text: 'How running time grows with input size: O(1), O(log n), O(n), O(n log n), O(n^2).' }] : [],
   images: [], stickers: [],
   bookmark: i === 1 ? '#FF6B6B' : null, title: null,
 }));
 const updaterState = {
-  currentVersion: '0.5.0', hasToken: true, packaged: true,
+  currentVersion: '0.5.0', packaged: true,
   platform: 'darwin', installing: false,
   lastCheck: {
-    status: 'update-available', currentVersion: '0.5.0', latestVersion: '0.5.1',
-    releaseName: 'MacNotes 0.5.1',
-    notes: 'Dialog alignment fixes across Settings and every modal.',
+    status: 'update-available', currentVersion: '0.5.0', latestVersion: '0.6.0',
+    releaseName: 'MacNotes 0.6.0',
+    notes: 'Room zones, vinyl music, AI tools, Drive backup and more. No GitHub token needed.',
     publishedAt: '2026-12-13T00:00:00Z', checkedAt: '2026-12-13T00:00:00Z',
-    asset: { name: 'MacNotes-0.5.1-arm64-mac.zip', size: 117849600 },
+    asset: { name: 'MacNotes-0.6.0-arm64-mac.zip', size: 264241152 },
   },
 };
 const today = new Date();
@@ -178,7 +185,13 @@ contextBridge.exposeInMainWorld('macNotes', {
     savePinboard: async () => ({}), addPinNote: async () => ({}),
     addPinPicture: async () => ({}), updatePinNote: async () => ({}),
     deletePinNote: async () => ({}),
-    getWhiteboard: async () => ({ strokes: [], texts: [], images: [] }),
+    getWhiteboard: async () => ({
+      strokes: [wavy(230, 760), wavy(285, 700, '#8a4b6e'), wavy(340, 800, '#2e7d6b'),
+                wavy(430, 660), wavy(485, 720)],
+      texts: [{ x: 72, y: 120, text: 'OOP revision plan', color: '#2B2135', fontSize: 34 },
+              { x: 72, y: 168, text: 'Classes · inheritance · polymorphism · templates',
+                color: '#5b4a63', fontSize: 22 }],
+      images: [], camera: { x: 0, y: 0, zoom: 1 } }),
     saveWhiteboard: async () => ({}),
   },
   dialog: { openPdf: async () => ({ canceled: true }),
@@ -188,9 +201,6 @@ contextBridge.exposeInMainWorld('macNotes', {
     getState: async () => updaterState,
     check: async () => updaterState.lastCheck,
     install: async () => ({ status: 'error', message: 'Demo only' }),
-    setToken: async () => updaterState,
-    clearToken: async () => updaterState,
-    openTokenPage: async () => ({ ok: true }),
     onProgress: () => () => {},
     onState: () => () => {},
   },
@@ -495,6 +505,14 @@ async function shot(name) {
     (audit.issues.length ? ' ISSUES ' + audit.issues.length : ' ok'));
   audit.issues.forEach((i) => { console.log('  ! ' + i); failures++; });
 }
+async function shotPlain(name) {
+  await sleep(420);
+  const img = await win.webContents.capturePage();
+  const out = path.join(outDir, prefix + name + '.png');
+  fs.writeFileSync(out, img.toPNG());
+  console.log('SHOT ' + name + ' (inside view) ' +
+    img.getSize().width + 'x' + img.getSize().height + ' ok');
+}
 async function clickText(text, scope) {
   const ok = await js(\`(function () {
     var root = document.querySelector(\${JSON.stringify(scope || '.modal')}) || document;
@@ -622,9 +640,14 @@ app.whenReady().then(async () => {
   await shot('sticky-draw-light');
   await clickText('Cancel');
   await clickText('← Back to room', '#zone-pinboard');
+  await clickZone('whiteboard');
+  await shotPlain('whiteboard-light');
+  await js("document.getElementById('btn-wb-back').click()");
+  await sleep(500);
 
-  // ---- light: notebook dialogs
+  // ---- light: notebook view + dialogs
   await searchOpen('DSA');
+  await shotPlain('notebook-view-light');
   await js("document.getElementById('btn-overview').click()");
   await sleep(500);
   await shot('page-overview-light');
