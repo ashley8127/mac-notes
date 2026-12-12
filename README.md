@@ -1,8 +1,8 @@
 # MacNotes
 
-## ⬇️ [Download MacNotes 0.7.2](https://github.com/ashley8127/mac-notes/releases/tag/v0.7.2)
+## ⬇️ [Download MacNotes 0.7.3](https://github.com/ashley8127/mac-notes/releases/tag/v0.7.3)
 
-Download `MacNotes-0.7.2-arm64-mac.zip` from the release page, unzip it, then
+Download `MacNotes-0.7.3-arm64-mac.zip` from the release page, unzip it, then
 right-click `MacNotes.app` → **Open** on first launch (unsigned app). Apple
 Silicon (arm64) macOS. The zip is large (~260 MB) because 0.6.0 bundles a
 offline focus-music soundtrack (8 tracks, listed under Focus music
@@ -585,6 +585,7 @@ network, no key).
   notebook header stays on one row down to 900px; before/after audit
   screenshots `docs/shots/buttons-{before,after}-*.png` (regenerate
   with `node tools/render-buttons-demo.js [prefix]`).
+- **0.7.3 (2026-12-13):** Settings ends with a cute "Support the little creator" section with the creator's MoMo/VietQR code.
 - **0.7.2 (2026-12-13):** only the disc on the gramophone spins
   while music plays — the leaning disc in the record stack stays
   still; pause icon redrawn as symmetric filled bars centred in
@@ -669,7 +670,7 @@ network, no key).
   ~260 MB with the bundled soundtrack).
 
 ## Install
-1. Download and unzip `MacNotes-0.7.2-arm64-mac.zip` → `MacNotes.app`.
+1. Download and unzip `MacNotes-0.7.3-arm64-mac.zip` → `MacNotes.app`.
 2. The app is unsigned, so on first launch **right-click the app → Open**
    (don't double-click), then confirm **Open** in the dialog. If macOS
    still blocks it: System Settings → Privacy & Security → **Open Anyway**.
