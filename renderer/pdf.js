@@ -129,8 +129,9 @@
   // canvas.width/height are set to those device pixels; the returned
   // {width, height} are CSS pixels at the requested scale. The caller sets
   // canvas.style.width/height (e.g. 794px wide) via CSS.
-  // If the same doc + pageIndex + scale was rendered immediately before,
-  // the re-render is skipped and the cached dimensions are returned.
+  // Every call renders into the passed canvas — no render skipping:
+  // export compositing (app.js compositePageCanvas) renders the same
+  // doc/page/scale into a fresh canvas, which a dims cache would leave blank.
   async function renderPage(doc, pageIndex, canvas, scale) {
     assertValidPageIndex(doc, pageIndex);
     if (!canvas || typeof canvas.getContext !== 'function') {
@@ -138,13 +139,6 @@
     }
     if (typeof scale !== 'number' || !(scale > 0)) {
       throw new Error('renderPage: scale không hợp lệ: ' + scale);
-    }
-
-    var key = cacheKey(pageIndex, scale);
-    var cache = getCache(doc);
-    var cached = cache.get(key);
-    if (cached) {
-      return { width: cached.width, height: cached.height };
     }
 
     var page = await doc.getPage(pageIndex + 1); // PDF.js is 1-based
@@ -169,10 +163,7 @@
     };
     await page.render(renderContext).promise;
 
-    var dims = { width: viewport.width, height: viewport.height };
-    cache.clear();
-    cache.set(key, dims);
-    return dims;
+    return { width: viewport.width, height: viewport.height };
   }
 
   // Render one page off-screen and return a PNG data URL (for export
