@@ -129,6 +129,12 @@
     'shape-line', 'shape-rect', 'shape-circle', 'shape-triangle',
     'lasso', 'ruler'];
   var PEN_LIKE = { pen: 1, pencil: 1, inkpen: 1, highlighter: 1 };
+  // Highlighter: strokes are painted OPAQUE onto a per-colour offscreen
+  // layer and composited ONCE at this fixed alpha (multiply). Overlapping
+  // strokes therefore never darken each other — perfectly even colour —
+  // and the light alpha keeps text underneath readable. Export draws the
+  // composited canvas, so PNG/PDF match the screen exactly.
+  var HIGHLIGHT_ALPHA = 0.22;
   var SHAPE_TOOLS = {
     'shape-line': 'line', 'shape-rect': 'rect',
     'shape-circle': 'circle', 'shape-triangle': 'triangle'
@@ -644,8 +650,9 @@
   DrawEngine.prototype._applyStrokeStyle = function (stroke, ctx) {
     ctx = ctx || this.ctx;
     if (stroke.tool === 'highlighter') {
-      ctx.globalCompositeOperation = 'multiply';
-      ctx.globalAlpha = 0.35;
+      // Opaque on the highlight layer; alpha applied once at composite.
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = 1;
     } else if (stroke.tool === 'inkpen') {
       ctx.globalCompositeOperation = 'source-over';
       ctx.globalAlpha = 0.96;
@@ -876,26 +883,77 @@
     ctx.restore();
   };
 
+  // Paint every highlighter stroke of each colour opaque onto its own
+  // offscreen layer, then composite each layer ONCE at HIGHLIGHT_ALPHA
+  // (multiply). Overlaps — within a stroke, between strokes, over the
+  // in-progress stroke — stay perfectly even. Optional dx/dy offsets the
+  // layer (selection move preview).
+  DrawEngine.prototype._drawHighlightLayers = function (ctx, strokes, dx, dy) {
+    var byColor = {};
+    var order = [];
+    strokes.forEach(function (st) {
+      if (!st || st.tool !== 'highlighter') return;
+      var c = st.color || '#FFE066';
+      if (!byColor[c]) { byColor[c] = []; order.push(c); }
+      byColor[c].push(st);
+    });
+    if (!order.length) return;
+    var self = this;
+    var canLayer = typeof document !== 'undefined' && document.createElement &&
+      ctx.drawImage && this.canvas.width > 0;
+    order.forEach(function (color) {
+      if (!canLayer) {
+        // No offscreen canvas (tests): single fixed-alpha multiply pass.
+        ctx.globalCompositeOperation = 'multiply';
+        ctx.globalAlpha = HIGHLIGHT_ALPHA;
+        byColor[color].forEach(function (st) { self._drawStroke(st, ctx); });
+        ctx.globalAlpha = 1;
+        ctx.globalCompositeOperation = 'source-over';
+        return;
+      }
+      var layer = document.createElement('canvas');
+      layer.width = self.canvas.width;
+      layer.height = self.canvas.height;
+      var lctx = layer.getContext('2d');
+      self._setTransform(lctx);
+      if ((dx || dy) && lctx.translate) lctx.translate(dx || 0, dy || 0);
+      byColor[color].forEach(function (st) { self._drawStroke(st, lctx); });
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.globalCompositeOperation = 'multiply';
+      ctx.globalAlpha = HIGHLIGHT_ALPHA;
+      ctx.drawImage(layer, 0, 0);
+      ctx.restore();
+      self._setTransform(ctx);
+    });
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+  };
+
   DrawEngine.prototype.redraw = function () {
     if (!this.ctx) return;
     var ctx = this.ctx;
     this._setTransform(ctx);
     ctx.clearRect(0, 0, this.pageW, this.pageH);
     var i;
-    // Layer order: washi tape below ink, stickers above ink.
+    // Layer order: washi tape below ink, highlighter composited over ink
+    // (multiply keeps text readable), stickers above all.
     for (i = 0; i < this.stickers.length; i++) {
       if (this.stickers[i].kind === 'washi') this._drawStickerItem(this.stickers[i], ctx);
     }
     for (i = 0; i < this.strokes.length; i++) {
-      this._drawStroke(this.strokes[i], ctx);
+      if (this.strokes[i].tool !== 'highlighter') this._drawStroke(this.strokes[i], ctx);
     }
+    if (this._current && this._current.tool !== 'highlighter' &&
+        this._current.points.length > 0) {
+      this._drawStroke(this._current, ctx);
+    }
+    var hl = this.strokes.slice();
+    if (this._current && this._current.tool === 'highlighter' &&
+        this._current.points.length > 0) hl.push(this._current);
+    this._drawHighlightLayers(ctx, hl);
     for (i = 0; i < this.stickers.length; i++) {
       if (this.stickers[i].kind !== 'washi') this._drawStickerItem(this.stickers[i], ctx);
-    }
-    // Keep the in-progress stroke visible after a redraw (e.g. zoom change
-    // mid-stroke is rare, but cheap to preserve).
-    if (this._current && this._current.points.length > 0) {
-      this._drawStroke(this._current, ctx);
     }
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
@@ -994,7 +1052,9 @@
       size: this.size,
       points: [first]
     };
-    if (this.tool !== 'pencil' && this.tool !== 'inkpen') {
+    if (this.tool === 'highlighter') {
+      this.redraw(); // dot through the highlight layer (even colour)
+    } else if (this.tool !== 'pencil' && this.tool !== 'inkpen') {
       // v1 behaviour: paint the starting dot immediately. Pencil/inkpen
       // wait for the first segment so incremental paint matches redraw
       // exactly (a lone click still gets its dot on pointer-up redraw).
@@ -1017,6 +1077,19 @@
       point.w = Math.max(0.3, (prev.w || target) * 0.55 + target * 0.45);
     }
     pts.push(point);
+
+    if (this._current.tool === 'highlighter') {
+      // Repaint through the layer (rAF-throttled) so the live stroke is
+      // already perfectly even where it crosses itself or old highlight.
+      if (!this._hlRedrawQueued) {
+        this._hlRedrawQueued = true;
+        var self = this;
+        var fire = function () { self._hlRedrawQueued = false; self.redraw(); };
+        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(fire);
+        else setTimeout(fire, 16);
+      }
+      return;
+    }
 
     // Incremental paint: only the newest segment, no full redraw.
     var n = pts.length;
@@ -1182,8 +1255,9 @@
       this.strokes.push(stroke);
       this._pushHistory();
       this._scheduleChange();
-      if (stroke.tool === 'pencil' || stroke.tool === 'inkpen') {
-        this.redraw(); // final tail/taper; segments identical to incremental
+      if (stroke.tool === 'pencil' || stroke.tool === 'inkpen' ||
+          stroke.tool === 'highlighter') {
+        this.redraw(); // final tail/taper / highlight layer composite
       }
     }
   };
@@ -1352,9 +1426,13 @@
       }
       var selected = {};
       this._selection.forEach(function (idx) { selected[idx] = true; });
+      var baseHl = [];
       for (i = 0; i < this.strokes.length; i++) {
-        if (!selected[i]) this._drawStroke(this.strokes[i], bctx);
+        if (selected[i]) continue;
+        if (this.strokes[i].tool === 'highlighter') baseHl.push(this.strokes[i]);
+        else this._drawStroke(this.strokes[i], bctx);
       }
+      this._drawHighlightLayers(bctx, baseHl);
       for (i = 0; i < this.stickers.length; i++) {
         if (this.stickers[i].kind !== 'washi') this._drawStickerItem(this.stickers[i], bctx);
       }
@@ -1373,10 +1451,15 @@
       ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
       ctx.drawImage(move.base, 0, 0);
       this._setTransform(ctx);
+      var selHl = [];
       if (ctx.translate) ctx.translate(move.dx, move.dy);
       for (var i = 0; i < this._selection.length; i++) {
-        this._drawStroke(this.strokes[this._selection[i]], ctx);
+        var selStroke = this.strokes[this._selection[i]];
+        if (selStroke.tool === 'highlighter') selHl.push(selStroke);
+        else this._drawStroke(selStroke, ctx);
       }
+      this._setTransform(ctx);
+      this._drawHighlightLayers(ctx, selHl, move.dx, move.dy);
       ctx.globalAlpha = 1;
       ctx.globalCompositeOperation = 'source-over';
     } else {
@@ -1765,6 +1848,7 @@
 
   DrawEngine.TOOLS = TOOLS.slice();
   DrawEngine.SHAPE_HOLD_MS = SHAPE_HOLD_MS;
+  DrawEngine.HIGHLIGHT_ALPHA = HIGHLIGHT_ALPHA;
 
   if (typeof window !== 'undefined') {
     window.DrawEngine = DrawEngine;
@@ -1774,6 +1858,7 @@
       DrawEngine: DrawEngine,
       TOOLS: TOOLS,
       SHAPE_HOLD_MS: SHAPE_HOLD_MS,
+      HIGHLIGHT_ALPHA: HIGHLIGHT_ALPHA,
       pointInPolygon: pointInPolygon,
       strokeInsidePolygon: strokeInsidePolygon,
       strokeBounds: strokeBounds,

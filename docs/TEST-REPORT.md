@@ -394,6 +394,14 @@ as a pot of tulips; shelf decor vase redrawn as a glass vase with
 lilies; heart motif removed from spines (tiny diamond); brand line
 "your cozy workspace".
 
+Highlighter (same 0.4.1): per-colour offscreen layer composited once
+at alpha 0.22 multiply (was 0.35 per segment, darkening at overlaps).
+Pixel proof in headless Electron, export-style composite: single
+stroke = overlapped strokes = double-pass stroke = RGB(255,243,212)
+exactly; text underneath readable. Applies to page canvas, pinboard,
+whiteboard, thumbnails, zoom box, and PNG/PDF export (export draws
+the composited canvas). Shot: `docs/shots/highlighter.png`.
+
 Evidence: `docs/shots/pixel-home-light.png`,
 `docs/shots/pixel-home-dark.png` (1920x1200, headless Electron),
 `docs/shots/topbar-light.png`, `docs/shots/topbar-dark.png` (top

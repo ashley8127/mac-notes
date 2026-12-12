@@ -573,21 +573,53 @@
     if (isPinPicture(note)) return PIN_PICTURE_COLOR;
     return (note && note.color) || PIN_COLORS[(idx || 0) % PIN_COLORS.length];
   }
+  const HIGHLIGHT_ALPHA = 0.22; // keep in sync with draw.js
+  function strokePathTo(ctx, s, scale) {
+    ctx.save();
+    ctx.strokeStyle = s.color || '#2B2135';
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    ctx.lineWidth = Math.max(0.6, (s.size || 3) * scale * (s.tool === 'highlighter' ? 3 : 1));
+    ctx.beginPath();
+    s.points.forEach((p, i) => {
+      const x = p.x * scale, y = p.y * scale;
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    });
+    if (s.points.length === 1) ctx.lineTo(s.points[0].x * scale + 0.1, s.points[0].y * scale);
+    ctx.stroke(); ctx.restore();
+  }
   function renderStrokesTo(ctx, strokes, scale) {
-    (strokes || []).forEach((s) => {
-      if (!s.points || !s.points.length) return;
+    const all = (strokes || []).filter((s) => s.points && s.points.length);
+    all.filter((s) => s.tool !== 'highlighter')
+      .forEach((s) => strokePathTo(ctx, s, scale));
+    // Highlighter: opaque per-colour layer, composited ONCE at fixed
+    // alpha (multiply) — overlaps never darken, text stays readable.
+    const byColor = new Map();
+    all.filter((s) => s.tool === 'highlighter').forEach((s) => {
+      const c = s.color || '#FFE066';
+      if (!byColor.has(c)) byColor.set(c, []);
+      byColor.get(c).push(s);
+    });
+    byColor.forEach((list) => {
+      const base = ctx.canvas;
+      if (!base || !ctx.getTransform || !ctx.drawImage) {
+        ctx.save();
+        ctx.globalAlpha = HIGHLIGHT_ALPHA;
+        ctx.globalCompositeOperation = 'multiply';
+        list.forEach((s) => strokePathTo(ctx, s, scale));
+        ctx.restore();
+        return;
+      }
+      const layer = document.createElement('canvas');
+      layer.width = base.width; layer.height = base.height;
+      const lctx = layer.getContext('2d');
+      lctx.setTransform(ctx.getTransform());
+      list.forEach((s) => strokePathTo(lctx, s, scale));
       ctx.save();
-      ctx.strokeStyle = s.color || '#2B2135';
-      ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-      if (s.tool === 'highlighter') { ctx.globalAlpha = 0.35; ctx.globalCompositeOperation = 'multiply'; }
-      ctx.lineWidth = Math.max(0.6, (s.size || 3) * scale * (s.tool === 'highlighter' ? 3 : 1));
-      ctx.beginPath();
-      s.points.forEach((p, i) => {
-        const x = p.x * scale, y = p.y * scale;
-        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-      });
-      if (s.points.length === 1) ctx.lineTo(s.points[0].x * scale + 0.1, s.points[0].y * scale);
-      ctx.stroke(); ctx.restore();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.globalAlpha = HIGHLIGHT_ALPHA;
+      ctx.globalCompositeOperation = 'multiply';
+      ctx.drawImage(layer, 0, 0);
+      ctx.restore();
     });
   }
   async function refreshPinboard() {
@@ -805,8 +837,7 @@
       const im = wb.imgCache[src];
       if (im.complete && im.naturalWidth) ctx.drawImage(im, img.x, img.y, img.w || 320, img.h || 220);
     });
-    renderStrokesTo(ctx, wb.data.strokes, 1);
-    if (wb.drawing) renderStrokesTo(ctx, [wb.drawing], 1);
+    renderStrokesTo(ctx, wb.drawing ? wb.data.strokes.concat([wb.drawing]) : wb.data.strokes, 1);
     (wb.data.texts || []).forEach((t) => {
       ctx.fillStyle = t.color || '#2B2135';
       ctx.font = (t.fontSize || 22) + 'px sans-serif';
@@ -1467,8 +1498,7 @@
     if (page && page.kind !== 'pdf') window.Paper.draw(ctx, PAGE_W, PAGE_H, pagePaper(page));
     else { ctx.fillStyle = '#fff'; ctx.fillRect(r.x, r.y, r.w, r.h); }
     const strokes = state.engine ? state.engine.getStrokes() : (page && page.strokes) || [];
-    renderStrokesTo(ctx, strokes, 1);
-    if (state.zoombox.drawing) renderStrokesTo(ctx, [state.zoombox.drawing], 1);
+    renderStrokesTo(ctx, state.zoombox.drawing ? strokes.concat([state.zoombox.drawing]) : strokes, 1);
     ctx.restore();
   }
   function wireZoombox() {
