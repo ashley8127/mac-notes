@@ -1,8 +1,10 @@
 /* MacNotes storage layer (main process, Node).
    Home = library. Layout under baseDir (app.getPath('userData'),
    i.e. ~/Library/Application Support/MacNotes on macOS):
-     bookcases/<bcId>/meta.json                         {id, title, createdAt, updatedAt}
-     bookcases/<bcId>/notebooks/<nbId>/meta.json        {id, title, createdAt, updatedAt, pageOrder}
+     bookcases/<bcId>/meta.json                         {id, title, createdAt, updatedAt, paletteId, palette[5 hex]}
+     bookcases/<bcId>/notebooks/<nbId>/meta.json        {id, title, createdAt, updatedAt, pageOrder,
+                                                          cover:{style,color}, paper:{template,pattern},
+                                                          kind:'notebook'|'book', pdfFile? (books)}
      bookcases/<bcId>/notebooks/<nbId>/pages/<pageId>.json
      bookcases/<bcId>/notebooks/<nbId>/assets/<file>
    Hierarchy: Library > Bookcase > Notebook > Page.
@@ -11,6 +13,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { execFileSync } = require('child_process');
 
 function bcDir(baseDir, bcId) { return path.join(baseDir, 'bookcases', bcId); }
 function nbDir(baseDir, bcId, nbId) { return path.join(bcDir(baseDir, bcId), 'notebooks', nbId); }
@@ -37,26 +40,158 @@ function touchMeta(metaFile, meta) {
   return meta;
 }
 
-function newPage(id, kind, pdfRef) {
+const PAGE_TEMPLATES = ['blank', 'grid', 'line', 'dot', 'cornell', 'timetable', 'todo', 'weekly'];
+
+function validatePageTemplate(template) {
+  if (!PAGE_TEMPLATES.includes(template)) {
+    throw new Error('Page template không hợp lệ (cần ' + PAGE_TEMPLATES.join('|') + '): ' + template);
+  }
+  return template;
+}
+
+function newPage(id, kind, pdfRef, template) {
   return {
     id, title: '', kind: kind || 'blank',
     width: 794, height: 1123,
-    strokes: [], texts: [], images: [],
+    strokes: [], texts: [], images: [], stickers: [],
+    bookmark: null,
+    template: template || 'blank',
     pdf: kind === 'pdf' ? (pdfRef || null) : null,
   };
+}
+
+/* Fill round-2 page fields on read (old page JSON lacks them) without
+   stripping any unknown fields the frontend stored. */
+function normalizePage(page, notebookMeta) {
+  const fallbackTemplate = notebookMeta && notebookMeta.paper ? notebookMeta.paper.template : 'blank';
+  return {
+    ...page,
+    stickers: Array.isArray(page.stickers) ? page.stickers : [],
+    bookmark: typeof page.bookmark === 'string' ? page.bookmark : null,
+    template: PAGE_TEMPLATES.includes(page.template) ? page.template : fallbackTemplate,
+  };
+}
+
+/* ---- Round-2 metadata defaults + validation ----
+   Old meta.json files lack these fields; the normalize* helpers fill
+   defaults on every read so old data loads unchanged (and the defaults
+   get persisted the next time that meta is touched). */
+const DEFAULT_PALETTE_ID = 'space-cadet';
+const DEFAULT_PALETTE = ['#102B53', '#50698D', '#CEB5D4', '#4E7AB1', '#7D9FC0'];
+const DEFAULT_COVER = { style: 'classic', color: '#CEB5D4' };
+const PAPER_TEMPLATES = ['grid', 'line', 'dot', 'blank'];
+const DEFAULT_PAPER = { template: 'blank', pattern: null };
+const HEX_RE = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
+
+function isValidPalette(palette) {
+  return Array.isArray(palette) && palette.length > 0 &&
+    palette.every((c) => typeof c === 'string' && HEX_RE.test(c));
+}
+
+function validatePalette(palette) {
+  if (!isValidPalette(palette)) throw new Error('Palette không hợp lệ (cần mảng màu hex, vd ["#102B53", ...])');
+  return [...palette];
+}
+
+function validatePaletteId(paletteId) {
+  if (typeof paletteId !== 'string' || !paletteId.trim()) throw new Error('paletteId không hợp lệ: ' + paletteId);
+  return paletteId;
+}
+
+/* Merge a (possibly partial) cover over `base`; throws on bad types. */
+function validateCover(cover, base) {
+  if (cover == null) return { ...(base || DEFAULT_COVER) };
+  if (typeof cover !== 'object' || Array.isArray(cover)) throw new Error('Cover không hợp lệ (cần {style, color})');
+  const out = { ...(base || DEFAULT_COVER) };
+  if (cover.style != null) {
+    if (typeof cover.style !== 'string' || !cover.style.trim()) throw new Error('Cover style không hợp lệ: ' + cover.style);
+    out.style = cover.style;
+  }
+  if (cover.color != null) {
+    if (typeof cover.color !== 'string' || !HEX_RE.test(cover.color)) throw new Error('Cover color không hợp lệ (cần màu hex): ' + cover.color);
+    out.color = cover.color;
+  }
+  return out;
+}
+
+/* Merge a (possibly partial) paper over `base`; pattern may be set to
+   null explicitly to clear the decorative motif. */
+function validatePaper(paper, base) {
+  if (paper == null) return { ...(base || DEFAULT_PAPER) };
+  if (typeof paper !== 'object' || Array.isArray(paper)) throw new Error('Paper không hợp lệ (cần {template, pattern})');
+  const out = { ...(base || DEFAULT_PAPER) };
+  if (paper.template != null) {
+    if (!PAPER_TEMPLATES.includes(paper.template)) {
+      throw new Error('Paper template không hợp lệ (cần grid|line|dot|blank): ' + paper.template);
+    }
+    out.template = paper.template;
+  }
+  if ('pattern' in paper) {
+    if (paper.pattern !== null && typeof paper.pattern !== 'string') {
+      throw new Error('Paper pattern không hợp lệ (cần chuỗi hoặc null): ' + paper.pattern);
+    }
+    out.pattern = paper.pattern;
+  }
+  return out;
+}
+
+function normalizeBookcaseMeta(meta) {
+  return {
+    ...meta,
+    paletteId: typeof meta.paletteId === 'string' && meta.paletteId ? meta.paletteId : DEFAULT_PALETTE_ID,
+    palette: isValidPalette(meta.palette) ? [...meta.palette] : [...DEFAULT_PALETTE],
+  };
+}
+
+function normalizeNotebookMeta(meta) {
+  const cover = meta.cover && typeof meta.cover === 'object' ? meta.cover : {};
+  const paper = meta.paper && typeof meta.paper === 'object' ? meta.paper : {};
+  return {
+    ...meta,
+    cover: {
+      style: typeof cover.style === 'string' && cover.style ? cover.style : DEFAULT_COVER.style,
+      color: typeof cover.color === 'string' && HEX_RE.test(cover.color) ? cover.color : DEFAULT_COVER.color,
+    },
+    paper: {
+      template: PAPER_TEMPLATES.includes(paper.template) ? paper.template : DEFAULT_PAPER.template,
+      pattern: typeof paper.pattern === 'string' ? paper.pattern : null,
+    },
+    kind: meta.kind === 'book' ? 'book' : 'notebook',
+    lock: meta.lock && typeof meta.lock.salt === 'string' && typeof meta.lock.hash === 'string'
+      ? { salt: meta.lock.salt, hash: meta.lock.hash } : null,
+  };
+}
+
+/* Meta as returned to the renderer: lock salt/hash never leave the main
+   process; the renderer only sees locked:boolean. */
+function publicNotebookMeta(meta) {
+  const { lock, ...rest } = normalizeNotebookMeta(meta);
+  return { ...rest, locked: !!lock };
+}
+
+/* Notebooks unlocked in this app session. Main-process memory only —
+   restarting the app re-locks everything. This is a privacy lock,
+   not encryption: page files on disk stay plain JSON. */
+const unlockedNotebooks = new Set();
+function unlockKey(bcId, nbId) { return bcId + '/' + nbId; }
+function isUnlocked(bcId, nbId, meta) {
+  return !meta.lock || unlockedNotebooks.has(unlockKey(bcId, nbId));
+}
+function requireUnlocked(bcId, nbId, meta) {
+  if (!isUnlocked(bcId, nbId, meta)) throw new Error('Notebook đang khóa');
 }
 
 function requireBookcase(baseDir, bcId) {
   const meta = readJson(bcMetaPath(baseDir, bcId), null);
   if (!meta || !meta.id) throw new Error('Bookcase không tồn tại: ' + bcId);
-  return meta;
+  return normalizeBookcaseMeta(meta);
 }
 
 function requireNotebook(baseDir, bcId, nbId) {
   requireBookcase(baseDir, bcId);
   const meta = readJson(nbMetaPath(baseDir, bcId, nbId), null);
   if (!meta || !meta.id) throw new Error('Notebook không tồn tại: ' + nbId);
-  return meta;
+  return normalizeNotebookMeta(meta);
 }
 
 /* ---------------- Bookcases ---------------- */
@@ -71,19 +206,30 @@ function listBookcases(baseDir) {
     const nbRoot = path.join(bcDir(baseDir, name), 'notebooks');
     let count = 0;
     if (fs.existsSync(nbRoot)) count = fs.readdirSync(nbRoot).filter((n) => readJson(nbMetaPath(baseDir, name, n), null)).length;
-    out.push({ id: meta.id, title: meta.title, updatedAt: meta.updatedAt, notebookCount: count });
+    const norm = normalizeBookcaseMeta(meta);
+    out.push({ id: meta.id, title: meta.title, updatedAt: meta.updatedAt, notebookCount: count, paletteId: norm.paletteId, palette: norm.palette });
   }
   out.sort((a, b) => String(a.updatedAt || '').localeCompare(String(b.updatedAt || '')));
   return out;
 }
 
-function createBookcase(baseDir, title) {
+function createBookcase(baseDir, title, opts) {
+  opts = opts || {};
+  const paletteId = opts.paletteId != null ? validatePaletteId(opts.paletteId) : DEFAULT_PALETTE_ID;
+  const palette = opts.palette != null ? validatePalette(opts.palette) : [...DEFAULT_PALETTE];
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
-  const meta = { id, title: (title || '').trim() || 'Bookcase mới', createdAt: now, updatedAt: now };
+  const meta = { id, title: (title || '').trim() || 'Bookcase mới', createdAt: now, updatedAt: now, paletteId, palette };
   fs.mkdirSync(path.join(bcDir(baseDir, id), 'notebooks'), { recursive: true });
   writeJsonAtomic(bcMetaPath(baseDir, id), meta);
   return meta;
+}
+
+function setBookcasePalette(baseDir, bcId, paletteId, palette) {
+  const meta = requireBookcase(baseDir, bcId);
+  meta.paletteId = validatePaletteId(paletteId);
+  meta.palette = validatePalette(palette);
+  return touchMeta(bcMetaPath(baseDir, bcId), meta);
 }
 
 function renameBookcase(baseDir, id, title) {
@@ -108,52 +254,207 @@ function listNotebooks(baseDir, bcId) {
   for (const name of fs.readdirSync(root)) {
     const meta = readJson(nbMetaPath(baseDir, bcId, name), null);
     if (!meta || !meta.id) continue;
-    out.push({ id: meta.id, title: meta.title, updatedAt: meta.updatedAt, pageCount: (meta.pageOrder || []).length });
+    const norm = normalizeNotebookMeta(meta);
+    out.push({
+      id: meta.id, title: meta.title, updatedAt: meta.updatedAt,
+      pageCount: (meta.pageOrder || []).length,
+      cover: norm.cover, paper: norm.paper, kind: norm.kind,
+      pdfFile: meta.pdfFile || null, locked: !!norm.lock,
+    });
   }
   out.sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
   return out;
 }
 
-function createNotebook(baseDir, bcId, title) {
+function createNotebook(baseDir, bcId, title, opts) {
   requireBookcase(baseDir, bcId);
+  opts = opts || {};
+  const cover = validateCover(opts.cover);
+  const paper = validatePaper(opts.paper);
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
-  const meta = { id, title: (title || '').trim() || 'Notebook mới', createdAt: now, updatedAt: now, pageOrder: [] };
+  const meta = {
+    id, title: (title || '').trim() || 'Notebook mới', createdAt: now, updatedAt: now,
+    pageOrder: [], cover, paper, kind: 'notebook', lock: null,
+  };
   fs.mkdirSync(path.join(nbDir(baseDir, bcId, id), 'pages'), { recursive: true });
   fs.mkdirSync(path.join(nbDir(baseDir, bcId, id), 'assets'), { recursive: true });
   writeJsonAtomic(nbMetaPath(baseDir, bcId, id), meta);
   const page = addPage(baseDir, bcId, id, 'blank', null);
-  return { ...meta, pageOrder: [page.id] };
+  return { ...publicNotebookMeta(meta), pageOrder: [page.id] };
+}
+
+function setNotebookCover(baseDir, bcId, nbId, cover) {
+  const meta = requireNotebook(baseDir, bcId, nbId);
+  meta.cover = validateCover(cover, meta.cover);
+  return publicNotebookMeta(touchMeta(nbMetaPath(baseDir, bcId, nbId), meta));
+}
+
+function setNotebookPaper(baseDir, bcId, nbId, paper) {
+  const meta = requireNotebook(baseDir, bcId, nbId);
+  meta.paper = validatePaper(paper, meta.paper);
+  return publicNotebookMeta(touchMeta(nbMetaPath(baseDir, bcId, nbId), meta));
+}
+
+/* Import a PDF as a Book: a notebook with kind:'book', the PDF bytes in
+   assets/book.pdf, and no pages yet — the frontend creates pdf pages
+   (addPage kind 'pdf') on first open. */
+function importPdfBook(baseDir, bcId, title, dataBase64) {
+  requireBookcase(baseDir, bcId);
+  if (typeof dataBase64 !== 'string' || !dataBase64) throw new Error('PDF data không hợp lệ (cần base64)');
+  const id = crypto.randomUUID();
+  const now = new Date().toISOString();
+  const meta = {
+    id, title: (title || '').trim() || 'Sách mới', createdAt: now, updatedAt: now,
+    pageOrder: [], cover: { ...DEFAULT_COVER }, paper: { ...DEFAULT_PAPER },
+    kind: 'book', pdfFile: 'assets/book.pdf', lock: null,
+  };
+  fs.mkdirSync(path.join(nbDir(baseDir, bcId, id), 'pages'), { recursive: true });
+  fs.mkdirSync(path.join(nbDir(baseDir, bcId, id), 'assets'), { recursive: true });
+  fs.writeFileSync(path.join(nbDir(baseDir, bcId, id), 'assets', 'book.pdf'), Buffer.from(dataBase64, 'base64'));
+  writeJsonAtomic(nbMetaPath(baseDir, bcId, id), meta);
+  return publicNotebookMeta(meta);
+}
+
+function getBookPdf(baseDir, bcId, nbId) {
+  const meta = requireNotebook(baseDir, bcId, nbId);
+  requireUnlocked(bcId, nbId, meta);
+  if (!meta.pdfFile) throw new Error('Notebook không phải sách PDF: ' + nbId);
+  const rel = String(meta.pdfFile).replace(/^assets\//, '');
+  if (!rel || rel.includes('..') || path.isAbsolute(rel)) throw new Error('PDF path không hợp lệ: ' + meta.pdfFile);
+  const file = path.join(nbDir(baseDir, bcId, nbId), 'assets', rel);
+  if (!fs.existsSync(file)) throw new Error('File PDF không tồn tại: ' + meta.pdfFile);
+  return { name: path.basename(rel), dataBase64: fs.readFileSync(file).toString('base64') };
 }
 
 function renameNotebook(baseDir, bcId, id, title) {
   const meta = requireNotebook(baseDir, bcId, id);
   meta.title = (title || '').trim() || meta.title;
-  return touchMeta(nbMetaPath(baseDir, bcId, id), meta);
+  return publicNotebookMeta(touchMeta(nbMetaPath(baseDir, bcId, id), meta));
 }
 
 function deleteNotebook(baseDir, bcId, id) {
   requireNotebook(baseDir, bcId, id);
+  unlockedNotebooks.delete(unlockKey(bcId, id));
   fs.rmSync(nbDir(baseDir, bcId, id), { recursive: true, force: true });
   return { ok: true };
 }
 
 function getNotebook(baseDir, bcId, id) {
   const meta = requireNotebook(baseDir, bcId, id);
+  requireUnlocked(bcId, id, meta);
   const pages = [];
   for (const pid of meta.pageOrder || []) {
     const p = readJson(pagePath(baseDir, bcId, id, pid), null);
-    if (p) pages.push(p);
+    if (p) pages.push(normalizePage(p, meta));
   }
-  return { meta, pages };
+  return { meta: publicNotebookMeta(meta), pages };
+}
+
+/* ---- Notebook password lock (privacy lock, NOT encryption) ---- */
+
+function setNotebookPassword(baseDir, bcId, nbId, password) {
+  const meta = requireNotebook(baseDir, bcId, nbId);
+  requireUnlocked(bcId, nbId, meta); // changing/removing needs current unlock
+  if (password == null) {
+    meta.lock = null;
+    unlockedNotebooks.delete(unlockKey(bcId, nbId));
+  } else {
+    if (typeof password !== 'string' || !password) throw new Error('Mật khẩu không hợp lệ');
+    const salt = crypto.randomBytes(16).toString('hex');
+    const hash = crypto.scryptSync(password, salt, 64).toString('hex');
+    meta.lock = { salt, hash };
+    unlockedNotebooks.add(unlockKey(bcId, nbId)); // setter stays unlocked this session
+  }
+  touchMeta(nbMetaPath(baseDir, bcId, nbId), meta);
+  return { ok: true, locked: !!meta.lock };
+}
+
+function unlockNotebook(baseDir, bcId, nbId, password) {
+  const meta = requireNotebook(baseDir, bcId, nbId);
+  if (!meta.lock) return true;
+  if (typeof password !== 'string' || !password) return false;
+  const hash = crypto.scryptSync(password, meta.lock.salt, 64);
+  const expected = Buffer.from(meta.lock.hash, 'hex');
+  const ok = hash.length === expected.length && crypto.timingSafeEqual(hash, expected);
+  if (ok) unlockedNotebooks.add(unlockKey(bcId, nbId));
+  return ok;
+}
+
+/* Extra beyond contract: re-lock within the session (e.g. a lock button). */
+function lockNotebook(baseDir, bcId, nbId) {
+  const meta = requireNotebook(baseDir, bcId, nbId);
+  unlockedNotebooks.delete(unlockKey(bcId, nbId));
+  return { ok: true, locked: !!meta.lock };
 }
 
 /* ---------------- Pages ---------------- */
 
+/* ---- Page version history: pages/.history/<pageId>/<yyyy-mm-dd>.json,
+   one snapshot per day (same-day overwrite), newest 30 kept. ---- */
+function todayStr(d) {
+  d = d || new Date();
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  return d.getFullYear() + '-' + mm + '-' + dd;
+}
+
+function historyDir(baseDir, bcId, nbId, pageId) {
+  return path.join(nbDir(baseDir, bcId, nbId), 'pages', '.history', pageId);
+}
+
+function snapshotPage(baseDir, bcId, nbId, pageId) {
+  const current = readJson(pagePath(baseDir, bcId, nbId, pageId), null);
+  if (!current) return;
+  const dir = historyDir(baseDir, bcId, nbId, pageId);
+  writeJsonAtomic(path.join(dir, todayStr() + '.json'), current);
+  const files = fs.readdirSync(dir)
+    .filter((n) => /^\d{4}-\d{2}-\d{2}\.json$/.test(n))
+    .sort().reverse(); // newest first
+  for (const stale of files.slice(30)) fs.rmSync(path.join(dir, stale), { force: true });
+}
+
+function listPageVersions(baseDir, bcId, nbId, pageId) {
+  requireNotebook(baseDir, bcId, nbId);
+  const dir = historyDir(baseDir, bcId, nbId, pageId);
+  if (!fs.existsSync(dir)) return [];
+  return fs.readdirSync(dir)
+    .filter((n) => /^\d{4}-\d{2}-\d{2}\.json$/.test(n))
+    .map((n) => ({ date: n.slice(0, 10) }))
+    .sort((a, b) => b.date.localeCompare(a.date));
+}
+
+function restorePageVersion(baseDir, bcId, nbId, pageId, date) {
+  const meta = requireNotebook(baseDir, bcId, nbId);
+  requireUnlocked(bcId, nbId, meta);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date || ''))) throw new Error('Ngày phiên bản không hợp lệ: ' + date);
+  const snapshot = readJson(path.join(historyDir(baseDir, bcId, nbId, pageId), date + '.json'), null);
+  if (!snapshot) throw new Error('Không có phiên bản ngày ' + date + ' cho trang ' + pageId);
+  snapshotPage(baseDir, bcId, nbId, pageId); // current becomes today's snapshot (undo path)
+  const restored = normalizePage({ ...snapshot, id: pageId }, meta);
+  writeJsonAtomic(pagePath(baseDir, bcId, nbId, pageId), restored);
+  if (!(meta.pageOrder || []).includes(pageId)) {
+    meta.pageOrder = [...(meta.pageOrder || []), pageId];
+  }
+  touchMeta(nbMetaPath(baseDir, bcId, nbId), meta);
+  return restored;
+}
+
 function savePage(baseDir, bcId, notebookId, page) {
   if (!page || !page.id) throw new Error('Page không có id');
   const meta = requireNotebook(baseDir, bcId, notebookId);
-  writeJsonAtomic(pagePath(baseDir, bcId, notebookId, page.id), page);
+  requireUnlocked(bcId, notebookId, meta);
+  if (page.template != null) validatePageTemplate(page.template);
+  if (page.bookmark != null && (typeof page.bookmark !== 'string' || !HEX_RE.test(page.bookmark))) {
+    throw new Error('Bookmark color không hợp lệ (cần màu hex hoặc null): ' + page.bookmark);
+  }
+  if (page.stickers != null && !Array.isArray(page.stickers)) throw new Error('Stickers không hợp lệ (cần mảng)');
+  /* Whole page object is written as-is (no field whitelist): stickers,
+     bookmark, template and any unknown fields round-trip. Missing
+     round-2 fields get defaults. */
+  const clean = normalizePage(page, meta);
+  snapshotPage(baseDir, bcId, notebookId, page.id); // version history, before overwrite
+  writeJsonAtomic(pagePath(baseDir, bcId, notebookId, page.id), clean);
   if (!(meta.pageOrder || []).includes(page.id)) {
     meta.pageOrder = [...(meta.pageOrder || []), page.id];
   }
@@ -161,19 +462,66 @@ function savePage(baseDir, bcId, notebookId, page) {
   return { ok: true };
 }
 
-function addPage(baseDir, bcId, notebookId, kind, pdfRef) {
+function createPageAt(baseDir, bcId, notebookId, index, kind, pdfRef, opts) {
   const meta = requireNotebook(baseDir, bcId, notebookId);
-  const page = newPage(crypto.randomUUID(), kind, pdfRef);
+  requireUnlocked(bcId, notebookId, meta);
+  opts = opts || {};
+  const template = opts.template != null
+    ? validatePageTemplate(opts.template)
+    : (meta.paper ? meta.paper.template : 'blank');
+  const page = newPage(crypto.randomUUID(), kind, pdfRef, template);
   writeJsonAtomic(pagePath(baseDir, bcId, notebookId, page.id), page);
-  meta.pageOrder = [...(meta.pageOrder || []), page.id];
+  const order = [...(meta.pageOrder || [])];
+  const idx = index == null ? order.length
+    : Math.max(0, Math.min(Math.trunc(Number(index)) || 0, order.length));
+  order.splice(idx, 0, page.id);
+  meta.pageOrder = order;
   touchMeta(nbMetaPath(baseDir, bcId, notebookId), meta);
+  return page;
+}
+
+function addPage(baseDir, bcId, notebookId, kind, pdfRef, opts) {
+  return createPageAt(baseDir, bcId, notebookId, null, kind, pdfRef, opts);
+}
+
+function insertPage(baseDir, bcId, nbId, index, kind, pdfRef, opts) {
+  return createPageAt(baseDir, bcId, nbId, index, kind, pdfRef, opts);
+}
+
+function requirePage(baseDir, bcId, nbId, pageId) {
+  const meta = requireNotebook(baseDir, bcId, nbId);
+  requireUnlocked(bcId, nbId, meta);
+  const page = readJson(pagePath(baseDir, bcId, nbId, pageId), null);
+  if (!page) throw new Error('Trang không tồn tại: ' + pageId);
+  return { meta, page: normalizePage(page, meta) };
+}
+
+function setPageBookmark(baseDir, bcId, nbId, pageId, color) {
+  if (color != null && (typeof color !== 'string' || !HEX_RE.test(color))) {
+    throw new Error('Bookmark color không hợp lệ (cần màu hex hoặc null): ' + color);
+  }
+  const { meta, page } = requirePage(baseDir, bcId, nbId, pageId);
+  page.bookmark = color == null ? null : color;
+  writeJsonAtomic(pagePath(baseDir, bcId, nbId, pageId), page);
+  touchMeta(nbMetaPath(baseDir, bcId, nbId), meta);
+  return page;
+}
+
+function setPageTemplate(baseDir, bcId, nbId, pageId, template) {
+  validatePageTemplate(template);
+  const { meta, page } = requirePage(baseDir, bcId, nbId, pageId);
+  page.template = template;
+  writeJsonAtomic(pagePath(baseDir, bcId, nbId, pageId), page);
+  touchMeta(nbMetaPath(baseDir, bcId, nbId), meta);
   return page;
 }
 
 function deletePage(baseDir, bcId, notebookId, pageId) {
   const meta = requireNotebook(baseDir, bcId, notebookId);
+  requireUnlocked(bcId, notebookId, meta);
   if ((meta.pageOrder || []).length <= 1) throw new Error('Không xóa được trang cuối cùng');
   fs.rmSync(pagePath(baseDir, bcId, notebookId, pageId), { force: true });
+  fs.rmSync(historyDir(baseDir, bcId, notebookId, pageId), { recursive: true, force: true });
   meta.pageOrder = (meta.pageOrder || []).filter((x) => x !== pageId);
   touchMeta(nbMetaPath(baseDir, bcId, notebookId), meta);
   return { ok: true };
@@ -181,6 +529,7 @@ function deletePage(baseDir, bcId, notebookId, pageId) {
 
 function movePage(baseDir, bcId, notebookId, pageId, newIndex) {
   const meta = requireNotebook(baseDir, bcId, notebookId);
+  requireUnlocked(bcId, notebookId, meta);
   const order = [...(meta.pageOrder || [])];
   const old = order.indexOf(pageId);
   if (old === -1) throw new Error('Trang không tồn tại: ' + pageId);
@@ -189,13 +538,62 @@ function movePage(baseDir, bcId, notebookId, pageId, newIndex) {
   order.splice(idx, 0, pageId);
   meta.pageOrder = order;
   touchMeta(nbMetaPath(baseDir, bcId, notebookId), meta);
-  return meta;
+  return publicNotebookMeta(meta);
+}
+
+/* ---------------- Search ---------------- */
+
+/* Case-insensitive substring search over bookcase titles, notebook
+   titles, and page text-box contents. One result per matching title and
+   per page with a matching text box; capped at 100. */
+function searchLibrary(baseDir, query) {
+  const q = String(query == null ? '' : query).trim().toLowerCase();
+  if (!q) return [];
+  const out = [];
+  for (const bc of listBookcases(baseDir)) {
+    if (out.length >= 100) break;
+    if (String(bc.title || '').toLowerCase().includes(q)) {
+      out.push({ bcId: bc.id, bcTitle: bc.title, nbId: null, nbTitle: null, pageId: null, match: 'bookcase', snippet: bc.title });
+    }
+    let notebooks;
+    try { notebooks = listNotebooks(baseDir, bc.id); } catch { continue; }
+    for (const nb of notebooks) {
+      if (out.length >= 100) break;
+      if (String(nb.title || '').toLowerCase().includes(q)) {
+        out.push({ bcId: bc.id, bcTitle: bc.title, nbId: nb.id, nbTitle: nb.title, pageId: null, match: 'notebook', snippet: nb.title });
+        if (out.length >= 100) break;
+      }
+      const rawMeta = readJson(nbMetaPath(baseDir, bc.id, nb.id), null);
+      const meta = rawMeta ? normalizeNotebookMeta(rawMeta) : null;
+      if (meta && !isUnlocked(bc.id, nb.id, meta)) continue; // locked: no text leaks
+      for (const pid of (meta && meta.pageOrder) || []) {
+        if (out.length >= 100) break;
+        const page = readJson(pagePath(baseDir, bc.id, nb.id, pid), null);
+        if (!page || !Array.isArray(page.texts)) continue;
+        for (const t of page.texts) {
+          const text = String((t && t.text) || '');
+          const idx = text.toLowerCase().indexOf(q);
+          if (idx === -1) continue;
+          let snippet = text.replace(/\s+/g, ' ').trim();
+          if (snippet.length > 120) {
+            const at = snippet.toLowerCase().indexOf(q);
+            const from = Math.max(0, at - 40);
+            snippet = (from > 0 ? '…' : '') + snippet.slice(from, from + 120) +
+              (from + 120 < snippet.length ? '…' : '');
+          }
+          out.push({ bcId: bc.id, bcTitle: bc.title, nbId: nb.id, nbTitle: nb.title, pageId: pid, match: 'text', snippet });
+          break; // one result per page
+        }
+      }
+    }
+  }
+  return out.slice(0, 100);
 }
 
 /* ---------------- Assets ---------------- */
 
 function saveAsset(baseDir, bcId, notebookId, name, dataBase64) {
-  requireNotebook(baseDir, bcId, notebookId);
+  requireUnlocked(bcId, notebookId, requireNotebook(baseDir, bcId, notebookId));
   let safe = String(name || 'asset').replace(/[^A-Za-z0-9._-]/g, '_').replace(/^\.+/, '');
   if (!safe) safe = 'asset';
   const dir = path.join(nbDir(baseDir, bcId, notebookId), 'assets');
@@ -212,7 +610,7 @@ function saveAsset(baseDir, bcId, notebookId, name, dataBase64) {
 }
 
 function readAsset(baseDir, bcId, notebookId, relPath) {
-  requireNotebook(baseDir, bcId, notebookId);
+  requireUnlocked(bcId, notebookId, requireNotebook(baseDir, bcId, notebookId));
   const rel = String(relPath || '').replace(/^assets\//, '');
   if (!rel || rel.includes('..') || path.isAbsolute(rel)) throw new Error('Asset path không hợp lệ: ' + relPath);
   const file = path.join(nbDir(baseDir, bcId, notebookId), 'assets', rel);
@@ -220,8 +618,70 @@ function readAsset(baseDir, bcId, notebookId, relPath) {
   return fs.readFileSync(file).toString('base64');
 }
 
+/* ---------------- Settings + library backup ---------------- */
+
+function settingsFile(baseDir) { return path.join(baseDir, 'settings.json'); }
+
+function getSettings(baseDir) {
+  const data = readJson(settingsFile(baseDir), null) || {};
+  return {
+    backupFolder: typeof data.backupFolder === 'string' && data.backupFolder ? data.backupFolder : null,
+    autoBackup: !!data.autoBackup,
+    shortcuts: data.shortcuts && typeof data.shortcuts === 'object' && !Array.isArray(data.shortcuts)
+      ? data.shortcuts : {},
+  };
+}
+
+function saveSettings(baseDir, patch) {
+  patch = patch || {};
+  const settings = getSettings(baseDir);
+  if ('backupFolder' in patch) {
+    if (patch.backupFolder !== null && typeof patch.backupFolder !== 'string') {
+      throw new Error('backupFolder không hợp lệ (cần chuỗi hoặc null)');
+    }
+    settings.backupFolder = patch.backupFolder || null;
+  }
+  if ('autoBackup' in patch) settings.autoBackup = !!patch.autoBackup;
+  if ('shortcuts' in patch) {
+    if (!patch.shortcuts || typeof patch.shortcuts !== 'object' || Array.isArray(patch.shortcuts)) {
+      throw new Error('shortcuts không hợp lệ (cần object)');
+    }
+    settings.shortcuts = patch.shortcuts;
+  }
+  writeJsonAtomic(settingsFile(baseDir), settings);
+  return settings;
+}
+
+/* Zip the entire userData dir to destPath with the system `zip`
+   (present on macOS/Linux). Synchronous, like the rest of this layer.
+   An existing destPath is replaced so deleted files don't linger in
+   the archive; a destPath inside baseDir is excluded from itself. */
+function exportLibraryZip(baseDir, destPath) {
+  if (typeof destPath !== 'string' || !destPath) throw new Error('Đường dẫn backup không hợp lệ');
+  fs.mkdirSync(baseDir, { recursive: true });
+  fs.mkdirSync(path.dirname(path.resolve(destPath)), { recursive: true });
+  fs.rmSync(destPath, { force: true });
+  const excludes = ['*.tmp-*'];
+  const rel = path.relative(path.resolve(baseDir), path.resolve(destPath));
+  if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) excludes.push(rel);
+  const args = ['-r', '-q', path.resolve(destPath), '.', '-x', ...excludes];
+  try {
+    execFileSync('zip', args, { cwd: baseDir, stdio: ['ignore', 'pipe', 'pipe'] });
+  } catch (err) {
+    if (err.code === 'ENOENT') throw new Error('Không tìm thấy lệnh zip trên máy này — không tạo được backup');
+    const detail = err.stderr ? String(err.stderr).trim() : err.message;
+    throw new Error('Tạo backup zip thất bại: ' + detail);
+  }
+  return { path: destPath, bytes: fs.statSync(destPath).size };
+}
+
 module.exports = {
-  listBookcases, createBookcase, renameBookcase, deleteBookcase,
+  listBookcases, createBookcase, renameBookcase, deleteBookcase, setBookcasePalette,
   listNotebooks, createNotebook, renameNotebook, deleteNotebook, getNotebook,
-  savePage, addPage, deletePage, movePage, saveAsset, readAsset,
+  setNotebookCover, setNotebookPaper, importPdfBook, getBookPdf,
+  savePage, addPage, insertPage, deletePage, movePage, saveAsset, readAsset,
+  setPageBookmark, setPageTemplate, listPageVersions, restorePageVersion,
+  setNotebookPassword, unlockNotebook, lockNotebook,
+  getSettings, saveSettings, exportLibraryZip,
+  searchLibrary,
 };

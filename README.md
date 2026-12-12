@@ -10,7 +10,16 @@ with pen-tablet pressure support, PDF annotation, autosave — no account, no cl
   - **Whiteboard**: one free-draw board (strokes, text, images), saved separately — data layer + API in v1, UI to come.
   - **Reminds (nhắc việc)**: create / delete / mark done, with due date-time — data layer + API in v1, UI to come.
   - **Pinboard (bảng ghim)**: sticky notes with text, paper color, free x/y position — data layer + API in v1, UI to come.
-- Notebooks: create / rename / delete; pages: add / delete / reorder (A4 pages)
+- Notebooks: create / rename / delete; pages: add / insert at position / delete / reorder (A4 pages)
+- Bookcase color palettes (`paletteId` + 5 hex colors, default "space-cadet"); notebook covers (`cover: {style, color}`) and paper (`paper: {template: grid|line|dot|blank, pattern}`)
+- Import a PDF as a **Book** (`kind: 'book'`, PDF kept in `assets/book.pdf`, annotate pages created on first open)
+- Page bookmarks (color ribbon), page templates (blank / grid / line / dot / cornell / timetable / todo / weekly), stickers & washi tape persisted per page
+- Calendar events (title, date, optional start/end time) alongside per-day notes; pinboard sticky notes you can draw on + pinned pictures; whiteboard infinite canvas with saved camera (pan/zoom)
+- Library search across bookcase / notebook titles and page text boxes
+- Reminder notifications: a native macOS notification fires at each reminder's due time (once only, persisted)
+- Page version history: one snapshot per page per day (newest 30 kept), list + restore
+- Notebook password lock: locked notebooks refuse to open/save until unlocked for the session. **This is a privacy lock, not encryption** — page files on disk remain plain JSON; anyone with access to the Mac user account can read them. It only stops casual opening inside the app.
+- Settings (`settings.json`: backup folder, auto-backup, shortcuts) and whole-library ZIP backup (manual export, or auto-backup daily + on quit)
 - Drawing: pen (Pointer Events pressure), highlighter, stroke eraser, colors, sizes, undo/redo, zoom & pan
 - Text boxes, insert images
 - Open a PDF (PDF.js), render pages, annotate on top
@@ -69,18 +78,35 @@ nothing leaves the machine.
 
 ```
 bookcases/<bookcase-id>/meta.json
+                                ({id, title, paletteId, palette: [5 hex colors], ...})
 bookcases/<bookcase-id>/notebooks/<notebook-id>/meta.json
+                                ({id, title, pageOrder, cover: {style, color},
+                                  paper: {template, pattern}, kind: 'notebook'|'book',
+                                  pdfFile: 'assets/book.pdf' (books), lock: {salt, hash}|null})
 bookcases/<bookcase-id>/notebooks/<notebook-id>/pages/<page-id>.json
-bookcases/<bookcase-id>/notebooks/<notebook-id>/assets/   (imported PDFs, images)
+                                ({strokes, texts, images, stickers, bookmark, template, ...})
+bookcases/<bookcase-id>/notebooks/<notebook-id>/pages/.history/<page-id>/<yyyy-mm-dd>.json
+                                (daily page version snapshots, newest 30)
+bookcases/<bookcase-id>/notebooks/<notebook-id>/assets/   (imported PDFs incl. book.pdf, images)
 calendar/<yyyy-mm-dd>.json      (one short note per day: {date, text})
-whiteboard.json                 ({strokes, texts, images})
-reminders.json                  ({reminders: [{id, text, due, done, createdAt}]})
-pinboard.json                   ({notes: [{id, text, color, x, y, createdAt}]})
+calendar/events.json            ([{id, title, date, start, end, createdAt}])
+whiteboard.json                 ({strokes, texts, images, camera: {x, y, zoom}})
+reminders.json                  ({reminders: [{id, text, due, done, createdAt, notifiedAt}]})
+pinboard.json                   ({notes: [{id, text, color, x, y, strokes, image, createdAt}]})
+settings.json                   ({backupFolder, autoBackup, shortcuts})
 ```
 
 A page JSON holds its strokes (pen/highlighter, with pressure per point),
-text boxes and images. Everything is plain files, so a notebook can be
-inspected or backed up with Finder.
+text boxes, images, stickers/washi, bookmark color and template; unknown
+fields are preserved on save. Everything is plain files, so a notebook can be
+inspected or backed up with Finder. Old data files without the newer fields
+load with defaults (default palette/cover/paper, no bookmark, blank template,
+whiteboard camera at origin). The notebook password lock stores only a
+salted scrypt hash in `meta.json` and gates the storage API while locked —
+again, a privacy lock, not encryption. Library backup zips this whole
+directory (system `zip`); auto-backup writes
+`macnotes-backup-<yyyy-mm-dd>.zip` to the configured backup folder once a
+day and on quit.
 
 ## How it works
 Three layers, no build step (vanilla JS + HTML/CSS):
@@ -94,8 +120,11 @@ Three layers, no build step (vanilla JS + HTML/CSS):
   (calendar / whiteboard / reminders / pinboard), both with
   `baseDir = <userData>` (the MacNotes folder itself).
 - **Preload (`preload.js`)** — exposes one object, `window.macNotes`, via
-  `contextBridge`: `macNotes.storage.*` (bookcases, notebooks/pages/assets),
-  `macNotes.organizer.*` (day notes, whiteboard, reminders, pinboard),
+  `contextBridge`: `macNotes.storage.*` (bookcases/palettes,
+  notebooks/covers/paper/books, pages/insert/bookmarks/templates/versions,
+  lock/unlock, search, settings, library export),
+  `macNotes.organizer.*` (day notes, calendar events, whiteboard, reminders,
+  pinboard notes/pictures),
   `macNotes.dialog.*` (open PDF / open image), `macNotes.export.*`
   (save page PNG, export notebook PDF). The renderer has no Node access.
 - **Renderer (`renderer/`)** — `index.html` (layout + element IDs the app

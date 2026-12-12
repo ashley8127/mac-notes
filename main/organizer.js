@@ -2,9 +2,10 @@
    Home zones beyond bookcases, all local-first under baseDir
    (app.getPath('userData') = ~/Library/Application Support/MacNotes):
      calendar/<yyyy-mm-dd>.json  {date, text, updatedAt}
-     whiteboard.json             {strokes, texts, images, updatedAt}
-     reminders.json              {reminders: [{id, text, due, done, createdAt}]}
-     pinboard.json               {notes: [{id, text, color, x, y, createdAt}], updatedAt}
+     calendar/events.json        [{id, title, date, start, end, createdAt}]
+     whiteboard.json             {strokes, texts, images, camera:{x,y,zoom}, updatedAt}
+     reminders.json              {reminders: [{id, text, due, done, createdAt, notifiedAt}]}
+     pinboard.json               {notes: [{id, text, color, x, y, strokes, image, createdAt}], updatedAt}
    All functions are synchronous and throw Errors with clear messages. */
 const fs = require('fs');
 const path = require('path');
@@ -66,17 +67,113 @@ function listMonthNotes(baseDir, yyyyMm) {
   return out;
 }
 
+/* ---------------- Calendar events ---------------- */
+
+function eventsFile(baseDir) { return path.join(baseDir, 'calendar', 'events.json'); }
+
+function readEvents(baseDir) {
+  const data = readJson(eventsFile(baseDir), null);
+  if (Array.isArray(data)) return data;
+  if (data && Array.isArray(data.events)) return data.events; // tolerate wrapped shape
+  return [];
+}
+
+function writeEvents(baseDir, list) { writeJsonAtomic(eventsFile(baseDir), list); }
+
+function checkEventDate(date) {
+  checkDate(date);
+  const [y, m, d] = String(date).split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) {
+    throw new Error('Ngày không hợp lệ (cần yyyy-mm-dd): ' + date);
+  }
+  return String(date);
+}
+
+function checkEventTime(time, field) {
+  if (time == null) return null;
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(String(time))) {
+    throw new Error('Giờ ' + field + ' không hợp lệ (cần HH:MM): ' + time);
+  }
+  return String(time);
+}
+
+function checkEventTitle(title) {
+  const clean = String(title == null ? '' : title).trim();
+  if (!clean) throw new Error('Sự kiện cần có tiêu đề');
+  return clean;
+}
+
+function listEvents(baseDir, yyyyMm) {
+  if (!/^\d{4}-\d{2}$/.test(String(yyyyMm || ''))) throw new Error('Tháng không hợp lệ (cần yyyy-mm): ' + yyyyMm);
+  return readEvents(baseDir)
+    .filter((ev) => ev && typeof ev.date === 'string' && ev.date.startsWith(String(yyyyMm)))
+    .sort((a, b) =>
+      a.date.localeCompare(b.date) ||
+      String(a.start || '').localeCompare(String(b.start || '')) ||
+      String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
+}
+
+function addEvent(baseDir, event) {
+  event = event || {};
+  const ev = {
+    id: crypto.randomUUID(),
+    title: checkEventTitle(event.title),
+    date: checkEventDate(event.date),
+    start: checkEventTime(event.start, 'bắt đầu'),
+    end: checkEventTime(event.end, 'kết thúc'),
+    createdAt: nowIso(),
+  };
+  const list = readEvents(baseDir);
+  list.push(ev);
+  writeEvents(baseDir, list);
+  return ev;
+}
+
+function updateEvent(baseDir, id, patch) {
+  const list = readEvents(baseDir);
+  const ev = list.find((x) => x.id === id);
+  if (!ev) throw new Error('Sự kiện không tồn tại: ' + id);
+  patch = patch || {};
+  if ('title' in patch) ev.title = checkEventTitle(patch.title);
+  if ('date' in patch) ev.date = checkEventDate(patch.date);
+  if ('start' in patch) ev.start = checkEventTime(patch.start, 'bắt đầu');
+  if ('end' in patch) ev.end = checkEventTime(patch.end, 'kết thúc');
+  writeEvents(baseDir, list);
+  return ev;
+}
+
+function deleteEvent(baseDir, id) {
+  const list = readEvents(baseDir);
+  if (!list.some((x) => x.id === id)) throw new Error('Sự kiện không tồn tại: ' + id);
+  writeEvents(baseDir, list.filter((x) => x.id !== id));
+  return { ok: true };
+}
+
 /* ---------------- Whiteboard ---------------- */
 
 function whiteboardFile(baseDir) { return path.join(baseDir, 'whiteboard.json'); }
 
+/* Infinite-canvas camera; old whiteboard.json files have none. */
+function normalizeCamera(camera) {
+  const c = camera && typeof camera === 'object' ? camera : {};
+  const zoom = Number(c.zoom);
+  return {
+    x: isFinite(Number(c.x)) ? Number(c.x) : 0,
+    y: isFinite(Number(c.y)) ? Number(c.y) : 0,
+    zoom: isFinite(zoom) && zoom > 0 ? zoom : 1,
+  };
+}
+
 function getWhiteboard(baseDir) {
   const data = readJson(whiteboardFile(baseDir), null);
-  if (!data) return { strokes: [], texts: [], images: [], updatedAt: null };
+  if (!data) return { strokes: [], texts: [], images: [], camera: { x: 0, y: 0, zoom: 1 }, updatedAt: null };
   return {
+    ...data, // no field stripping: keep anything the frontend stored
     strokes: Array.isArray(data.strokes) ? data.strokes : [],
     texts: Array.isArray(data.texts) ? data.texts : [],
     images: Array.isArray(data.images) ? data.images : [],
+    camera: normalizeCamera(data.camera),
     updatedAt: data.updatedAt || null,
   };
 }
@@ -84,9 +181,11 @@ function getWhiteboard(baseDir) {
 function saveWhiteboard(baseDir, data) {
   if (!data || typeof data !== 'object') throw new Error('Whiteboard data không hợp lệ');
   const clean = {
+    ...data, // no field stripping: persist camera and any extra fields
     strokes: Array.isArray(data.strokes) ? data.strokes : [],
     texts: Array.isArray(data.texts) ? data.texts : [],
     images: Array.isArray(data.images) ? data.images : [],
+    camera: normalizeCamera(data.camera),
     updatedAt: nowIso(),
   };
   writeJsonAtomic(whiteboardFile(baseDir), clean);
@@ -122,7 +221,7 @@ function addReminder(baseDir, text, due) {
   const clean = String(text == null ? '' : text).trim();
   if (!clean) throw new Error('Nhắc việc cần có nội dung');
   const list = readReminders(baseDir);
-  const r = { id: crypto.randomUUID(), text: clean, due: due || null, done: false, createdAt: nowIso() };
+  const r = { id: crypto.randomUUID(), text: clean, due: due || null, done: false, createdAt: nowIso(), notifiedAt: null };
   list.push(r);
   writeReminders(baseDir, list);
   return r;
@@ -144,6 +243,17 @@ function deleteReminder(baseDir, id) {
   return { ok: true };
 }
 
+/* Persist that the due-time notification already fired, so main.js
+   never fires it twice (across restarts, timers and the 60s poll). */
+function markReminderNotified(baseDir, id) {
+  const list = readReminders(baseDir);
+  const r = list.find((x) => x.id === id);
+  if (!r) throw new Error('Nhắc việc không tồn tại: ' + id);
+  r.notifiedAt = nowIso();
+  writeReminders(baseDir, list);
+  return r;
+}
+
 /* ---------------- Pinboard (sticky notes) ---------------- */
 
 function pinboardFile(baseDir) { return path.join(baseDir, 'pinboard.json'); }
@@ -157,16 +267,35 @@ function getPinboard(baseDir) {
   };
 }
 
+const MAX_PIN_IMAGE_BYTES = 5 * 1024 * 1024; // ~5MB dataUrl cap
+
+function checkPinImage(image) {
+  if (image == null) return null;
+  if (typeof image !== 'object' || typeof image.dataUrl !== 'string' || !image.dataUrl) {
+    throw new Error('Ảnh pin không hợp lệ (cần {dataUrl})');
+  }
+  if (image.dataUrl.length > MAX_PIN_IMAGE_BYTES) throw new Error('Ảnh pin quá lớn (tối đa ~5MB)');
+  return { ...image };
+}
+
 function savePinboard(baseDir, data) {
   if (!data || typeof data !== 'object') throw new Error('Pinboard data không hợp lệ');
-  const notes = (Array.isArray(data.notes) ? data.notes : []).map((n) => ({
-    id: n.id || crypto.randomUUID(),
-    text: String(n.text == null ? '' : n.text),
-    color: String(n.color || '#ffd43b'),
-    x: Number(n.x) || 0,
-    y: Number(n.y) || 0,
-    createdAt: n.createdAt || nowIso(),
-  }));
+  const notes = (Array.isArray(data.notes) ? data.notes : []).map((n) => {
+    /* Spread first: strokes/image (and any extra fields) survive a
+       whole-board save; old notes without them round-trip unchanged. */
+    const note = {
+      ...n,
+      id: n.id || crypto.randomUUID(),
+      text: String(n.text == null ? '' : n.text),
+      color: String(n.color || '#ffd43b'),
+      x: Number(n.x) || 0,
+      y: Number(n.y) || 0,
+    };
+    if ('strokes' in n) note.strokes = Array.isArray(n.strokes) ? n.strokes : [];
+    if ('image' in n) note.image = checkPinImage(n.image);
+    note.createdAt = n.createdAt || nowIso();
+    return note;
+  });
   const clean = { notes, updatedAt: nowIso() };
   writeJsonAtomic(pinboardFile(baseDir), clean);
   return clean;
@@ -176,7 +305,22 @@ function addPinNote(baseDir, text, color, x, y) {
   const clean = String(text == null ? '' : text).trim();
   if (!clean) throw new Error('Sticky note cần có nội dung');
   const board = getPinboard(baseDir);
-  const note = { id: crypto.randomUUID(), text: clean, color: String(color || '#ffd43b'), x: Number(x) || 0, y: Number(y) || 0, createdAt: nowIso() };
+  const note = {
+    id: crypto.randomUUID(), text: clean, color: String(color || '#ffd43b'),
+    x: Number(x) || 0, y: Number(y) || 0, strokes: [], image: null, createdAt: nowIso(),
+  };
+  board.notes.push(note);
+  savePinboard(baseDir, board);
+  return note;
+}
+
+function addPinPicture(baseDir, dataUrl, x, y) {
+  const image = checkPinImage({ dataUrl });
+  const board = getPinboard(baseDir);
+  const note = {
+    id: crypto.randomUUID(), text: '', color: '#ffd43b',
+    x: Number(x) || 0, y: Number(y) || 0, strokes: [], image, createdAt: nowIso(),
+  };
   board.notes.push(note);
   savePinboard(baseDir, board);
   return note;
@@ -191,6 +335,14 @@ function updatePinNote(baseDir, id, patch) {
   if (patch.color != null) note.color = String(patch.color);
   if (patch.x != null && isFinite(Number(patch.x))) note.x = Number(patch.x);
   if (patch.y != null && isFinite(Number(patch.y))) note.y = Number(patch.y);
+  if ('strokes' in patch) {
+    if (!Array.isArray(patch.strokes)) throw new Error('Strokes không hợp lệ (cần mảng)');
+    note.strokes = patch.strokes;
+  }
+  if ('image' in patch) note.image = checkPinImage(patch.image);
+  /* Migrate old-shape notes to the round-2 shape on first update. */
+  if (!Array.isArray(note.strokes)) note.strokes = [];
+  if (!('image' in note)) note.image = null;
   savePinboard(baseDir, board);
   return note;
 }
@@ -205,7 +357,8 @@ function deletePinNote(baseDir, id) {
 
 module.exports = {
   getDayNote, saveDayNote, listMonthNotes,
+  listEvents, addEvent, updateEvent, deleteEvent,
   getWhiteboard, saveWhiteboard,
-  listReminders, addReminder, toggleReminder, deleteReminder,
-  getPinboard, savePinboard, addPinNote, updatePinNote, deletePinNote,
+  listReminders, addReminder, toggleReminder, deleteReminder, markReminderNotified,
+  getPinboard, savePinboard, addPinNote, addPinPicture, updatePinNote, deletePinNote,
 };

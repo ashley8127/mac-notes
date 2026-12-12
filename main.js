@@ -1,9 +1,10 @@
 // MacNotes — Electron main process.
 // Window + native menu + IPC bridge. Storage logic lives in ./main/storage.js
 // (written by a teammate); this file only delegates to it.
-const { app, BrowserWindow, Menu, ipcMain, dialog } = require('electron');
+const { app, BrowserWindow, Menu, ipcMain, dialog, Notification } = require('electron');
 const path = require('path');
 const fs = require('fs/promises');
+const fsSync = require('fs');
 const Store = require('./main/storage.js');
 
 let mainWindow = null;
@@ -23,6 +24,112 @@ function org() {
     catch (e) { throw new Error('Organizer chưa sẵn sàng: ' + e.message); }
   }
   return Organizer;
+}
+
+/* ---- Reminder notifications ----
+   For each not-done, not-yet-notified reminder with a future due time,
+   arm a setTimeout (delay capped at 2^31-1 ms, re-arming past that);
+   a 60s poll catches reminders that became due while timers were
+   capped, the machine slept, or the app was closed at due time.
+   Firing persists notifiedAt via the organizer so it never fires twice. */
+let reminderTimers = [];
+let reminderPollTimer = null;
+const MAX_TIMEOUT_MS = 2147483647; // 2^31 - 1
+
+function clearReminderTimers() {
+  for (const t of reminderTimers) clearTimeout(t);
+  reminderTimers = [];
+}
+
+function fireReminder(id) {
+  try {
+    if (!Notification.isSupported()) return;
+    const baseDir = getBaseDir();
+    const r = org().listReminders(baseDir).find((x) => x.id === id);
+    if (!r || r.done || r.notifiedAt || !r.due) return;
+    const dueMs = Date.parse(r.due);
+    if (Number.isNaN(dueMs) || dueMs > Date.now() + 500) return; // not due yet
+    new Notification({ title: 'MacNotes nhắc việc', body: r.text }).show();
+    org().markReminderNotified(baseDir, r.id);
+  } catch (err) {
+    console.error('Reminder notification failed:', err);
+  }
+}
+
+function checkDueReminders() {
+  try {
+    if (!Notification.isSupported()) return;
+    const now = Date.now();
+    for (const r of org().listReminders(getBaseDir())) {
+      if (r.done || r.notifiedAt || !r.due) continue;
+      const dueMs = Date.parse(r.due);
+      if (!Number.isNaN(dueMs) && dueMs <= now) fireReminder(r.id);
+    }
+  } catch (err) {
+    console.error('Reminder poll failed:', err);
+  }
+}
+
+function scheduleReminders() {
+  clearReminderTimers();
+  try {
+    if (!Notification.isSupported()) return;
+    const now = Date.now();
+    for (const r of org().listReminders(getBaseDir())) {
+      if (r.done || r.notifiedAt || !r.due) continue;
+      const dueMs = Date.parse(r.due);
+      if (Number.isNaN(dueMs)) continue;
+      const delay = dueMs - now;
+      if (delay <= 0) continue; // overdue: the poll/immediate check fires it
+      if (delay > MAX_TIMEOUT_MS) {
+        reminderTimers.push(setTimeout(scheduleReminders, MAX_TIMEOUT_MS));
+      } else {
+        const id = r.id;
+        reminderTimers.push(setTimeout(() => fireReminder(id), delay));
+      }
+    }
+  } catch (err) {
+    console.error('Reminder scheduling failed:', err);
+  }
+  if (!reminderPollTimer) {
+    reminderPollTimer = setInterval(checkDueReminders, 60 * 1000);
+  }
+  checkDueReminders(); // fire anything already overdue (e.g. app was closed)
+}
+
+/* ---- Library auto-backup ----
+   If settings.autoBackup && settings.backupFolder: write
+   macnotes-backup-<yyyy-mm-dd>.zip into backupFolder on app quit and
+   once per day while running (checked on ready + hourly). Failures
+   are logged, never crash the app. */
+let autoBackupTimer = null;
+let quitBackupDone = false;
+
+function backupDateStr(d) {
+  d = d || new Date();
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') +
+    '-' + String(d.getDate()).padStart(2, '0');
+}
+
+function runAutoBackup(reason) {
+  try {
+    const baseDir = getBaseDir();
+    const settings = Store.getSettings(baseDir);
+    if (!settings.autoBackup || !settings.backupFolder) return;
+    const dest = path.join(settings.backupFolder, 'macnotes-backup-' + backupDateStr() + '.zip');
+    if (reason === 'daily' && fsSync.existsSync(dest)) return; // already backed up today
+    const result = Store.exportLibraryZip(baseDir, dest);
+    console.log('Auto-backup (' + reason + '):', result.path, result.bytes, 'bytes');
+  } catch (err) {
+    console.error('Auto-backup failed:', err);
+  }
+}
+
+function scheduleAutoBackup() {
+  runAutoBackup('daily');
+  if (!autoBackupTimer) {
+    autoBackupTimer = setInterval(() => runAutoBackup('daily'), 60 * 60 * 1000);
+  }
 }
 
 function createWindow() {
@@ -102,33 +209,75 @@ function registerIpc() {
   const baseDir = getBaseDir();
 
   ipcMain.handle('storage:list-bookcases', safe(() => Store.listBookcases(baseDir)));
-  ipcMain.handle('storage:create-bookcase', safe((e, title) => Store.createBookcase(baseDir, title)));
+  ipcMain.handle('storage:create-bookcase', safe((e, title, opts) => Store.createBookcase(baseDir, title, opts)));
   ipcMain.handle('storage:rename-bookcase', safe((e, id, title) => Store.renameBookcase(baseDir, id, title)));
   ipcMain.handle('storage:delete-bookcase', safe((e, id) => Store.deleteBookcase(baseDir, id)));
+  ipcMain.handle('storage:set-bookcase-palette', safe((e, bcId, paletteId, palette) => Store.setBookcasePalette(baseDir, bcId, paletteId, palette)));
   ipcMain.handle('storage:list-notebooks', safe((e, bcId) => Store.listNotebooks(baseDir, bcId)));
-  ipcMain.handle('storage:create-notebook', safe((e, bcId, title) => Store.createNotebook(baseDir, bcId, title)));
+  ipcMain.handle('storage:create-notebook', safe((e, bcId, title, opts) => Store.createNotebook(baseDir, bcId, title, opts)));
+  ipcMain.handle('storage:set-notebook-cover', safe((e, bcId, nbId, cover) => Store.setNotebookCover(baseDir, bcId, nbId, cover)));
+  ipcMain.handle('storage:set-notebook-paper', safe((e, bcId, nbId, paper) => Store.setNotebookPaper(baseDir, bcId, nbId, paper)));
+  ipcMain.handle('storage:import-pdf-book', safe((e, bcId, title, dataBase64) => Store.importPdfBook(baseDir, bcId, title, dataBase64)));
+  ipcMain.handle('storage:get-book-pdf', safe((e, bcId, nbId) => Store.getBookPdf(baseDir, bcId, nbId)));
+  ipcMain.handle('storage:search', safe((e, query) => Store.searchLibrary(baseDir, query)));
   ipcMain.handle('storage:rename-notebook', safe((e, bcId, id, title) => Store.renameNotebook(baseDir, bcId, id, title)));
   ipcMain.handle('storage:delete-notebook', safe((e, bcId, id) => Store.deleteNotebook(baseDir, bcId, id)));
   ipcMain.handle('storage:get-notebook', safe((e, bcId, id) => Store.getNotebook(baseDir, bcId, id)));
   ipcMain.handle('storage:save-page', safe((e, bcId, notebookId, page) => Store.savePage(baseDir, bcId, notebookId, page)));
-  ipcMain.handle('storage:add-page', safe((e, bcId, notebookId, kind, pdfRef) => Store.addPage(baseDir, bcId, notebookId, kind, pdfRef)));
+  ipcMain.handle('storage:add-page', safe((e, bcId, notebookId, kind, pdfRef, opts) => Store.addPage(baseDir, bcId, notebookId, kind, pdfRef, opts)));
   ipcMain.handle('storage:delete-page', safe((e, bcId, notebookId, pageId) => Store.deletePage(baseDir, bcId, notebookId, pageId)));
   ipcMain.handle('storage:move-page', safe((e, bcId, notebookId, pageId, newIndex) => Store.movePage(baseDir, bcId, notebookId, pageId, newIndex)));
   ipcMain.handle('storage:save-asset', safe((e, bcId, notebookId, name, dataBase64) => Store.saveAsset(baseDir, bcId, notebookId, name, dataBase64)));
   ipcMain.handle('storage:read-asset', safe((e, bcId, notebookId, relPath) => Store.readAsset(baseDir, bcId, notebookId, relPath)));
+  ipcMain.handle('storage:insert-page', safe((e, bcId, nbId, index, kind, pdfRef, opts) => Store.insertPage(baseDir, bcId, nbId, index, kind, pdfRef, opts)));
+  ipcMain.handle('storage:set-page-bookmark', safe((e, bcId, nbId, pageId, color) => Store.setPageBookmark(baseDir, bcId, nbId, pageId, color)));
+  ipcMain.handle('storage:set-page-template', safe((e, bcId, nbId, pageId, template) => Store.setPageTemplate(baseDir, bcId, nbId, pageId, template)));
+  ipcMain.handle('storage:list-page-versions', safe((e, bcId, nbId, pageId) => Store.listPageVersions(baseDir, bcId, nbId, pageId)));
+  ipcMain.handle('storage:restore-page-version', safe((e, bcId, nbId, pageId, date) => Store.restorePageVersion(baseDir, bcId, nbId, pageId, date)));
+  ipcMain.handle('storage:set-notebook-password', safe((e, bcId, nbId, password) => Store.setNotebookPassword(baseDir, bcId, nbId, password)));
+  ipcMain.handle('storage:unlock-notebook', safe((e, bcId, nbId, password) => Store.unlockNotebook(baseDir, bcId, nbId, password)));
+  ipcMain.handle('storage:lock-notebook', safe((e, bcId, nbId) => Store.lockNotebook(baseDir, bcId, nbId)));
+  ipcMain.handle('storage:get-settings', safe(() => Store.getSettings(baseDir)));
+  ipcMain.handle('storage:save-settings', safe((e, patch) => Store.saveSettings(baseDir, patch)));
+  ipcMain.handle('storage:export-library', safe(async () => {
+    const { canceled, filePath } = await dialog.showSaveDialog(mainWindow, {
+      defaultPath: 'macnotes-backup-' + backupDateStr() + '.zip',
+      filters: [{ name: 'ZIP backup', extensions: ['zip'] }],
+    });
+    if (canceled || !filePath) return { canceled: true };
+    const result = Store.exportLibraryZip(baseDir, filePath);
+    return { canceled: false, path: result.path, bytes: result.bytes };
+  }));
 
   ipcMain.handle('organizer:get-day-note', safe((e, date) => org().getDayNote(baseDir, date)));
   ipcMain.handle('organizer:save-day-note', safe((e, date, text) => org().saveDayNote(baseDir, date, text)));
   ipcMain.handle('organizer:list-month-notes', safe((e, yyyyMm) => org().listMonthNotes(baseDir, yyyyMm)));
+  ipcMain.handle('organizer:list-events', safe((e, yyyyMm) => org().listEvents(baseDir, yyyyMm)));
+  ipcMain.handle('organizer:add-event', safe((e, event) => org().addEvent(baseDir, event)));
+  ipcMain.handle('organizer:update-event', safe((e, id, patch) => org().updateEvent(baseDir, id, patch)));
+  ipcMain.handle('organizer:delete-event', safe((e, id) => org().deleteEvent(baseDir, id)));
   ipcMain.handle('organizer:get-whiteboard', safe(() => org().getWhiteboard(baseDir)));
   ipcMain.handle('organizer:save-whiteboard', safe((e, data) => org().saveWhiteboard(baseDir, data)));
   ipcMain.handle('organizer:list-reminders', safe(() => org().listReminders(baseDir)));
-  ipcMain.handle('organizer:add-reminder', safe((e, text, due) => org().addReminder(baseDir, text, due)));
-  ipcMain.handle('organizer:toggle-reminder', safe((e, id, done) => org().toggleReminder(baseDir, id, done)));
-  ipcMain.handle('organizer:delete-reminder', safe((e, id) => org().deleteReminder(baseDir, id)));
+  ipcMain.handle('organizer:add-reminder', safe((e, text, due) => {
+    const r = org().addReminder(baseDir, text, due);
+    scheduleReminders();
+    return r;
+  }));
+  ipcMain.handle('organizer:toggle-reminder', safe((e, id, done) => {
+    const r = org().toggleReminder(baseDir, id, done);
+    scheduleReminders();
+    return r;
+  }));
+  ipcMain.handle('organizer:delete-reminder', safe((e, id) => {
+    const r = org().deleteReminder(baseDir, id);
+    scheduleReminders();
+    return r;
+  }));
   ipcMain.handle('organizer:get-pinboard', safe(() => org().getPinboard(baseDir)));
   ipcMain.handle('organizer:save-pinboard', safe((e, data) => org().savePinboard(baseDir, data)));
   ipcMain.handle('organizer:add-pin-note', safe((e, text, color, x, y) => org().addPinNote(baseDir, text, color, x, y)));
+  ipcMain.handle('organizer:add-pin-picture', safe((e, dataUrl, x, y) => org().addPinPicture(baseDir, dataUrl, x, y)));
   ipcMain.handle('organizer:update-pin-note', safe((e, id, patch) => org().updatePinNote(baseDir, id, patch)));
   ipcMain.handle('organizer:delete-pin-note', safe((e, id) => org().deletePinNote(baseDir, id)));
 
@@ -180,6 +329,8 @@ function registerIpc() {
 app.whenReady().then(() => {
   buildMenu();
   registerIpc();
+  scheduleReminders();
+  scheduleAutoBackup();
   createWindow();
 
   app.on('activate', () => {
@@ -189,4 +340,16 @@ app.whenReady().then(() => {
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
+});
+
+app.on('before-quit', () => {
+  if (!quitBackupDone) {
+    quitBackupDone = true;
+    runAutoBackup('quit'); // synchronous zip; failures only logged
+  }
+  clearReminderTimers();
+  if (autoBackupTimer) clearInterval(autoBackupTimer);
+  autoBackupTimer = null;
+  if (reminderPollTimer) clearInterval(reminderPollTimer);
+  reminderPollTimer = null;
 });
