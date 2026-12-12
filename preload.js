@@ -155,6 +155,9 @@ contextBridge.exposeInMainWorld('macNotes', {
     getState: () => ipcRenderer.invoke('updater:get-state'),
     check: () => ipcRenderer.invoke('updater:check'),
     install: () => ipcRenderer.invoke('updater:install'),
+    setToken: (token) => ipcRenderer.invoke('updater:set-token', token),
+    clearToken: () => ipcRenderer.invoke('updater:clear-token'),
+    openTokenPage: () => ipcRenderer.invoke('updater:open-token-page'),
     onProgress: (cb) => {
       const listener = (e, payload) => cb(payload);
       ipcRenderer.on('updater:progress', listener);

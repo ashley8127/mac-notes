@@ -637,6 +637,7 @@
     var s = normalizePenSettings(settings);
     var minF = s.minWidth / 100, maxF = s.maxWidth / 100;
     return Math.max(0.3, size * (minF + (maxF - minF) * clamp(p, 0, 1)));
+  }
 
   // ------------------------------------------------- freehand beautify
   // Template-matching shape recognition for a single freehand stroke.
@@ -2270,8 +2271,6 @@
         this._pushHistory();
         this.redraw();
       } else if (stroke.tool === 'pencil' || stroke.tool === 'inkpen' ||
-          stroke.tool === 'highlighter') {
-      if (stroke.tool === 'pencil' || stroke.tool === 'inkpen' ||
           stroke.tool === 'calligraphy' || stroke.tool === 'highlighter') {
         this.redraw(); // final tail/taper / highlight layer composite
       }
@@ -2949,7 +2948,5 @@
       shapeToPoints: shapeToPoints,
       shapeVertices: shapeVertices
     };
-  }
-  }
   }
 })();

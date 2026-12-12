@@ -469,6 +469,8 @@ function readStudy(baseDir) {
     sessions: Array.isArray(data.sessions) ? data.sessions : [],
     flashcardSets: Array.isArray(data.flashcardSets) ? data.flashcardSets : [],
     prefs: normalizeStudyPrefs(data.prefs),
+    sets: Array.isArray(data.sets) ? data.sets : [],
+    attempts: Array.isArray(data.attempts) ? data.attempts : [],
   };
 }
 
@@ -817,16 +819,6 @@ function deleteTimetableBlock(baseDir, id) {
 
 /* ---------------- Quiz / flashcard sets + mock exam attempts ---------------- */
 
-function studyFile(baseDir) { return path.join(baseDir, 'study.json'); }
-
-function readStudy(baseDir) {
-  const data = readJson(studyFile(baseDir), null);
-  return {
-    sets: data && Array.isArray(data.sets) ? data.sets : [],
-    attempts: data && Array.isArray(data.attempts) ? data.attempts : [],
-  };
-}
-function writeStudy(baseDir, data) { writeJsonAtomic(studyFile(baseDir), data); }
 
 function cleanCards(cards) {
   return (Array.isArray(cards) ? cards : []).slice(0, 200)

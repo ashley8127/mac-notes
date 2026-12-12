@@ -873,10 +873,6 @@ function getSettings(baseDir) {
     // lastQuoteDate is the yyyy-mm-dd it was last shown.
     morningQuote: data.morningQuote !== false,
     lastQuoteDate: typeof data.lastQuoteDate === 'string' ? data.lastQuoteDate : null,
-    // The renderer stores an array of {key, action}; older files may
-    // hold an object. Accept both, hand back what was stored.
-    shortcuts: Array.isArray(data.shortcuts) ? data.shortcuts
-      : (data.shortcuts && typeof data.shortcuts === 'object' ? data.shortcuts : []),
   };
 }
 
@@ -918,7 +914,6 @@ function saveSettings(baseDir, patch) {
   if ('shortcuts' in patch) {
     if (!patch.shortcuts || typeof patch.shortcuts !== 'object') {
       throw new Error('Invalid shortcuts (needs an array of {key, action})');
-      throw new Error('Invalid shortcuts (needs an array or object)');
     }
     settings.shortcuts = sanitizeShortcuts(patch.shortcuts);
   }

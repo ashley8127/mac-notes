@@ -492,8 +492,24 @@
     var saveSet = el('button', 'choice', '⏱️ Save set for mock exam');
     saveSet.disabled = !cards.length && !quiz.length;
     saveSet.onclick = async function () {
-      var title = window.prompt('Name this set for timed mock exams:',
-        notebookTitle(notebook()) + ' set');
+      var title = await new Promise(function (resolve) {
+        var modal = deps.openModal('Save set for mock exam');
+        var input = el('input', 'text-input');
+        input.type = 'text';
+        input.value = notebookTitle(notebook()) + ' set';
+        input.setAttribute('aria-label', 'Set name');
+        var row = el('div', 'row-gap');
+        var cancel = el('button', 'pill-btn', 'Cancel');
+        var save = el('button', 'pill-btn solid', 'Save set');
+        cancel.onclick = function () { deps.closeModal(); resolve(null); };
+        save.onclick = function () { var v = input.value; deps.closeModal(); resolve(v); };
+        input.addEventListener('keydown', function (e) {
+          if (e.key === 'Enter') save.onclick();
+        });
+        row.append(cancel, save);
+        modal.body.append(input, row);
+        input.focus(); input.select();
+      });
       if (title == null || !title.trim()) return;
       try {
         var res = await Organizer.saveQuizSet({

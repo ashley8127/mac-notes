@@ -4421,14 +4421,14 @@ function studyChecks() {
   }
 
   // Pure renderer logic (study.js) in a vm, like the draw engine.
-  const src = readRepo('renderer/study.js');
+  const src = readRepo('renderer/study-helpers.js');
   const sandbox = { window: {}, console };
   sandbox.window.window = sandbox.window;
   vm.createContext(sandbox);
-  vm.runInContext(src, sandbox, { filename: 'renderer/study.js' });
-  const S = sandbox.window.MacNotesStudy;
+  vm.runInContext(src, sandbox, { filename: 'renderer/study-helpers.js' });
+  const S = sandbox.window.MacNotesStudyHelpers;
   check('toc: titles/headings/text boxes, levels, page fallback, dedupe', () => {
-    assert(S && typeof S.buildToc === 'function', 'MacNotesStudy.buildToc missing');
+    assert(S && typeof S.buildToc === 'function', 'MacNotesStudyHelpers.buildToc missing');
     const toc = S.buildToc([
       { id: 'p1', title: 'Sorting', texts: [
         { x: 0, y: 200, text: '## Quicksort', fontSize: 17 },

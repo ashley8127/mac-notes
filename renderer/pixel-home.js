@@ -1488,6 +1488,8 @@
       }
     }
     ctx.globalAlpha = 1;
+  }
+
   /* ---------- achievement decorations (badges, wellness.js) ----------
      Each unlocked badge places ONE pixel item in the room. Ids arrive
      via setData({decorations:[...]}); unknown ids are ignored so an
@@ -1865,5 +1867,4 @@
   };
   if (typeof window !== 'undefined') window.PixelHome = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
-  }
 })();
