@@ -1881,6 +1881,9 @@
     autoRow.append(autoText, autoCheck);
     modal.body.appendChild(autoRow);
 
+    // AI status (zero setup for the owner; Mie provisions the key file)
+    if (window.MacNotesAI) window.MacNotesAI.renderSettingsSection(modal.body);
+
     modal.body.appendChild(field('Deco 640 shortcuts (8 hardware keys) — click a key box, then press a key combo',
       el('div', 'muted small', 'Choose an action for each key; combos apply right away while you draw.')));
     const slots = [];
@@ -1962,6 +1965,36 @@
     });
   }
   async function init() {
+    if (window.MacNotesAI) {
+      window.MacNotesAI.init({
+        el, openModal, closeModal, toast,
+        getNotebook: () => state.currentNb,
+        getCurrentPage: currentPage,
+        getPageIndex: () => state.currentPageIdx,
+        compositePageCanvas,
+        syncCurrentPage: () => {
+          const page = currentPage();
+          if (!page) return;
+          if (state.engine) page.strokes = state.engine.getStrokes();
+          collectOverlayIntoPage(page);
+        },
+        onRecognized: (text) => {
+          const page = currentPage();
+          if (!page) return;
+          page.aiText = text;
+          markDirty();
+        },
+        insertTextBox: (text) => {
+          const page = currentPage();
+          if (!page) return;
+          page.texts = page.texts || [];
+          page.texts.push({ id: crypto.randomUUID(), x: 60, y: 60, w: 660,
+            text, fontSize: 16, color: '#2B2135' });
+          renderOverlay(page);
+          markDirty();
+        },
+      });
+    }
     wireTheme();
     wireSearch();
     wireHome();
