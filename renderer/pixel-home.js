@@ -588,11 +588,8 @@
     // board: metal frame, clean white surface, faint sheen
     R(x, y, w, bh, metal); outline(x, y, w, bh, metalDark);
     R(x, y, w, 2, metalLight);
+    // clean blank white surface (owner 0.6.4: no grey sheen streak)
     R(x + 4, y + 4, w - 8, bh - 8, isDark() ? '#EFEAF6' : '#FDFDFA');
-    R(x + 4, y + 4, w - 8, 2, '#D8DDE3');
-    ctx.globalAlpha = 0.35;
-    for (var s = 0; s < 34; s++) R(x + 10 + s, y + bh - 14 - s, 7, 1, '#E4EAF2');
-    ctx.globalAlpha = 1;
     // corner screws
     [[x + 2, y + 2], [x + w - 3, y + 2], [x + 2, y + bh - 3], [x + w - 3, y + bh - 3]]
       .forEach(function (p) { px(p[0], p[1], metalDark); });
@@ -670,8 +667,10 @@
     if (data.remindCount > 0) {
       circle(x + w - 4, y + 2, 8, '#FFFFFF');
       circle(x + w - 4, y + 2, 7, '#D6455B');
+      // +0.5: pixel circle spans [cx-r, cx+r+1), so its visual centre
+      // is half a unit right/down of (cx, cy) — centre the digit there
       drawText(data.remindCount > 9 ? '9+' : String(data.remindCount),
-        x + w - 4, y + 2, '#FFFFFF', { size: 8.5, weight: 800 });
+        x + w - 3.5, y + 2.5, '#FFFFFF', { size: 8.5, weight: 800 });
     }
   }
 
@@ -1032,7 +1031,7 @@
       circle(bx + 29, by - 19, 6, '#FFFFFF');
       circle(bx + 29, by - 19, 5, '#C65D7B');
       drawText(data.flashcardCount > 9 ? '9+' : String(data.flashcardCount),
-        bx + 29, by - 19, '#FFFFFF', { size: 7, weight: 800 });
+        bx + 29.5, by - 18.5, '#FFFFFF', { size: 7, weight: 800 });
     }
     // exam countdown badge: a pill label on the desk front, nearest
     // exam only ("ESP · 12 days"); clicking it opens the calendar
