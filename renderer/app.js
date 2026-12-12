@@ -2453,6 +2453,9 @@
         await Store.savePage(state.currentBc, state.currentNb.meta.id, state.currentNb.pages[idx]);
       }
       setStatus('Saved ' + new Date().toLocaleTimeString('en-US'));
+      await Store.savePage(state.currentBc, state.currentNb.meta.id, page);
+      setStatus('Saved ✓ ' + new Date().toLocaleTimeString('en-US'));
+      if (window.MacNotesWellness && page.id) window.MacNotesWellness.record('page', page.id);
     } catch (e) { setStatus('Save failed: ' + e.message); }
   }
   function pageTitleText() {
@@ -2530,6 +2533,7 @@
     renderPageList();
     await selectPage(state.currentPageIdx, true);
     setStatus('Ready');
+    if (window.MacNotesWellness) window.MacNotesWellness.record('study');
   }
   async function reloadNotebookKeepPage(pageId) {
     state.currentNb = await Store.getNotebook(state.currentBc, state.currentNb.meta.id);
@@ -5064,7 +5068,7 @@
   /* ---------------- init ---------------- */
   /* Zone panels float over the room; room objects open them. */
   function openPanel(name) {
-    ['calendar', 'reminds', 'pinboard', 'music', 'coffee', 'cat'].forEach((zone) => {
+    ['calendar', 'reminds', 'pinboard', 'music', 'coffee', 'cat', 'journey'].forEach((zone) => {
       $('zone-' + zone).classList.toggle('hidden', zone !== name);
     });
     $('panel-backdrop').classList.toggle('hidden', !name);
@@ -5075,6 +5079,11 @@
     $('btn-settings').onclick = settingsModal;
     const chip = $('profile-chip');
     if (chip) chip.onclick = () => profileModal({});
+    const journeyBtn = $('btn-journey');
+    if (journeyBtn) journeyBtn.onclick = () => {
+      openPanel('journey');
+      if (window.MacNotesWellness) window.MacNotesWellness.openPanel('badges');
+    };
     window.PixelHome.init($('pixel-canvas'), {
       paletteOf,
       onNotebook: (bc, nb) => openNotebook(bc.id, nb.id),
@@ -5142,6 +5151,20 @@
         onFlashcardSetsChanged: (count) => {
           if (window.PixelHome) window.PixelHome.setData({ flashcardCount: count });
         },
+        onActivity: (kind, value) => {
+          if (window.MacNotesWellness) window.MacNotesWellness.record(kind, value);
+        },
+        insertImage: async (name, dataUrl) => {
+          const base64 = String(dataUrl).split(',')[1] || '';
+          await insertImageOnPage(name, base64);
+        },
+        exportPng: async (dataUrl, name) => {
+          if (window.macNotes && window.macNotes.export) {
+            const res = await window.macNotes.export.savePng(dataUrl, name);
+            return !(res && res.canceled);
+          }
+          return false;
+        },
         insertTextBox: (text) => {
           const page = currentPage();
           if (!page) return;
@@ -5177,6 +5200,18 @@
         compositeStoryPage: async () => {
           await saveCurrentPage();
           return compositePageCanvas(currentPage());
+        },
+      });
+    }
+    if (window.MacNotesWellness) {
+      window.MacNotesWellness.init({
+        el, toast,
+        onDecorations: (decorations) => {
+          if (window.PixelHome) window.PixelHome.setData({ decorations });
+        },
+        openJourney: (tab) => {
+          openPanel('journey');
+          window.MacNotesWellness.openPanel(tab || 'mood');
         },
       });
     }

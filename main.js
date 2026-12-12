@@ -11,6 +11,7 @@ const Ai = require('./main/ai.js');
 const Drive = require('./main/drive.js');
 const Cards = require('./main/cards.js');
 const Share = require('./main/share.js');
+const Wellness = require('./main/wellness.js');
 
 let mainWindow = null;
 
@@ -796,6 +797,15 @@ function registerIpc() {
     clipboard.writeText(String(text || ''));
     return { ok: true };
   }));
+  ipcMain.handle('ai:flashcards', safe((e, input) => Ai.makeFlashcards(baseDir, input)));
+  ipcMain.handle('ai:mindmap', safe((e, input) => Ai.makeMindMap(baseDir, input)));
+
+  /* Achievements + mood diary (main/wellness.js): local wellness.json. */
+  ipcMain.handle('wellness:summary', safe(() => Wellness.getSummary(baseDir)));
+  ipcMain.handle('wellness:record', safe((e, kind, value) => Wellness.recordActivity(baseDir, kind, value)));
+  ipcMain.handle('wellness:set-mood', safe((e, date, score, note) => Wellness.setMood(baseDir, date, score, note)));
+  ipcMain.handle('wellness:mood-month', safe((e, yyyyMm) => Wellness.getMoodMonth(baseDir, yyyyMm)));
+  ipcMain.handle('wellness:dismiss-mood-prompt', safe(() => Wellness.dismissMoodPrompt(baseDir)));
 
   ipcMain.handle('dialog:open-pdf', safe(async () => {
     const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {

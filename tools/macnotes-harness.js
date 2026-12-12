@@ -4698,6 +4698,202 @@ function inkReadingChecks() {
   });
 }
 
+async function wellnessChecks() {
+  const wellness = require(path.join(repoRoot, 'main', 'wellness.js'));
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-wellness-'));
+  try {
+    await check('wellness: fresh summary = zero stats, all badges locked with progress', () => {
+      const out = wellness.getSummary(tmp, { today: '2026-12-13' });
+      assert(out.stats.studyDays === 0 && out.stats.currentStreak === 0, JSON.stringify(out.stats));
+      assert(out.badges.length === wellness.BADGES.length && out.badges.length >= 12,
+        'badge count = ' + out.badges.length);
+      assert(out.badges.every((b) => !b.unlocked && b.progress === 0), 'fresh badges must be locked');
+      assert(out.decorations.length === 0 && out.moodToday === null, 'fresh room/prompt state wrong');
+      const metrics = new Set(out.badges.map((b) => b.metric));
+      for (const m of ['studyDays', 'longestStreak', 'pages', 'flashcards', 'timerMinutes', 'moodDays']) {
+        assert(metrics.has(m), 'no badge for metric ' + m);
+      }
+      const decors = new Set(out.badges.map((b) => b.decor));
+      assert(decors.size === out.badges.length, 'each badge must unlock its own decoration');
+      return out.badges.length + ' badges across days/streak/pages/cards/timer/mood';
+    });
+    await check('wellness: study streaks (current tolerates not-yet-studied today)', () => {
+      for (const day of ['2026-12-08', '2026-12-09', '2026-12-10', '2026-12-12']) {
+        wellness.recordActivity(tmp, 'study', null, { today: day });
+      }
+      let out = wellness.getSummary(tmp, { today: '2026-12-13' });
+      assert(out.stats.studyDays === 4 && out.stats.longestStreak === 3, JSON.stringify(out.stats));
+      assert(out.stats.currentStreak === 1, 'current streak from yesterday = ' + out.stats.currentStreak);
+      out = wellness.recordActivity(tmp, 'study', null, { today: '2026-12-13' });
+      assert(out.stats.currentStreak === 2, 'current streak after today = ' + out.stats.currentStreak);
+      const streak3 = out.badges.find((b) => b.id === 'streak-3');
+      assert(streak3.unlocked && out.decorations.includes('star-rug'), 'streak-3 badge/decor missing');
+      return 'longest 3, current 1 -> 2, star rug unlocked';
+    });
+    await check('wellness: page activity dedupes by page id, unlocks at milestones', () => {
+      let out = wellness.recordActivity(tmp, 'page', 'page-1', { today: '2026-12-13' });
+      out = wellness.recordActivity(tmp, 'page', 'page-1', { today: '2026-12-13' });
+      assert(out.stats.pages === 1, 'same page counted twice: ' + out.stats.pages);
+      for (let i = 2; i <= 10; i++) {
+        out = wellness.recordActivity(tmp, 'page', 'page-' + i, { today: '2026-12-13' });
+      }
+      assert(out.stats.pages === 10, 'pages = ' + out.stats.pages);
+      assert(out.newlyUnlocked.includes('pages-10'), 'pages-10 not newly unlocked: ' + out.newlyUnlocked);
+      assert(out.decorations.includes('wall-art'), 'wall art decoration missing');
+      const again = wellness.getSummary(tmp, { today: '2026-12-13' });
+      assert(again.newlyUnlocked.length === 0, 'unlock must only be announced once');
+      assert(again.badges.find((b) => b.id === 'pages-10').unlockedAt, 'unlockedAt not stamped');
+      return '10 unique pages, wall art unlocked once';
+    });
+    await check('wellness: flashcard + timer activity, bad input rejected', () => {
+      let out = wellness.recordActivity(tmp, 'flashcard', 25, { today: '2026-12-13' });
+      assert(out.stats.flashcards === 25 && out.decorations.includes('cat-toy'), JSON.stringify(out.stats));
+      out = wellness.recordActivity(tmp, 'timer', 25, { today: '2026-12-13' });
+      out = wellness.recordActivity(tmp, 'timer', 35, { today: '2026-12-13' });
+      assert(out.stats.timerMinutes === 60 && out.stats.timerHours === 1, JSON.stringify(out.stats));
+      assert(out.decorations.includes('pink-lamp-shade'), 'lamp shade decoration missing');
+      for (const [kind, value] of [['timer', 0], ['timer', 99999], ['flashcard', -1], ['page', ''], ['nope', 1]]) {
+        let threw = null;
+        try { wellness.recordActivity(tmp, kind, value, { today: '2026-12-13' }); } catch (e) { threw = e; }
+        assert(threw, kind + '/' + value + ' should be rejected');
+      }
+      const timer5 = out.badges.find((b) => b.id === 'timer-5h');
+      assert(!timer5.unlocked && timer5.value === 60 && timer5.target === 300, 'timer-5h progress wrong');
+      return '25 cards -> cat toy; 60 focus minutes -> pink lamp shade';
+    });
+    await check('wellness: mood diary set/month/average/clear + prompt dismissal', () => {
+      let out = wellness.setMood(tmp, '2026-12-13', 5, 'Great revision day', { today: '2026-12-13' });
+      assert(out.moodToday && out.moodToday.score === 5, 'moodToday missing');
+      wellness.setMood(tmp, '2026-12-11', 3, '', { today: '2026-12-13' });
+      wellness.setMood(tmp, '2026-12-12', 4, 'Okay-ish', { today: '2026-12-13' });
+      wellness.setMood(tmp, '2026-11-30', 2, '', { today: '2026-12-13' });
+      const month = wellness.getMoodMonth(tmp, '2026-12');
+      assert(month.entries.length === 3, 'December entries = ' + month.entries.length);
+      assert(month.average === 4, 'average = ' + month.average);
+      assert(month.counts[5] === 1 && month.counts[3] === 1, JSON.stringify(month.counts));
+      assert(month.moods.length === 5 && month.moods[4].face, 'smiley scale missing');
+      let threw = null;
+      try { wellness.setMood(tmp, '2026-12-13', 9, ''); } catch (e) { threw = e; }
+      assert(threw, 'score 9 should be rejected');
+      threw = null;
+      try { wellness.setMood(tmp, '13-12-2026', 3, ''); } catch (e) { threw = e; }
+      assert(threw, 'bad date should be rejected');
+      out = wellness.dismissMoodPrompt(tmp, { today: '2026-12-14' });
+      assert(out.moodPromptDismissed === true, 'dismissal not recorded');
+      const next = wellness.getSummary(tmp, { today: '2026-12-14' });
+      assert(next.moodPromptDismissed === true && next.moodToday === null,
+        'prompt state for the dismissed day wrong');
+      const dayAfter = wellness.getSummary(tmp, { today: '2026-12-15' });
+      assert(dayAfter.moodPromptDismissed === false, 'dismissal must only last one day');
+      wellness.setMood(tmp, '2026-12-13', 0, '', { today: '2026-12-13' });
+      assert(wellness.getMoodMonth(tmp, '2026-12').entries.length === 2, 'clear did not remove the day');
+      return 'month view data, average, one-day dismissal, clear all verified';
+    });
+    await check('wellness: UI wiring (Journey button/panel, prompt, room items, hooks)', () => {
+      const html = readRepo('renderer/index.html');
+      const app = readRepo('renderer/app.js');
+      const panel = readRepo('renderer/wellness.js');
+      const pixel = readRepo('renderer/pixel-home.js');
+      assert(html.includes('id="btn-journey"') && html.includes('id="zone-journey"') &&
+        html.includes('id="mood-prompt"'), 'Journey button/panel/prompt missing from index.html');
+      assert(html.indexOf('src="wellness.js"') > html.indexOf('src="ai.js"') &&
+        html.indexOf('src="wellness.js"') < html.indexOf('src="app.js"'),
+        'wellness.js must load after ai.js, before app.js');
+      assert(app.includes('MacNotesWellness.init') && app.includes("record('study')") &&
+        app.includes("record('page'"), 'app.js activity hooks missing');
+      for (const label of ['Badges', 'Mood diary', 'Focus timer', 'How are you feeling today']) {
+        assert(panel.includes(label), 'Journey panel missing: ' + label);
+      }
+      for (const badge of wellness.BADGES) {
+        assert(pixel.includes("hasItem('" + badge.decor + "')"),
+          'pixel room does not draw decoration: ' + badge.decor);
+      }
+      assert(pixel.includes('d.decorations'), 'PixelHome.setData ignores decorations');
+      return 'button, panel, prompt, hooks and all ' + wellness.BADGES.length + ' room items wired';
+    });
+    await check('ai: mind map JSON parsed, capped and validated (mocked)', async () => {
+      const ai = require(path.join(repoRoot, 'main', 'ai.js'));
+      const aiTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-mindmap-'));
+      try {
+        ai.setAiKey(aiTmp, 'TESTKEY-fake-1234567890');
+        const payload = '```json\n' + JSON.stringify({
+          title: 'Sorting',
+          children: [
+            { label: 'Quicksort', detail: 'pivot + partition', children: [
+              { label: 'Average O(n log n)' }, { label: 'Worst O(n^2)' }, { label: '' }] },
+            { label: 'Merge sort', children: [{ label: 'Stable' }, { label: 'O(n) space' }] },
+          ],
+        }) + '\n```';
+        let seenBody = null;
+        const fetchImpl = async (url, opts) => {
+          seenBody = JSON.parse(opts.body);
+          return { ok: true, status: 200,
+            json: async () => ({ candidates: [{ content: { parts: [{ text: payload }] } }] }) };
+        };
+        const out = await ai.makeMindMap(aiTmp,
+          { scope: 'notebook', title: 'DSA', text: 'Sorting notes' }, { fetchImpl });
+        assert(out.map.title === 'Sorting' && out.map.children.length === 2, JSON.stringify(out.map));
+        assert(out.map.children[0].children.length === 2, 'empty-label node not dropped');
+        assert(seenBody.generationConfig.responseMimeType === 'application/json',
+          'JSON response mode not requested');
+        assert(/mind map/.test(seenBody.contents[0].parts[0].text), 'mind map prompt missing');
+        let threw = null;
+        try { ai.parseMindMap('{"title":"x","children":[]}'); } catch (e) { threw = e; }
+        assert(threw, 'branchless map should be rejected');
+        threw = null;
+        try { ai.parseMindMap('not json'); } catch (e) { threw = e; }
+        assert(threw && /unexpected format/.test(threw.message), 'garbage should be rejected');
+        let deep = { label: 'leaf' };
+        for (let i = 0; i < 12; i++) deep = { label: 'level ' + i, children: [deep, deep] };
+        const capped = ai.parseMindMap(JSON.stringify({ title: 'Deep', children: [deep] }));
+        let depth = 0; let node = capped.children[0];
+        while (node && node.children) { depth++; node = node.children[0]; }
+        assert(depth <= 3, 'depth cap failed: ' + depth);
+        return 'tree validated, empty nodes dropped, depth capped, garbage rejected';
+      } finally {
+        fs.rmSync(aiTmp, { recursive: true, force: true });
+      }
+    });
+    await check('ai: mind map layout (radial + tree + collapse) and panel wiring', () => {
+      const sandbox = { window: {}, console };
+      vm.createContext(sandbox);
+      vm.runInContext(readRepo('renderer/ai.js'), sandbox, { filename: 'renderer/ai.js' });
+      const layoutMindMap = sandbox.window.MacNotesAI._internals.layoutMindMap;
+      assert(typeof layoutMindMap === 'function', 'layoutMindMap not exported');
+      const map = { title: 'Sorting', children: [
+        { label: 'Quicksort', children: [{ label: 'Pivot' }, { label: 'Partition' }] },
+        { label: 'Merge sort', children: [{ label: 'Stable' }] },
+        { label: 'Heap sort', children: [] },
+      ] };
+      const radial = layoutMindMap(map, 'radial', new Set());
+      assert(radial.nodes.length === 7 && radial.edges.length === 6,
+        `radial ${radial.nodes.length} nodes / ${radial.edges.length} edges`);
+      assert(radial.nodes[0].x === 0 && radial.nodes[0].y === 0, 'root not centred');
+      const branchAngles = radial.nodes.filter((n) => n.depth === 1)
+        .map((n) => Math.atan2(n.y / 0.82, n.x));
+      assert(new Set(branchAngles.map((a) => a.toFixed(2))).size === 3, 'branches not spread radially');
+      const tree = layoutMindMap(map, 'tree', new Set());
+      assert(tree.nodes.length === 7, 'tree node count wrong');
+      assert(tree.nodes.filter((n) => n.depth === 2).every((n) => n.x === 460),
+        'tree depth columns wrong');
+      const collapsed = layoutMindMap(map, 'radial', new Set([map.children[0]]));
+      assert(collapsed.nodes.length === 5, 'collapse did not fold the branch: ' + collapsed.nodes.length);
+      const panel = readRepo('renderer/ai.js');
+      for (const label of ['Mind map', 'Export PNG', 'Save into notebook', 'Radial', 'Tree']) {
+        assert(panel.includes(label), 'AI panel missing mind map control: ' + label);
+      }
+      assert(panel.includes("callAi('mindmap'"), 'mind map does not call the AI bridge');
+      return 'radial sectors, tree columns, collapse and controls verified';
+    });
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+// ------------------------------------------------- (k) in-app updater
+// All network is mocked fetch; all filesystem work happens in temp
+// dirs. The end-to-end install uses a real zip of a fake .app.
+
 // ------------------------------------------------------------------- main
 async function main() {
   console.log(`MacNotes QA harness — repo: ${repoRoot}`);
@@ -4720,6 +4916,7 @@ async function main() {
   coffeeChecks();
   seasonCatChecks();
   inkReadingChecks();
+  await wellnessChecks();
   await updaterChecks();
   profileChecks();
   integrationChecks();

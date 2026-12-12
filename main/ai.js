@@ -779,10 +779,84 @@ async function makeFlashcards(baseDir, input, opts) {
   return { cards: parsed.cards, quiz: parsed.quiz, model: out.model, provider: out.provider };
 }
 
+/* d. Mind map: structured tree JSON the renderer lays out radially.
+   Shape: {"title":"...","children":[{"label":"...","detail":"...",
+   "children":[...]}]} — validated + capped here so a malformed or
+   runaway model answer can never break the renderer layout. */
+const MINDMAP_MAX_DEPTH = 4;
+const MINDMAP_MAX_NODES = 60;
+
+function parseMindMap(raw) {
+  let text = String(raw || '').trim();
+  text = text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+  let data = null;
+  try { data = JSON.parse(text); } catch {
+    const start = text.indexOf('{');
+    const end = text.lastIndexOf('}');
+    if (start >= 0 && end > start) {
+      try { data = JSON.parse(text.slice(start, end + 1)); } catch { data = null; }
+    }
+  }
+  if (!data || typeof data !== 'object') {
+    throw new Error('Gemini returned a mind map in an unexpected format. Try generating again.');
+  }
+  let budget = MINDMAP_MAX_NODES;
+  function cleanNode(node, depth) {
+    if (!node || typeof node !== 'object' || budget <= 0) return null;
+    const label = String(node.label || node.title || '').trim().slice(0, 80);
+    if (!label) return null;
+    budget--;
+    const out = { label };
+    const detail = String(node.detail || '').trim().slice(0, 160);
+    if (detail) out.detail = detail;
+    if (depth < MINDMAP_MAX_DEPTH && Array.isArray(node.children)) {
+      const kids = node.children
+        .map((child) => cleanNode(child, depth + 1))
+        .filter(Boolean)
+        .slice(0, 8);
+      if (kids.length) out.children = kids;
+    }
+    return out;
+  }
+  const title = String(data.title || data.label || '').trim().slice(0, 80);
+  const children = (Array.isArray(data.children) ? data.children : [])
+    .map((child) => cleanNode(child, 2))
+    .filter(Boolean)
+    .slice(0, 8);
+  if (!title || !children.length) {
+    throw new Error('Gemini could not build a mind map from this text. Try a page with more content.');
+  }
+  return { title, children };
+}
+
+async function makeMindMap(baseDir, input, opts) {
+  input = input || {};
+  const text = requireText(input.text, 'making a mind map');
+  const scope = input.scope === 'page' ? 'page' : 'notebook';
+  const prompt = [
+    'Turn the following ' + scope + ' of a student notebook' +
+      (input.title ? ' titled "' + String(input.title).slice(0, 120) + '"' : '') +
+      ' into a mind map for revision.',
+    'Use the same language as the notes. Base everything only on the notes — do not invent facts.',
+    'Return ONLY a JSON object (no markdown fences) with this exact shape:',
+    '{"title":"central topic","children":[{"label":"main branch","detail":"one short phrase",' +
+      '"children":[{"label":"sub-point","children":[{"label":"detail"}]}]}]}',
+    'Make 4-7 main branches, each with 2-5 sub-points, and a third level only where it helps. ' +
+      'Keep every label short (2-6 words) so it fits on a map node; put explanations in "detail".',
+    '',
+    '--- NOTES ---',
+    text,
+  ].join('\n');
+  const out = await generate(baseDir, { ...opts, prompt, json: true });
+  return { map: parseMindMap(out.text), model: out.model };
+}
+
+
 module.exports = {
   MODELS, PROVIDERS, NOT_SET_UP_MESSAGE, ANTHROPIC_VERSION,
   getAiStatus, setAiKey, setAiSettings, resolveAiSettings,
   generate, recognizeHandwriting, summarize, chatAboutNotebook, makeFlashcards,
   parseFlashcards,
   _internals: { parseConfigText, candidateConfigFiles, normalizeEndpoint, normalizeModel, redact },
+  parseFlashcards, makeMindMap, parseMindMap,
 };

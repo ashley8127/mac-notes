@@ -83,6 +83,7 @@
     season: 'default', cat: { fullness: 72, happiness: 68, treats: 2 } };
   var catHappyUntil = 0;   // performance.now() deadline for pet/feed bounce
   var catFeedUntil = 0;    // fish-bowl moment after feeding
+  var data = { bookcases: [], notebooksByBc: {}, pinNotes: [], remindCount: 0, decorations: [] };
   var hover = null;          // hovered hit-zone
   var pop = null;            // {id, start} click bounce
   var sparkles = [];         // click sparkle particles
@@ -1487,6 +1488,141 @@
       }
     }
     ctx.globalAlpha = 1;
+  /* ---------- achievement decorations (badges, wellness.js) ----------
+     Each unlocked badge places ONE pixel item in the room. Ids arrive
+     via setData({decorations:[...]}); unknown ids are ignored so an
+     older room build never breaks on a newer badge. */
+  function hasItem(id) {
+    return Array.isArray(data.decorations) && data.decorations.indexOf(id) >= 0;
+  }
+  function drawUnlockedWall(P, step) {
+    if (hasItem('fairy-lights')) {
+      var cols = ['#F3C6D3', '#F5E2AC', '#A8DFCF', '#CEB5D4', '#B7D4EE'];
+      for (var x = 118; x <= 330; x += 4) {
+        var t = (x - 118) / 212;
+        var y = Math.round(34 + Math.sin(t * Math.PI * 3) * 3);
+        px(x, y, isDark() ? '#8A7BA8' : '#C98CA3');
+        if ((x - 118) % 16 === 0) {
+          var tw = ((step + x) % 4 < 2);
+          circle(x, y + 3, tw ? 2 : 1, cols[((x - 118) / 16) % cols.length]);
+          if (isDark() && tw) { ctx.globalAlpha = 0.25; circle(x, y + 3, 4, '#FFE9BE'); ctx.globalAlpha = 1; }
+        }
+      }
+    }
+    if (hasItem('window-garland')) {
+      var gcols = ['#E88CA0', '#F5C86B', '#A8DFCF', '#CEB5D4'];
+      for (var gx = 392; gx <= 474; gx += 6) {
+        var gy = 24 + Math.round(Math.sin((gx - 392) / 82 * Math.PI) * 5);
+        circle(gx, gy, 2, gcols[((gx - 392) / 6) % gcols.length]);
+        px(gx, gy + 3, '#63996B');
+      }
+      [390, 476].forEach(function (sx) {
+        for (var sy = 28; sy <= 104; sy += 8) circle(sx, sy, 2, gcols[(sy / 8) % gcols.length]);
+      });
+    }
+    if (hasItem('sun-catcher')) {
+      var rainbow = ['#E88CA0', '#F5C86B', '#A8DFCF', '#B7D4EE', '#CEB5D4'];
+      line(433, 70, 433, 80, P.woodDark);
+      rainbow.forEach(function (c, i) {
+        for (var a = 0; a <= 12; a++) {
+          var ang = Math.PI * a / 12;
+          px(433 + Math.round(Math.cos(ang) * (11 - i * 2)),
+             92 - Math.round(Math.sin(ang) * (11 - i * 2)), c);
+        }
+      });
+      R(421, 92, 25, 2, '#FFF3E2');
+    }
+    if (hasItem('wall-art')) {
+      var x = 366, y = 118;
+      R(x, y, 24, 30, P.woodDark); R(x + 2, y + 2, 20, 26, '#FFF9F0');
+      circle(x + 16, y + 9, 3, '#F5C86B');
+      for (var hx = 0; hx < 20; hx++) {
+        var hh = 5 + Math.round(Math.abs(Math.sin(hx / 4.5)) * 6);
+        R(x + 2 + hx, y + 28 - hh, 1, hh, hx % 2 ? '#7FAE86' : '#9CC49A');
+      }
+      px(x + 6, y + 8, '#E88CA0'); R(x + 5, y + 9, 3, 3, '#E88CA0');
+    }
+    if (hasItem('hanging-plant')) {
+      line(10, 0, 6, 18, P.woodDark); line(10, 0, 14, 18, P.woodDark);
+      R(3, 18, 15, 4, '#CEB5D4'); outline(3, 18, 15, 4, '#A98BC0');
+      for (var r = 0; r < 8; r++) R(4 + Math.floor(r / 4), 22 + r, 13 - Math.floor(r / 2), 1, '#B79CC4');
+      var sway = (step % 6 < 3) ? 0 : 1;
+      [[4, 34], [8, 40], [13, 36], [16, 31]].forEach(function (v, i) {
+        line(10, 20, v[0] + sway, v[1], '#63996B');
+        ellipse(v[0] + sway, v[1] + 2, 3, 2, i % 2 ? '#7FB27E' : '#8FC48E');
+      });
+      ellipse(10, 15, 6, 4, '#7FB27E'); ellipse(6, 17, 4, 3, '#63996B');
+    }
+  }
+  function drawUnlockedFloor(P, step) {
+    if (hasItem('star-rug')) {
+      var rugCx = 240 + SOFA_DX;
+      [[-84, 280], [-48, 290], [-12, 278], [28, 291], [64, 280], [92, 288]].forEach(function (pos) {
+        star4(rugCx + pos[0], pos[1], isDark() ? '#F5E2AC' : '#FFF3F7');
+      });
+    }
+    if (hasItem('sprout')) {
+      ellipse(118, 252, 9, 2, 'rgba(90,45,30,0.25)');
+      R(112, 242, 13, 4, '#CE7E90'); outline(112, 242, 13, 4, '#9E5568');
+      R(114, 246, 9, 6, '#B56576');
+      var sway2 = (step % 6 < 3) ? 0 : 1;
+      line(118, 242, 118 + sway2, 234, '#4E7A52', 2);
+      ellipse(114 + sway2, 233, 4, 2, '#7FB27E');
+      ellipse(122 + sway2, 231, 4, 2, '#8FC48E');
+    }
+    if (hasItem('monstera')) {
+      ellipse(18, 292, 17, 3, 'rgba(90,45,30,0.28)');
+      R(7, 272, 23, 5, '#8B7BC0'); outline(7, 272, 23, 5, '#6C5B9E');
+      for (var r2 = 0; r2 < 15; r2++) R(8 + Math.floor(r2 / 5), 277 + r2, 21 - Math.floor(r2 / 3), 1, '#7E6BB0');
+      var sway3 = (step % 8 < 4) ? 0 : 1;
+      [[6, 252], [14, 242], [24, 246], [30, 258], [18, 256]].forEach(function (leaf, i) {
+        line(18, 274, leaf[0] + sway3, leaf[1] + 6, '#4E7A52');
+        ellipse(leaf[0] + sway3, leaf[1], 7, 5, i % 2 ? '#63996B' : '#5B8A5E');
+        px(leaf[0] - 3 + sway3, leaf[1], '#F9E3EC'); px(leaf[0] + 3 + sway3, leaf[1] - 2, '#F9E3EC');
+      });
+    }
+    if (hasItem('pink-lamp-shade')) {
+      var cx = 346;
+      for (var r3 = 0; r3 < 24; r3++) {
+        var half = 9 + Math.floor(r3 * 0.42);
+        R(cx - half, 150 + r3, half * 2, 1,
+          r3 < 3 ? '#FBDCE6' : (r3 % 6 === 5 ? '#E88CA0' : '#F3C6D3'));
+      }
+      R(cx - 19, 173, 38, 2, '#C65D7B');
+      circle(cx, 177, 3, '#F3C6D3');
+    }
+    if (hasItem('book-stack')) {
+      ellipse(448, 290, 24, 3, 'rgba(90,45,30,0.25)');
+      R(430, 282, 36, 8, '#8B7BC0'); outline(430, 282, 36, 8, '#5A4A86');
+      R(433, 274, 31, 8, '#EFA8BE'); outline(433, 274, 31, 8, 'rgba(70,35,45,0.4)');
+      R(436, 267, 26, 7, '#A8DFCF'); outline(436, 267, 26, 7, 'rgba(70,35,45,0.4)');
+      R(440, 261, 20, 6, '#F5E2AC'); outline(440, 261, 20, 6, 'rgba(70,35,45,0.4)');
+      px(450, 258, '#C65D7B'); R(449, 259, 3, 2, '#C65D7B');
+    }
+    if (hasItem('cat-toy')) {
+      var bounce = (step % 8 < 4) ? 0 : -1;
+      circle(328, 286 + bounce, 6, '#E88CA0');
+      line(323, 283 + bounce, 333, 289 + bounce, '#C65D7B');
+      line(333, 283 + bounce, 323, 289 + bounce, '#C65D7B');
+      line(334, 290, 344, 293, '#C65D7B'); px(345, 293, '#E88CA0');
+    }
+    if (hasItem('star-cushion')) {
+      var scx = 176 + SOFA_DX, scy = 256;
+      [[0, -13], [4, -5], [12, -4], [6, 2], [9, 11], [0, 6], [-9, 11], [-6, 2], [-12, -4], [-4, -5]]
+        .forEach(function (pt) { circle(scx + pt[0], scy + pt[1], 4, '#F5C86B'); });
+      circle(scx, scy, 8, '#F7E7C8');
+      px(scx - 2, scy - 1, '#8A5A3B'); px(scx + 2, scy - 1, '#8A5A3B');
+      R(scx - 2, scy + 2, 5, 1, '#C65D7B');
+    }
+    if (hasItem('trophy')) {
+      var tx = 208, ty = 254;
+      R(tx - 6, ty, 13, 3, '#F5C86B'); outline(tx - 6, ty, 13, 3, '#D9A441');
+      for (var r4 = 0; r4 < 7; r4++) R(tx - 5 + Math.floor(r4 / 3), ty + 3 + r4, 11 - Math.floor(r4 / 2), 1, '#E9C46A');
+      circle(tx - 8, ty + 3, 3, '#E9C46A'); circle(tx + 8, ty + 3, 3, '#E9C46A');
+      R(tx - 1, ty + 10, 3, 4, '#D9A441');
+      R(tx - 5, ty + 14, 11, 3, '#8A6D4B');
+      star4(tx, ty + 5, '#FFF3F7');
+    }
   }
 
   function drawScene(now, date) {
@@ -1509,6 +1645,7 @@
       else drawBookcaseUnit(P, cell, now);
     });
     drawWhiteboard(P, now);
+    drawUnlockedWall(P, step);
     drawPlant(P, step);
     drawVinylShelf(P, step, now);
     drawLamp(P, step);
@@ -1522,6 +1659,7 @@
     drawTable(P, step);
     ctx.restore();
     drawSeasonFall(step, now);
+    drawUnlockedFloor(P, step);
     // click sparkles
     sparkles = sparkles.filter(function (s) { return now - s.start < 520; });
     sparkles.forEach(function (s) {
@@ -1671,6 +1809,7 @@
       if (typeof d.timerRunning === 'boolean') data.timerRunning = d.timerRunning;
       if (d.season) data.season = d.season;
       if (d.cat) data.cat = d.cat;
+      if (Array.isArray(d.decorations)) data.decorations = d.decorations;
       buildZones();
       if (ctx) drawScene(performance.now(), new Date());
     },
@@ -1726,4 +1865,5 @@
   };
   if (typeof window !== 'undefined') window.PixelHome = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  }
 })();
