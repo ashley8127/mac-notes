@@ -193,9 +193,10 @@
     var fit = fitText(str, opts.maxW || 400, size, opts.weight, opts.spacing, opts.minSize);
     var w = fit.width + (opts.padX == null ? 14 : opts.padX);
     var h = opts.h || 15;
+    var r = opts.radius == null ? h / 2 : opts.radius;
     if (opts.shadow !== false)
-      roundedRect(cx - w / 2, cy - h / 2 + 1.6, w, h, h / 2, 'rgba(70,35,45,0.20)');
-    roundedRect(cx - w / 2, cy - h / 2, w, h, h / 2, opts.bg, opts.border);
+      roundedRect(cx - w / 2, cy - h / 2 + 1.6, w, h, r, 'rgba(70,35,45,0.20)');
+    roundedRect(cx - w / 2, cy - h / 2, w, h, r, opts.bg, opts.border);
     drawText(fit.str, cx, cy + 0.3, color,
       { size: fit.size, weight: opts.weight, spacing: opts.spacing });
     return { w: w, h: h };
@@ -743,7 +744,7 @@
     // nameplate pill, perfectly centred; title keeps its own case and
     // diacritics, shrinking/ellipsising only if the cell is narrow
     pill(x + w / 2, y + 8.5, bc.title, '#6E4525',
-      { size: 9, weight: LABEL_WEIGHT, maxW: w - 18, minSize: 6.5, padX: 13, h: 14,
+      { size: 8, weight: LABEL_WEIGHT, maxW: w - 16, minSize: 6, padX: 9, h: 11, radius: 3,
         bg: '#FFF3E2', border: P.woodDark, shadow: false });
     // palette dots along the bottom frame
     palette.slice(0, 5).forEach(function (hex, i) {
