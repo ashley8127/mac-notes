@@ -1,8 +1,8 @@
 # MacNotes
 
-## ⬇️ [Download MacNotes 0.7.8](https://github.com/ashley8127/mac-notes/releases/tag/v0.7.8)
+## ⬇️ [Download MacNotes 0.7.9](https://github.com/ashley8127/mac-notes/releases/tag/v0.7.9)
 
-Download `MacNotes-0.7.8-arm64-mac.zip` from the release page, unzip it,
+Download `MacNotes-0.7.9-arm64-mac.zip` from the release page, unzip it,
 then right-click `MacNotes.app` → **Open** on first launch (unsigned app).
 Apple Silicon (arm64) macOS. Existing installs update in-app with a
 per-file delta (only changed files, hash-verified — see Updating
@@ -584,6 +584,12 @@ network, no key).
   notebook header stays on one row down to 900px; before/after audit
   screenshots `docs/shots/buttons-{before,after}-*.png` (regenerate
   with `node tools/render-buttons-demo.js [prefix]`).
+- **0.7.9 (2026-12-14):** Tet kumquat tree and Christmas pine redrawn
+  to the owner's picked design 2 — tall airy kumquat with visible
+  branching trunk, sparse leaf clusters, shaded oranges and a red
+  patterned pot; full conical pine with blue garland swags, red
+  bows, gold bells, candy canes, snowflakes, gold star and a red
+  patterned pot with gifts. Gramophone artwork unchanged.
 - **0.7.8 (2026-12-14):** floor-lamp shade redrawn with the clean
   dark-brown outline, pleats and brass socket from the approved
   reference demo; whiteboard cast shadow is now one soft mauve-grey
@@ -704,7 +710,7 @@ network, no key).
   ~260 MB with the bundled soundtrack).
 
 ## Install
-1. Download and unzip `MacNotes-0.7.8-arm64-mac.zip` → `MacNotes.app`.
+1. Download and unzip `MacNotes-0.7.9-arm64-mac.zip` → `MacNotes.app`.
 2. The app is unsigned, so on first launch **right-click the app → Open**
    (don't double-click), then confirm **Open** in the dialog. If macOS
    still blocks it: System Settings → Privacy & Security → **Open Anyway**.
