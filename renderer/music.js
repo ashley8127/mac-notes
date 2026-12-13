@@ -1,106 +1,90 @@
 /* MacNotes focus-music player (renderer).
-   Opened from the pixel room's vinyl record crate. The core is a
-   soundtrack (audio-only .opus, ~80kbps) that plays fully offline:
-   bundled in the full build (renderer/music/*.opus), or downloaded
-   once as the music pack into the userData cache on light installs
-   (main/music-pack.js) so code updates never re-download it.
-   Tracks resolve from the cache first, then the bundled copy. The owner can also add direct stream
-   URLs (mp3/ogg/wav/m4a/aac/flac/opus, extensionless radio) as
-   extra sources; YouTube / other embed pages and playlist files
-   cannot play inside the app: they can still be saved, are badged
-  "Unsupported", and clicking one explains why. Playback runs on
-   one module-level HTMLAudio element, so it keeps going while
-   navigating the app; a mini player bar (body level, outside every
-   view) shows the current track with play/pause, next and stop.
-   The vinyl disc spins in the panel, the mini bar and the room
-   while music plays. User sources, volume, loop/shuffle and the
-   last selected track persist in app settings (settings.json via
-   Store.saveSettings({ music })), with a localStorage mirror as
-   fallback when the bridge is unavailable. */
+   Opened from the pixel room's vinyl record crate / gramophone.
+   There is no bundled soundtrack: the owner pastes a link — a
+   YouTube video or a direct audio URL (mp3/ogg/wav/m4a/aac/flac/
+   opus, extensionless radio) — and the app downloads the audio
+   once into the app-data folder (main/user-music.js), then plays
+   that local file fully offline. Removing a track deletes its
+   downloaded file. Other embed pages (Spotify, SoundCloud, …)
+   and playlist files cannot be downloaded: they can still be
+   saved, are badged "Unsupported", and clicking one explains why.
+   Playback runs on one module-level HTMLAudio element, so it
+   keeps going while navigating the app; a mini player bar (body
+   level, outside every view) shows the current track with
+   play/pause, next and stop. The vinyl disc spins in the panel,
+   the mini bar and the room while music plays. Sources, volume,
+   loop/shuffle and the last selected track persist in app
+   settings (settings.json via Store.saveSettings({ music })),
+   with a localStorage mirror as fallback when the bridge is
+   unavailable. */
 (function () {
  'use strict';
 
   /* ---------------- pure helpers (harness-tested) ---------------- */
   var EMBED_HOSTS = [
-   'youtube.com', 'youtu.be', 'music.youtube.com',
    'open.spotify.com', 'spotify.com', 'soundcloud.com',
    'music.apple.com', 'bandcamp.com', 'vimeo.com', 'twitch.tv',
   ];
-  /* Bundled soundtrack: audio-only opus files shipped in the app
-     (renderer/music/), selected from the owner's links for variety
-     within the size cap. Durations in seconds. */
-  var BUNDLED_TRACKS = [
-    { id: 'bundled-fountain', bundled: true, duration: 3709,
-      title: 'Fountain of Belleau · Disc 1: Chanson of Justice and Impartiality',
-      album: 'Genshin Impact · Fontaine OST',
-      url: 'music/fountain-of-belleau-disc1.opus' },
-    { id: 'bundled-nordic', bundled: true, duration: 2202,
-      title: 'Where Roads Are Pledged to Cross · Disc 1: Nordic Spring',
-      album: 'Genshin Impact OST',
-      url: 'music/where-roads-disc1-nordic-spring.opus' },
-    { id: 'bundled-snezhnaya', bundled: true, duration: 1785,
-      title: 'Where Mercy Endures · Disc 4: Shifting Shadows, Wavering Minds',
-      album: 'Genshin Impact · Snezhnaya OST',
-      url: 'music/snezhnaya-disc4-shifting-shadows.opus' },
-    { id: 'bundled-cantus', bundled: true, duration: 538,
-      title: 'Cantus Aeternus · Disc 3: Balemoon Rising',
-      album: 'Genshin Impact · Fontaine OST',
-      url: 'music/cantus-aeternus-disc3-balemoon.opus' },
-    { id: 'bundled-inazuma', bundled: true, duration: 1034,
-      title: 'Realm of Tranquil Eternity · Disc 3: Battles of Inazuma',
-      album: 'Genshin Impact · Inazuma OST',
-      url: 'music/inazuma-disc3-battles.opus' },
-    { id: 'bundled-undertale', bundled: true, duration: 4762,
-      title: 'Cozy Undertale Piano Music with Relaxing Rain',
-      album: 'Piano · for studying, work & sleep',
-      url: 'music/undertale-piano-rain.opus' },
-    { id: 'bundled-chinese-remix-cortis', bundled: true, duration: 4965,
-      title: 'Playlist nhạc Trung remix x CORTIS',
-      album: 'Chinese remix · CORTIS',
-      url: 'music/chinese-remix-cortis.opus' },
-    { id: 'bundled-calm-genshin', bundled: true, duration: 3785,
-      title: '1+ hour calm Genshin impact music OST',
-      album: 'Genshin Impact OST · calm compilation',
-      url: 'music/calm-genshin-ost.opus' },
-  ];
+  function youtubeVideoId(rawUrl) {
+    var parsed;
+    try { parsed = new URL(String(rawUrl || '').trim()); } catch (e) { return null; }
+    var host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+    var isYt = host === 'youtube.com' || host === 'music.youtube.com' ||
+      host.endsWith('.youtube.com');
+    var id = null;
+    if (host === 'youtu.be') {
+      id = parsed.pathname.split('/').filter(Boolean)[0] || null;
+    } else if (isYt) {
+      if (parsed.pathname === '/watch') id = parsed.searchParams.get('v');
+      else {
+        var m = /^\/(shorts|live|embed|v)\/([^/?#]+)/.exec(parsed.pathname);
+        if (m) id = m[2];
+      }
+    }
+    return id && /^[A-Za-z0-9_-]{6,20}$/.test(id) ? id : null;
+  }
   function classifySource(rawUrl) {
     var url = String(rawUrl || '').trim();
-    if (/^music\/[\w.-]+\.(opus|mp3|ogg|m4a|wav|flac)$/i.test(url)) {
-      return { kind: 'audio', message: '' }; // bundled offline track
-    }
-    if (/^file:\/\/.*\.(opus|mp3|ogg|m4a|wav|flac)$/i.test(url)) {
-      return { kind: 'audio', message: '' }; // cached music-pack track
+    if (/^file:\/\/.*\.(opus|mp3|ogg|m4a|wav|flac|aac|webm)$/i.test(url)) {
+      return { kind: 'audio', message: '' }; // downloaded local file
     }
     var parsed;
     try { parsed = new URL(url); } catch (e) {
       return { kind: 'invalid', message: 'That does not look like a valid URL.' };
     }
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-      return { kind: 'invalid', message: 'Music sources need an http(s) URL.' };
+      return { kind: 'invalid', message: 'Music links need an http(s) URL.' };
     }
     var host = parsed.hostname.toLowerCase().replace(/^www\./, '');
     var isYoutube = host === 'youtube.com' || host === 'youtu.be' ||
       host === 'music.youtube.com' || host.endsWith('.youtube.com');
     if (isYoutube) {
-      return { kind: 'youtube', message: 'YouTube links cannot play inside MacNotes yet. ' +
-       'Add a direct audio stream URL instead (mp3, ogg or a radio stream).' };
+      if (youtubeVideoId(url)) return { kind: 'youtube', message: '' };
+      return { kind: 'youtube', message: 'Paste a link to a single YouTube ' +
+       'video — a playlist or channel link cannot be downloaded.' };
     }
     if (EMBED_HOSTS.some(function (h) { return host === h || host.endsWith('.' + h); })) {
-      return { kind: 'embed', message: 'That site only offers an embed page, which cannot play ' +
-       'inside MacNotes. Add a direct audio stream URL instead (mp3, ogg or a radio stream).' };
+      return { kind: 'embed', message: 'That site cannot be downloaded inside ' +
+       'MacNotes. Paste a YouTube link or a direct audio URL instead ' +
+       '(mp3, ogg, m4a…).' };
     }
     var path = parsed.pathname.toLowerCase();
     if (/\.(m3u8|m3u|pls)$/.test(path)) {
-      return { kind: 'playlist', message: 'Playlist files (.m3u, .m3u8, .pls) are not supported. ' +
-       'Open the playlist and add the direct stream URL inside it.' };
+      return { kind: 'playlist', message: 'Playlist files (.m3u, .m3u8, .pls) ' +
+       'are not supported. Paste a YouTube link or the direct audio URL instead.' };
     }
     if (/\.(html?|php|aspx?)$/.test(path)) {
-      return { kind: 'embed', message: 'That link is a web page, not an audio stream. ' +
-       'Add a direct audio stream URL instead (mp3, ogg or a radio stream).' };
+      return { kind: 'embed', message: 'That link is a web page, not audio. ' +
+       'Paste a YouTube link or a direct audio URL instead (mp3, ogg, m4a…).' };
     }
     return { kind: 'audio', message: '' };
   }
+  function isDownloadable(source) {
+    var kind = classifySource(source && source.url);
+    return !kind.message && (kind.kind === 'youtube' || kind.kind === 'audio');
+  }
   function titleFromUrl(rawUrl) {
+    if (youtubeVideoId(rawUrl)) return 'YouTube video';
     try {
       var parsed = new URL(String(rawUrl || '').trim());
       var last = parsed.pathname.split('/').filter(Boolean).pop() || '';
@@ -108,6 +92,10 @@
         .replace(/[-_]+/g, ' ').trim();
       return name || parsed.hostname.replace(/^www\./, '');
     } catch (e) { return 'Music source'; }
+  }
+  function displayTitle(source) {
+    return (source && source.title && source.title.trim()) ||
+      titleFromUrl(source && source.url);
   }
   function normalizeMusic(raw) {
     var music = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
@@ -119,16 +107,15 @@
         if (!/^https?:\/\//i.test(url)) return;
         sources.push({
           id: typeof s.id === 'string' && s.id ? s.id : 'src-' + (sources.length + 1),
-          title: typeof s.title === 'string' && s.title.trim() ? s.title.trim() : titleFromUrl(url),
+          title: typeof s.title === 'string' ? s.title.trim() : '',
           url: url,
+          duration: typeof s.duration === 'number' && isFinite(s.duration) && s.duration > 0
+            ? Math.round(s.duration) : null,
         });
       });
     }
     var volume = typeof music.volume === 'number' && isFinite(music.volume)
       ? Math.min(1, Math.max(0, music.volume)) : 0.8;
-    /* lastTrackId may name a bundled track, so it is not validated
-       against the user source list here; the player falls back to
-       the first track if the id is unknown. */
     var lastTrackId = typeof music.lastTrackId === 'string' && music.lastTrackId
       ? music.lastTrackId.slice(0, 80) : null;
     var loop = ['off', 'all', 'one'].indexOf(music.loop) >= 0 ? music.loop : 'off';
@@ -141,6 +128,11 @@
     var m = Math.floor(total / 60), s = total % 60;
     return m + ':' + (s < 10 ? '0' : '') + s;
   }
+  function formatBytes(n) {
+    if (!n && n !== 0) return '';
+    if (n < 1024 * 1024) return (n / 1024).toFixed(0) + ' KB';
+    return (n / (1024 * 1024)).toFixed(1) + ' MB';
+  }
 
   /* ---------------- state ---------------- */
   var deps = null; // { toast, onPlayingChange, onOpenPanel }
@@ -152,75 +144,44 @@
   var statusText = '';
   var saveTimer = null;
   var els = {};
-  /* Music-pack state from the main process: per bundled track,
-     source is 'cache' (userData), 'bundled' (full build) or
-     'missing' (light install, pack not downloaded yet). Null
-     until loaded / when the bridge is unavailable (demo, tests):
-     tracks then resolve to their bundled relative URL. */
-  var pack = null;
-  var packProgressText = '';
+  /* Downloaded files, from the main process:
+     { tracks: { id: { file, size, url } }, downloading: { id: pct } }.
+     Null until loaded / when the bridge is unavailable (demo,
+     tests): tracks then show as not downloaded. */
+  var downloads = null;
+  var downloading = {};   // id -> percent (null = unknown total)
 
-  function packBridge() {
+  function bridge() {
     return (typeof window !== 'undefined' && window.macNotes && window.macNotes.music) || null;
   }
-  function packTrack(track) {
-    if (!pack || !track.bundled) return null;
-    var file = track.url.split('/').pop();
-    return (pack.tracks || []).find(function (t) { return t.file === file; }) || null;
+  function downloadedFile(source) {
+    if (!downloads || !source) return null;
+    return (downloads.tracks || {})[source.id] || null;
   }
-  /* Playable URL for a track, or null when a bundled track has not
-     been downloaded yet. Cache wins over the bundled copy. */
+  /* Playable URL for a track: the downloaded local file when it is
+     on this Mac, else a direct audio URL streams as a fallback.
+     A YouTube link has no playable URL until it is downloaded. */
   function resolveUrl(track) {
-    var pt = packTrack(track);
-    if (!pt) return track.url;
-    if (pt.source === 'cache' && pt.url) return pt.url;
-    if (pt.source === 'missing') return null;
-    return track.url;
+    var file = downloadedFile(track);
+    if (file && file.url) return file.url;
+    return classifySource(track.url).kind === 'audio' ? track.url : null;
   }
-  function formatBytes(n) {
-    if (!n && n !== 0) return '';
-    if (n < 1024 * 1024) return (n / 1024).toFixed(0) + ' KB';
-    return (n / (1024 * 1024)).toFixed(0) + ' MB';
-  }
-  async function loadPack() {
-    var bridge = packBridge();
-    if (!bridge) return;
+  async function loadDownloads() {
+    var b = bridge();
+    if (!b) return;
     try {
-      pack = await bridge.getState();
+      downloads = await b.getState();
       render();
-    } catch (e) { /* older backend: bundled URLs still work */ }
-  }
-  async function downloadPack() {
-    var bridge = packBridge();
-    if (!bridge) return;
-    packProgressText = 'Starting download...';
-    render();
-    try {
-      var res = await bridge.downloadPack();
-      if (res && res.status === 'error') {
-        setStatus('Music pack download failed: ' + (res.message || 'try again.'));
-      } else if (res) {
-        pack = res;
-        packProgressText = '';
-        setStatus('');
-        if (deps && deps.toast) deps.toast('Music pack ready - plays offline now');
-      }
-    } catch (e) {
-      setStatus('Music pack download failed: ' + e.message);
-    }
-    packProgressText = '';
-    loadPack();
+    } catch (e) { /* older backend: sources still list */ }
   }
 
   function $(id) { return document.getElementById(id); }
-  function allTracks() { return BUNDLED_TRACKS.concat(settings.sources); }
+  function allTracks() { return settings.sources; }
   function current() {
     return allTracks().find(function (s) { return s.id === currentId; }) || null;
   }
   function playable() {
-    return allTracks().filter(function (s) {
-      return classifySource(s.url).kind === 'audio' && resolveUrl(s);
-    });
+    return allTracks().filter(function (s) { return isDownloadable(s); });
   }
   function isPlaying() { return !!(audio && !audio.paused && !audio.ended); }
 
@@ -253,9 +214,46 @@
     }
     settings = normalizeMusic(raw);
     currentId = allTracks().some(function (s) { return s.id === settings.lastTrackId; })
-      ? settings.lastTrackId : BUNDLED_TRACKS[0].id;
+      ? settings.lastTrackId
+      : (allTracks().length ? allTracks()[0].id : null);
     if (audio) audio.volume = settings.volume;
     render();
+  }
+
+  /* ---------------- downloading ---------------- */
+  async function downloadSource(source, playAfter) {
+    var b = bridge();
+    if (!b || downloading[source.id] !== undefined) return false;
+    downloading[source.id] = 0;
+    setStatus('Downloading "' + displayTitle(source) + '"…');
+    render();
+    try {
+      var res = await b.download({ id: source.id, url: source.url });
+      if (!res || res.status === 'error') {
+        throw new Error((res && res.message) || 'the download failed.');
+      }
+      if (!downloads) downloads = { tracks: {}, downloading: {} };
+      downloads.tracks[source.id] = { file: res.file, size: res.size, url: res.url };
+      if (res.title && !source.title) source.title = res.title;
+      if (res.duration) source.duration = res.duration;
+      delete downloading[source.id];
+      setStatus('');
+      if (deps && deps.toast) deps.toast('Downloaded — plays offline now');
+      persist(); render();
+      if (playAfter && currentId === source.id) playTrack(source.id);
+      return true;
+    } catch (e) {
+      delete downloading[source.id];
+      setStatus('Could not download "' + displayTitle(source) + '": ' + e.message);
+      render();
+      /* A direct audio link can still stream while it is not
+         downloaded; a YouTube link cannot. */
+      if (playAfter && currentId === source.id &&
+          classifySource(source.url).kind === 'audio') {
+        playUrl(source, source.url);
+      }
+      return false;
+    }
   }
 
   /* ---------------- playback ---------------- */
@@ -278,8 +276,8 @@
     audio.addEventListener('error', function () {
       if (!loadedId) return;
       var track = allTracks().find(function (s) { return s.id === loadedId; });
-      setStatus('Could not play "' + (track ? track.title : 'that source') +
-       '". Check the URL is a direct audio stream (mp3, ogg or radio).');
+      setStatus('Could not play "' + (track ? displayTitle(track) : 'that source') +
+       '". Check the link, or remove it and paste it again.');
       stopped = true;
       render();
     });
@@ -292,41 +290,47 @@
       els.status.classList.toggle('hidden', !statusText);
     }
   }
+  function playUrl(track, url) {
+    var a = ensureAudio();
+    if (loadedId !== track.id || a.src !== url) {
+      a.src = url;
+      loadedId = track.id;
+    }
+    stopped = false;
+    setStatus('Loading "' + displayTitle(track) + '"...');
+    var promise = a.play();
+    if (promise && promise.catch) {
+      promise.catch(function () {
+        setStatus('Could not play "' + displayTitle(track) +
+         '". Check the link, or remove it and paste it again.');
+        render();
+      });
+    }
+    persist(); render();
+  }
   function playTrack(id) {
     var track = allTracks().find(function (s) { return s.id === id; });
     if (!track) return;
     currentId = track.id;
     var kind = classifySource(track.url);
-    if (kind.kind !== 'audio') {
+    if (kind.message) {
       setStatus(kind.message);
       if (deps && deps.toast) deps.toast('That source cannot play inside MacNotes');
       persist(); render();
       return;
     }
-    var url = resolveUrl(track);
-    if (!url) {
-      currentId = track.id;
-      setStatus('That track is in the music pack, which is not downloaded yet. ' +
-        'Downloading it once now - after that it plays offline.');
+    var file = downloadedFile(track);
+    if (file && file.url) { playUrl(track, file.url); return; }
+    if (bridge()) {
+      /* Not on this Mac yet: download it first, then play the
+         local file — after that it works offline. */
       persist(); render();
-      downloadPack();
+      downloadSource(track, true);
       return;
     }
-    var a = ensureAudio();
-    if (loadedId !== track.id) {
-      a.src = url;
-      loadedId = track.id;
-    }
-    stopped = false;
-    setStatus('Loading "' + track.title + '"...');
-    var promise = a.play();
-    if (promise && promise.catch) {
-      promise.catch(function () {
-        setStatus('Could not play "' + track.title +
-         '". Check the URL is a direct audio stream (mp3, ogg or radio).');
-        render();
-      });
-    }
+    var url = resolveUrl(track);
+    if (url) { playUrl(track, url); return; }
+    setStatus('That track is not downloaded yet, and downloads need the MacNotes app.');
     persist(); render();
   }
   function togglePlay() {
@@ -334,7 +338,7 @@
     if (!track) {
       var list = playable();
       if (list.length) playTrack(list[0].id);
-      else setStatus('Add a music source first - paste a direct audio stream URL below.');
+      else setStatus('Add a music link first — paste a YouTube or direct audio link below.');
       return;
     }
     if (isPlaying()) { audio.pause(); render(); return; }
@@ -342,7 +346,7 @@
   }
   function step(dir, auto) {
     var list = playable();
-    if (!list.length) { if (!auto) setStatus('No playable sources yet.'); return; }
+    if (!list.length) { if (!auto) setStatus('No playable tracks yet.'); return; }
     var idx = list.findIndex(function (s) { return s.id === currentId; });
     if (settings.shuffle && dir > 0 && list.length > 1) {
       var pick = idx;
@@ -388,7 +392,7 @@
     var playing = isPlaying();
     var track = current();
     // now playing + transport
-    els.nowTitle.textContent = track ? track.title : 'Nothing selected yet';
+    els.nowTitle.textContent = track ? displayTitle(track) : 'Nothing selected yet';
     els.nowSub.textContent = playing ? 'Now playing'
       : loadedId && !stopped ? 'Paused' : 'Ready when you are';
     if (els.nowDisc) els.nowDisc.classList.toggle('spinning', playing);
@@ -407,72 +411,67 @@
     els.playBtn.title = playing ? 'Pause' : 'Play';
     els.miniPlay.innerHTML = window.MNIcon(playing ? 'pause' : 'play');
     els.miniPlay.title = playing ? 'Pause' : 'Play';
-    if (els.pack) {
-      var showPack = !!(pack && !pack.ready);
-      els.pack.classList.toggle('hidden', !showPack);
-      if (showPack && els.packText) {
-        els.packText.textContent = 'This light install keeps the focus-music ' +
-          'soundtrack separate so updates stay small. Download it once (' +
-          formatBytes(pack.missingBytes || pack.totalBytes) +
-          ') and it plays fully offline after that.';
-      }
-      if (els.packBtn) {
-        els.packBtn.disabled = !!(pack && pack.downloading);
-        els.packBtn.textContent = pack && pack.downloading
-          ? 'Downloading...' : 'Download music pack';
-      }
-      if (els.packProgress) els.packProgress.textContent = packProgressText;
-    }
     els.volume.value = String(Math.round(settings.volume * 100));
     els.volumeLabel.textContent = Math.round(settings.volume * 100) + '%';
     // track list
     els.list.innerHTML = '';
-    els.empty.classList.add('hidden'); // bundled soundtrack is always there
+    els.empty.classList.toggle('hidden', allTracks().length > 0);
     allTracks().forEach(function (source) {
       var kind = classifySource(source.url);
+      var file = downloadedFile(source);
+      var isDownloading = downloading[source.id] !== undefined;
       var row = document.createElement('div');
       row.className = 'music-track' +
         (source.id === currentId ? ' active' : '') +
-        (kind.kind !== 'audio' ? ' unsupported' : '');
+        (kind.message ? ' unsupported' : '');
       var disc = document.createElement('span');
       disc.className = 'music-disc' + (source.id === currentId && playing ? ' spinning' : '');
       disc.innerHTML = window.MNIcon('disc');
       var grow = document.createElement('div');
       grow.className = 'grow';
       var title = document.createElement('b');
-      title.textContent = source.title;
+      title.textContent = displayTitle(source);
       var sub = document.createElement('small');
-      var pt = packTrack(source);
-      sub.textContent = source.bundled
-        ? source.album + (pt && pt.source === 'missing'
-            ? ' · not downloaded yet · '
-            : pt && pt.source === 'cache' ? ' · downloaded, offline · '
-            : ' · bundled, offline · ') + formatTime(source.duration)
-        : kind.kind === 'audio' ? source.url : kind.kind + ' link - cannot play in app';
+      if (kind.message) {
+        sub.textContent = kind.kind + ' link - cannot play in app';
+      } else if (isDownloading) {
+        var pct = downloading[source.id];
+        sub.textContent = 'Downloading…' + (pct != null ? ' ' + pct + '%' : '');
+      } else if (file) {
+        sub.textContent = 'Downloaded · offline · ' + formatBytes(file.size) +
+          (source.duration ? ' · ' + formatTime(source.duration) : '');
+      } else if (kind.kind === 'youtube') {
+        sub.textContent = 'YouTube · tap to download';
+      } else {
+        sub.textContent = source.url + ' · tap to download';
+      }
       grow.append(title, sub);
       row.append(disc, grow);
-      if (kind.kind !== 'audio') {
+      if (kind.message) {
         var badge = document.createElement('span');
         badge.className = 'music-badge';
         badge.textContent = 'Unsupported';
         row.appendChild(badge);
-      } else if (source.bundled && !resolveUrl(source)) {
+      } else if (isDownloading) {
         var dlBadge = document.createElement('span');
         dlBadge.className = 'music-badge';
-        dlBadge.textContent = 'Not downloaded';
+        dlBadge.textContent = 'Downloading';
         row.appendChild(dlBadge);
+      } else if (!file) {
+        var ndBadge = document.createElement('span');
+        ndBadge.className = 'music-badge';
+        ndBadge.textContent = 'Not downloaded';
+        row.appendChild(ndBadge);
       }
-      if (!source.bundled) {
-        var remove = document.createElement('button');
-        remove.className = 'icon-btn music-remove';
-        remove.title = 'Remove this source';
-        remove.textContent = '×';
-        remove.onclick = function (e) {
-          e.stopPropagation();
-          removeSource(source.id);
-        };
-        row.appendChild(remove);
-      }
+      var remove = document.createElement('button');
+      remove.className = 'icon-btn music-remove';
+      remove.title = 'Remove this track and its downloaded file';
+      remove.textContent = '×';
+      remove.onclick = function (e) {
+        e.stopPropagation();
+        removeSource(source.id);
+      };
+      row.appendChild(remove);
       row.onclick = function () {
         if (source.id === currentId && loadedId === source.id && !stopped) togglePlay();
         else playTrack(source.id);
@@ -483,7 +482,7 @@
     // on every view, until Stop is pressed
     var showMini = !!track && !!loadedId && !stopped;
     els.mini.classList.toggle('hidden', !showMini);
-    els.miniTitle.textContent = track ? track.title : '';
+    els.miniTitle.textContent = track ? displayTitle(track) : '';
     els.miniSub.textContent = playing ? 'Focus music · playing' : 'Focus music · paused';
     renderProgress();
     if (deps && deps.onPlayingChange) deps.onPlayingChange(playing);
@@ -491,9 +490,15 @@
   function removeSource(id) {
     var wasCurrent = id === currentId;
     settings.sources = settings.sources.filter(function (s) { return s.id !== id; });
+    if (downloads && downloads.tracks) delete downloads.tracks[id];
+    delete downloading[id];
+    var b = bridge();
+    if (b && typeof b.remove === 'function') {
+      b.remove(id).catch(function () { /* file already gone */ });
+    }
     if (wasCurrent) {
       stop();
-      currentId = BUNDLED_TRACKS[0].id;
+      currentId = allTracks().length ? allTracks()[0].id : null;
     }
     persist(); render();
   }
@@ -502,19 +507,25 @@
     var kind = classifySource(cleanUrl);
     if (kind.kind === 'invalid') { setStatus(kind.message); return false; }
     if (settings.sources.some(function (s) { return s.url === cleanUrl; })) {
-      setStatus('That source is already in the list.');
+      setStatus('That link is already in the list.');
       return false;
     }
     var source = {
       id: 'src-' + Date.now().toString(36) + '-' + Math.floor(Math.random() * 1e6).toString(36),
-      title: String(title || '').trim() || titleFromUrl(cleanUrl),
+      title: String(title || '').trim(),
       url: cleanUrl,
+      duration: null,
     };
     settings.sources.push(source);
     if (!currentId) currentId = source.id;
-    setStatus(kind.kind === 'audio' ? ''
-      : 'Saved, but note: ' + kind.message);
     persist(); render();
+    if (kind.message) {
+      setStatus('Saved, but note: ' + kind.message);
+    } else if (bridge()) {
+      downloadSource(source, false);
+    } else {
+      setStatus('Saved. Downloads happen inside the MacNotes app.');
+    }
     return true;
   }
 
@@ -531,31 +542,27 @@
       timeCurrent: $('music-time-current'), timeTotal: $('music-time-total'),
       volume: $('music-volume'), volumeLabel: $('music-volume-label'),
       addTitle: $('music-add-title'), addUrl: $('music-add-url'), addBtn: $('music-add-btn'),
-      pack: $('music-pack'), packText: $('music-pack-text'),
-      packBtn: $('music-pack-btn'), packProgress: $('music-pack-progress'),
       mini: $('music-mini'), miniTitle: $('music-mini-title'), miniSub: $('music-mini-sub'),
       miniPlay: $('music-mini-play'), miniNext: $('music-mini-next'),
       miniStop: $('music-mini-stop'), miniOpen: $('music-mini-open'),
     };
     if (!els.list) return;
-    if (els.packBtn) els.packBtn.onclick = downloadPack;
-    var bridge = packBridge();
-    if (bridge) {
-      if (typeof bridge.onState === 'function') {
-        bridge.onState(function (state) { pack = state; render(); });
+    var b = bridge();
+    if (b) {
+      if (typeof b.onState === 'function') {
+        b.onState(function (state) { downloads = state; render(); });
       }
-      if (typeof bridge.onProgress === 'function') {
-        bridge.onProgress(function (p) {
-          if (!p) return;
+      if (typeof b.onProgress === 'function') {
+        b.onProgress(function (p) {
+          if (!p || !p.id) return;
           if (p.stage === 'downloading') {
-            packProgressText = 'Downloading... ' + (p.percent || 0) + '%' +
-              (p.total ? ' (' + formatBytes(p.received) + ' of ' + formatBytes(p.total) + ')' : '');
-          } else if (p.stage === 'installing-music') {
-            packProgressText = 'Installing track ' + p.done + '/' + p.total + '...';
-          } else if (p.message) {
-            packProgressText = p.message;
+            downloading[p.id] = p.percent;
+            var source = allTracks().find(function (s) { return s.id === p.id; });
+            setStatus('Downloading "' + (source ? displayTitle(source) : 'track') + '"…' +
+              (p.percent != null ? ' ' + p.percent + '%' : '') +
+              (p.total ? ' (' + formatBytes(p.received) + ' of ' + formatBytes(p.total) + ')' : ''));
           }
-          if (els.packProgress) els.packProgress.textContent = packProgressText;
+          render();
         });
       }
     }
@@ -590,7 +597,6 @@
       if (addSource(els.addTitle.value, els.addUrl.value)) {
         els.addTitle.value = '';
         els.addUrl.value = '';
-        if (deps.toast) deps.toast('Music source added ');
       }
     };
     [els.addTitle, els.addUrl].forEach(function (input) {
@@ -600,23 +606,25 @@
     });
     render();
     load();
-    loadPack();
+    loadDownloads();
   }
 
   var api = {
     init: init,
     /* screenshot/demo hook: seed sources without touching settings */
-    _seedDemo: function (raw, playingId) {
+    _seedDemo: function (raw, playingId, downloadedState) {
       settings = normalizeMusic(raw);
-      currentId = playingId || settings.lastTrackId || BUNDLED_TRACKS[0].id;
+      currentId = playingId || settings.lastTrackId ||
+        (settings.sources.length ? settings.sources[0].id : null);
       loadedId = playingId || null;
       stopped = !playingId;
+      if (downloadedState) downloads = downloadedState;
       render();
     },
-    _seedPack: function (state) { pack = state; render(); },
+    _seedDownloads: function (state) { downloads = state; render(); },
     _resolveUrl: resolveUrl,
-    _bundledTracks: BUNDLED_TRACKS,
     _classifySource: classifySource,
+    _youtubeVideoId: youtubeVideoId,
     _normalizeMusic: normalizeMusic,
     _formatTime: formatTime,
     _titleFromUrl: titleFromUrl,

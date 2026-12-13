@@ -774,8 +774,9 @@ function sanitizeProfile(profile) {
   return { name, avatarDataUrl, accent };
 }
 
-/* Focus-music player settings: a configurable list of stream/URL
-   sources (the owner supplies the real links later), the volume and
+/* Focus-music player settings: the owner's pasted music links
+   (YouTube / direct audio; the downloaded files live in
+   <userData>/music-user, keyed by source id), the volume and
    the last selected track. Sanitized on every read/write so a hand-
    edited settings.json can never break the player: at most 100
    sources, http(s) URLs only, volume clamped to 0..1. */
@@ -791,13 +792,15 @@ function sanitizeMusic(raw) {
         id: typeof s.id === 'string' && s.id ? s.id.slice(0, 80) : 'src-' + (sources.length + 1),
         title: typeof s.title === 'string' ? s.title.trim().slice(0, 200) : '',
         url,
+        duration: typeof s.duration === 'number' && Number.isFinite(s.duration) && s.duration > 0
+          ? Math.round(s.duration) : null,
       });
     }
   }
   const volume = typeof music.volume === 'number' && Number.isFinite(music.volume)
     ? Math.min(1, Math.max(0, music.volume)) : 0.8;
-  // lastTrackId may name a bundled track (not in `sources`); the
-  // renderer validates it against bundled + user tracks.
+  // lastTrackId names a source id; the renderer falls back to the
+  // first track when it no longer exists (e.g. an old bundled id).
   const lastTrackId = typeof music.lastTrackId === 'string' && music.lastTrackId
     ? music.lastTrackId.slice(0, 80) : null;
   const loop = ['off', 'all', 'one'].includes(music.loop) ? music.loop : 'off';
@@ -971,9 +974,9 @@ function exportLibraryZip(baseDir, destPath) {
   const excludes = ['*.tmp-*', 'updater-token.json', 'updater-pending.json', 'ai-config.json',
     'drive-config.json', 'drive-tokens.json', 'before-restore-*.zip',
     'backups/*', '.restore-staging-*/*',
-    // The 227 MB music cache and delta-update file backups are
+    // Downloaded user music and delta-update file backups are
     // re-downloadable machine state, never library data.
-    'music/*', '.update-backup-*/*'];
+    'music/*', 'music-user/*', '.update-backup-*/*'];
   const rel = path.relative(path.resolve(baseDir), path.resolve(destPath));
   if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) excludes.push(rel);
   const args = ['-r', '-q', path.resolve(destPath), '.', '-x', ...excludes];

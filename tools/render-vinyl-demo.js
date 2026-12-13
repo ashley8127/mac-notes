@@ -64,13 +64,21 @@ const demoData = {
 
 const demoMusic = {
   sources: [
-    { id: 'demo1', title: 'My lofi radio', url: 'https://radio.example.com/lofi-stream' },
-    { id: 'demo2', title: 'Piano for studying (YouTube)', url: 'https://www.youtube.com/watch?v=demo' },
+    { id: 'demo1', title: 'Piano for studying', url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', duration: 3600 },
+    { id: 'demo2', title: 'My lofi mix', url: 'https://example.com/lofi-mix.mp3', duration: 2700 },
+    { id: 'demo3', title: '', url: 'https://www.youtube.com/watch?v=aqz-KE-bpKQ' },
   ],
   volume: 0.65,
-  lastTrackId: 'bundled-fountain',
+  lastTrackId: 'demo1',
   loop: 'all',
   shuffle: false,
+};
+const demoDownloads = {
+  tracks: {
+    demo1: { file: 'demo1.webm', size: 52428800, url: 'file:///demo/music-user/demo1.webm' },
+    demo2: { file: 'demo2.mp3', size: 41943040, url: 'file:///demo/music-user/demo2.mp3' },
+  },
+  downloading: {},
 };
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vinyl-demo-'));
@@ -92,6 +100,7 @@ app.whenReady().then(async () => {
   await sleep(600);
   const seed = ${JSON.stringify(JSON.stringify(demoData))};
   const music = ${JSON.stringify(JSON.stringify(demoMusic))};
+  const downloads = ${JSON.stringify(JSON.stringify(demoDownloads))};
   async function shot(name, theme, openPlayer) {
     await win.webContents.executeJavaScript(\`
       document.getElementById('toast').classList.add('hidden');
@@ -103,7 +112,7 @@ app.whenReady().then(async () => {
       PixelHome.refresh();
       document.getElementById('zone-music').classList.toggle('hidden', !\${openPlayer});
       document.getElementById('panel-backdrop').classList.toggle('hidden', !\${openPlayer});
-      if (\${openPlayer}) MacNotesMusic._seedDemo(JSON.parse(\${JSON.stringify(music)}), 'bundled-fountain');
+      if (\${openPlayer}) MacNotesMusic._seedDemo(JSON.parse(\${JSON.stringify(music)}), 'demo1', JSON.parse(\${JSON.stringify(downloads)}));
       else document.getElementById('music-mini').classList.add('hidden');
     \`);
     await sleep(450);
