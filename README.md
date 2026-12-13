@@ -120,30 +120,20 @@ folder.
     Screenshots: `docs/shots/pinboard-light.png` / `pinboard-dark.png`.
   - **Focus music**: click the vinyl crate (colourful sleeves + a black
     disc, under the whiteboard beside the tulips; hover tooltip “Focus
-    music”). The soundtrack (audio-only `.opus`, ~80 kbps) plays **fully
-    offline** — bundled inside the full download, or fetched once as the
-    music pack into the app-data cache on light installs, so updates
-    never re-download it — 8 tracks, 238 MB total:
-    1. Fountain of Belleau · Disc 1: Chanson of Justice and Impartiality
-       (Genshin Impact · Fontaine OST, 61:49)
-    2. Where Roads Are Pledged to Cross · Disc 1: Nordic Spring
-       (Genshin Impact OST, 36:42)
-    3. Where Mercy Endures · Disc 4: Shifting Shadows, Wavering Minds
-       (Genshin Impact · Snezhnaya OST, 29:45)
-    4. Cantus Aeternus · Disc 3: Balemoon Rising
-       (Genshin Impact · Fontaine OST, 8:58)
-    5. Realm of Tranquil Eternity · Disc 3: Battles of Inazuma
-       (Genshin Impact · Inazuma OST, 17:14)
-    6. Cozy Undertale Piano Music with Relaxing Rain (79:22)
-    7. Playlist nhạc Trung remix x CORTIS (82:45)
-    8. 1+ hour calm Genshin impact music OST (63:05) Track list, play/pause, next/prev, stop, seek/progress, volume,
-    shuffle and loop (off / playlist / one track); the vinyl disc spins
-    in the panel, the mini player and the room while playing. Playback
-    continues while navigating (mini player bar on every view). Extra
-    direct stream URLs (mp3/ogg/radio) can be added in the player;
-    YouTube/embed links are saved but badged “Unsupported” (they cannot
-    play in-app). Sources, volume, loop/shuffle and the last track
-    persist in `settings.json`. Screenshots:
+    music”). There is no bundled soundtrack — paste a **YouTube link**
+    or a **direct audio URL** (mp3/ogg/m4a…) into the player and
+    MacNotes downloads the audio once to this Mac
+    (`music-user/` in the app-data folder), then plays it **fully
+    offline**. Track list, play/pause, next/prev, stop, seek/progress,
+    volume, shuffle and loop (off / playlist / one track); the vinyl
+    disc spins in the panel, the mini player and the room while
+    playing. Playback continues while navigating (mini player bar on
+    every view). Removing a track deletes its downloaded file;
+    Spotify/SoundCloud-style embed pages and playlist files cannot be
+    downloaded and are badged “Unsupported”. Links, volume,
+    loop/shuffle and the last track persist in `settings.json`;
+    downloaded files are excluded from library backups (they can be
+    re-downloaded from the saved links). Screenshots:
     `docs/shots/vinyl-room-light.png` / `vinyl-room-dark.png` /
     `vinyl-player.png` (regenerate with `node tools/render-vinyl-demo.js`).
     Everything except the AI tools works offline — no web fonts or CDN;
@@ -591,6 +581,12 @@ network, no key).
   notebook header stays on one row down to 900px; before/after audit
   screenshots `docs/shots/buttons-{before,after}-*.png` (regenerate
   with `node tools/render-buttons-demo.js [prefix]`).
+- **Unreleased:** focus music is now link-based — the bundled
+  soundtrack playlist and the separate music pack are removed
+  (their files are cleaned off the Mac on first launch). Paste a
+  YouTube link or a direct audio URL in the player; MacNotes
+  downloads it once and plays it offline. The gramophone, vinyl
+  crate and player UI are unchanged.
 - **0.7.5 (2026-12-13):** delta-update wiring fix — 0.7.4 shipped the
   per-file delta engine but the install path never called it, so
   updates silently took the light zip. 0.7.5 tries the delta first
@@ -728,42 +724,35 @@ Instead it updates itself from GitHub Releases:
    full zip — though that particular step still downloads the light
    zip once, per the note below; the delta asset is what an update
    **from** 0.7.5 of this size would download).
-   The focus-music soundtrack is
-   excluded from the bundle diff — it lives in the app-data cache
-   (`music/`, downloaded once as `MacNotes-music-pack-v1.zip` on light
-   installs, hash-verified per track) and is never re-downloaded for
-   an update; after that first download playback is fully offline.
-   Manifest format: `{ "format": 1, "version": "x.y.z", "files": [
+   Downloaded focus music lives outside the bundle
+   (`music-user/` in the app-data folder), so updates never touch or
+   re-download it. Manifest format:
+   `{ "format": 1, "version": "x.y.z", "files": [
    { "path": "Contents/…", "size": N, "sha256": "…", "mode": 420 },
-   { "path": "…", "type": "symlink", "target": "…" },
-   { "path": "…/renderer/music/….opus", …, "pack": "music" } ] }`
+   { "path": "…", "type": "symlink", "target": "…" } ] }`
    with bundle-relative paths; delta zip entries use the same paths.
 4. **Fallbacks** — if there is no delta for the installed version
    (skipped releases), the manifest is unreadable, the delta does not
    cover every differing file, or anything fails mid-apply (the
-   backup is restored first), the updater falls back to the **light
-   zip** (`MacNotes-<version>-arm64-mac-light.zip`, the app without
-   the soundtrack; bundled music is copied into the cache before the
-   swap), and then to the full zip. The zip swap keeps the current
+   backup is restored first), the updater falls back to the **app
+   zip** (older releases: the light zip first, then the full zip). The zip swap keeps the current
    app as a hidden `.MacNotes-backup-<date>.app` next to it until the
    new version has launched successfully, strips the quarantine flag,
    and relaunches. Any failure leaves the old app untouched or
    restores it, with a plain-language error. Your library data is
-   never part of the update, and the music cache is excluded from
+   never part of the update, and downloaded music is excluded from
    library backups. (The 0.7.3 → 0.7.4 transition used the light zip
    once, because 0.7.3 predates the delta updater and kept its code
    inside `app.asar`; 0.7.4 → 0.7.5 also uses the light zip once,
    because 0.7.4 shipped the delta engine but its install path never
    called it. From 0.7.5 on, updates are deltas with the light zip
    as fallback.)
-5. Manual fallback always works: download the full or light zip from
-   the release page, unzip, and replace `MacNotes.app` yourself. On a
-   light install with an empty music cache, open Focus music and press
-   **Download music pack** once.
+5. Manual fallback always works: download the app zip from the
+   release page, unzip, and replace `MacNotes.app` yourself. Your
+   downloaded music and saved links stay in the app-data folder.
 6. Release tooling: `node tools/build-release.js --prev-bundle
-   <previous MacNotes.app> --prev-version <x.y.z>` builds the full +
-   light zips, music pack, manifest and delta zip into `dist/` and
-   prints their sizes.
+   <previous MacNotes.app> --prev-version <x.y.z>` builds the app
+   zip, manifest and delta zip into `dist/` and prints their sizes.
 
 Screenshots: `docs/shots/updater-settings-light.png` /
 `updater-settings-dark.png` (regenerate with

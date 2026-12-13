@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/* MacNotes release builder — light + delta updates.
+/* MacNotes release builder — app zip + delta updates.
  *
  * Usage:
  *   node tools/build-release.js [--prev-bundle <MacNotes.app>]
@@ -7,14 +7,9 @@
  *                               [--skip-build]
  *
  * Produces in dist/:
- *   MacNotes-<v>-arm64-mac.zip          full app (music bundled,
- *                                       for fresh installs)
- *   MacNotes-<v>-arm64-mac-light.zip    app without renderer/music
- *                                       (in-app updater fallback;
- *                                       soundtrack stays in cache)
- *   MacNotes-music-pack-v<N>.zip        the soundtrack alone,
- *                                       downloaded once on light
- *                                       installs (hash-verified)
+ *   MacNotes-<v>-arm64-mac.zip          the app (no bundled music:
+ *                                       the player downloads the
+ *                                       owner's pasted links)
  *   MacNotes-<v>-manifest.json          every bundle file + sha256
  *   MacNotes-<v>-delta-from-<prev>.zip  only files whose hash
  *                                       changed since <prev>
@@ -31,7 +26,6 @@ const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const Updater = require('../main/updater.js');
-const MusicPack = require('../main/music-pack.js');
 
 const repo = path.join(__dirname, '..');
 const pkg = JSON.parse(fs.readFileSync(path.join(repo, 'package.json'), 'utf8'));
@@ -56,50 +50,7 @@ function sizeOf(file) { return fs.statSync(file).size; }
 
 async function buildBundles() {
   if (skipBuild) return;
-  // Full build (music bundled) -> dist/
   run('npx', ['electron-builder', '--mac', '--arm64', '--publish=never']);
-  // Light build (no renderer/music) -> dist-light/, same config
-  // otherwise. Generated config so package.json stays the source
-  // of truth for everything else.
-  const lightConfig = JSON.parse(JSON.stringify(pkg.build));
-  lightConfig.files = [...pkg.build.files, '!renderer/music/**'];
-  lightConfig.directories = { output: 'dist-light' };
-  lightConfig.artifactName = 'MacNotes-${version}-${arch}-mac-light.${ext}';
-  const lightConfigPath = path.join(repo, '.electron-builder-light.json');
-  fs.writeFileSync(lightConfigPath, JSON.stringify(lightConfig, null, 2));
-  try {
-    run('npx', ['electron-builder', '--mac', '--arm64', '--publish=never',
-      '--config', '.electron-builder-light.json']);
-  } finally {
-    fs.rmSync(lightConfigPath, { force: true });
-  }
-  const lightZip = path.join(repo, 'dist-light',
-    'MacNotes-' + version + '-arm64-mac-light.zip');
-  fs.copyFileSync(lightZip, path.join(dist, path.basename(lightZip)));
-}
-
-function verifyBundles(fullApp, lightApp) {
-  const fullMusic = path.join(fullApp, 'Contents', 'Resources', 'app', 'renderer', 'music');
-  const lightMusic = path.join(lightApp, 'Contents', 'Resources', 'app', 'renderer', 'music');
-  for (const t of MusicPack.TRACKS) {
-    if (!fs.existsSync(path.join(fullMusic, t.file))) {
-      throw new Error('full bundle is missing music track ' + t.file);
-    }
-    if (fs.existsSync(path.join(lightMusic, t.file))) {
-      throw new Error('light bundle still contains music track ' + t.file);
-    }
-  }
-  console.log('verified: full bundle has all ' + MusicPack.TRACKS.length +
-    ' tracks, light bundle has none');
-}
-
-function buildMusicPack() {
-  const out = path.join(dist, MusicPack.MUSIC_PACK_ASSET);
-  fs.rmSync(out, { force: true });
-  // Stored (no compression): .opus is already compressed.
-  run('zip', ['-0', '-q', '-X', '-r', out, 'music'],
-    { cwd: path.join(repo, 'renderer') });
-  return out;
 }
 
 async function buildManifest(fullApp) {
@@ -116,7 +67,6 @@ async function buildManifest(fullApp) {
         entry.sha256 = f.sha256;
         entry.mode = f.mode;
       }
-      if (p.startsWith(Updater.MUSIC_BUNDLE_PREFIX)) entry.pack = 'music';
       return entry;
     });
   const manifest = {
@@ -210,15 +160,11 @@ async function main() {
   fs.mkdirSync(dist, { recursive: true });
   await buildBundles();
   const fullApp = path.join(dist, 'mac-arm64', 'MacNotes.app');
-  const lightApp = path.join(repo, 'dist-light', 'mac-arm64', 'MacNotes.app');
-  if (fs.existsSync(lightApp)) verifyBundles(fullApp, lightApp);
-  const musicPack = buildMusicPack();
   const { manifest, out: manifestPath } = await buildManifest(fullApp);
   const delta = await buildDelta(fullApp, manifest);
   const fullZip = path.join(dist, 'MacNotes-' + version + '-arm64-mac.zip');
-  const lightZip = path.join(dist, 'MacNotes-' + version + '-arm64-mac-light.zip');
   console.log('\nrelease assets for v' + version + ':');
-  for (const f of [fullZip, lightZip, musicPack, manifestPath, delta && delta.out]) {
+  for (const f of [fullZip, manifestPath, delta && delta.out]) {
     if (f && fs.existsSync(f)) {
       console.log('  ' + path.basename(f) + '  ' + sizeOf(f) + ' bytes (' + mb(sizeOf(f)) + ')');
     }

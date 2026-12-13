@@ -18,7 +18,7 @@ const NAME_RE = /^macnotes-backup-(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})(-p
 const LEGACY_RE = /^macnotes-backup-(\d{4})-(\d{2})-(\d{2})\.zip$/;
 /* Local machine state / secrets: never restored over the live copies,
    matching exportLibraryZip's exclusions. */
-const PRESERVE = new Set(['updater-token.json', 'updater-pending.json', 'ai-config.json', 'music']);
+const PRESERVE = new Set(['updater-token.json', 'updater-pending.json', 'ai-config.json', 'music-user']);
 
 function pad(n) { return String(n).padStart(2, '0'); }
 

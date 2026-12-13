@@ -23,7 +23,6 @@ const fsp = require('fs/promises');
 const path = require('path');
 const crypto = require('crypto');
 const { execFile } = require('child_process');
-const MusicPack = require('./music-pack.js');
 
 const REPO = 'ashley8127/mac-notes';
 const API_BASE = 'https://api.github.com';
@@ -37,6 +36,17 @@ class UpdateError extends Error {
     this.name = 'UpdateError';
     this.code = code;
   }
+}
+
+async function sha256File(file) {
+  const hash = crypto.createHash('sha256');
+  await new Promise((resolve, reject) => {
+    const stream = fs.createReadStream(file);
+    stream.on('data', (chunk) => hash.update(chunk));
+    stream.on('end', resolve);
+    stream.on('error', reject);
+  });
+  return hash.digest('hex');
 }
 
 /* ---------------- versions ---------------- */
@@ -108,13 +118,11 @@ function notesSnippet(body, maxLen) {
   return text;
 }
 
-// Pick the downloadable macOS zip from a release's assets. Since
-// 0.7.4 a release carries several zips: the full app (music
-// bundled, for fresh installs), the light app (no music — the
-// soundtrack lives in the userData cache / music pack), a delta
-// zip and the music pack. The in-app updater prefers the light
-// zip for this arch and version; delta/music-pack zips never
-// qualify as the app zip. Falls back to the full zip.
+// Pick the downloadable macOS zip from a release's assets. A
+// release carries the app zip plus a delta zip and manifest;
+// delta zips (and the music-pack zip older releases shipped)
+// never qualify as the app zip. Older releases also carried a
+// "light" zip, which is still preferred when present.
 function isAppZipName(name) {
   const n = String(name || '').toLowerCase();
   return /\.zip$/i.test(n) && !/\.blockmap$/i.test(n) &&
@@ -135,8 +143,7 @@ function selectAsset(assets, opts) {
     if (version && name.includes(String(version).toLowerCase())) s += 4;
     if (name.startsWith('macnotes')) s += 2;
     if (name.includes('mac')) s += 1;
-    // Light (no bundled music) beats full: the soundtrack is kept
-    // in the userData cache and never re-downloaded for an update.
+    // Legacy light zip (older releases) beats the full zip.
     if (name.includes('light')) s += 32;
     // A zip for the other arch must not beat a generic one, light
     // or not.
@@ -199,14 +206,13 @@ function interpretRelease(release, currentVersion, arch) {
     checkedAt: new Date().toISOString(),
   };
   if (!isNewerVersion(latestVersion, currentVersion)) {
-    return { ...base, status: 'up-to-date', asset: null, delta: null, musicPack: null };
+    return { ...base, status: 'up-to-date', asset: null, delta: null };
   }
   return {
     ...base,
     status: 'update-available',
     asset: selectAsset(release.assets, { version: latestVersion, arch }),
     delta: selectDeltaAssets(release.assets, { version: latestVersion, currentVersion }),
-    musicPack: MusicPack.selectMusicPackAsset(release.assets),
   };
 }
 
@@ -597,7 +603,7 @@ async function stageAndSwap(opts) {
 /* ---------------- delta updates (per-file, hash-verified) ----------------
    Each release publishes MacNotes-<version>-manifest.json listing
    every file in MacNotes.app (path, size, sha256, mode; symlinks
-   with their target; soundtrack files flagged pack:"music") plus
+   with their target) plus
    MacNotes-<version>-delta-from-<previous>.zip holding only the
    files whose hash changed since that previous release.
    The updater downloads the manifest, hashes the installed bundle,
@@ -606,13 +612,10 @@ async function stageAndSwap(opts) {
    manifest, backs up the files it is about to touch, writes the
    new files (temp + rename), deletes removed files, and
    re-verifies. Any failure rolls back from the backup and the
-   caller falls back to the light/full zip swap. Music files are
-   excluded from the bundle diff: the soundtrack lives in the
-   userData cache (main/music-pack.js) and is never re-downloaded
-   for a code update. */
+   caller falls back to the zip swap. User-downloaded music lives
+   in userData, outside the bundle, so updates never touch it. */
 
 const MANIFEST_FORMAT = 1;
-const MUSIC_BUNDLE_PREFIX = 'Contents/Resources/app/renderer/music/';
 
 function isSafeBundlePath(p) {
   return typeof p === 'string' && p.length > 0 && p.length < 1024 &&
@@ -683,7 +686,7 @@ async function hashBundleFiles(rootDir, opts) {
         const st = await fsImpl.stat(abs);
         out.set(relPath, {
           type: 'file', size: st.size, mode: st.mode & 0o777,
-          sha256: await MusicPack.sha256File(abs),
+          sha256: await sha256File(abs),
         });
         if (onProgress && out.size % 200 === 0) {
           onProgress({ stage: 'checking-files', message: 'Checking installed files… (' + out.size + ')' });
@@ -696,16 +699,15 @@ async function hashBundleFiles(rootDir, opts) {
 }
 
 // Diff the installed bundle (hashBundleFiles map) against the new
-// manifest. Music-pack files and .DS_Store never take part: music
-// is managed in the cache, and a stray .DS_Store must not fail or
-// be deleted by an update.
+// manifest. A stray .DS_Store never takes part: it must not fail
+// or be deleted by an update. (Files the old bundled soundtrack
+// left in the bundle are ordinary deletions now.)
 function diffManifest(currentFiles, manifest) {
   const changed = [];   // in manifest, differs on disk (or missing)
   const deleted = [];   // on disk, no longer in manifest
   let unchanged = 0;
   const wanted = new Map();
   for (const f of manifest.files) {
-    if (f.pack === 'music' || f.path.startsWith(MUSIC_BUNDLE_PREFIX)) continue;
     wanted.set(f.path, f);
     const cur = currentFiles.get(f.path);
     const same = cur && cur.type === f.type &&
@@ -717,7 +719,6 @@ function diffManifest(currentFiles, manifest) {
   }
   for (const p of currentFiles.keys()) {
     if (wanted.has(p)) continue;
-    if (p.startsWith(MUSIC_BUNDLE_PREFIX)) continue;
     if (path.basename(p) === '.DS_Store') continue;
     deleted.push(p);
   }
@@ -786,7 +787,7 @@ async function applyDelta(opts) {
     const src = path.join(deltaDir, f.path);
     const st = await fsImpl.stat(src).catch(() => null);
     if (!st || !st.isFile() || st.size !== f.size ||
-        (await MusicPack.sha256File(src)) !== f.sha256) {
+        (await sha256File(src)) !== f.sha256) {
       throw new UpdateError('delta-incomplete',
         'The delta package does not contain a verified copy of ' + f.path +
         ', so MacNotes will use the regular update package instead.');
@@ -856,7 +857,7 @@ async function applyDelta(opts) {
         }
       } else {
         const st = await fsImpl.stat(abs).catch(() => null);
-        if (!st || st.size !== f.size || (await MusicPack.sha256File(abs)) !== f.sha256) {
+        if (!st || st.size !== f.size || (await sha256File(abs)) !== f.sha256) {
           throw new Error('file ' + f.path + ' did not verify after updating');
         }
       }
@@ -999,14 +1000,8 @@ async function performUpdate(opts) {
     progress({ stage: 'verifying', message: 'Verifying the new version…' });
     await verifyAppBundle(newAppPath, { expectedVersion: check.latestVersion, fsImpl });
 
-    // The incoming bundle may be the light build (no bundled
-    // music): copy the soundtrack into the userData cache first so
-    // it survives the swap and never needs re-downloading.
-    // Best-effort — the music-pack download is the fallback.
-    if (userDataDir) {
-      progress({ stage: 'installing', message: 'Keeping your focus music…' });
-      await MusicPack.migrateFromBundle(userDataDir, currentAppPath).catch(() => null);
-    }
+    // Downloaded user music lives in userData, outside the bundle,
+    // so the swap never touches it.
     progress({ stage: 'installing', message: 'Installing MacNotes ' + check.latestVersion + '…' });
     const { installedPath, backupPath } = await stageAndSwap({
       currentAppPath, newAppPath, copyImpl,
@@ -1190,7 +1185,6 @@ module.exports = {
   stageAndSwap,
   performUpdate,
   MANIFEST_FORMAT,
-  MUSIC_BUNDLE_PREFIX,
   isSafeBundlePath,
   selectDeltaAssets,
   parseManifest,

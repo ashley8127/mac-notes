@@ -153,7 +153,8 @@ contextBridge.exposeInMainWorld('macNotes', {
   },
   music: {
     getState: () => ipcRenderer.invoke('music:get-state'),
-    downloadPack: () => ipcRenderer.invoke('music:download-pack'),
+    download: (track) => ipcRenderer.invoke('music:download', track),
+    remove: (id) => ipcRenderer.invoke('music:remove', id),
     onProgress: (cb) => {
       const listener = (e, payload) => cb(payload);
       ipcRenderer.on('music:progress', listener);

@@ -1076,9 +1076,6 @@ function englishUiChecks() {
   // strings, and README lines. Excludes this harness itself (it holds
   // Vietnamese test patterns) and docs/TEST-REPORT.md (historical).
   check('english-ui: no Vietnamese diacritics in UI/default/demo strings + README', () => {
-    /* One narrow exemption: the owner's bundled playlist title is a
-       proper name (like user data), not UI copy. */
-    const OWNER_TRACK_TITLE = 'Playlist nhạc Trung remix x CORTIS';
     const offenders = [];
     for (const s of htmlStrings(readRepo('renderer/index.html'))) {
       if (hasVietnameseDiacritics(s.text)) {
@@ -1096,14 +1093,12 @@ function englishUiChecks() {
     ];
     for (const file of jsFiles) {
       for (const s of jsStringLiterals(readRepo(file))) {
-        if (s.text === OWNER_TRACK_TITLE) continue;
         if (hasVietnameseDiacritics(s.text)) {
           offenders.push(`${file}:${s.line}: ${JSON.stringify(s.text)}`);
         }
       }
     }
     readRepo('README.md').split('\n').forEach((line, i) => {
-      if (line.includes(OWNER_TRACK_TITLE)) return;
       if (hasVietnameseDiacritics(line)) {
         offenders.push(`README.md:${i + 1}: ${JSON.stringify(line.trim())}`);
       }
@@ -1856,7 +1851,9 @@ function musicChecks() {
       'music-mini', 'music-mini-play', 'music-mini-next', 'music-mini-stop']) {
       assert(htmlSrc.includes(`id="${id}"`), 'index.html missing #' + id);
     }
-    assert(htmlSrc.includes('Add a music source'), 'empty state missing');
+    assert(htmlSrc.includes('Add a music link'), 'empty state missing');
+    assert(htmlSrc.includes('Add &amp; download'), 'add & download button missing');
+    assert(!htmlSrc.includes('music-pack'), 'music pack UI still present');
     assert(htmlSrc.indexOf('music.js') < htmlSrc.indexOf('app.js'),
       'music.js must load before app.js');
     assert(appSrc.includes("zone === 'vinyl'") && appSrc.includes("openPanel('music')"),
@@ -1867,29 +1864,37 @@ function musicChecks() {
     return 'panel + body-level mini bar present and routed';
   });
 
-  check('music: source classification (audio vs youtube/embed/playlist/invalid)', () => {
+  check('music: link classification (youtube/direct download; embed/playlist/invalid explained)', () => {
     const kind = (u) => music._classifySource(u).kind;
-    assert(kind('https://example.com/lofi.mp3') === 'audio', 'mp3 not audio');
+    const msg = (u) => music._classifySource(u).message;
+    assert(kind('https://example.com/lofi.mp3') === 'audio' && !msg('https://example.com/lofi.mp3'),
+      'mp3 not downloadable audio');
     assert(kind('https://radio.example.com/stream') === 'audio', 'extensionless radio not audio');
     assert(kind('http://example.com/a.ogg?x=1') === 'audio', 'ogg not audio');
-    assert(kind('https://www.youtube.com/watch?v=abc') === 'youtube', 'youtube not flagged');
-    assert(kind('https://youtu.be/abc') === 'youtube', 'youtu.be not flagged');
+    assert(kind('https://www.youtube.com/watch?v=dQw4w9WgXcQ') === 'youtube' &&
+      !msg('https://www.youtube.com/watch?v=dQw4w9WgXcQ'), 'youtube video not downloadable');
+    assert(kind('https://youtu.be/dQw4w9WgXcQ') === 'youtube' &&
+      !msg('https://youtu.be/dQw4w9WgXcQ'), 'youtu.be not downloadable');
+    assert(kind('https://music.youtube.com/watch?v=dQw4w9WgXcQ') === 'youtube',
+      'music.youtube not youtube');
+    assert(music._youtubeVideoId('https://www.youtube.com/shorts/dQw4w9WgXcQ') === 'dQw4w9WgXcQ',
+      'shorts id not extracted');
+    assert(/single YouTube video/.test(msg('https://www.youtube.com/playlist?list=PLx')),
+      'youtube playlist should ask for a single video');
     assert(kind('https://open.spotify.com/playlist/abc') === 'embed', 'spotify not flagged');
     assert(kind('https://example.com/list.m3u8') === 'playlist', 'm3u8 not flagged');
     assert(kind('https://example.com/page.html') === 'embed', 'html page not flagged');
-    assert(kind('music/fountain-of-belleau-disc1.opus') === 'audio', 'bundled track not audio');
+    assert(kind('file:///Users/x/music-user/src-1.webm') === 'audio', 'downloaded file not audio');
     assert(kind('not a url') === 'invalid', 'garbage not invalid');
     assert(kind('ftp://example.com/a.mp3') === 'invalid', 'ftp not invalid');
-    assert(/direct audio stream/.test(music._classifySource('https://youtu.be/abc').message),
-      'youtube message should point at direct streams');
-    return 'mp3/ogg/radio play; youtube/embed/playlist/invalid explained';
+    return 'youtube + direct audio download; playlist/embed/invalid explained';
   });
 
   check('music: normalize + formatTime + titleFromUrl helpers', () => {
     const n = music._normalizeMusic({
       sources: [
-        { id: 'a', title: ' Lofi ', url: 'https://example.com/lofi-beats.mp3' },
-        { id: 'b', title: '', url: 'https://radio.example.com/jazz' },
+        { id: 'a', title: ' Lofi ', url: 'https://example.com/lofi-beats.mp3', duration: 213.4 },
+        { id: 'b', title: '', url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' },
         { id: 'c', title: 'bad', url: 'javascript:alert(1)' },
         'junk',
       ],
@@ -1897,9 +1902,11 @@ function musicChecks() {
     });
     assert(n.sources.length === 2, 'bad sources kept: ' + JSON.stringify(n.sources));
     assert(n.sources[0].title === 'Lofi', 'title not trimmed');
-    assert(n.sources[1].title === 'jazz', 'derived title = ' + n.sources[1].title);
+    assert(n.sources[0].duration === 213, 'duration not kept: ' + n.sources[0].duration);
+    assert(n.sources[1].title === '', 'empty title should wait for the downloaded title');
+    assert(music._titleFromUrl(n.sources[1].url) === 'YouTube video', 'youtube fallback title wrong');
     assert(n.volume === 1, 'volume not clamped: ' + n.volume);
-    assert(n.lastTrackId === 'missing', 'lastTrackId should pass through for bundled ids');
+    assert(n.lastTrackId === 'missing', 'lastTrackId should pass through');
     assert(n.loop === 'off' && n.shuffle === false, 'loop/shuffle defaults wrong');
     const n2 = music._normalizeMusic({ loop: 'one', shuffle: true });
     assert(n2.loop === 'one' && n2.shuffle === true, 'loop/shuffle not kept');
@@ -1922,15 +1929,16 @@ function musicChecks() {
       storage.saveSettings(tmp, { autoBackup: true });
       const saved = storage.saveSettings(tmp, { music: {
         sources: [
-          { id: 's1', title: 'Lofi radio', url: 'https://radio.example.com/lofi' },
-          { id: 's2', title: 'YT', url: 'https://www.youtube.com/watch?v=abc' },
+          { id: 's1', title: 'Lofi radio', url: 'https://radio.example.com/lofi', duration: 3600 },
+          { id: 's2', title: 'YT', url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', duration: 213 },
           { id: 's3', title: 'bad', url: 'file:///etc/passwd' },
         ],
-        volume: 0.35, lastTrackId: 'bundled-fountain', loop: 'all', shuffle: true,
+        volume: 0.35, lastTrackId: 's2', loop: 'all', shuffle: true,
       } });
       assert(saved.autoBackup === true, 'music patch clobbered other settings');
       assert(saved.music.sources.length === 2, 'non-http source kept');
-      assert(saved.music.volume === 0.35 && saved.music.lastTrackId === 'bundled-fountain' &&
+      assert(saved.music.volume === 0.35 && saved.music.lastTrackId === 's2' &&
+             saved.music.sources[1].duration === 213 &&
              saved.music.loop === 'all' && saved.music.shuffle === true,
         'volume/last track/loop/shuffle not saved: ' + JSON.stringify(saved.music));
       const back = storage.getSettings(tmp);
@@ -1945,31 +1953,29 @@ function musicChecks() {
     }
   });
 
-  check('music: bundled soundtrack on disk, offline, unique, under the 260MB cap', () => {
-    const tracks = music._bundledTracks;
-    assert(Array.isArray(tracks) && tracks.length >= 4, 'bundled track list too small');
-    let total = 0;
-    for (const t of tracks) {
-      const file = path.join(repoRoot, 'renderer', t.url);
-      assert(fs.existsSync(file), 'bundled track missing on disk: ' + t.url);
-      const size = fs.statSync(file).size;
-      assert(size > 100000, 'bundled track suspiciously small: ' + t.url + ' ' + size);
-      total += size;
-      assert(t.duration > 0 && t.title && t.album, 'bundled track metadata incomplete: ' + t.id);
-    }
-    assert(total <= 260 * 1024 * 1024,
-      'bundled audio ' + (total / 1048576).toFixed(1) + 'MB exceeds the 260MB cap');
-    const ids = tracks.map((t) => t.id);
-    const urls = tracks.map((t) => t.url);
-    const titles = tracks.map((t) => t.title);
-    assert(new Set(ids).size === ids.length &&
-      new Set(urls).size === urls.length &&
-      new Set(titles).size === titles.length,
-      'duplicate bundled track id/url/title');
-    assert(ids.includes('bundled-chinese-remix-cortis') &&
-      ids.includes('bundled-calm-genshin'),
-      'owner-added bundled tracks missing');
-    return tracks.length + ' bundled tracks, ' + (total / 1048576).toFixed(1) + 'MB total';
+  check('music: no bundled playlist or music pack; user links only', () => {
+    assert(!music._bundledTracks, 'renderer still ships a bundled track list');
+    assert(!fs.existsSync(path.join(repoRoot, 'renderer', 'music')),
+      'renderer/music (packaged playlist) still in the repo');
+    assert(!fs.existsSync(path.join(repoRoot, 'main', 'music-pack.js')),
+      'main/music-pack.js still in the repo');
+    const musicSrc = readRepo('renderer/music.js');
+    assert(!musicSrc.includes('BUNDLED_TRACKS') && !musicSrc.includes('downloadPack'),
+      'renderer still references the bundled playlist / pack');
+    const mainSrc = readRepo('main.js');
+    assert(mainSrc.includes("require('./main/user-music.js')") &&
+      mainSrc.includes("'music:download'") && mainSrc.includes("'music:remove'") &&
+      mainSrc.includes('cleanupOldPack'),
+      'main.js does not wire user-music download/remove/cleanup');
+    const preloadSrc = readRepo('preload.js');
+    assert(preloadSrc.includes("ipcRenderer.invoke('music:download'") &&
+      preloadSrc.includes("ipcRenderer.invoke('music:remove'") &&
+      !preloadSrc.includes('download-pack'),
+      'preload music bridge wrong');
+    const buildSrc = readRepo('tools/build-release.js');
+    assert(!buildSrc.includes('music-pack') && !buildSrc.includes('MusicPack'),
+      'release builder still builds a music pack');
+    return 'packaged playlist + pack gone; paste-link download wired end to end';
   });
 
   check('music: loop/shuffle + spinning vinyl wiring', () => {
@@ -3144,11 +3150,11 @@ async function updaterChecks() {
       'delta for a skipped version must not be offered');
     const check = Updater.interpretRelease(fakeRelease('v0.7.4', assets), '0.7.3', 'arm64');
     assert(check.asset.id === 2 && check.delta.delta.id === 3 &&
-      check.musicPack && check.musicPack.id === 4, JSON.stringify(check));
-    return 'light > full; delta+manifest paired by base version; music pack separate';
+      !('musicPack' in check), JSON.stringify(check));
+    return 'light > full; delta+manifest paired by base version; no music pack';
   });
 
-  await check('updater: delta diff hashes bundle, skips music, apply+delete+verify', async () => {
+  await check('updater: delta diff hashes bundle, deletes old bundled music, apply+verify', async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-delta-'));
     try {
       const app = path.join(tmp, 'MacNotes.app');
@@ -3171,8 +3177,6 @@ async function updaterChecks() {
           { path: 'Contents/Resources/app/main.js', size: 8, sha256: sha('new code'), mode: 0o644 },
           { path: 'Contents/Resources/app/added.js', size: 5, sha256: sha('added'), mode: 0o644 },
           { path: 'Contents/Resources/app/link.js', type: 'symlink', target: 'added.js' },
-          { path: 'Contents/Resources/app/renderer/music/track.opus', size: 999,
-            sha256: sha('different music'), pack: 'music' },
         ],
       }), '0.7.4');
       const current = await Updater.hashBundleFiles(app);
@@ -3184,7 +3188,8 @@ async function updaterChecks() {
       ]), 'changed = ' + JSON.stringify(changedPaths));
       assert(diff.deleted.includes('Contents/Resources/app/gone.js') &&
         diff.deleted.includes('Contents/marker.txt'), 'deleted = ' + JSON.stringify(diff.deleted));
-      assert(!diff.deleted.some((p) => p.includes('music')), 'music file in deleted');
+      assert(diff.deleted.includes('Contents/Resources/app/renderer/music/track.opus'),
+        'old bundled music file must be deleted by the delta');
       const deltaDir = path.join(tmp, 'delta');
       fs.mkdirSync(path.join(deltaDir, 'Contents', 'Resources', 'app'), { recursive: true });
       fs.writeFileSync(path.join(deltaDir, 'Contents', 'Info.plist'), plist);
@@ -3193,13 +3198,13 @@ async function updaterChecks() {
       const backupDir = path.join(tmp, '.update-backup-test');
       const res = await Updater.applyDelta({
         currentAppPath: app, manifest, diff, deltaDir, backupDir });
-      assert(res.changedFiles === 4 && res.deletedFiles === 2, JSON.stringify(res));
+      assert(res.changedFiles === 4 && res.deletedFiles === 3, JSON.stringify(res));
       assert(fs.readFileSync(path.join(codeDir, 'main.js'), 'utf8') === 'new code', 'main.js not updated');
       assert(fs.readFileSync(path.join(codeDir, 'added.js'), 'utf8') === 'added', 'added.js missing');
       assert(!fs.existsSync(path.join(codeDir, 'gone.js')), 'gone.js not deleted');
       assert(fs.readlinkSync(path.join(codeDir, 'link.js')) === 'added.js', 'symlink not updated');
-      assert(fs.readFileSync(path.join(codeDir, 'renderer', 'music', 'track.opus'), 'utf8') === 'music bytes',
-        'music file touched by delta');
+      assert(!fs.existsSync(path.join(codeDir, 'renderer', 'music', 'track.opus')),
+        'old bundled music file survived the delta');
       assert(fs.readFileSync(path.join(backupDir, 'Contents', 'Resources', 'app', 'main.js'), 'utf8') === 'old code',
         'backup does not hold the old file');
       // Rollback restores the pre-delta bundle exactly.
@@ -3208,7 +3213,9 @@ async function updaterChecks() {
       assert(!fs.existsSync(path.join(codeDir, 'added.js')), 'rollback kept added.js');
       assert(fs.existsSync(path.join(codeDir, 'gone.js')), 'rollback lost gone.js');
       assert(fs.readlinkSync(path.join(codeDir, 'link.js')) === 'main.js', 'rollback symlink');
-      return 'diff/apply/delete/symlink/music-skip/verify/rollback all exact';
+      assert(fs.readFileSync(path.join(codeDir, 'renderer', 'music', 'track.opus'), 'utf8') === 'music bytes',
+        'rollback did not restore the deleted music file');
+      return 'diff/apply/delete/symlink/old-music-delete/verify/rollback all exact';
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
@@ -3249,56 +3256,138 @@ async function updaterChecks() {
     }
   });
 
-  await check('music pack: manifest matches disk, migrate + install verify hashes', async () => {
-    const MusicPack = require(path.join(repoRoot, 'main', 'music-pack.js'));
-    const music = require(path.join(repoRoot, 'renderer', 'music.js'));
-    const rendererFiles = music._bundledTracks.map((t) => t.url.split('/').pop()).sort();
-    const packFiles = MusicPack.TRACKS.map((t) => t.file).sort();
-    assert(JSON.stringify(rendererFiles) === JSON.stringify(packFiles),
-      'renderer tracks != music-pack manifest');
-    for (const t of MusicPack.TRACKS) {
-      const file = path.join(repoRoot, 'renderer', 'music', t.file);
-      assert(fs.statSync(file).size === t.size, t.file + ' size drifted from manifest');
-    }
-    // Hash-verify one small track end to end (the rest are size-checked).
-    const small = MusicPack.TRACKS.slice().sort((a, b) => a.size - b.size)[0];
-    assert(await MusicPack.verifyTrackFile(
-      path.join(repoRoot, 'renderer', 'music', small.file), small), 'small track hash mismatch');
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-musicpack-'));
+  await check('user music: youtube + direct download to disk, offline state, remove, old-pack cleanup', async () => {
+    const UserMusic = require(path.join(repoRoot, 'main', 'user-music.js'));
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-usermusic-'));
     try {
-      // Fake bundle with one real track + the rest absent: migration
-      // copies what exists, reports the rest, never throws.
-      const bundle = path.join(tmp, 'MacNotes.app');
-      const musicDir = path.join(bundle, 'Contents', 'Resources', 'app', 'renderer', 'music');
-      fs.mkdirSync(musicDir, { recursive: true });
-      fs.copyFileSync(path.join(repoRoot, 'renderer', 'music', small.file),
-        path.join(musicDir, small.file));
       const userData = path.join(tmp, 'userData');
-      const mig = await MusicPack.migrateFromBundle(userData, bundle);
-      assert(mig.copied.includes(small.file) && mig.missing.length === MusicPack.TRACKS.length - 1,
-        JSON.stringify(mig));
-      const state = MusicPack.packState(userData, null, bundle);
-      const smallState = state.tracks.find((t) => t.file === small.file);
-      assert(smallState.source === 'cache' && /^file:\/\//.test(smallState.url),
-        'cached track not resolved from cache: ' + JSON.stringify(smallState));
-      assert(state.ready === false && state.missingBytes > 0, 'pack should be incomplete');
-      // A corrupt pack install is rejected and the cache keeps the good track.
-      const extract = path.join(tmp, 'extract');
-      fs.mkdirSync(path.join(extract, 'music'), { recursive: true });
-      fs.writeFileSync(path.join(extract, 'music', MusicPack.TRACKS[0].file), 'corrupt');
-      let err = null;
-      try { await MusicPack.installExtractedPack(extract, userData); } catch (e) { err = e; }
-      assert(err && /corrupt|missing/.test(err.message), 'corrupt pack accepted');
-      assert(fs.existsSync(path.join(userData, 'music', small.file)), 'good cached track lost');
-      // Backup zips must not swallow the 227 MB cache.
+      // Fake network: innertube player answer + ranged audio bytes
+      // for YouTube; a plain mp3 response for the direct link.
+      const ytBytes = Buffer.alloc(2500000, 7); // > 2 range chunks
+      const mp3Bytes = Buffer.from('fake mp3 bytes for the harness');
+      const ranges = [];
+      const fakeFetch = async (url, opts) => {
+        if (String(url).includes('youtubei/v1/player')) {
+          return {
+            ok: true, status: 200,
+            json: async () => ({
+              playabilityStatus: { status: 'OK' },
+              videoDetails: { title: 'Harness Song', lengthSeconds: '213' },
+              streamingData: { adaptiveFormats: [
+                { mimeType: 'audio/mp4; codecs="mp4a.40.2"', bitrate: 130000,
+                  contentLength: String(ytBytes.length),
+                  url: 'https://audio.example.com/yt-audio' },
+                { mimeType: 'video/mp4', bitrate: 900000, url: 'https://audio.example.com/v' },
+              ] },
+            }),
+          };
+        }
+        if (String(url).includes('yt-audio')) {
+          const range = opts && opts.headers && opts.headers.Range;
+          assert(range, 'youtube audio must be fetched with Range chunks');
+          ranges.push(range);
+          const m = /bytes=(\d+)-(\d+)/.exec(range);
+          const slice = ytBytes.subarray(Number(m[1]), Number(m[2]) + 1);
+          return {
+            ok: true, status: 206,
+            headers: { get: (h) => (h === 'content-length' ? String(slice.length) : null) },
+            body: (async function* () { yield slice; })(),
+          };
+        }
+        if (String(url).includes('song.mp3')) {
+          return {
+            ok: true, status: 200,
+            headers: { get: (h) => (h === 'content-type' ? 'audio/mpeg'
+              : h === 'content-length' ? String(mp3Bytes.length) : null) },
+            body: (async function* () { yield mp3Bytes; })(),
+          };
+        }
+        if (String(url).includes('page.html')) {
+          return {
+            ok: true, status: 200,
+            headers: { get: (h) => (h === 'content-type' ? 'text/html' : null) },
+            body: (async function* () { yield Buffer.from('<html>'); })(),
+          };
+        }
+        throw new Error('unexpected fetch ' + url);
+      };
+      let lastPercent = null;
+      const yt = await UserMusic.downloadTrack(userData,
+        { id: 'src-yt', url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' },
+        { fetchImpl: fakeFetch, onProgress: (p) => { lastPercent = p.percent; } });
+      assert(yt.title === 'Harness Song' && yt.duration === 213 && yt.size === ytBytes.length,
+        'youtube download wrong: ' + JSON.stringify(yt));
+      assert(ranges.length === 3, 'expected 3 range chunks, got ' + ranges.join(','));
+      assert(lastPercent === 100, 'progress did not reach 100: ' + lastPercent);
+      const ytFile = path.join(userData, 'music-user', yt.file);
+      assert(fs.readFileSync(ytFile).equals(ytBytes), 'downloaded youtube bytes differ');
+      assert(/^file:\/\//.test(yt.url), 'offline file url missing');
+
+      const direct = await UserMusic.downloadTrack(userData,
+        { id: 'src-mp3', url: 'https://example.com/song.mp3' },
+        { fetchImpl: fakeFetch });
+      assert(direct.file === 'src-mp3.mp3' && direct.size === mp3Bytes.length,
+        'direct download wrong: ' + JSON.stringify(direct));
+      const state = UserMusic.state(userData, {});
+      assert(state.tracks['src-yt'] && state.tracks['src-mp3'],
+        'downloaded state missing tracks: ' + JSON.stringify(state));
+
+      // Re-adding an already-downloaded track does not re-download.
+      const again = await UserMusic.downloadTrack(userData,
+        { id: 'src-yt', url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' },
+        { fetchImpl: async () => { throw new Error('must not fetch'); } });
+      assert(again.alreadyDownloaded === true, 'already-downloaded not short-circuited');
+
+      // Bad links are rejected with a plain reason, nothing saved.
+      for (const [url, pattern] of [
+        ['https://www.youtube.com/playlist?list=PLx', /single YouTube video/],
+        ['https://example.com/page.html', /not an audio file/],
+        ['ftp://example.com/a.mp3', /http\(s\)/],
+      ]) {
+        let err = null;
+        try {
+          await UserMusic.downloadTrack(userData, { id: 'src-bad', url },
+            { fetchImpl: fakeFetch });
+        } catch (e) { err = e; }
+        assert(err && pattern.test(err.message),
+          'bad link accepted or wrong error: ' + url + ' -> ' + (err && err.message));
+      }
+      assert(!UserMusic.state(userData, {}).tracks['src-bad'], 'bad download left a file');
+
+      // Removing a track deletes its downloaded file.
+      await UserMusic.removeTrack(userData, 'src-yt');
+      assert(!fs.existsSync(ytFile), 'removed track file still on disk');
+      assert(!UserMusic.state(userData, {}).tracks['src-yt'], 'removed track still in state');
+
+      // Old packaged soundtrack: cache copies + bundle copies are
+      // removed, unrelated files are left alone.
+      const cacheDir = path.join(userData, 'music');
+      fs.mkdirSync(cacheDir, { recursive: true });
+      fs.writeFileSync(path.join(cacheDir, 'calm-genshin-ost.opus'), 'old');
+      fs.writeFileSync(path.join(cacheDir, 'keep-me.txt'), 'keep');
+      const bundle = path.join(tmp, 'MacNotes.app');
+      const bundleMusic = path.join(bundle, 'Contents', 'Resources', 'app',
+        'renderer', 'music');
+      fs.mkdirSync(bundleMusic, { recursive: true });
+      fs.writeFileSync(path.join(bundleMusic, 'undertale-piano-rain.opus'), 'old');
+      const cleaned = await UserMusic.cleanupOldPack(userData, bundle);
+      assert(cleaned.removed.includes('calm-genshin-ost.opus') &&
+        cleaned.removed.includes('bundle/undertale-piano-rain.opus'),
+        'old pack not cleaned: ' + JSON.stringify(cleaned));
+      assert(fs.existsSync(path.join(cacheDir, 'keep-me.txt')), 'cleanup touched other files');
+      assert(fs.existsSync(path.join(userData, 'music-user', 'src-mp3.mp3')),
+        'cleanup touched downloaded user music');
+
+      // Backup zips must not swallow downloaded user music.
       const storage = require(path.join(repoRoot, 'main', 'storage.js'));
       fs.mkdirSync(path.join(userData, 'bookcases'), { recursive: true });
       const zipPath = path.join(tmp, 'backup.zip');
       storage.exportLibraryZip(userData, zipPath);
       const listing = require('child_process')
         .execFileSync('unzip', ['-Z1', zipPath], { encoding: 'utf8' });
-      assert(!listing.includes('.opus'), 'music cache leaked into library backup');
-      return 'manifest in sync; migrate/cache/corrupt-pack/backup-exclusion verified';
+      assert(!listing.includes('music-user') && !listing.includes('.mp3'),
+        'downloaded music leaked into library backup');
+      return 'youtube range-download + direct download offline; remove + old-pack cleanup exact';
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
@@ -3328,7 +3417,7 @@ async function updaterChecks() {
   // Regression pin (0.7.4 shipped performDeltaUpdate with no caller,
   // so installs silently took the light zip): installUpdateInner in
   // main.js must actually try the delta first and fall back to the
-  // zip swap with userDataDir (music-cache migration) on failure.
+  // zip swap with userDataDir on failure.
   check('updater: main.js wires performDeltaUpdate with zip fallback', () => {
     const mainJs = readRepo('main.js');
     const start = mainJs.indexOf('async function installUpdateInner()');
@@ -3345,8 +3434,8 @@ async function updaterChecks() {
     assert(zipCall > deltaCall,
       'performUpdate fallback must come after the delta attempt');
     assert(body.slice(zipCall, zipCall + 400).includes('userDataDir: getBaseDir()'),
-      'performUpdate fallback lacks userDataDir: getBaseDir() (music migration)');
-    return 'delta tried first when offered; zip fallback keeps music cache';
+      'performUpdate fallback lacks userDataDir: getBaseDir()');
+    return 'delta tried first when offered; zip fallback wired';
   });
 }
 
