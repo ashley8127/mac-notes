@@ -1653,7 +1653,6 @@
     R(3, 196, 28, 6, dark ? '#A63D57' : '#C92A42');
     outline(3, 196, 28, 6, '#8A1F30');
     R(3, 196, 28, 1, '#E88CA0'); R(4, 201, 26, 1, 'rgba(90,20,35,0.45)');
-    R(9, 199, 16, 1, 'rgba(94,61,32,0.55)'); // soil shadow inside rim
     for (var r = 0; r < 18; r++) {
       var pw = 26 - Math.floor(r * 0.55), x0 = 4 + Math.floor(r * 0.28);
       R(x0, 202 + r, pw, 1, r < 3 ? '#B02338' : (dark ? '#8A1F30' : '#A61E35'));
@@ -1703,7 +1702,7 @@
         rand() > 0.5 ? pineL : pineD);
     }
     // blue garland swags (design 2)
-    [[126, 6], [148, 10], [170, 13], [190, 15]].forEach(function (g) {
+    [[126, 5], [148, 8], [170, 11], [190, 13]].forEach(function (g) {
       for (var gx = -g[1]; gx <= g[1]; gx++) {
         var gy = g[0] + Math.round(8 * (1 - (gx / g[1]) * (gx / g[1])));
         R(17 + gx, gy, 1, 3, '#2F5E9E');
@@ -1781,9 +1780,9 @@
     R(1, 209, 7, 10, '#4E7AB1'); outline(1, 209, 7, 10, '#2F4E73');
     R(4, 209, 1, 10, '#FFE9A8'); R(1, 212, 7, 1, '#FFE9A8');
     bow(4, 207);
-    R(27, 196, 7, 9, '#E9C46A'); outline(27, 196, 7, 9, '#B8860B');
-    R(30, 196, 1, 9, '#D6455B'); R(27, 199, 7, 1, '#D6455B');
-    bow(30, 194);
+    R(27, 199, 7, 9, '#E9C46A'); outline(27, 199, 7, 9, '#B8860B');
+    R(30, 199, 1, 9, '#D6455B'); R(27, 202, 7, 1, '#D6455B');
+    bow(30, 197);
   }
   function pumpkin(cx, cy, r) {
     ellipse(cx, cy, r, Math.round(r * 0.82), '#F08C00');
