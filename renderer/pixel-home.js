@@ -1605,52 +1605,184 @@
       px(x + 10, y + dy - 2, '#FFE9A8');
     });
   }
+  /* Owner-picked design 2 (13/12): tall, airy kumquat — visible
+     branching trunk, sparse leaf clusters, shaded oranges along the
+     branches, red patterned pot. */
   function drawKumquat(step) {
-    ellipse(17, 222, 16, 3, 'rgba(90,45,30,0.25)');
-    line(17, 200, 17, 172, '#6E4525', 3);
-    line(17, 186, 7, 172, '#6E4525', 2);
-    line(17, 184, 27, 170, '#6E4525', 2);
     var sway = (step % 6 < 3) ? 0 : 1;
-    ellipse(17 + sway, 160, 17, 15, '#2E7D4F');
-    ellipse(8 + sway, 168, 10, 9, '#35965F');
-    ellipse(26 + sway, 166, 10, 10, '#277A49');
-    ellipse(17 + sway, 150, 11, 9, '#3FA866');
-    var rand = seedRand('kumquat');
-    for (var i = 0; i < 16; i++) {
-      var fx = 4 + Math.floor(rand() * 27) + sway;
-      var fy = 146 + Math.floor(rand() * 30);
-      circle(fx, fy, 3, '#F08C00');
-      px(fx - 1, fy - 1, '#FFD8A8');
+    var dark = isDark();
+    var bark = dark ? '#5A3A22' : '#7A4A28', barkHi = dark ? '#7A5636' : '#9C6B3F';
+    var leafD = dark ? '#1F5C3A' : '#277A49', leaf = dark ? '#2E7D4F' : '#35965F';
+    var leafL = dark ? '#3FA866' : '#57B877';
+    contactShadow(17, 222, 16);
+    // branching trunk, drawn back-to-front
+    line(17, 202, 17, 112, bark, 3);
+    line(16, 202, 16, 118, barkHi, 1);
+    var branches = [
+      [17, 188, 4, 176], [17, 182, 30, 168], [17, 170, 5, 156],
+      [17, 162, 29, 148], [17, 150, 8, 136], [17, 142, 27, 128],
+      [17, 130, 11, 118], [17, 122, 24, 110]
+    ];
+    branches.forEach(function (b) {
+      line(b[0], b[1], b[2] + sway, b[3], bark, 2);
+      line(b[0], b[1] - 1, b[2] + sway, b[3] - 1, barkHi, 1);
+    });
+    // sparse leaf clusters at branch ends + along the leader
+    function cluster(cx, cy, r) {
+      // small oval leaves fanned along the branch, not one flat blob
+      [[-3,1],[0,-2],[3,1],[-2,-3],[2,-3],[0,2]].forEach(function (o, i) {
+        ellipse(cx + o[0], cy + o[1], 3, 2, i % 3 === 0 ? leafL : (i % 2 ? leaf : leafD));
+      });
+      px(cx - 4, cy - 1, leafD); px(cx + 4, cy - 1, leaf);
     }
-    // red-and-gold pot with a lucky diamond
-    R(4, 198, 26, 5, '#C92A42'); outline(4, 198, 26, 5, '#8A1F30');
-    for (var r = 0; r < 17; r++) R(6 + Math.floor(r / 6), 203 + r, 22 - Math.floor(r / 3), 1, '#B02338');
-    px(17, 207, '#FFE9A8'); R(15, 208, 5, 3, '#FFE9A8'); px(17, 212, '#FFE9A8');
-    px(17, 209, '#C92A42');
+    [[7,174,5],[28,166,5],[8,154,5],[27,146,5],[10,134,4],[26,126,4],
+     [12,116,4],[23,108,4],[17,104,4],[12,160,4],[23,178,4],[13,142,4]
+    ].forEach(function (c) { cluster(c[0] + sway, c[1], c[2]); });
+    // shaded oranges hanging along the branches (design 2)
+    function orange(cx, cy) {
+      circle(cx, cy, 3, dark ? '#C96A00' : '#E67700');
+      circle(cx, cy, 2, '#F08C00');
+      px(cx - 1, cy - 1, '#F59F00'); px(cx - 1, cy - 2, '#FFE8CC');
+      px(cx + 2, cy + 2, '#D96C00');
+      px(cx, cy - 3, leafD); px(cx + 1, cy - 3, leaf);
+    }
+    [[8,182],[25,176],[10,164],[24,156],[12,146],[23,138],[14,126],
+     [21,118],[17,110],[7,192],[28,188],[15,172],[20,160]
+    ].forEach(function (o) { orange(o[0] + sway, o[1]); });
+    // red terracotta pot, flared rim + gold pattern band (design 2)
+    R(3, 196, 28, 6, dark ? '#A63D57' : '#C92A42');
+    outline(3, 196, 28, 6, '#8A1F30');
+    R(3, 196, 28, 1, '#E88CA0'); R(4, 201, 26, 1, 'rgba(90,20,35,0.45)');
+    for (var r = 0; r < 18; r++) {
+      var pw = 26 - Math.floor(r * 0.55), x0 = 4 + Math.floor(r * 0.28);
+      R(x0, 202 + r, pw, 1, r < 3 ? '#B02338' : (dark ? '#8A1F30' : '#A61E35'));
+      R(x0, 202 + r, 3, 1, 'rgba(255,205,215,0.35)');
+      R(x0 + pw - 4, 202 + r, 4, 1, 'rgba(70,12,25,0.45)');
+    }
+    // gold fret pattern + centre motif
+    R(6, 205, 22, 1, '#E9C46A'); R(6, 210, 22, 1, '#E9C46A');
+    for (var gx = 7; gx < 26; gx += 4) {
+      R(gx, 206, 1, 4, '#E9C46A'); R(gx, 208, 3, 1, '#FFE9A8');
+    }
+    px(17, 212, '#FFE9A8'); R(15, 213, 5, 2, '#E9C46A'); px(17, 216, '#FFE9A8');
+    R(9, 219, 16, 2, '#8A1F30');
   }
+  /* Owner-picked design 2 (13/12): full conical pine, blue garland
+     swags with red bows, gold bells, candy canes, snowflakes, gold
+     star, red patterned pot with gifts at the base. */
   function drawPineTree(step) {
-    ellipse(17, 222, 16, 3, 'rgba(90,45,30,0.25)');
-    R(14, 204, 7, 10, '#6E4525');
-    [[18, 138, 7], [18, 156, 11], [18, 176, 14], [18, 196, 16]].forEach(function (tier) {
-      for (var r = 0; r < 16; r++) {
-        var half = Math.floor(tier[2] * (r + 2) / 17);
-        R(tier[0] - half, tier[1] + r, half * 2 + 1, 1, r % 5 === 4 ? '#277A49' : '#2E7D4F');
+    var dark = isDark();
+    var pineD = dark ? '#1F5C3A' : '#277A49', pine = dark ? '#2E7D4F' : '#2E8B57';
+    var pineL = dark ? '#3FA866' : '#57B877';
+    contactShadow(17, 222, 17);
+    R(15, 192, 5, 12, '#6E4525'); R(15, 192, 2, 12, '#8A5A33');
+    // layered conical foliage with scalloped tier edges + shading
+    var tiers = [[114, 7], [130, 11], [148, 14], [166, 16], [184, 17]];
+    tiers.forEach(function (tier, ti) {
+      var top = tier[0], maxHalf = tier[1], rows = 20;
+      for (var r = 0; r < rows; r++) {
+        var half = Math.max(2, Math.round(maxHalf * (0.38 + 0.62 * r / (rows - 1))));
+        var y = top + r;
+        R(17 - half, y, half * 2 + 1, 1, r % 6 === 5 ? pineD : pine);
+        R(17 - half, y, Math.max(1, Math.floor(half / 2)), 1, pineL); // lit left
+        R(17 + half - 2, y, 3, 1, pineD);                              // shaded right
+      }
+      // scalloped skirt at the tier base
+      for (var sx = 17 - maxHalf; sx <= 17 + maxHalf; sx += 4) {
+        ellipse(sx, top + rows - 1, 3, 2, ti % 2 ? pine : pineD);
+        px(sx - 1, top + rows - 2, pineL);
       }
     });
-    // ornaments + twinkling lights + star
-    var cols = ['#D6455B', '#E9C46A', '#B7D4EE', '#F2A7BC'];
-    var rand = seedRand('pine');
-    for (var i = 0; i < 18; i++) {
-      var oy = 146 + Math.floor(rand() * 58);
-      var spread = 4 + (oy - 140) / 4;
-      var ox = 18 + Math.floor((rand() * 2 - 1) * spread);
-      ctx.globalAlpha = ((step + i) % 4 < 2) ? 1 : 0.45;
-      circle(ox, oy, 2, cols[i % cols.length]);
+    // needle sparkle
+    var rand = seedRand('pine2');
+    for (var i = 0; i < 26; i++) {
+      var ny = 118 + Math.floor(rand() * 78);
+      var spread = 3 + (ny - 112) / 6;
+      px(17 + Math.floor((rand() * 2 - 1) * spread), ny,
+        rand() > 0.5 ? pineL : pineD);
+    }
+    // blue garland swags (design 2)
+    [[126, 5], [148, 8], [170, 11], [190, 13]].forEach(function (g) {
+      for (var gx = -g[1]; gx <= g[1]; gx++) {
+        var gy = g[0] + Math.round(8 * (1 - (gx / g[1]) * (gx / g[1])));
+        R(17 + gx, gy, 1, 3, '#2F5E9E');
+        R(17 + gx, gy, 1, 1, '#7FB2E5');
+        px(17 + gx, gy + 2, '#1F4470');
+      }
+    });
+    function bow(cx, cy) {
+      ellipse(cx - 2, cy, 2, 2, '#D6455B'); ellipse(cx + 2, cy, 2, 2, '#D6455B');
+      px(cx - 3, cy - 1, '#F2A7BC'); px(cx + 3, cy - 1, '#F2A7BC');
+      circle(cx, cy, 1, '#A61E35'); px(cx, cy, '#FFE9A8');
+      line(cx - 1, cy + 2, cx - 2, cy + 5, '#C92A42', 1);
+      line(cx + 1, cy + 2, cx + 2, cy + 5, '#C92A42', 1);
+    }
+    bow(17, 134); bow(17, 156); bow(17, 178); bow(7, 196); bow(27, 196);
+    function bell(cx, cy) {
+      R(cx - 1, cy - 4, 3, 1, '#8A5A00'); px(cx, cy - 5, '#B8860B');
+      ellipse(cx, cy, 3, 3, '#B8860B');
+      ellipse(cx, cy - 1, 3, 3, '#E9C46A');
+      ellipse(cx - 1, cy - 2, 2, 2, '#F5C86B');
+      R(cx - 3, cy + 2, 7, 2, '#D9A441');
+      outline(cx - 3, cy + 2, 7, 2, '#8A5A00');
+      px(cx - 2, cy - 2, '#FFF3D6'); circle(cx, cy + 5, 1, '#8A5A00');
+    }
+    bell(10, 140); bell(11, 162); bell(12, 184);
+    function cane(cx, cy) {
+      // hooked candy cane, red/white stripes
+      line(cx, cy, cx, cy + 10, '#FFF9F0', 2);
+      line(cx, cy, cx + 3, cy - 2, '#FFF9F0', 2);
+      line(cx + 3, cy - 2, cx + 4, cy + 1, '#FFF9F0', 2);
+      [1, 4, 7, 10].forEach(function (dy) { R(cx, cy + dy, 2, 1, '#D6455B'); });
+      px(cx + 2, cy - 2, '#D6455B'); px(cx + 4, cy, '#D6455B');
+    }
+    cane(24, 138); cane(26, 160); cane(24, 182);
+    // snowflakes
+    [[17, 142], [8, 172], [27, 150], [17, 186], [29, 178]].forEach(function (f) {
+      px(f[0], f[1], '#FFFFFF'); px(f[0] - 2, f[1], '#DFF4FD');
+      px(f[0] + 2, f[1], '#DFF4FD'); px(f[0], f[1] - 2, '#DFF4FD');
+      px(f[0], f[1] + 2, '#DFF4FD'); px(f[0] - 1, f[1] - 1, '#B7D4EE');
+      px(f[0] + 1, f[1] + 1, '#B7D4EE');
+    });
+    // twinkling warm lights
+    var lrand = seedRand('pine-lights');
+    for (var li = 0; li < 12; li++) {
+      var ly = 122 + Math.floor(lrand() * 72);
+      var lspread = 3 + (ly - 112) / 6;
+      ctx.globalAlpha = ((step + li) % 4 < 2) ? 1 : 0.4;
+      px(17 + Math.floor((lrand() * 2 - 1) * lspread), ly, '#FFE9A8');
     }
     ctx.globalAlpha = 1;
-    star4(18, 132, '#E9C46A');
-    R(5, 212, 24, 8, '#C92A42'); outline(5, 212, 24, 8, '#8A1F30');
-    R(15, 212, 4, 8, '#FFE9A8');
+    // gold star with sparkle (design 2)
+    // five-point gold star
+    px(17, 101, '#E9C46A'); R(16, 102, 3, 3, '#F5C86B');
+    R(12, 105, 11, 2, '#E9C46A'); R(13, 107, 9, 2, '#F5C86B');
+    line(14, 109, 12, 113, '#E9C46A', 2); line(20, 109, 22, 113, '#E9C46A', 2);
+    px(17, 104, '#FFF3D6'); px(15, 106, '#FFF3D6');
+    px(10, 101, '#E9C46A'); px(24, 101, '#E9C46A');
+    // red patterned pot (design 2)
+    R(4, 200, 26, 5, dark ? '#A63D57' : '#C92A42');
+    outline(4, 200, 26, 5, '#8A1F30');
+    R(4, 200, 26, 1, '#E88CA0'); R(5, 204, 24, 1, 'rgba(90,20,35,0.45)');
+    for (var pr = 0; pr < 15; pr++) {
+      var ppw = 24 - Math.floor(pr * 0.5), px0 = 5 + Math.floor(pr * 0.25);
+      R(px0, 205 + pr, ppw, 1, pr < 3 ? '#B02338' : (dark ? '#8A1F30' : '#A61E35'));
+      R(px0, 205 + pr, 3, 1, 'rgba(255,205,215,0.35)');
+      R(px0 + ppw - 4, 205 + pr, 4, 1, 'rgba(70,12,25,0.45)');
+    }
+    R(7, 208, 20, 1, '#E9C46A'); R(7, 213, 20, 1, '#E9C46A');
+    for (var fx = 8; fx < 26; fx += 4) {
+      R(fx, 209, 1, 4, '#E9C46A'); R(fx, 211, 3, 1, '#FFE9A8');
+    }
+    px(17, 214, '#FFE9A8'); R(15, 215, 5, 2, '#E9C46A');
+    R(10, 219, 14, 2, '#8A1F30');
+    // little gifts tucked at the pot base
+    R(1, 209, 7, 10, '#4E7AB1'); outline(1, 209, 7, 10, '#2F4E73');
+    R(4, 209, 1, 10, '#FFE9A8'); R(1, 212, 7, 1, '#FFE9A8');
+    bow(4, 207);
+    R(27, 199, 7, 9, '#E9C46A'); outline(27, 199, 7, 9, '#B8860B');
+    R(30, 199, 1, 9, '#D6455B'); R(27, 202, 7, 1, '#D6455B');
+    bow(30, 197);
   }
   function pumpkin(cx, cy, r) {
     ellipse(cx, cy, r, Math.round(r * 0.82), '#F08C00');
