@@ -729,7 +729,25 @@
   function drawWhiteboard(P, now) {
     var dy = liftFor('whiteboard', now);
     var x = 36, y = 54 + dy, w = 72, bh = 92; // board
-    wallShadow(x, y, w, bh);
+    // Cast shadow like the approved demo: one soft mauve-grey band
+    // offset left + down from the board (light from the window),
+    // strongest against the frame and fading out over ~8px — not
+    // the striped gradient the generic wall shadow made here.
+    (function () {
+      var a = isDark() ? 0.52 : 0.42;
+      for (var i = 10; i >= 1; i--) {
+        var alpha = a * (0.35 + 0.65 * Math.pow(1 - (i - 1) / 10, 1.3));
+        var top = y + 5 + Math.max(0, i - 5); // stepped top-left corner
+        R(x - i, top, 1, y + bh + 4 - top,
+          'rgba(122,82,92,' + alpha.toFixed(3) + ')');
+      }
+      // faint continuation behind the legs, fading with depth
+      for (var j = 0; j < 56; j += 4) {
+        var la = a * 0.55 * (1 - j / 64);
+        R(x - 4, y + bh + 4 + j, 4, 4, 'rgba(122,82,92,' + la.toFixed(3) + ')');
+        R(x + w - 9, y + bh + 4 + j, 4, 4, 'rgba(122,82,92,' + (la * 0.8).toFixed(3) + ')');
+      }
+    })();
     contactShadow(x + w / 2, 220, 40);
     var metal = '#9AA3AD', metalDark = '#5A626C', metalLight = '#C7CED6';
     // foot bars + caster wheels
@@ -1234,23 +1252,39 @@
     ellipse(cx, 254, 11, 3, P.woodDark);
     ellipse(cx, 253, 11, 3, P.wood);
     ellipse(cx - 3, 252, 6, 2, P.woodLight);
-    // trapezoid shade with pleated folds (lit centre, shaded edges)
+    // Trapezoid shade like the approved demo: cream pleated fabric
+    // with a clean dark-brown outline down both slanted edges, a
+    // thin top rim and a dark bottom rim — no flat orange bars.
+    var outlineCol = isDark() ? '#4A2E18' : '#6B4423';
     for (var r = 0; r < 24; r++) {
       var half = 9 + Math.floor(r * 0.42);
-      var base = r < 3 ? '#FFE9BE' : (isDark() ? '#FFCE85' : '#FFE0AC');
+      var base = r < 3 ? '#FFF3D6' : (isDark() ? '#FFD9A0' : '#F7E7C3');
       R(cx - half, 150 + r, half * 2, 1, base);
-      R(cx - half, 150 + r, 3, 1, shade(base, -0.22));
-      R(cx + half - 3, 150 + r, 3, 1, shade(base, -0.30));
-      R(cx - 2, 150 + r, 4, 1, shade(base, 0.18));
-      if (r > 3) {
-        R(cx - Math.floor(half * 0.55), 150 + r, 1, 1, shade(base, -0.16));
-        R(cx + Math.floor(half * 0.55), 150 + r, 1, 1, shade(base, -0.16));
+      // warm tan shading towards the edges (never grey)
+      R(cx - half + 1, 150 + r, 2, 1, shade(base, -0.14));
+      R(cx + half - 3, 150 + r, 2, 1, shade(base, -0.20));
+      R(cx - 3, 150 + r, 6, 1, shade(base, 0.10)); // lit centre
+      // pleat folds following the slant
+      if (r > 2) {
+        [-0.72, -0.38, 0.38, 0.72].forEach(function (f) {
+          R(cx + Math.round(half * f), 150 + r, 1, 1, shade(base, -0.13));
+        });
       }
+      // dark outline pixels on both slanted edges
+      px(cx - half, 150 + r, outlineCol);
+      px(cx + half - 1, 150 + r, outlineCol);
     }
-    R(cx - 10, 149, 20, 2, '#D99A4E'); // shade top rim
-    R(cx - 19, 173, 38, 2, '#D99A4E');
-    R(cx - 19, 175, 38, 2, 'rgba(150,95,40,0.35)'); // under-shade shadow
-    circle(cx, 177, 3, '#FFD98A');
+    // top rim: cream cap with dark outline, slightly inset
+    R(cx - 9, 148, 18, 2, isDark() ? '#FFE3B0' : '#FBF0D2');
+    R(cx - 9, 148, 18, 1, outlineCol);
+    px(cx - 9, 149, outlineCol); px(cx + 8, 149, outlineCol);
+    // bottom rim: one dark line, a touch wider than the shade
+    R(cx - 20, 174, 40, 1, outlineCol);
+    R(cx - 19, 173, 38, 1, shade('#F7E7C3', -0.25));
+    // small brass socket under the shade (demo), no star bulb
+    R(cx - 2, 175, 5, 4, '#C98F3D');
+    R(cx - 2, 175, 5, 1, '#E8B968');
+    px(cx - 3, 176, '#C98F3D'); px(cx + 3, 176, '#C98F3D');
   }
 
   function steam(x, y, step, phase, boost) {
