@@ -1629,43 +1629,44 @@
     });
     // sparse leaf clusters at branch ends + along the leader
     function cluster(cx, cy, r) {
-      ellipse(cx, cy, r, Math.max(2, r - 2), leafD);
-      ellipse(cx - 1, cy - 1, Math.max(2, r - 2), Math.max(2, r - 3), leaf);
-      ellipse(cx - 2, cy - 2, Math.max(1, r - 4), 2, leafL);
-      px(cx + r - 1, cy + 1, leafD); px(cx - r + 1, cy + 2, leaf);
+      // small oval leaves fanned along the branch, not one flat blob
+      [[-3,1],[0,-2],[3,1],[-2,-3],[2,-3],[0,2]].forEach(function (o, i) {
+        ellipse(cx + o[0], cy + o[1], 3, 2, i % 3 === 0 ? leafL : (i % 2 ? leaf : leafD));
+      });
+      px(cx - 4, cy - 1, leafD); px(cx + 4, cy - 1, leaf);
     }
-    [[4,174,6],[30,166,6],[5,154,6],[29,146,6],[8,134,5],[27,126,5],
-     [11,116,5],[24,108,4],[17,104,4],[12,160,5],[23,178,5],[13,142,4]
+    [[7,174,5],[28,166,5],[8,154,5],[27,146,5],[10,134,4],[26,126,4],
+     [12,116,4],[23,108,4],[17,104,4],[12,160,4],[23,178,4],[13,142,4]
     ].forEach(function (c) { cluster(c[0] + sway, c[1], c[2]); });
     // shaded oranges hanging along the branches (design 2)
     function orange(cx, cy) {
-      circle(cx, cy, 4, dark ? '#C96A00' : '#E67700');
-      circle(cx, cy, 3, '#F08C00');
-      circle(cx - 1, cy - 1, 2, '#F59F00');
-      px(cx - 2, cy - 2, '#FFE8CC'); px(cx + 2, cy + 2, '#D96C00');
-      px(cx, cy - 4, leafD); px(cx + 1, cy - 4, leaf);
+      circle(cx, cy, 3, dark ? '#C96A00' : '#E67700');
+      circle(cx, cy, 2, '#F08C00');
+      px(cx - 1, cy - 1, '#F59F00'); px(cx - 1, cy - 2, '#FFE8CC');
+      px(cx + 2, cy + 2, '#D96C00');
+      px(cx, cy - 3, leafD); px(cx + 1, cy - 3, leaf);
     }
-    [[7,182],[26,176],[9,164],[25,156],[12,146],[24,138],[14,126],
-     [21,118],[17,110],[4,192],[30,188],[15,172],[20,160]
+    [[8,182],[25,176],[10,164],[24,156],[12,146],[23,138],[14,126],
+     [21,118],[17,110],[7,192],[28,188],[15,172],[20,160]
     ].forEach(function (o) { orange(o[0] + sway, o[1]); });
     // red terracotta pot, flared rim + gold pattern band (design 2)
     R(3, 196, 28, 6, dark ? '#A63D57' : '#C92A42');
     outline(3, 196, 28, 6, '#8A1F30');
     R(3, 196, 28, 1, '#E88CA0'); R(4, 201, 26, 1, 'rgba(90,20,35,0.45)');
-    ellipse(17, 198, 10, 2, '#5E3D20'); // soil
+    R(9, 199, 16, 1, 'rgba(94,61,32,0.55)'); // soil shadow inside rim
     for (var r = 0; r < 18; r++) {
-      var pw = 26 - Math.floor(r / 3), x0 = 4 + Math.floor(r / 6);
+      var pw = 26 - Math.floor(r * 0.55), x0 = 4 + Math.floor(r * 0.28);
       R(x0, 202 + r, pw, 1, r < 3 ? '#B02338' : (dark ? '#8A1F30' : '#A61E35'));
       R(x0, 202 + r, 3, 1, 'rgba(255,205,215,0.35)');
       R(x0 + pw - 4, 202 + r, 4, 1, 'rgba(70,12,25,0.45)');
     }
     // gold fret pattern + centre motif
-    for (var gx = 7; gx < 27; gx += 5) {
-      R(gx, 206, 4, 1, '#E9C46A'); R(gx, 206, 1, 3, '#E9C46A');
-      R(gx, 208, 3, 1, '#E9C46A'); px(gx + 3, 207, '#FFE9A8');
+    R(6, 205, 22, 1, '#E9C46A'); R(6, 210, 22, 1, '#E9C46A');
+    for (var gx = 7; gx < 26; gx += 4) {
+      R(gx, 206, 1, 4, '#E9C46A'); R(gx, 208, 3, 1, '#FFE9A8');
     }
     px(17, 212, '#FFE9A8'); R(15, 213, 5, 2, '#E9C46A'); px(17, 216, '#FFE9A8');
-    R(7, 219, 20, 2, '#8A1F30');
+    R(9, 219, 16, 2, '#8A1F30');
   }
   /* Owner-picked design 2 (13/12): full conical pine, blue garland
      swags with red bows, gold bells, candy canes, snowflakes, gold
@@ -1702,27 +1703,30 @@
         rand() > 0.5 ? pineL : pineD);
     }
     // blue garland swags (design 2)
-    [[128, 6], [150, 10], [172, 13], [192, 15]].forEach(function (g) {
+    [[126, 6], [148, 10], [170, 13], [190, 15]].forEach(function (g) {
       for (var gx = -g[1]; gx <= g[1]; gx++) {
-        var gy = g[0] + Math.round(5 * (1 - (gx / g[1]) * (gx / g[1])));
-        R(17 + gx, gy, 1, 2, '#4E7AB1');
-        px(17 + gx, gy, '#B7D4EE');
+        var gy = g[0] + Math.round(8 * (1 - (gx / g[1]) * (gx / g[1])));
+        R(17 + gx, gy, 1, 3, '#2F5E9E');
+        R(17 + gx, gy, 1, 1, '#7FB2E5');
+        px(17 + gx, gy + 2, '#1F4470');
       }
     });
     function bow(cx, cy) {
-      ellipse(cx - 3, cy, 3, 2, '#D6455B'); ellipse(cx + 3, cy, 3, 2, '#D6455B');
-      ellipse(cx - 3, cy - 1, 2, 1, '#F2A7BC'); ellipse(cx + 3, cy - 1, 2, 1, '#F2A7BC');
-      circle(cx, cy, 2, '#A61E35'); px(cx, cy - 1, '#FFE9A8');
-      line(cx - 1, cy + 2, cx - 3, cy + 6, '#D6455B', 2);
-      line(cx + 1, cy + 2, cx + 3, cy + 6, '#D6455B', 2);
+      ellipse(cx - 2, cy, 2, 2, '#D6455B'); ellipse(cx + 2, cy, 2, 2, '#D6455B');
+      px(cx - 3, cy - 1, '#F2A7BC'); px(cx + 3, cy - 1, '#F2A7BC');
+      circle(cx, cy, 1, '#A61E35'); px(cx, cy, '#FFE9A8');
+      line(cx - 1, cy + 2, cx - 2, cy + 5, '#C92A42', 1);
+      line(cx + 1, cy + 2, cx + 2, cy + 5, '#C92A42', 1);
     }
-    bow(17, 132); bow(17, 154); bow(17, 176); bow(6, 194); bow(28, 194);
+    bow(17, 134); bow(17, 156); bow(17, 178); bow(7, 196); bow(27, 196);
     function bell(cx, cy) {
-      R(cx - 1, cy - 3, 3, 1, '#B8860B');
-      ellipse(cx, cy, 3, 3, '#E9C46A');
-      ellipse(cx - 1, cy - 1, 2, 2, '#F5C86B');
-      R(cx - 3, cy + 2, 7, 1, '#D9A441');
-      px(cx - 2, cy - 2, '#FFF3D6'); px(cx, cy + 3, '#B8860B');
+      R(cx - 1, cy - 4, 3, 1, '#8A5A00'); px(cx, cy - 5, '#B8860B');
+      ellipse(cx, cy, 3, 3, '#B8860B');
+      ellipse(cx, cy - 1, 3, 3, '#E9C46A');
+      ellipse(cx - 1, cy - 2, 2, 2, '#F5C86B');
+      R(cx - 3, cy + 2, 7, 2, '#D9A441');
+      outline(cx - 3, cy + 2, 7, 2, '#8A5A00');
+      px(cx - 2, cy - 2, '#FFF3D6'); circle(cx, cy + 5, 1, '#8A5A00');
     }
     bell(10, 140); bell(11, 162); bell(12, 184);
     function cane(cx, cy) {
@@ -1762,23 +1766,24 @@
     outline(4, 200, 26, 5, '#8A1F30');
     R(4, 200, 26, 1, '#E88CA0'); R(5, 204, 24, 1, 'rgba(90,20,35,0.45)');
     for (var pr = 0; pr < 15; pr++) {
-      var ppw = 24 - Math.floor(pr / 4), px0 = 5 + Math.floor(pr / 7);
+      var ppw = 24 - Math.floor(pr * 0.5), px0 = 5 + Math.floor(pr * 0.25);
       R(px0, 205 + pr, ppw, 1, pr < 3 ? '#B02338' : (dark ? '#8A1F30' : '#A61E35'));
       R(px0, 205 + pr, 3, 1, 'rgba(255,205,215,0.35)');
       R(px0 + ppw - 4, 205 + pr, 4, 1, 'rgba(70,12,25,0.45)');
     }
-    for (var fx = 8; fx < 26; fx += 5) {
-      R(fx, 209, 4, 1, '#E9C46A'); R(fx, 209, 1, 3, '#E9C46A');
-      R(fx, 211, 3, 1, '#E9C46A'); px(fx + 3, 210, '#FFE9A8');
+    R(7, 208, 20, 1, '#E9C46A'); R(7, 213, 20, 1, '#E9C46A');
+    for (var fx = 8; fx < 26; fx += 4) {
+      R(fx, 209, 1, 4, '#E9C46A'); R(fx, 211, 3, 1, '#FFE9A8');
     }
     px(17, 214, '#FFE9A8'); R(15, 215, 5, 2, '#E9C46A');
-    R(8, 219, 18, 2, '#8A1F30');
+    R(10, 219, 14, 2, '#8A1F30');
     // little gifts tucked at the pot base
-    R(0, 210, 7, 9, '#4E7AB1'); outline(0, 210, 7, 9, '#2F4E73');
-    R(3, 210, 1, 9, '#FFE9A8'); R(0, 213, 7, 1, '#FFE9A8');
-    R(28, 209, 7, 10, '#E9C46A'); outline(28, 209, 7, 10, '#B8860B');
-    R(31, 209, 1, 10, '#D6455B'); R(28, 212, 7, 1, '#D6455B');
-    bow(31, 207);
+    R(1, 209, 7, 10, '#4E7AB1'); outline(1, 209, 7, 10, '#2F4E73');
+    R(4, 209, 1, 10, '#FFE9A8'); R(1, 212, 7, 1, '#FFE9A8');
+    bow(4, 207);
+    R(27, 196, 7, 9, '#E9C46A'); outline(27, 196, 7, 9, '#B8860B');
+    R(30, 196, 1, 9, '#D6455B'); R(27, 199, 7, 1, '#D6455B');
+    bow(30, 194);
   }
   function pumpkin(cx, cy, r) {
     ellipse(cx, cy, r, Math.round(r * 0.82), '#F08C00');
