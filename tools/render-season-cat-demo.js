@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /* Render feat/season-cat screenshots with headless Electron:
- *   docs/shots/season-tet.png        Tet room, Mochi happy (pet bounce)
+ *   docs/shots/season-tet.png        Tet room (cat asleep on the sofa, decoration only)
  *   docs/shots/season-christmas.png  Christmas room
  *   docs/shots/season-halloween.png  Halloween room
  *   docs/shots/shape-beautify.png     rough freehand (pale) -> snapped
@@ -82,9 +82,6 @@ const page = `<!doctype html><meta charset="utf-8">
       season: season,
       now: 140 * 37,
       date: new Date(2026, 11, 12, 11, 24),
-      cat: { fullness: 82, happiness: 92, treats: 3 },
-      catHappy: season === 'tet',
-      catFeed: season === 'tet',
       callbacks: { paletteOf: function (bc) { return bc.palette; } },
     });
   };

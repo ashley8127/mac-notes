@@ -22,10 +22,11 @@
    Tet = lanterns, peach-blossom branches + falling petals, couplets,
    kumquat tree; Christmas = garland lights, wreath, stockings, pine
    tree, falling snow; Halloween = pumpkins, bats, cobweb, ghost.
-   Mochi the cat is a hit zone: click to pet her (app.js plays the
-   synthesized meow + feeds her treats earned by studying); she
-   bounces with sparkles/notes when happy and dreams of fish when
-   hungry (data.cat = {fullness, happiness, treats}). */
+   The cat on the sofa is decoration only (sleeping, breathing, Zzz)
+   — no petting/feeding interaction. Shading follows the owner's
+   reference demo: cast shadows on the wall/floor, wood grain,
+   bevelled frames, deep shelf cavities and fabric folds, all in
+   the same layout; the gramophone artwork is untouched. */
 (function () {
  'use strict';
   var W = 480, H = 300;
@@ -59,17 +60,17 @@
 
   /* ---------- palettes: day room / evening room ---------- */
   var DAY = {
-    wallA:'#F9E3EC', wallB:'#F4CFDE', stripe:'#FBEAF1', wainscot:'#EFB9CC', rail:'#E29DB6',
-    floorA:'#DDA96E', floorB:'#CE9557', floorSeam:'#A9763F', baseboard:'#E8B7C9',
-    wood:'#B07A45', woodDark:'#7E5732', woodLight:'#D9AC77', cavity:'#7A5230', cavityTop:'#654326',
-    sofa:'#8B7BC0', sofaDark:'#6C5B9E', sofaLight:'#A99BD1', cushion:'#9B8AC9',
+    wallA:'#F7DCE8', wallB:'#F0BFD4', stripe:'#FBE3EE', wainscot:'#E8A9C2', rail:'#D483A5',
+    floorA:'#D69F5C', floorB:'#C48A48', floorSeam:'#8F5E2C', baseboard:'#E0A4BB',
+    wood:'#A66E39', woodDark:'#6B4423', woodLight:'#D9AC77', cavity:'#5E3D20', cavityTop:'#452B14',
+    sofa:'#7E6BB8', sofaDark:'#5C4C94', sofaLight:'#A99BD1', cushion:'#8D7AC2',
     skyA:'#9ED8F2', skyB:'#DFF4FD', hillA:'#9CC49A', hillB:'#7FAE86', curtain:'#EFA8BE', curtainDark:'#D97F9B',
     rugA:'#F6CBD8', rugB:'#EFA8BE', rugC:'#E39DB4', glow:0.35, outline:'#5A3A34'
   };
   var EVE = {
     wallA:'#35315C', wallB:'#2B2749', stripe:'#322E57', wainscot:'#2E2A52', rail:'#4A4276',
     floorA:'#7A5636', floorB:'#68482C', floorSeam:'#4E3520', baseboard:'#3D3560',
-    wood:'#8A5F38', woodDark:'#5E4023', woodLight:'#A97C50', cavity:'#54381E', cavityTop:'#45301B',
+    wood:'#7E5530', woodDark:'#4E3419', woodLight:'#A97C50', cavity:'#402A13', cavityTop:'#2E1D0D',
     sofa:'#6E5CA6', sofaDark:'#554682', sofaLight:'#8B7BC0', cushion:'#7E6BB0',
     skyA:'#1B2347', skyB:'#33406E', hillA:'#2E3A5E', hillB:'#232C4C', curtain:'#8B6FA8', curtainDark:'#6C5589',
     rugA:'#4A3560', rugB:'#3D2C52', rugC:'#5A4276', glow:0.95, outline:'#241A2E'
@@ -80,10 +81,7 @@
   var canvas = null, ctx = null, cb = {};
   var data = { bookcases: [], notebooksByBc: {}, pinNotes: [], remindCount: 0,
     musicPlaying: false, flashcardCount: 0, exams: [], timerRunning: false,
-    season: 'default', cat: { fullness: 72, happiness: 68, treats: 2 },
-    decorations: [] };
-  var catHappyUntil = 0;   // performance.now() deadline for pet/feed bounce
-  var catFeedUntil = 0;    // fish-bowl moment after feeding
+    season: 'default', decorations: [] };
   var hover = null;          // hovered hit-zone
   var pop = null;            // {id, start} click bounce
   var sparkles = [];         // click sparkle particles
@@ -147,6 +145,44 @@
     for (var yy = y; yy < y + h; yy += 1)
       for (var xx = x + ((yy % 2) ? step : 0); xx < x + w; xx += step * 2)
         ctx.fillRect(xx * SS, yy * SS, SS, SS);
+  }
+  /* ---------- shading helpers (owner reference demo) ----------
+     Light comes from the window on the right, so wall furniture
+     casts a soft shadow to its left and below; frames are bevelled
+     (light top/left, dark bottom/right) and wood carries grain. */
+  function wallShadow(x, y, w, h) {
+    var a = isDark() ? 0.30 : 0.20;
+    R(x - 5, y + 5, 2, h - 2, 'rgba(93,45,55,' + (a * 0.45) + ')');
+    R(x - 3, y + 4, 2, h - 1, 'rgba(93,45,55,' + (a * 0.75) + ')');
+    R(x - 1, y + 3, 1, h, 'rgba(93,45,55,' + a + ')');
+    R(x - 3, y + h, w + 2, 2, 'rgba(93,45,55,' + (a * 0.8) + ')');
+    R(x - 5, y + h + 2, w + 4, 2, 'rgba(93,45,55,' + (a * 0.4) + ')');
+  }
+  function bevel(x, y, w, h, light, dark) {
+    R(x, y, w, 1, light); R(x, y, 1, h, light);
+    R(x, y + h - 1, w, 1, dark); R(x + w - 1, y, 1, h, dark);
+  }
+  function woodGrain(x, y, w, h, seed, vertical) {
+    if (w < 4 || h < 4) return;
+    var rand = seedRand('grain' + seed);
+    var count = Math.max(3, Math.min(46, Math.round(w * h / 130)));
+    for (var i = 0; i < count; i++) {
+      var dark = rand() > 0.32;
+      var col = dark ? 'rgba(74,44,18,0.28)' : 'rgba(255,224,178,0.30)';
+      if (vertical) {
+        var gx = x + 1 + Math.floor(rand() * (w - 2));
+        var gy = y + Math.floor(rand() * Math.max(1, h - 10));
+        R(gx, gy, 1, 5 + Math.floor(rand() * 9), col);
+      } else {
+        var hx = x + Math.floor(rand() * Math.max(1, w - 12));
+        var hy = y + 1 + Math.floor(rand() * (h - 2));
+        R(hx, hy, 5 + Math.floor(rand() * 10), 1, col);
+      }
+    }
+  }
+  function contactShadow(cx, cy, rx) {
+    ellipse(cx, cy, rx, 4, 'rgba(80,40,25,0.16)');
+    ellipse(cx, cy, Math.floor(rx * 0.78), 3, 'rgba(80,40,25,0.22)');
   }
   /* ---------- readable text (real sans, backing resolution) ---------- */
   function setFont(size, weight, spacing, italic) {
@@ -402,13 +438,6 @@
       w: DESK_CAL_RECT.w + 4, h: DESK_CAL_RECT.h + 4,
       tip: exam ? 'Calendar — desk calendar · ' + countdownLabel(exam) : 'Calendar — desk calendar',
       action: function () { cb.onZone && cb.onZone('calendar'); } });
-    var cat = data.cat || {};
-    zones.push({ id: 'cat', kind: 'cat', x: 238, y: 234, w: 64, h: 42,
-      tip: 'Mochi the cat — click to pet her · fullness ' +
-        Math.round(cat.fullness == null ? 72 : cat.fullness) + '% · happiness ' +
-        Math.round(cat.happiness == null ? 68 : cat.happiness) + '% · ' +
-        (cat.treats || 0) + ' treats',
-      action: function () { cb.onCat && cb.onCat(); } });
     zones.push({ id: 'flashcards', x: DESK_STACK_RECT.x - 2, y: DESK_STACK_RECT.y - 2,
       w: DESK_STACK_RECT.w + 4, h: DESK_STACK_RECT.h + 4,
       tip: 'Flashcard sets — saved cards & quizzes' +
@@ -471,33 +500,70 @@
 
   /* ---------- room shell ---------- */
   function drawRoom(P, step) {
-    // wall with soft vertical stripes
+    // wall with soft vertical stripes, each stripe edge-shaded so
+    // the wallpaper reads as pleated bands (reference demo)
     R(0, 0, W, 208, P.wallB);
-    for (var x = 0; x < W; x += 24) R(x, 0, 12, 208, P.stripe);
+    for (var x = 0; x < W; x += 24) {
+      R(x, 0, 12, 208, P.stripe);
+      R(x + 11, 0, 1, 208, isDark() ? 'rgba(20,16,45,0.45)' : 'rgba(180,105,140,0.35)');
+      R(x + 12, 0, 2, 208, isDark() ? 'rgba(20,16,45,0.25)' : 'rgba(180,105,140,0.16)');
+      R(x, 0, 1, 208, isDark() ? 'rgba(200,190,240,0.10)' : 'rgba(255,255,255,0.45)');
+    }
     R(0, 0, W, 26, P.wallA);
-    // wainscot + rail + baseboard
+    R(0, 24, W, 2, 'rgba(180,105,140,0.28)'); // shadow line under the frieze
+    // wainscot + rail + baseboard, panels bevelled in
     R(0, 186, W, 22, P.wainscot);
     R(0, 184, W, 3, P.rail);
-    for (var wx = 8; wx < W; wx += 32) { R(wx, 190, 22, 1, P.rail); R(wx, 190, 1, 13, P.rail); R(wx + 22, 190, 1, 13, P.rail); }
+    R(0, 184, W, 1, 'rgba(255,255,255,0.5)');
+    R(0, 187, W, 2, 'rgba(150,70,100,0.30)');
+    for (var wx = 8; wx < W; wx += 32) {
+      R(wx, 190, 22, 13, 'rgba(255,255,255,0.14)');
+      bevel(wx, 190, 23, 13, isDark() ? 'rgba(15,12,38,0.6)' : 'rgba(150,70,100,0.55)',
+        isDark() ? 'rgba(200,190,240,0.18)' : 'rgba(255,255,255,0.55)');
+    }
     R(0, 204, W, 5, P.baseboard);
+    R(0, 204, W, 1, 'rgba(255,255,255,0.55)');
+    R(0, 208, W, 1, 'rgba(120,60,85,0.45)');
     // warm wood floor: horizontal planks with seams + staggered joints
     for (var fy = 209, row = 0; fy < H; fy += 13, row++) {
       R(0, fy, W, 13, row % 2 ? P.floorB : P.floorA);
       R(0, fy, W, 1, P.floorSeam);
-      for (var jx = (row % 3) * 53 + 30; jx < W; jx += 118) R(jx, fy + 1, 1, 12, P.floorSeam);
-      // grain flecks
+      R(0, fy + 1, W, 1, 'rgba(255,228,180,0.45)');   // plank top light
+      R(0, fy + 11, W, 2, 'rgba(110,66,28,0.28)');    // plank bottom shade
+      for (var jx = (row % 3) * 53 + 30; jx < W; jx += 118) {
+        R(jx, fy + 1, 1, 12, P.floorSeam);
+        R(jx + 1, fy + 1, 1, 12, 'rgba(255,228,180,0.35)');
+      }
+      // long grain streaks + the odd knot
       var rand = seedRand('floor' + row);
-      for (var g = 0; g < 26; g++) R(Math.floor(rand() * W), fy + 3 + Math.floor(rand() * 8), 5, 1, P.floorSeam);
+      for (var g = 0; g < 30; g++) {
+        var gx = Math.floor(rand() * W), gy = fy + 3 + Math.floor(rand() * 8);
+        R(gx, gy, 6 + Math.floor(rand() * 16), 1,
+          g % 3 ? 'rgba(124,78,36,0.40)' : 'rgba(255,226,178,0.40)');
+        if (g % 9 === 0) ellipse(gx + 4, gy, 2, 1, 'rgba(110,66,28,0.35)');
+      }
     }
+    // ambient occlusion where floor meets wall
+    R(0, 209, W, 3, 'rgba(90,45,30,0.30)');
+    R(0, 212, W, 3, 'rgba(90,45,30,0.16)');
+    R(0, 215, W, 3, 'rgba(90,45,30,0.07)');
     // window light pooling on the floor
     ctx.globalAlpha = isDark() ? 0.10 : 0.20;
     for (var ly = 0; ly < 44; ly++) R(392 - ly, 212 + ly, 74, 1, isDark() ? '#B9C8FF' : '#FFE3A8');
     ctx.globalAlpha = 1;
     // rug (concentric pixel ellipses), centred under the shifted sofa
     var rugCx = 240 + SOFA_DX;
+    ellipse(rugCx, 286, 124, 16, 'rgba(90,45,30,0.20)'); // rug drop shadow
     ellipse(rugCx, 284, 122, 16, P.rugC);
+    ellipse(rugCx, 284, 114, 14, shade(P.rugC, -0.12));
     ellipse(rugCx, 284, 108, 13, P.rugB);
     ellipse(rugCx, 284, 90, 10, P.rugA);
+    // stitched border dashes + centre motifs
+    for (var bx = -104; bx <= 104; bx += 8) {
+      var byy = Math.round(13 * Math.sqrt(Math.max(0, 1 - (bx / 112) * (bx / 112))));
+      R(rugCx + bx, 284 - byy, 3, 1, 'rgba(255,243,247,0.55)');
+      R(rugCx + bx, 284 + byy, 3, 1, 'rgba(255,243,247,0.55)');
+    }
     for (var dx = -72; dx <= 72; dx += 24) { px(rugCx + dx, 284, P.rugC); px(rugCx + dx + 1, 284, P.rugC); }
   }
 
@@ -519,14 +585,24 @@
       var fx = x0 + 10 + i * 24;
       var ft = (fx - x0) / (x1 - x0);
       var fy = Math.round(4 + Math.sin(ft * Math.PI) * 10) + 1 + ((step + i) % 4 === 0 ? 1 : 0);
-      for (var r = 0; r < 8; r++) R(fx + Math.floor(r / 2), fy + r, 11 - r, 1, cols[i % cols.length]);
+      var fc = cols[i % cols.length];
+      for (var r = 0; r < 8; r++) {
+        R(fx + 1 + Math.floor(r / 2), fy + r + 2, 11 - r, 1, 'rgba(150,80,110,0.22)'); // wall shadow
+        R(fx + Math.floor(r / 2), fy + r, 11 - r, 1, fc);
+        R(fx + Math.floor(r / 2), fy + r, 2, 1, shade(fc, 0.22));        // lit fold
+        R(fx + 9 - Math.ceil(r / 2), fy + r, 2, 1, shade(fc, -0.20));     // shaded fold
+      }
+      R(fx, fy, 11, 1, shade(fc, -0.28));
     }
   }
 
   function drawWindow(P, step, now) {
     var x = WINDOW_RECT.x, y = WINDOW_RECT.y, w = WINDOW_RECT.w, h = WINDOW_RECT.h;
+    wallShadow(x - 3, y - 3, w + 6, h + 6);
     R(x - 3, y - 3, w + 6, h + 6, P.woodDark);
     R(x, y, w, h, P.wood);
+    woodGrain(x, y, w, 4, 'win-top'); woodGrain(x, y + h - 4, w, 4, 'win-bot');
+    bevel(x - 3, y - 3, w + 6, h + 6, P.woodLight, shade(P.woodDark, -0.35));
     // sky in bands
     for (var sy = 0; sy < h - 8; sy += 8) R(x + 4, y + 4 + sy, w - 8, 8, sy < 28 ? P.skyA : P.skyB);
     if (isDark()) {
@@ -556,18 +632,37 @@
       var h2 = 6 + Math.round(Math.cos(hx / 13) * 3);
       R(x + 4 + hx, y + h - 4 - h2, 1, h2, P.hillB);
     }
-    // mullions
+    // glass sheen: two soft diagonal light bands
+    ctx.globalAlpha = isDark() ? 0.10 : 0.20;
+    for (var sh = 0; sh < 26; sh++) {
+      R(x + 12 + sh, y + 30 - Math.floor(sh * 0.7), 7, 1, '#FFFFFF');
+      R(x + 34 + sh, y + 66 - Math.floor(sh * 0.7), 5, 1, '#FFFFFF');
+    }
+    ctx.globalAlpha = 1;
+    // inner frame shadow, then mullions with a lit edge
+    R(x + 4, y + 4, w - 8, 2, 'rgba(70,40,20,0.35)');
+    R(x + 4, y + 4, 2, h - 8, 'rgba(70,40,20,0.28)');
     R(x + Math.floor(w / 2) - 1, y + 4, 3, h - 8, P.woodDark);
+    R(x + Math.floor(w / 2) - 1, y + 4, 1, h - 8, P.woodLight);
     R(x + 4, y + Math.floor(h / 2), w - 8, 3, P.woodDark);
+    R(x + 4, y + Math.floor(h / 2), w - 8, 1, P.woodLight);
     // curtains with folds + tiebacks
     [x - 1, x + w - 10].forEach(function (cx) {
+      R(cx - 2, y, 2, h - 8, 'rgba(150,80,110,0.25)'); // curtain wall shadow
       R(cx, y - 2, 11, h - 6, P.curtain);
-      R(cx + 2, y - 2, 2, h - 6, P.curtainDark);
-      R(cx + 6, y - 2, 2, h - 6, P.curtainDark);
+      R(cx, y - 2, 2, h - 6, shade(P.curtain, 0.25));
+      R(cx + 3, y - 2, 2, h - 6, P.curtainDark);
+      R(cx + 6, y - 2, 1, h - 6, shade(P.curtain, 0.18));
+      R(cx + 8, y - 2, 2, h - 6, P.curtainDark);
+      R(cx, y + h - 12, 11, 4, 'rgba(150,70,100,0.30)'); // hem shade
       R(cx, y + 42, 11, 4, P.curtainDark);
+      R(cx, y + 42, 11, 1, shade(P.curtain, 0.3));
     });
     R(x - 5, y + h + 2, w + 10, 4, P.wood);
     R(x - 5, y + h + 2, w + 10, 1, P.woodLight);
+    R(x - 5, y + h + 5, w + 10, 1, P.woodDark);
+    woodGrain(x - 5, y + h + 2, w + 10, 4, 'sill');
+    R(x - 3, y + h + 6, w + 6, 3, 'rgba(150,80,110,0.22)'); // sill shadow
     // little plant on the sill
     var sway = (step % 4 < 2) ? 0 : 1;
     R(x + 8, y + h - 6, 9, 7, '#CEB5D4');
@@ -581,8 +676,10 @@
     var dy = liftFor('new-bookcase', now);
     var x = 32, y = 24 + dy, w = 80, h = 21; // lowered so the top bar never clips its top (owner 0.4.4)
     line(x + 8, 0, x + 14, y, P.woodDark); line(x + w - 8, 0, x + w - 14, y, P.woodDark);
+    roundedRect(x - 3, y + 3, w, h, 5, 'rgba(150,80,110,0.28)'); // cast shadow
     roundedRect(x, y, w, h, 5, '#FFF3E2', P.woodDark);
     R(x + 4, y + 2, w - 8, 2, P.woodLight);
+    R(x + 4, y + h - 3, w - 8, 2, 'rgba(190,140,90,0.45)');
     drawText('+ Bookcase', x + w / 2, y + h / 2 + 0.3, '#A63D57',
       { size: 9.5, weight: LABEL_WEIGHT, maxW: w - 26 });
     [x + 9, x + w - 9].forEach(function (dx) {
@@ -595,7 +692,8 @@
   function drawWhiteboard(P, now) {
     var dy = liftFor('whiteboard', now);
     var x = 36, y = 54 + dy, w = 72, bh = 92; // board
-    ellipse(x + w / 2, 220, 40, 4, 'rgba(90,45,30,0.25)');
+    wallShadow(x, y, w, bh);
+    contactShadow(x + w / 2, 220, 40);
     var metal = '#9AA3AD', metalDark = '#5A626C', metalLight = '#C7CED6';
     // foot bars + caster wheels
     [x + 4, x + w - 6].forEach(function (fx) {
@@ -609,13 +707,19 @@
     });
     // side posts + crossbar
     R(x + 2, y + bh, 4, 66, metal); outline(x + 2, y + bh, 4, 66, metalDark);
+    R(x + 3, y + bh, 1, 66, metalLight); R(x + 5, y + bh, 1, 66, 'rgba(60,68,78,0.5)');
     R(x + w - 6, y + bh, 4, 66, metal); outline(x + w - 6, y + bh, 4, 66, metalDark);
+    R(x + w - 5, y + bh, 1, 66, metalLight); R(x + w - 3, y + bh, 1, 66, 'rgba(60,68,78,0.5)');
     R(x + 6, 196 + dy, w - 12, 3, metal); R(x + 6, 196 + dy, w - 12, 1, metalLight);
     // board: metal frame, clean white surface, faint sheen
     R(x, y, w, bh, metal); outline(x, y, w, bh, metalDark);
-    R(x, y, w, 2, metalLight);
-    // clean blank white surface (owner 0.6.4: no grey sheen streak)
+    bevel(x, y, w, bh, metalLight, '#454D57');
+    // clean blank white surface (owner 0.6.4: no grey sheen streak);
+    // only a whisper of shade where the frame meets the surface
     R(x + 4, y + 4, w - 8, bh - 8, isDark() ? '#EFEAF6' : '#FDFDFA');
+    R(x + 4, y + 4, w - 8, 2, 'rgba(120,130,145,0.28)');
+    R(x + 4, y + 4, 2, bh - 8, 'rgba(120,130,145,0.20)');
+    R(x + 4, y + bh - 6, w - 8, 2, 'rgba(120,130,145,0.16)');
     // corner screws
     [[x + 2, y + 2], [x + w - 3, y + 2], [x + 2, y + bh - 3], [x + w - 3, y + bh - 3]]
       .forEach(function (p) { px(p[0], p[1], metalDark); });
@@ -642,7 +746,7 @@
     if (data.season === 'christmas') { drawPineTree(step); return; }
     /* Owner 0.4.1: the floor plant is a pot of tulips. */
     var sway = (step % 6 < 3) ? 0 : 1;
-    ellipse(17, 222, 16, 3, 'rgba(90,45,30,0.25)');
+    contactShadow(17, 222, 16);
     // long tulip leaves
     line(15, 198, 5 + sway, 176, '#5B8A5E', 2); line(19, 198, 29 + sway, 178, '#63996B', 2);
     line(16, 198, 10 + sway, 184, '#7FB27E', 2); line(18, 198, 24 + sway, 186, '#5B8A5E', 2);
@@ -658,7 +762,13 @@
     tulip(30 + sway, 182, '#F2A7BC', '#D97F9B');
     // terracotta pot
     R(5, 196, 24, 5, '#CE7E90'); outline(5, 196, 24, 5, '#9E5568');
-    for (var r = 0; r < 19; r++) R(7 + Math.floor(r / 6), 201 + r, 20 - Math.floor(r / 3), 1, r < 4 ? '#C06A7E' : '#B56576');
+    R(5, 196, 24, 1, '#E8A9B8'); R(5, 200, 24, 1, 'rgba(120,55,75,0.45)');
+    for (var r = 0; r < 19; r++) {
+      var pw = 20 - Math.floor(r / 3), px0 = 7 + Math.floor(r / 6);
+      R(px0, 201 + r, pw, 1, r < 4 ? '#C06A7E' : '#B56576');
+      R(px0, 201 + r, 3, 1, 'rgba(255,205,215,0.5)');        // lit left
+      R(px0 + pw - 4, 201 + r, 4, 1, 'rgba(110,45,65,0.45)'); // shaded right
+    }
     R(12, 208, 10, 2, '#CE7E90');
   }
 
@@ -667,14 +777,23 @@
   function drawReminders(P, now, date) {
     var dy = liftFor('reminds', now);
     var x = REMIND_RECT.x, y = REMIND_RECT.y + dy, w = REMIND_RECT.w, h = REMIND_RECT.h;
+    wallShadow(x, y, w, h);
     R(x, y, w, h, P.wood); outline(x, y, w, h, P.woodDark);
-    R(x + 3, y + 3, w - 6, h - 6, isDark() ? '#8A6544' : '#D9A86C');
+    woodGrain(x, y, w, 3, 'rem-top'); woodGrain(x, y + h - 3, w, 3, 'rem-bot');
+    woodGrain(x, y, 3, h, 'rem-l', true); woodGrain(x + w - 3, y, 3, h, 'rem-r', true);
+    bevel(x, y, w, h, P.woodLight, shade(P.woodDark, -0.35));
+    R(x + 3, y + 3, w - 6, h - 6, isDark() ? '#7A5836' : '#C9975A');
+    R(x + 3, y + 3, w - 6, 2, 'rgba(80,50,20,0.40)'); // inner frame shadow
+    R(x + 3, y + 3, 2, h - 6, 'rgba(80,50,20,0.30)');
     dither(x + 3, y + 3, w - 6, h - 6, 'rgba(120,80,40,0.35)', 3);
     // clock
     var cx = x + 25, cy = y + 24, r = 16;
+    circle(cx - 1, cy + 2, r, 'rgba(80,50,20,0.35)'); // clock shadow on cork
     circle(cx, cy, r, P.woodDark);
     circle(cx, cy, r - 2, P.wood);
+    circle(cx - 3, cy - 4, r - 6, P.woodLight);        // rim highlight
     circle(cx, cy, r - 4, '#FFF9F0');
+    circle(cx + 3, cy + 4, r - 7, 'rgba(190,150,110,0.18)'); // face shade
     for (var i = 0; i < 12; i++) {
       var a = i * Math.PI / 6;
       px(cx + Math.round(Math.sin(a) * 10), cy - Math.round(Math.cos(a) * 10), '#B98A9E');
@@ -686,7 +805,10 @@
     circle(cx, cy, 2, '#C65D7B');
     // sticky notes under the clock, inside the board
     [[x + 6, y + 46, '#FFE8A3'], [x + 27, y + 48, '#FFC9D6']].forEach(function (n) {
+      R(n[0] - 1, n[1] + 2, 17, 16, 'rgba(80,50,20,0.35)'); // note shadow
       R(n[0], n[1], 17, 16, n[2]); outline(n[0], n[1], 17, 16, 'rgba(120,80,20,0.4)');
+      R(n[0], n[1], 17, 2, 'rgba(255,255,255,0.55)');
+      R(n[0], n[1] + 13, 17, 3, 'rgba(120,80,20,0.20)');
       circle(n[0] + 8, n[1] + 3, 2, '#D6455B');
       R(n[0] + 3, n[1] + 7, 11, 1, 'rgba(107,74,53,0.7)');
       R(n[0] + 3, n[1] + 10, 8, 1, 'rgba(107,74,53,0.7)');
@@ -705,8 +827,14 @@
   function drawPinboard(P, now) {
     var dy = liftFor('pinboard', now);
     var x = 396, y = 116 + dy, w = 74, h = 56;
+    wallShadow(x, y, w, h);
     R(x, y, w, h, P.wood); outline(x, y, w, h, P.woodDark);
-    R(x + 3, y + 3, w - 6, h - 6, isDark() ? '#8A6544' : '#D9A86C');
+    woodGrain(x, y, w, 3, 'pin-top'); woodGrain(x, y + h - 3, w, 3, 'pin-bot');
+    woodGrain(x, y, 3, h, 'pin-l', true); woodGrain(x + w - 3, y, 3, h, 'pin-r', true);
+    bevel(x, y, w, h, P.woodLight, shade(P.woodDark, -0.35));
+    R(x + 3, y + 3, w - 6, h - 6, isDark() ? '#7A5836' : '#C9975A');
+    R(x + 3, y + 3, w - 6, 2, 'rgba(80,50,20,0.40)');
+    R(x + 3, y + 3, 2, h - 6, 'rgba(80,50,20,0.30)');
     dither(x + 3, y + 3, w - 6, h - 6, 'rgba(120,80,40,0.35)', 3);
     var notes = (data.pinNotes && data.pinNotes.length)
       ? data.pinNotes.slice(0, 6)
@@ -714,8 +842,10 @@
     notes.forEach(function (note, i) {
       var col = i % 3, row = Math.floor(i / 3);
       var nx = x + 6 + col * 23, ny = y + 6 + row * 25;
+      R(nx - 1, ny + 2, 20, 21, 'rgba(80,50,20,0.35)'); // note shadow
       R(nx, ny, 20, 21, (note.image && note.image.dataUrl) ? '#FFFFFF' : (note.color || PIN_COLORS[i % PIN_COLORS.length]));
       outline(nx, ny, 20, 21, 'rgba(120,80,20,0.4)');
+      R(nx, ny, 20, 2, 'rgba(255,255,255,0.55)');
       R(nx, ny + 18, 20, 3, 'rgba(120,80,20,0.18)');
       circle(nx + 10, ny + 3, 2, '#D6455B'); px(nx + 9, ny + 2, '#FFD3DE');
       if (note.image && note.image.dataUrl) {
@@ -779,10 +909,15 @@
     var id = 'spine:' + bc.id + ':' + s.nb.id;
     var dy = (hover && hover.id === id) ? -3 : liftFor(id, now);
     var x = s.x, y = s.y + dy;
+    R(x + 2, y + 2, s.w, s.h, 'rgba(30,16,8,0.35)');       // cast shadow in cavity
     R(x, y, s.w, s.h, color);
-    outline(x, y, s.w, s.h, 'rgba(70,35,45,0.55)');
-    R(x + 1, y + 1, 2, s.h - 2, 'rgba(0,0,0,0.20)');       // spine shade
+    outline(x, y, s.w, s.h, 'rgba(45,24,30,0.75)');
+    R(x + 1, y + 1, 2, s.h - 2, 'rgba(0,0,0,0.28)');       // spine shade
+    R(x + 3, y + 1, 2, s.h - 2, 'rgba(255,255,255,0.28)'); // glossy ridge
+    R(x + s.w - 3, y + 1, 1, s.h - 2, 'rgba(0,0,0,0.18)');
     R(x + s.w - 2, y + 1, 1, s.h - 2, 'rgba(255,255,255,0.35)');
+    R(x + 1, y + 1, s.w - 2, 2, 'rgba(255,255,255,0.35)'); // top light
+    R(x + 1, y + s.h - 3, s.w - 2, 2, 'rgba(0,0,0,0.30)'); // foot shade
     R(x + 2, y + 4, s.w - 4, 1, 'rgba(255,255,255,0.8)');   // bands
     R(x + 2, y + 6, s.w - 4, 1, 'rgba(255,255,255,0.8)');
     R(x + 2, y + s.h - 7, s.w - 4, 1, 'rgba(255,255,255,0.8)');
@@ -812,26 +947,50 @@
     }
   }
 
+  /* Deep shelf cavity: back-panel planks, a dark top gradient and
+     side walls that darken toward the back (reference demo). */
+  function cavityDepth(P, x, y, w, h, seed) {
+    R(x, y, w, h, P.cavity);
+    for (var vx = x + 9; vx < x + w - 4; vx += 10)
+      R(vx, y, 1, h, 'rgba(0,0,0,0.12)');                  // back planks
+    woodGrain(x, y, w, h, seed, true);
+    R(x, y, w, 7, P.cavityTop);
+    R(x, y + 7, w, 4, 'rgba(0,0,0,0.35)');
+    R(x, y + 11, w, 4, 'rgba(0,0,0,0.20)');
+    R(x, y + 15, w, 4, 'rgba(0,0,0,0.10)');
+    R(x, y, 4, h, 'rgba(0,0,0,0.42)');                     // left wall
+    R(x + 4, y, 3, h, 'rgba(0,0,0,0.22)');
+    R(x + w - 4, y, 4, h, 'rgba(0,0,0,0.34)');             // right wall
+    R(x + w - 7, y, 3, h, 'rgba(0,0,0,0.16)');
+    R(x, y + h - 5, w, 5, 'rgba(0,0,0,0.28)');             // floor shade
+  }
+  function bookcaseFrame(P, x, y, w, h, seed) {
+    wallShadow(x - 2, y - 3, w + 4, h + 3);
+    R(x - 2, y - 3, w + 4, 5, P.woodDark);                  // cornice
+    R(x - 2, y - 3, w + 4, 2, P.woodLight);
+    woodGrain(x - 2, y - 3, w + 4, 5, seed + '-cornice');
+    R(x - 2, y + 1, w + 4, 1, shade(P.woodDark, -0.3));
+    R(x, y, w, h, P.wood); outline(x, y, w, h, P.woodDark);
+    woodGrain(x, y, 4, h, seed + '-l', true);
+    woodGrain(x + w - 4, y, 4, h, seed + '-r', true);
+    woodGrain(x, y, w, 17, seed + '-top');
+    woodGrain(x, y + h - 8, w, 8, seed + '-bot');
+    bevel(x, y, w, h, P.woodLight, shade(P.woodDark, -0.35));
+    R(x + 3, y + h - 1, 5, 4, P.woodDark); R(x + w - 8, y + h - 1, 5, 4, P.woodDark);
+    R(x + 3, y + h - 1, 5, 1, P.woodLight); R(x + w - 8, y + h - 1, 5, 1, P.woodLight);
+  }
   function drawBookcaseUnit(P, cell, now) {
     var bc = cell.bc, palette = paletteOf(bc);
     var dy = liftFor('bc:' + bc.id, now);
     var x = cell.x, y = cell.y + dy, w = cell.w, h = cell.h;
-    ellipse(x + w / 2, cell.y + h + 3, Math.floor(w / 2), 3, 'rgba(90,45,30,0.22)');
-    // frame + cornice + feet
-    R(x - 2, y - 3, w + 4, 5, P.woodDark);
-    R(x - 2, y - 3, w + 4, 2, P.woodLight);
-    R(x, y, w, h, P.wood); outline(x, y, w, h, P.woodDark);
-    R(x + 3, y + h - 1, 5, 4, P.woodDark); R(x + w - 8, y + h - 1, 5, 4, P.woodDark);
-    // cavity
-    R(x + 4, y + 17, w - 8, h - 24, P.cavity);
-    R(x + 4, y + 17, w - 8, 4, P.cavityTop);
-    R(x + 4, y + 17, 3, h - 24, 'rgba(0,0,0,0.25)');
-    R(x + w - 7, y + 17, 3, h - 24, 'rgba(0,0,0,0.18)');
+    contactShadow(x + w / 2, cell.y + h + 3, Math.floor(w / 2));
+    bookcaseFrame(P, x, y, w, h, 'bc' + bc.id);
+    cavityDepth(P, x + 4, y + 17, w - 8, h - 24, 'bc' + bc.id + '-cav');
     // nameplate pill, perfectly centred; title keeps its own case and
     // diacritics, shrinking/ellipsising only if the cell is narrow
     pill(x + w / 2, y + 8.5, bc.title, '#6E4525',
       { size: 8, weight: LABEL_WEIGHT, maxW: w - 16, minSize: 6, padX: 9, h: 11, radius: 3,
-        bg: '#FFF3E2', border: P.woodDark, shadow: false });
+        bg: '#FFF3E2', border: P.woodDark });
     // palette dots along the bottom frame
     palette.forEach(function (hex, i) {
       circle(x + Math.floor(w / 2) + (i - (palette.length - 1) / 2) * 6, y + h - 4, 1, hex);
@@ -868,8 +1027,12 @@
       // shelf planks over spine feet
       for (var r = 0; r < lay.rows; r++) {
         var baseline = lay.inner.y + lay.rowH * (r + 1) - 3 + dy;
+        R(x + 3, baseline + 4, w - 6, 4, 'rgba(0,0,0,0.38)'); // underside shadow
+        R(x + 3, baseline + 8, w - 6, 3, 'rgba(0,0,0,0.18)');
         R(x + 3, baseline, w - 6, 4, P.woodDark);
         R(x + 3, baseline, w - 6, 1, P.woodLight);
+        woodGrain(x + 3, baseline, w - 6, 4, 'shelf' + bc.id + r);
+        R(x + 3, baseline + 3, w - 6, 1, shade(P.woodDark, -0.35));
       }
     }
     if (dropZone && dropZone.bc && dropZone.bc.id === bc.id) {
@@ -881,14 +1044,16 @@
   function drawOverflowUnit(P, cell, now) {
     var dy = liftFor('bc-overflow', now);
     var x = cell.x, y = cell.y + dy, w = cell.w, h = cell.h;
-    R(x - 2, y - 3, w + 4, 5, P.woodDark);
-    R(x, y, w, h, P.wood); outline(x, y, w, h, P.woodDark);
-    R(x + 4, y + 6, w - 8, h - 13, P.cavity);
+    contactShadow(x + w / 2, cell.y + h + 3, Math.floor(w / 2));
+    bookcaseFrame(P, x, y, w, h, 'overflow');
+    cavityDepth(P, x + 4, y + 6, w - 8, h - 13, 'overflow-cav');
     var rows = h > 110 ? 2 : 1, rowH = Math.floor((h - 13) / rows);
     for (var r = 0; r < rows; r++) {
       var baseline = y + 6 + rowH * (r + 1) - 3;
+      R(x + 3, baseline + 4, w - 6, 4, 'rgba(0,0,0,0.38)');
       R(x + 3, baseline, w - 6, 4, P.woodDark);
       R(x + 3, baseline, w - 6, 1, P.woodLight);
+      woodGrain(x + 3, baseline, w - 6, 4, 'ovshelf' + r);
     }
     pill(x + w / 2, y + h / 2, '+' + cell.overflow.length + ' more', '#FFFFFF',
       { size: 10, weight: LABEL_WEIGHT, maxW: w - 12, minSize: 7, padX: 12, h: 18,
@@ -897,13 +1062,14 @@
 
   function drawEmptyLibrary(P, cell, now) {
     var x = cell.x, y = cell.y, w = cell.w, h = cell.h;
-    ellipse(x + w / 2, y + h + 3, Math.floor(w / 2), 3, 'rgba(90,45,30,0.22)');
-    R(x - 2, y - 3, w + 4, 5, P.woodDark); R(x - 2, y - 3, w + 4, 2, P.woodLight);
-    R(x, y, w, h, P.wood); outline(x, y, w, h, P.woodDark);
-    R(x + 4, y + 6, w - 8, h - 13, P.cavity);
+    contactShadow(x + w / 2, y + h + 3, Math.floor(w / 2));
+    bookcaseFrame(P, x, y, w, h, 'empty-lib');
+    cavityDepth(P, x + 4, y + 6, w - 8, h - 13, 'empty-cav');
     for (var r = 0; r < 3; r++) {
       var bl = y + 6 + Math.floor((h - 13) / 3) * (r + 1) - 3;
+      R(x + 3, bl + 4, w - 6, 4, 'rgba(0,0,0,0.38)');
       R(x + 3, bl, w - 6, 4, P.woodDark); R(x + 3, bl, w - 6, 1, P.woodLight);
+      woodGrain(x + 3, bl, w - 6, 4, 'emptyshelf' + r);
     }
     // centred sign panel (all lines share the same centre x)
     var cxm = x + Math.floor(w / 2), sy = y + 54;
@@ -1032,16 +1198,28 @@
       circle(cx, 164, g[0], '#FFDF9E');
     });
     ctx.globalAlpha = 1;
-    ellipse(cx, 256, 15, 3, 'rgba(90,45,30,0.25)');
+    contactShadow(cx, 256, 15);
     R(cx - 1, 174, 3, 78, P.woodDark);
+    R(cx - 1, 174, 1, 78, P.woodLight);
     ellipse(cx, 254, 11, 3, P.woodDark);
     ellipse(cx, 253, 11, 3, P.wood);
-    // trapezoid shade
+    ellipse(cx - 3, 252, 6, 2, P.woodLight);
+    // trapezoid shade with pleated folds (lit centre, shaded edges)
     for (var r = 0; r < 24; r++) {
       var half = 9 + Math.floor(r * 0.42);
-      R(cx - half, 150 + r, half * 2, 1, r < 3 ? '#FFE9BE' : (isDark() ? '#FFCE85' : '#FFE0AC'));
+      var base = r < 3 ? '#FFE9BE' : (isDark() ? '#FFCE85' : '#FFE0AC');
+      R(cx - half, 150 + r, half * 2, 1, base);
+      R(cx - half, 150 + r, 3, 1, shade(base, -0.22));
+      R(cx + half - 3, 150 + r, 3, 1, shade(base, -0.30));
+      R(cx - 2, 150 + r, 4, 1, shade(base, 0.18));
+      if (r > 3) {
+        R(cx - Math.floor(half * 0.55), 150 + r, 1, 1, shade(base, -0.16));
+        R(cx + Math.floor(half * 0.55), 150 + r, 1, 1, shade(base, -0.16));
+      }
     }
+    R(cx - 10, 149, 20, 2, '#D99A4E'); // shade top rim
     R(cx - 19, 173, 38, 2, '#D99A4E');
+    R(cx - 19, 175, 38, 2, 'rgba(150,95,40,0.35)'); // under-shade shadow
     circle(cx, 177, 3, '#FFD98A');
   }
 
@@ -1061,23 +1239,41 @@
     /* The desk itself is furniture (no zone); its three objects lift
        independently on hover/click, matching their own hit zones. */
     var x = 358, top = 200;
-    ellipse(416, 262, 62, 4, 'rgba(90,45,30,0.25)');
+    wallShadow(x, top, 116, 58);
+    contactShadow(416, 262, 62);
     // legs + front + drawers
     R(x + 6, top + 44, 5, 14, P.woodDark); R(x + 105, top + 44, 5, 14, P.woodDark);
+    R(x + 6, top + 44, 1, 14, P.woodLight); R(x + 105, top + 44, 1, 14, P.woodLight);
     R(x + 2, top + 6, 112, 42, shade(P.wood, -0.08)); outline(x + 2, top + 6, 112, 42, P.woodDark);
+    woodGrain(x + 2, top + 6, 112, 42, 'desk-front');
+    bevel(x + 2, top + 6, 112, 42, P.woodLight, shade(P.woodDark, -0.35));
+    R(x + 2, top + 42, 112, 6, 'rgba(60,35,15,0.30)'); // plinth shade
     [[x + 8, 46], [x + 60, 46]].forEach(function (d) {
+      R(d[0] - 1, top + 11, d[1] + 2, 24, 'rgba(60,35,15,0.40)'); // drawer recess
       R(d[0], top + 12, d[1], 22, P.wood); outline(d[0], top + 12, d[1], 22, P.woodDark);
+      woodGrain(d[0], top + 12, d[1], 22, 'drawer' + d[0]);
+      bevel(d[0], top + 12, d[1], 22, P.woodLight, shade(P.woodDark, -0.3));
+      R(d[0] + 4, top + 15, d[1] - 8, 16, 'rgba(255,226,178,0.10)');
+      bevel(d[0] + 4, top + 15, d[1] - 8, 16, 'rgba(60,35,15,0.45)', 'rgba(255,226,178,0.35)');
+      circle(d[0] + Math.floor(d[1] / 2) + 1, top + 24, 2, 'rgba(60,35,15,0.5)');
       circle(d[0] + Math.floor(d[1] / 2), top + 23, 2, P.woodDark);
+      px(d[0] + Math.floor(d[1] / 2) - 1, top + 22, P.woodLight);
     });
-    // desktop slab
+    // desktop slab with grain + front-edge shade
     R(x - 2, top, 120, 7, P.woodLight); outline(x - 2, top, 120, 7, P.woodDark);
+    woodGrain(x - 2, top, 120, 7, 'desktop');
     R(x - 2, top, 120, 2, shade(P.woodLight, 0.25));
+    R(x - 2, top + 5, 120, 2, 'rgba(110,66,28,0.45)');
+    R(x, top + 7, 116, 3, 'rgba(60,35,15,0.35)'); // slab shadow on front
     // desk calendar (Calendar zone): month abbrev + big day number
     var calDy = liftFor('calendar', now);
     var calX = DESK_CAL_RECT.x, calY = DESK_CAL_RECT.y + calDy;
-    R(calX + 2, top - 2, 30, 3, 'rgba(90,45,30,0.3)');
-    R(calX, calY, 30, 34, '#FFFDF8'); outline(calX, calY, 30, 34, '#D9B98F');
+    R(calX - 2, top - 2, 34, 3, 'rgba(90,45,30,0.35)');
+    R(calX, calY, 30, 34, '#FFFDF8'); outline(calX, calY, 30, 34, '#B98A5E');
+    R(calX + 26, calY, 4, 34, 'rgba(190,150,110,0.25)'); // page-edge shade
+    R(calX, calY + 30, 30, 4, 'rgba(190,150,110,0.20)');
     R(calX, calY, 30, 11, '#C65D7B');
+    R(calX, calY, 30, 2, '#E88CA0'); R(calX, calY + 9, 30, 2, '#9E4462');
     var months = ['JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC'];
     drawText(months[date.getMonth()], calX + 15, calY + 5.5, '#FFFFFF',
       { size: 8, weight: 800, spacing: 0.6 });
@@ -1087,9 +1283,13 @@
     // book + flashcard stack (Flashcard sets zone)
     var stackDy = liftFor('flashcards', now);
     var bx = DESK_STACK_RECT.x, by = top + stackDy;
-    R(bx, by - 6, 30, 6, '#CEB5D4'); outline(bx, by - 6, 30, 6, 'rgba(70,35,45,0.4)');
-    R(bx + 3, by - 12, 26, 6, '#EFA8BE'); outline(bx + 3, by - 12, 26, 6, 'rgba(70,35,45,0.4)');
-    R(bx + 6, by - 17, 21, 5, '#A8DFCF'); outline(bx + 6, by - 17, 21, 5, 'rgba(70,35,45,0.4)');
+    R(bx - 2, top - 2, 34, 3, 'rgba(90,45,30,0.35)'); // stack shadow
+    R(bx, by - 6, 30, 6, '#CEB5D4'); outline(bx, by - 6, 30, 6, 'rgba(70,35,45,0.55)');
+    R(bx, by - 6, 30, 2, '#E6D8EE'); R(bx + 2, by - 3, 26, 1, '#FFF6EC'); R(bx, by - 2, 30, 2, 'rgba(90,60,110,0.35)');
+    R(bx + 3, by - 12, 26, 6, '#EFA8BE'); outline(bx + 3, by - 12, 26, 6, 'rgba(70,35,45,0.55)');
+    R(bx + 3, by - 12, 26, 2, '#FBDCE6'); R(bx + 5, by - 9, 22, 1, '#FFF6EC'); R(bx + 3, by - 8, 26, 2, 'rgba(150,70,100,0.35)');
+    R(bx + 6, by - 17, 21, 5, '#A8DFCF'); outline(bx + 6, by - 17, 21, 5, 'rgba(70,35,45,0.55)');
+    R(bx + 6, by - 17, 21, 2, '#DFF5EE'); R(bx + 6, by - 14, 21, 2, 'rgba(60,120,100,0.35)');
     // a white index card on top, with ruled lines — the flashcard cue
     R(bx + 8, by - 20, 17, 4, '#FFFDF8'); outline(bx + 8, by - 20, 17, 4, '#D9B98F');
     R(bx + 10, by - 18, 9, 1, 'rgba(198,93,123,0.75)');
@@ -1112,8 +1312,12 @@
     // mug with steam (Coffee zone; fuller steam while the study timer runs)
     var mx = x + 88;
     steam(mx + 3, top - 14, step, 0, !!data.timerRunning);
-    R(mx, top - 12, 12, 12, '#F3C6D3'); outline(mx, top - 12, 12, 12, '#C98CA3');
+    R(mx - 2, top - 2, 17, 3, 'rgba(90,45,30,0.35)'); // mug shadow
+    R(mx, top - 12, 12, 12, '#F3C6D3'); outline(mx, top - 12, 12, 12, '#B97A94');
+    R(mx + 1, top - 11, 2, 10, 'rgba(255,255,255,0.55)');
+    R(mx + 9, top - 11, 2, 10, 'rgba(170,95,125,0.40)');
     R(mx, top - 12, 12, 3, '#8A5A3B');
+    R(mx + 1, top - 12, 10, 1, '#B9835A');
     R(mx + 12, top - 9, 3, 2, '#C98CA3'); R(mx + 12, top - 4, 3, 2, '#C98CA3'); R(mx + 14, top - 9, 2, 7, '#C98CA3');
     px(mx + 6, top - 8, '#C65D7B'); R(mx + 5, top - 7, 3, 3, '#C65D7B'); px(mx + 6, top - 4, '#C65D7B');
     // pen cup (Pen settings zone)
@@ -1122,139 +1326,125 @@
     line(pxp + 3, py - 8, pxp, py - 20, '#E9C46A', 2);
     line(pxp + 5, py - 8, pxp + 5, py - 21, '#C65D7B', 2);
     line(pxp + 7, py - 8, pxp + 9, py - 20, '#4E7AB1', 2);
-    R(pxp, py - 9, 10, 9, '#B7D4EE'); outline(pxp, py - 9, 10, 9, '#7FA8C9');
+    R(pxp - 2, top - 2, 14, 3, 'rgba(90,45,30,0.35)'); // cup shadow
+    R(pxp, py - 9, 10, 9, '#B7D4EE'); outline(pxp, py - 9, 10, 9, '#5E8AB0');
+    R(pxp + 1, py - 8, 2, 7, 'rgba(255,255,255,0.55)');
+    R(pxp + 7, py - 8, 2, 7, 'rgba(70,115,160,0.40)');
     R(pxp, py - 9, 10, 2, '#8FB8DC');
   }
 
   function drawCat(step, now) {
-    // Mochi, curled on the sofa's right cushion. Click to pet her:
-    // happy = bounce + sparkles + music notes; hungry = fish dream.
-    now = now || 0;
-    var cat = data.cat || {};
-    var happy = now < catHappyUntil;
-    var feeding = now < catFeedUntil;
-    var hungry = !happy && !feeding &&
-      (cat.fullness == null ? 72 : cat.fullness) < 25;
+    // Decorative only: curled asleep on the sofa's right cushion,
+    // breathing gently with an occasional tail flick and floating
+    // Zzz. No hit zone, no petting/feeding (owner: cat stays as
+    // room decoration, the care mode is removed).
     var breathe = (step % 8 < 4) ? 0 : -1;
-    var bounce = happy ? -Math.round(Math.abs(Math.sin(now / 130)) * 4) : 0;
-    var cx = 286, cy = 261 + breathe + bounce;
-    var fur = '#F2B183', furDark = '#E89A63', cream = '#FDEBD8';
-    // tail wrapping around, tip flicks (wags fast when happy)
-    var flick = happy ? (step % 2 === 0 ? -3 : 1) : (step % 10 === 0 ? -2 : 0);
+    var cx = 286, cy = 261 + breathe;
+    var fur = '#F2B183', furDark = '#DE8F57', furDeep = '#C4743F', cream = '#FDEBD8';
+    ellipse(cx + 2, cy + 11, 20, 3, 'rgba(60,40,90,0.35)'); // shadow on cushion
+    // tail wrapping around, tip flicks now and then
+    var flick = (step % 10 === 0) ? -2 : 0;
     line(cx + 14, cy + 6, cx + 24, cy + 4 + flick, furDark, 3);
+    line(cx + 16, cy + 8, cx + 24, cy + 6 + flick, furDeep, 1);
     circle(cx + 25, cy + 3 + flick, 2, furDark);
-    // body + head
+    px(cx + 25, cy + 2 + flick, cream);
+    // body + head, shaded underneath
     ellipse(cx, cy + 3, 17, 8, fur);
+    ellipse(cx + 2, cy + 7, 14, 4, furDark);
     ellipse(cx + 2, cy + 6, 12, 5, cream);
+    ellipse(cx - 3, cy - 1, 12, 4, shade(fur, 0.16));   // lit back
     circle(cx - 14, cy - 2, 8, fur);
-    // ears (perked when happy, drooped when hungry)
-    var earLift = happy ? -2 : hungry ? 2 : 0;
-    [[cx - 20, cy - 12 + earLift], [cx - 9, cy - 13 + earLift]].forEach(function (e) {
+    circle(cx - 17, cy - 5, 5, shade(fur, 0.16));       // lit crown
+    ellipse(cx - 12, cy + 4, 6, 3, cream);              // muzzle/chin
+    // ears
+    [[cx - 20, cy - 12], [cx - 9, cy - 13]].forEach(function (e) {
       R(e[0], e[1] + 4, 5, 2, fur); R(e[0] + 1, e[1] + 2, 3, 2, fur); px(e[0] + 2, e[1], fur);
+      R(e[0] + 3, e[1] + 2, 1, 4, furDeep);
       px(e[0] + 2, e[1] + 3, '#E88CA0');
     });
-    // stripes
-    [cx - 2, cx + 4, cx + 10].forEach(function (sx) { R(sx, cy - 4, 2, 5, furDark); });
-    if (happy || feeding) {
-      // delighted ^ ^ eyes + open smile + blush
-      line(cx - 19, cy, cx - 16, cy - 3, '#8A5A3B', 2);
-      line(cx - 16, cy - 3, cx - 13, cy, '#8A5A3B', 2);
-      line(cx - 12, cy, cx - 9, cy - 3, '#8A5A3B', 2);
-      line(cx - 9, cy - 3, cx - 6, cy, '#8A5A3B', 2);
-      ellipse(cx - 13, cy + 4, 3, 2, '#C65D7B');
-      ellipse(cx - 20, cy + 3, 3, 2, 'rgba(232,140,160,0.8)');
-      ellipse(cx - 5, cy + 3, 3, 2, 'rgba(232,140,160,0.8)');
-    } else if (hungry) {
-      // awake, hopeful eyes
-      circle(cx - 17, cy - 1, 2, '#4A2B3A');
-      circle(cx - 10, cy - 1, 2, '#4A2B3A');
-      px(cx - 17, cy - 2, '#FFFFFF'); px(cx - 10, cy - 2, '#FFFFFF');
-      px(cx - 14, cy + 2, '#C65D7B');
-      R(cx - 15, cy + 5, 3, 1, '#8A5A3B');
-    } else {
-      // closed sleeping eyes + nose
-      R(cx - 18, cy - 1, 4, 1, '#8A5A3B'); R(cx - 11, cy - 1, 4, 1, '#8A5A3B');
-      px(cx - 14, cy + 2, '#C65D7B');
-    }
+    // tabby stripes
+    [cx - 2, cx + 4, cx + 10].forEach(function (sx) {
+      R(sx, cy - 4, 2, 5, furDark); R(sx + 1, cy - 4, 1, 5, furDeep);
+    });
+    R(cx - 16, cy - 9, 1, 3, furDark); R(cx - 12, cy - 10, 1, 3, furDark);
+    // closed sleeping eyes + nose + whiskers
+    R(cx - 18, cy - 1, 4, 1, '#8A5A3B'); R(cx - 11, cy - 1, 4, 1, '#8A5A3B');
+    px(cx - 14, cy + 2, '#C65D7B');
+    R(cx - 15, cy + 4, 3, 1, 'rgba(138,90,59,0.7)');
+    ellipse(cx - 20, cy + 3, 3, 2, 'rgba(232,140,160,0.55)'); // soft blush
     line(cx - 21, cy + 2, cx - 25, cy + 1, '#D9B98F'); line(cx - 7, cy + 2, cx - 3, cy + 1, '#D9B98F');
-    // paws (one raised, waving, when happy)
+    // tucked paws with toe lines
     ellipse(cx - 8, cy + 9, 5, 2, fur);
-    if (happy) {
-      line(cx + 2, cy + 6, cx + 8, cy - 4 + (step % 2 ? 2 : 0), fur, 4);
-      circle(cx + 9, cy - 5 + (step % 2 ? 2 : 0), 3, cream);
-    } else {
-      ellipse(cx + 4, cy + 10, 5, 2, fur);
+    ellipse(cx + 4, cy + 10, 5, 2, fur);
+    px(cx - 9, cy + 9, furDeep); px(cx - 6, cy + 9, furDeep);
+    px(cx + 3, cy + 10, furDeep); px(cx + 6, cy + 10, furDeep);
+    // floating Zzz
+    for (var z = 0; z < 2; z++) {
+      var zt = (step + z * 4) % 8;
+      ctx.globalAlpha = 0.9 - zt * 0.1;
+      drawText('z', cx - 6 + zt, cy - 18 - zt * 2, isDark() ? '#C9BEE8' : '#7E5FA8',
+        { size: z ? 11 : 8, weight: 800, italic: true });
     }
-    if (happy || feeding) {
-      // sparkles + floating music notes (no hearts: owner 0.4.2)
-      for (var i = 0; i < 4; i++) {
-        var t = ((now / 240) + i * 0.9) % 3.6;
-        ctx.globalAlpha = Math.max(0, 1 - t / 3.6);
-        star4(cx - 24 + i * 15, Math.round(cy - 20 - t * 6),
-          ['#E9C46A', '#F2A7BC', '#A8DFCF', '#CEB5D4'][i]);
-      }
-      ctx.globalAlpha = 0.95;
-      drawText('♪', cx + 18, cy - 24 - (step % 4), '#C65D7B',
-        { size: 13, weight: 800 });
-      drawText('♪', cx - 30, cy - 16 - ((step + 2) % 4), '#7E5FA8',
-        { size: 10, weight: 800 });
-      ctx.globalAlpha = 1;
-      if (feeding) {
-        // fish bowl appears in front of her
-        ellipse(cx - 16, cy + 13, 9, 3, '#4E7AB1');
-        R(cx - 25, cy + 10, 18, 3, '#7FA8C9');
-        ellipse(cx - 16, cy + 9, 5, 2, '#F08C00');
-        px(cx - 20, cy + 9, '#E67700'); px(cx - 13, cy + 8, '#2B2135');
-      }
-    } else if (hungry) {
-      // thought bubble: dreaming of fish
-      circle(cx - 28, cy - 16, 3, 'rgba(255,255,255,0.9)');
-      circle(cx - 34, cy - 24, 5, 'rgba(255,255,255,0.95)');
-      ellipse(cx - 42, cy - 36, 15, 11, 'rgba(255,255,255,0.97)');
-      ellipse(cx - 44, cy - 36, 7, 4, '#F08C00');
-      R(cx - 36, cy - 39, 4, 6, '#E67700');
-      px(cx - 48, cy - 37, '#2B2135');
-      line(cx - 44, cy - 40, cx - 44, cy - 32, '#E67700');
-    } else {
-      // floating Zzz
-      for (var z = 0; z < 2; z++) {
-        var zt = (step + z * 4) % 8;
-        ctx.globalAlpha = 0.9 - zt * 0.1;
-        drawText('z', cx - 6 + zt, cy - 18 - zt * 2, isDark() ? '#C9BEE8' : '#7E5FA8',
-          { size: z ? 11 : 8, weight: 800, italic: true });
-      }
-      ctx.globalAlpha = 1;
-    }
+    ctx.globalAlpha = 1;
   }
 
   function drawSofa(P, step, now) {
-    ellipse(240, 292, 92, 5, 'rgba(90,45,30,0.28)');
+    contactShadow(240, 292, 92);
     R(168, 284, 6, 8, P.woodDark); R(306, 284, 6, 8, P.woodDark);
-    // back with cut corners
+    R(168, 284, 1, 8, P.woodLight); R(306, 284, 1, 8, P.woodLight);
+    // back with cut corners, fabric shaded toward the sides/base
     R(158, 232, 164, 44, P.sofa);
     R(158, 232, 164, 5, P.sofaLight);
+    R(158, 232, 7, 44, 'rgba(50,35,95,0.28)');
+    R(315, 232, 7, 44, 'rgba(50,35,95,0.34)');
+    R(158, 268, 164, 8, 'rgba(50,35,95,0.30)');
     outline(158, 232, 164, 44, P.sofaDark);
-    // back cushions + buttons
-    R(172, 240, 62, 30, P.cushion); outline(172, 240, 62, 30, P.sofaDark);
-    R(246, 240, 62, 30, P.cushion); outline(246, 240, 62, 30, P.sofaDark);
-    [188, 203, 218, 262, 277, 292].forEach(function (bx) { px(bx, 254, P.sofaDark); px(bx + 1, 254, P.sofaDark); });
-    // seat cushions
-    R(170, 266, 66, 16, P.sofaLight); outline(170, 266, 66, 16, P.sofaDark);
-    R(244, 266, 66, 16, P.sofaLight); outline(244, 266, 66, 16, P.sofaDark);
+    bevel(158, 232, 164, 44, shade(P.sofaLight, 0.2), shade(P.sofaDark, -0.3));
+    // back cushions + buttons, inset with seam shadow
+    [[172], [246]].forEach(function (c) {
+      R(c[0] - 1, 239, 64, 32, 'rgba(50,35,95,0.40)');
+      R(c[0], 240, 62, 30, P.cushion); outline(c[0], 240, 62, 30, P.sofaDark);
+      R(c[0] + 2, 242, 58, 4, 'rgba(255,255,255,0.20)');
+      R(c[0] + 2, 264, 58, 4, 'rgba(50,35,95,0.28)');
+      R(c[0] + 2, 242, 3, 26, 'rgba(255,255,255,0.12)');
+      R(c[0] + 57, 242, 3, 26, 'rgba(50,35,95,0.22)');
+    });
+    [188, 203, 218, 262, 277, 292].forEach(function (bx) {
+      px(bx, 254, P.sofaDark); px(bx + 1, 254, P.sofaDark); px(bx, 255, 'rgba(255,255,255,0.25)');
+    });
+    // seat cushions with front shade
+    [[170], [244]].forEach(function (c) {
+      R(c[0], 266, 66, 16, P.sofaLight); outline(c[0], 266, 66, 16, P.sofaDark);
+      R(c[0] + 2, 268, 62, 3, 'rgba(255,255,255,0.28)');
+      R(c[0] + 2, 276, 62, 4, 'rgba(50,35,95,0.30)');
+    });
     R(158, 278, 164, 8, P.sofaDark);
-    // arms
+    R(158, 278, 164, 2, 'rgba(255,255,255,0.14)');
+    // arms: lit top, shaded outer side
     R(150, 248, 24, 38, P.sofa); outline(150, 248, 24, 38, P.sofaDark);
+    R(150, 248, 5, 38, 'rgba(50,35,95,0.30)'); R(169, 248, 5, 38, 'rgba(255,255,255,0.13)');
     R(306, 248, 24, 38, P.sofa); outline(306, 248, 24, 38, P.sofaDark);
+    R(306, 248, 5, 38, 'rgba(255,255,255,0.13)'); R(325, 248, 5, 38, 'rgba(50,35,95,0.34)');
     ellipse(162, 250, 12, 5, P.sofaLight); ellipse(318, 250, 12, 5, P.sofaLight);
-    // throw blanket over left arm
-    R(176, 244, 26, 34, '#F6CBD8'); outline(176, 244, 26, 34, '#E39DB4');
+    ellipse(158, 248, 7, 3, shade(P.sofaLight, 0.25)); ellipse(314, 248, 7, 3, shade(P.sofaLight, 0.25));
+    // throw blanket over left arm, fold-shaded
+    R(174, 246, 26, 34, 'rgba(50,35,95,0.35)'); // blanket shadow on cushion
+    R(176, 244, 26, 34, '#F6CBD8'); outline(176, 244, 26, 34, '#D483A5');
+    R(176, 244, 4, 34, 'rgba(255,255,255,0.45)');
+    R(188, 244, 3, 34, 'rgba(200,120,155,0.35)');
+    R(198, 244, 4, 34, 'rgba(200,120,155,0.45)');
     R(176, 254, 26, 3, '#FFF3F7'); R(176, 264, 26, 3, '#FFF3F7');
+    R(176, 257, 26, 1, 'rgba(200,120,155,0.4)'); R(176, 267, 26, 1, 'rgba(200,120,155,0.4)');
     for (var f = 0; f < 26; f += 4) R(177 + f, 278, 2, 3, '#E39DB4');
-    // pillows
+    // pillows with seam shade
+    R(206, 250, 24, 22, 'rgba(50,35,95,0.35)');
     R(208, 248, 24, 22, '#F3C6D3'); outline(208, 248, 24, 22, '#D97F9B');
+    R(210, 250, 20, 3, 'rgba(255,255,255,0.5)'); R(210, 265, 20, 3, 'rgba(200,120,155,0.4)');
     px(220, 255, '#C65D7B'); R(218, 257, 5, 2, '#C65D7B'); R(219, 259, 3, 2, '#C65D7B'); px(220, 261, '#C65D7B');
+    R(238, 252, 22, 20, 'rgba(50,35,95,0.35)');
     R(240, 250, 22, 20, '#F7E7C8'); outline(240, 250, 22, 20, '#D9B45C');
-    circle(251, 260, 5, '#E9C46A');
+    R(242, 252, 18, 3, 'rgba(255,255,255,0.55)'); R(242, 265, 18, 3, 'rgba(190,150,80,0.4)');
+    circle(251, 260, 5, '#E9C46A'); px(249, 258, '#FFF3D6');
     // open book on the seat
     R(214, 270, 30, 9, '#FFF9F0'); outline(214, 270, 30, 9, '#D9B98F');
     R(228, 270, 2, 9, '#D9B98F');
@@ -1264,12 +1454,25 @@
   }
 
   function drawTable(P, step) {
+    contactShadow(240, 295, 50);
     R(208, 282, 4, 12, P.woodDark); R(268, 282, 4, 12, P.woodDark);
+    R(208, 282, 1, 12, P.woodLight); R(268, 282, 1, 12, P.woodLight);
     ellipse(240, 282, 52, 9, P.woodDark);
     ellipse(240, 280, 52, 9, P.wood);
     ellipse(240, 279, 46, 7, P.woodLight);
+    ellipse(240, 278, 38, 5, shade(P.woodLight, 0.18)); // polished centre
+    // grain arcs following the oval top
+    [[44, 6], [34, 5], [24, 3]].forEach(function (g) {
+      for (var a = 0; a <= 20; a++) {
+        var t = a / 20 * Math.PI;
+        px(240 + Math.round(Math.cos(t) * g[0]), 280 + Math.round(Math.sin(t) * g[1]),
+          'rgba(110,66,28,0.20)');
+      }
+    });
     // book + mug + cookies
+    R(200, 274, 26, 6, 'rgba(90,45,30,0.30)');
     R(202, 272, 26, 7, '#8B7BC0'); outline(202, 272, 26, 7, '#5A4A86');
+    R(202, 272, 26, 2, '#A99BD1');
     R(205, 274, 20, 3, '#FFF6EC');
     steam(256, 262, step, 3);
     R(252, 266, 11, 10, '#EFA8BE'); outline(252, 266, 11, 10, '#C98CA3');
@@ -1495,7 +1698,7 @@
      frames are stable; positions advance with `now`. */
   function drawSeasonFall(step, now) {
     var kind = data.season;
-    if (kind === 'default') return;
+    if (kind !== 'tet' && kind !== 'christmas' && kind !== 'halloween') return;
     var count = kind === 'tet' ? 30 : kind === 'christmas' ? 42 : 14;
     var rand = seedRand('fall-' + kind);
     for (var i = 0; i < count; i++) {
@@ -1705,7 +1908,7 @@
     });
     // No zone caption pills (owner 0.4.4) — hover tooltips name the zones.
     // hover glow outline (spines draw their own)
-    if (hover && hover.kind !== 'spine' && hover.kind !== 'plus' && hover.kind !== 'cat') {
+    if (hover && hover.kind !== 'spine' && hover.kind !== 'plus') {
       ctx.globalAlpha = 0.9;
       outline(hover.x - 2, hover.y - 4, hover.w + 4, hover.h + 4, isDark() ? '#F3C6D3' : '#FFFFFF');
       ctx.globalAlpha = 1;
@@ -1841,7 +2044,6 @@
       if (d.exams) data.exams = d.exams;
       if (typeof d.timerRunning === 'boolean') data.timerRunning = d.timerRunning;
       if (d.season) data.season = d.season;
-      if (d.cat) data.cat = d.cat;
       if (Array.isArray(d.decorations)) data.decorations = d.decorations;
       buildZones();
       if (ctx) drawScene(performance.now(), new Date());
@@ -1856,17 +2058,6 @@
       if (ctx) drawScene(performance.now(), new Date());
     },
     getSeason: function () { return data.season; },
-    /* Pet/feed feedback: bounce + sparkles for ~1.6s. The meow and
-       the state change live in app.js / room-life.js. */
-    petCat: function () {
-      catHappyUntil = performance.now() + 1600;
-      if (ctx) drawScene(performance.now(), new Date());
-    },
-    feedCat: function () {
-      catHappyUntil = performance.now() + 2000;
-      catFeedUntil = performance.now() + 2000;
-      if (ctx) drawScene(performance.now(), new Date());
-    },
     /* demo / screenshot hook: draw one frame into a real canvas ctx
        sized W*SS x H*SS (see tools/render-pixel-demo.js) */
     _draw: function (c, opts) {
@@ -1874,9 +2065,6 @@
       ctx = c;
       if (opts && opts.data) data = opts.data;
       if (opts && opts.season) data.season = opts.season;
-      if (opts && opts.cat) data.cat = opts.cat;
-      if (opts && opts.catHappy) catHappyUntil = ((opts && opts.now) || 0) + 1600;
-      if (opts && opts.catFeed) catFeedUntil = ((opts && opts.now) || 0) + 2000;
       hover = (opts && opts.hover) || null;
       if (opts && opts.callbacks) cb = opts.callbacks;
       drawScene((opts && opts.now) || 0, (opts && opts.date) || new Date());

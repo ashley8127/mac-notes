@@ -229,130 +229,31 @@
       applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
   }
 
-  /* ---------------- room life: season + Mochi the cat ----------------
-     State + rules live in room-life.js (pure, unit-tested); here we
-     persist to localStorage (same pattern as the day/evening theme),
-     feed the pixel room, play the synthesized meow, and credit study
-     time / edited pages as cat treats. */
+  /* ---------------- room life: seasonal decor ----------------
+     Season choice lives in room-life.js (pure, unit-tested); here we
+     persist it to localStorage (same pattern as the day/evening
+     theme) and feed it to the pixel room. The sofa cat is room
+     decoration only — no petting/feeding interaction. */
   const ROOM_LIFE_KEY = 'macnotes-room-life-v1';
   const BEAUTIFY_KEY = 'macnotes-beautify';
   let roomLife = null;
   let beautifyOn = true;
-  let audioCtx = null;
   try { beautifyOn = localStorage.getItem(BEAUTIFY_KEY) !== 'off'; } catch (e) { /* noop */ }
   function loadRoomLife() {
     let raw = null;
     try { raw = JSON.parse(localStorage.getItem(ROOM_LIFE_KEY) || 'null'); } catch (e) { /* noop */ }
-    roomLife = window.RoomLife.normalize(raw, Date.now());
-    window.RoomLife.applyDecay(roomLife, Date.now());
+    roomLife = window.RoomLife.normalize(raw);
     saveRoomLife();
     return roomLife;
   }
   function saveRoomLife() {
     try { localStorage.setItem(ROOM_LIFE_KEY, JSON.stringify(roomLife)); } catch (e) { /* noop */ }
   }
-  function catSnapshot() {
-    return { fullness: roomLife.fullness, happiness: roomLife.happiness,
-      treats: roomLife.treats, mood: window.RoomLife.mood(roomLife) };
-  }
   function syncRoomLife() {
     if (!roomLife) return;
-    if (window.PixelHome) {
-      window.PixelHome.setData({ season: roomLife.season, cat: catSnapshot() });
-    }
+    if (window.PixelHome) window.PixelHome.setData({ season: roomLife.season });
     const sel = $('season-select');
     if (sel && sel.value !== roomLife.season) sel.value = roomLife.season;
-    const btn = $('btn-cat');
- if (btn) btn.innerHTML = '<span class="mn-ic">' + window.MNIcon('cat') + '</span> Mochi' + (roomLife.treats ? ' · ' + roomLife.treats : '');
-    renderCatPanel();
-  }
-  function renderCatPanel() {
-    if (!roomLife || !$('cat-mood')) return;
-    const mood = window.RoomLife.mood(roomLife);
-    $('cat-mood').textContent = {
-      hungry: 'Mochi is hungry and dreaming of fish. A treat would help!',
-      delighted: 'Mochi is delighted — purring on the sofa.',
-      content: 'Mochi is content, curled up on the sofa.',
-      sleepy: 'Mochi is sleepy. A pet or a treat would cheer her up.',
-    }[mood];
-    $('cat-fullness-bar').style.width = Math.round(roomLife.fullness) + '%';
-    $('cat-happiness-bar').style.width = Math.round(roomLife.happiness) + '%';
-    $('cat-fullness-label').textContent = Math.round(roomLife.fullness) + '%';
-    $('cat-happiness-label').textContent = Math.round(roomLife.happiness) + '%';
- $('cat-treats').textContent =''+ roomLife.treats +
-      (roomLife.treats === 1 ? ' treat' : ' treats') + ' saved up · ' +
-      roomLife.studyMinutes + ' study minutes · ' + roomLife.pagesEdited + ' pages edited';
-    $('btn-cat-feed').disabled = roomLife.treats <= 0;
-    const mute = $('btn-cat-mute');
- mute.innerHTML = '<span class="mn-ic">' + window.MNIcon(roomLife.muted ? 'mute' : 'volume') + '</span> ' + (roomLife.muted ? 'Meow off' : 'Meow on');
-    mute.setAttribute('aria-pressed', roomLife.muted ? 'true' : 'false');
-  }
-  function meow() {
-    if (!roomLife || roomLife.muted) return;
-    try {
-      if (!audioCtx) {
-        const AC = window.AudioContext || window.webkitAudioContext;
-        if (!AC) return;
-        audioCtx = new AC();
-      }
-      if (audioCtx.state === 'suspended') audioCtx.resume();
-      window.RoomLife.playMeow(audioCtx, { muted: roomLife.muted });
-    } catch (e) { /* no audio: the bounce still happens */ }
-  }
-  function petCat() {
-    if (!roomLife) return;
-    window.RoomLife.pet(roomLife, Date.now());
-    saveRoomLife();
-    meow();
-    if (window.PixelHome) window.PixelHome.petCat();
-    syncRoomLife();
-  }
-  function feedCat() {
-    if (!roomLife) return;
-    const res = window.RoomLife.feed(roomLife, Date.now());
-    if (!res.ok) {
-      toast(res.reason === 'full'
- ?'Mochi is full — save the treat for later'
- :'No treats yet — study a little to earn one');
-      syncRoomLife();
-      return;
-    }
-    saveRoomLife();
-    meow();
-    if (window.PixelHome) window.PixelHome.feedCat();
- toast('Mochi loved that treat');
-    syncRoomLife();
-  }
-  function earnTreatsToast(earned) {
-    if (earned > 0) {
-      toast('Mochi earned ' + earned + (earned === 1 ? ' treat' : ' treats') +
-'from your studying');
-    }
-  }
-  /* Study credit: one tick a minute while a notebook or the whiteboard
-     is open and the window is visible. Page credit: first edit of a
-     distinct page each day (wired into markDirty). */
-  function wireStudyCredit() {
-    setInterval(() => {
-      if (!roomLife || document.hidden) return;
-      if (state.view !== 'notebook' && state.view !== 'whiteboard') return;
-      const earned = window.RoomLife.creditStudy(roomLife, 1, Date.now());
-      saveRoomLife();
-      earnTreatsToast(earned);
-      if (earned) syncRoomLife();
-    }, 60000);
-  }
-  function creditPageEdit() {
-    if (!roomLife || state.view !== 'notebook' || !state.currentNb) return;
-    const page = currentPage();
-    if (!page) return;
-    if (Date.now() < (state.suppressPageCreditUntil || 0)) return;
-    const key = state.currentBc + '/' + state.currentNb.meta.id + '/' + page.id;
-    const before = roomLife.pagesEdited;
-    const earned = window.RoomLife.creditPage(roomLife, key, Date.now(), dateKey(new Date()));
-    if (earned || roomLife.pagesEdited !== before) saveRoomLife();
-    earnTreatsToast(earned);
-    if (earned) syncRoomLife();
   }
   function wireRoomLife() {
     loadRoomLife();
@@ -364,17 +265,7 @@
       const label = window.RoomLife.SEASONS.find((x) => x.id === roomLife.season);
       toast('Room decor: ' + (label ? label.icon + ' ' + label.label : roomLife.season));
     };
-    $('btn-cat').onclick = () => { renderCatPanel(); openPanel('cat'); };
-    $('btn-cat-pet').onclick = petCat;
-    $('btn-cat-feed').onclick = feedCat;
-    $('btn-cat-mute').onclick = () => {
-      roomLife.muted = !roomLife.muted;
-      saveRoomLife();
-      syncRoomLife();
-      if (!roomLife.muted) meow();
-    };
     syncRoomLife();
-    wireStudyCredit();
   }
   /* Shape beautify toggle, shared by notebook + whiteboard. */
   function syncBeautifyButtons() {
@@ -2490,7 +2381,6 @@
   }
   function markDirty() {
     if (!state.currentNb) return;
-    creditPageEdit();
     setStatus('Saving…');
     clearTimeout(state.saveTimer);
     state.saveTimer = setTimeout(saveCurrentPage, 800);
@@ -2689,7 +2579,6 @@
       renderOverlay(page, slot);
       await renderPdfBackground(page, slot);
     }
-    state.suppressPageCreditUntil = Date.now() + 700;
     setTool(state.tool);
     applyZoom();
     drawZoombox();
@@ -5637,7 +5526,7 @@
   /* ---------------- init ---------------- */
   /* Zone panels float over the room; room objects open them. */
   function openPanel(name) {
-    ['calendar', 'reminds', 'pinboard', 'music', 'coffee', 'cat', 'journey'].forEach((zone) => {
+    ['calendar', 'reminds', 'pinboard', 'music', 'coffee', 'journey'].forEach((zone) => {
       $('zone-' + zone).classList.toggle('hidden', zone !== name);
     });
     $('panel-backdrop').classList.toggle('hidden', !name);
@@ -5662,7 +5551,6 @@
       onNewNotebook: (bc) => notebookModal(bc, null),
       onNewBookcase: () => bookcaseModal(null),
       onOverflow: () => allBookcasesModal(),
-      onCat: () => petCat(),
       onZone: (zone) => {
         if (zone === 'whiteboard') { closePanels(); showView('whiteboard'); return; }
         if (zone === 'vinyl') { openPanel('music'); return; }

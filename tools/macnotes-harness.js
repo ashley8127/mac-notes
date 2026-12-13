@@ -69,12 +69,12 @@
  *       coffee/exam-badge zones, panel/timer wiring.
  *   (m) flashcards/SRS (main/cards.js), share package (main/share.js),
  *       QR encoder (renderer/qr.js), story export + study/share UI wiring
- *   (l) season + cat + shape beautify (feat/season-cat): freehand
+ *   (l) season + shape beautify (feat/season-cat): freehand
  *       recogniser accepts circle/rect/triangle/line/arrow/star/heart
  *       and rejects scribbles/arcs/diamonds, engine snap + two-step
- *       undo + toggle, room-life cat logic (decay/pet/feed/study/page
- *       treats, synthesized meow with a fake AudioContext), seasonal
- *       decor rendering per theme + cat hit zone, app wiring.
+ *       undo + toggle, room-life season logic (cat care removed:
+ *       no pet/feed/treats/meow, no cat zone/panel), seasonal decor
+ *       rendering per theme, app wiring.
  *   (l) ink + reading: calligraphy nibs/directional width/speed
  *       gradient (draw.js), clipboard-paste trim + sticker background
  *       removal + library validation (ink-reading.js, storage
@@ -4771,8 +4771,8 @@ function cardsShareChecks() {
 }
 
 
-// ------------------------------------------- (l) season + cat + beautify
-function seasonCatChecks() {
+// ------------------------------------------- (l) season + beautify
+function seasonChecks() {
   const Draw = require(path.join(repoRoot, 'renderer', 'draw.js'));
   const RoomLife = require(path.join(repoRoot, 'renderer', 'room-life.js'));
   // Deterministic jitter so the synthetic traces are stable run to run.
@@ -4911,71 +4911,42 @@ function seasonCatChecks() {
     }
     return 'vertices + densified outline + eraser split + JSON round-trip';
   });
-  check('cat: seasons, normalize garbage, decay, mood', () => {
+  check('season: list, normalize garbage + legacy cat fields dropped', () => {
     assert(RoomLife.SEASONS.map((s) => s.id).join(',') ===
       'default,tet,christmas,halloween', 'season list wrong');
-    const st = RoomLife.normalize({ season: 'nope', fullness: 999, treats: -3,
-      creditedPages: 'x' }, 1000000);
-    assert(st.season === 'default' && st.fullness === 100 && st.treats === 2,
-      'normalize did not sanitise: ' + JSON.stringify(st));
-    const t0 = 1700000000000;
-    const cat = RoomLife.normalize(null, t0);
-    RoomLife.applyDecay(cat, t0 + 24 * 3600000);
-    assert(cat.fullness < 72 && cat.fullness > 0, 'fullness did not decay: ' + cat.fullness);
-    cat.fullness = 10;
-    assert(RoomLife.mood(cat) === 'hungry', 'hungry mood missing');
-    cat.fullness = 90; cat.happiness = 95;
-    assert(RoomLife.mood(cat) === 'delighted', 'delighted mood missing');
-    return '4 seasons; garbage sanitised; 24h decay; hungry/delighted moods';
+    assert(RoomLife.isSeason('tet') && !RoomLife.isSeason('nope'),
+      'isSeason wrong');
+    const st = RoomLife.normalize({ season: 'christmas', fullness: 10,
+      treats: 99, muted: true });
+    assert(st.season === 'christmas' && Object.keys(st).join(',') === 'season',
+      'normalize kept legacy cat fields: ' + JSON.stringify(st));
+    assert(RoomLife.normalize({ season: 'nope' }).season === 'default' &&
+      RoomLife.normalize(null).season === 'default' &&
+      RoomLife.normalize('junk').season === 'default',
+      'normalize did not sanitise garbage');
+    return '4 seasons; garbage sanitised; legacy cat state dropped';
   });
-  check('cat: pet cooldown, feed rules, study + page treats (deduped)', () => {
-    const t0 = 1700000000000;
-    const cat = RoomLife.normalize(null, t0);
-    const h0 = cat.happiness;
-    assert(RoomLife.pet(cat, t0).boosted && cat.happiness > h0, 'pet did not boost');
-    assert(!RoomLife.pet(cat, t0 + 1000).boosted, 'pet cooldown missing');
-    cat.treats = 0;
-    assert(RoomLife.feed(cat, t0).reason === 'no-treats', 'feed without treats allowed');
-    cat.treats = 1; cat.fullness = 99;
-    assert(RoomLife.feed(cat, t0).reason === 'full', 'feed when full allowed');
-    cat.fullness = 40;
-    const fed = RoomLife.feed(cat, t0);
-    assert(fed.ok && cat.treats === 0 && cat.fullness > 70, 'feed did not restore fullness');
-    assert(RoomLife.creditStudy(cat, 9, t0) === 0 && cat.treats === 0,
-      'treat earned before 10 study minutes');
-    assert(RoomLife.creditStudy(cat, 1, t0) === 1 && cat.treats === 1,
-      '10th study minute did not earn a treat');
-    for (let i = 0; i < 4; i++) {
-      assert(RoomLife.creditPage(cat, 'nb/page' + i, t0, '2026-12-13') === 0,
-        'page treat earned early at page ' + i);
+  check('cat care removed: no pet/feed/treats/meow API anywhere', () => {
+    for (const gone of ['pet', 'feed', 'creditStudy', 'creditPage',
+      'playMeow', 'mood', 'applyDecay', 'CAT_NAME']) {
+      assert(!(gone in RoomLife), 'RoomLife.' + gone + ' still exists');
     }
-    assert(RoomLife.creditPage(cat, 'nb/page0', t0, '2026-12-13') === 0 &&
-      cat.pagesEdited === 4, 'same page credited twice in a day');
-    assert(RoomLife.creditPage(cat, 'nb/page4', t0, '2026-12-13') === 1,
-      '5th distinct page did not earn a treat');
-    return 'pet/feed/study(10min)/pages(5, deduped) rules verified';
+    const pixel = readRepo('renderer/pixel-home.js');
+    const app = readRepo('renderer/app.js');
+    const html = readRepo('renderer/index.html');
+    for (const needle of ['petCat', 'feedCat', 'onCat', 'Mochi']) {
+      assert(!pixel.includes(needle) && !app.includes(needle) &&
+        !html.includes(needle), needle + ' still wired');
+    }
+    for (const id of ['btn-cat', 'zone-cat', 'btn-cat-feed', 'btn-cat-pet']) {
+      assert(!html.includes('id="' + id + '"'), id + ' still in index.html');
+    }
+    // the decorative sleeping cat is still drawn on the sofa
+    assert(pixel.includes('function drawCat') && pixel.includes("drawText('z'"),
+      'decorative cat drawing missing');
+    return 'care API/UI gone; sleeping-cat decoration kept';
   });
-  check('cat: synthesized meow schedules oscillators, mute silences it', () => {
-    const made = { osc: 0, filter: 0, gain: 0, started: 0 };
-    const param = () => ({ value: 0, setValueAtTime() {},
-      exponentialRampToValueAtTime() {} });
-    const fakeCtx = {
-      currentTime: 0, destination: {},
-      createOscillator: () => { made.osc++; return { type: '', frequency: param(),
-        connect() {}, start() { made.started++; }, stop() {} }; },
-      createBiquadFilter: () => { made.filter++; return { type: '', Q: param(),
-        frequency: param(), connect() {} }; },
-      createGain: () => { made.gain++; return { gain: param(), connect() {} }; },
-    };
-    assert(RoomLife.playMeow(fakeCtx, { muted: true }) === false && made.osc === 0,
-      'muted meow still made sound');
-    assert(RoomLife.playMeow(fakeCtx, {}) === true, 'meow did not schedule');
-    assert(made.osc === 2 && made.filter === 1 && made.started === 2,
-      'meow graph incomplete: ' + JSON.stringify(made));
-    assert(RoomLife.playMeow(null, {}) === false, 'meow without context should no-op');
-    return 'osc+vibrato LFO through bandpass; muted = silent';
-  });
-  check('season: pixel room renders decor per theme + cat hit zone', () => {
+  check('season: pixel room renders decor per theme, no cat hit zone', () => {
     const PixelHome = require(path.join(repoRoot, 'renderer', 'pixel-home.js'));
     const demo = { bookcases: [{ id: 'bc1', title: 'Study',
         palette: ['#102B53', '#50698D', '#CEB5D4', '#4E7AB1', '#7D9FC0'] }],
@@ -4993,7 +4964,6 @@ function seasonCatChecks() {
         save() {}, restore() {}, translate() {}, rotate() {} };
       PixelHome._draw(ctx, { data: JSON.parse(JSON.stringify(demo)),
         season, now: 140 * 37, date: new Date(2026, 11, 12, 11, 24),
-        cat: { fullness: 80, happiness: 90, treats: 3 }, catHappy: true,
         callbacks: { paletteOf: (bc) => bc.palette } });
       return colors;
     };
@@ -5007,28 +4977,32 @@ function seasonCatChecks() {
     assert(halloween.has('#F08C00') && halloween.has('#2B2135'),
       'Halloween pumpkin orange / bat black missing');
     const zones = PixelHome._zones();
-    const catZone = zones.find((z) => z.id === 'cat');
-    assert(catZone && /Mochi/.test(catZone.tip) && /pet her/.test(catZone.tip),
-      'cat hit zone / tooltip missing');
+    assert(!zones.some((z) => z.id === 'cat'), 'cat hit zone still present');
     assert(typeof PixelHome.setSeason === 'function' &&
-      typeof PixelHome.petCat === 'function' &&
-      typeof PixelHome.feedCat === 'function', 'season/cat API missing');
-    return 'tet/christmas/halloween decor colours drawn; Mochi zone present';
+      !('petCat' in PixelHome) && !('feedCat' in PixelHome),
+      'season API / cat-care API state wrong');
+    // home shading (owner reference demo): cast shadows, wood grain,
+    // bevels and deep cavities are drawn by the room renderer
+    const pixel = readRepo('renderer/pixel-home.js');
+    for (const needle of ['function wallShadow', 'function woodGrain',
+      'function bevel', 'function cavityDepth', 'function contactShadow']) {
+      assert(pixel.includes(needle), 'shading helper missing: ' + needle);
+    }
+    return 'tet/christmas/halloween decor drawn; no cat zone; shading helpers present';
   });
-  check('season: app wiring (picker, cat panel, beautify toggles, credit)', () => {
+  check('season: app wiring (picker, beautify toggles, persistence)', () => {
     const html = readRepo('renderer/index.html');
     const app = readRepo('renderer/app.js');
-    for (const id of ['season-select', 'btn-cat', 'zone-cat', 'btn-cat-feed',
-      'btn-cat-pet', 'btn-cat-mute', 'btn-beautify', 'btn-wb-beautify']) {
+    for (const id of ['season-select', 'btn-beautify', 'btn-wb-beautify']) {
       assert(html.includes('id="' + id + '"'), id + ' missing from index.html');
     }
     assert(html.includes('room-life.js'), 'room-life.js not loaded by index.html');
-    for (const needle of ['RoomLife.creditStudy', 'RoomLife.creditPage',
-      'RoomLife.playMeow', 'onCat:', 'recognizeFreehandShape',
-      "s.tool === 'shape'", 'macnotes-room-life-v1', 'macnotes-beautify']) {
+    for (const needle of ['RoomLife.normalize', 'RoomLife.isSeason',
+      'recognizeFreehandShape', "s.tool === 'shape'",
+      'macnotes-room-life-v1', 'macnotes-beautify']) {
       assert(app.includes(needle), 'app.js wiring missing: ' + needle);
     }
-    return 'picker + panel + toggles + study/page credit + persistence wired';
+    return 'picker + toggles + persistence wired';
   });
 }
 
@@ -5815,7 +5789,7 @@ async function main() {
   pagesChecks();
   roomZonesChecks();
   coffeeChecks();
-  seasonCatChecks();
+  seasonChecks();
   inkReadingChecks();
   await wellnessChecks();
   await updaterChecks();

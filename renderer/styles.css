@@ -1242,17 +1242,9 @@ h2 .mn-ic-svg,h3 .mn-ic-svg{width:1.05em;height:1.05em}
   box-shadow:var(--shadow);flex:0 0 auto}
 .story-theme{padding:8px 13px;font-size:12.5px;font-weight:700}
 @media(max-width:640px){.share-wrap{justify-content:center}.story-preview{width:min(270px,80vw);height:auto;aspect-ratio:9/16}}
-/* seasonal room picker + Mochi the cat (feat/season-cat) */
+/* seasonal room picker (feat/season-cat) */
 .header-actions .season-select{appearance:none;-webkit-appearance:none;text-align:center;
   text-align-last:center;font-size:13px;font-weight:600;cursor:pointer;padding:0 8px}
-.cat-bars{display:grid;gap:5px;margin:12px 0}
-.cat-bars label{font-size:12.5px;font-weight:700;color:var(--muted);display:flex;justify-content:space-between}
-.cat-bar{height:12px;border-radius:999px;background:var(--accent-soft);overflow:hidden;border:1.5px solid var(--border)}
-.cat-bar>div{height:100%;width:0;border-radius:999px;transition:width .35s ease;
-  background:linear-gradient(90deg,var(--card-pink2),var(--accent))}
-#cat-happiness-bar{background:linear-gradient(90deg,#F5C86B,#F08C00)}
-.cat-treats{font-weight:700;margin:8px 0 12px}
-.zone-cat{width:400px}
 /* ---------- study: goals / timetable / mock exam / TOC ---------- */
 .goal-card{width:196px;min-height:150px}
 .goal-kicker{font-size:11px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;color:#A63D57;margin-bottom:4px}
@@ -1536,7 +1528,7 @@ html[data-theme="dark"] .mood-prompt{background:rgba(42,46,74,.94)}
 /* 0.7.1: new header controls stay compact so the approved 0.6.7
    one-row room header never wraps over the room */
 .header-actions .season-select{width:auto;flex:0 0 auto;padding:0 10px}
-.header-actions #btn-cat,.header-actions #btn-journey,.header-actions #btn-leaderboard{width:auto;flex:0 0 auto;padding:0 14px}
+.header-actions #btn-journey,.header-actions #btn-leaderboard{width:auto;flex:0 0 auto;padding:0 14px}
 @media(max-width:1420px){.nb-header{flex-wrap:wrap}}
 
 /* 0.7.1 round 3: both headers fit one row at the 1280px default window */
@@ -1546,7 +1538,7 @@ html[data-theme="dark"] .mood-prompt{background:rgba(42,46,74,.94)}
   .header-actions>*{width:104px;flex-basis:104px}
   .header-actions .search-box{flex-basis:104px;min-width:104px}
   .header-actions .season-select{width:96px;flex-basis:96px}
-  .header-actions #btn-cat,.header-actions #btn-journey,.header-actions #btn-leaderboard{padding:0 10px}
+  .header-actions #btn-journey,.header-actions #btn-leaderboard{padding:0 10px}
   .header-actions .pill-btn{font-size:12.5px}
 }
 .nb-header{gap:7px}

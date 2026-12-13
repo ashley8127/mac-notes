@@ -31,7 +31,11 @@ folder.
   flicker, dust motes, plant sway, mug steam, live clock, cat breathing,
   drifting clouds / twinkling stars). A cozy room — wooden bookshelves
   along the back wall, window daylight, purple sofa with a sleeping cat,
-  rug, floor lamp, plant, bunting. Hover lifts/glows objects with an
+  rug, floor lamp, plant, bunting. Shading follows the owner's
+  reference demo: cast wall/floor shadows, wood grain, bevelled
+  frames, deep shelf cavities, pleated curtains/lampshade and fabric
+  folds (the gramophone artwork itself is unchanged). Hover
+  lifts/glows objects with an
   English tooltip; clicks bounce/pop into the zone. Only the home room is
   pixel-styled — dialogs, panels and the notebook view keep their style.
   Demo screenshots: `docs/shots/pixel-home-light.png` /
@@ -268,18 +272,13 @@ folder.
   1080×1920 (9:16) PNG: gradient theme (pink/lavender/mint/cream/
   navy), washi tape, caption, and a MacNotes + profile-name footer.
   Screenshots: `docs/shots/story-export.png` / `story-sample.png`.
-- **Seasonal room + Mochi the cat** (`renderer/room-life.js`): a header
-  picker dresses the pixel room — Cozy default, **Tet** (lanterns,
-  peach-blossom branches with falling petals, red couplets, kumquat tree),
-  Christmas (garland lights, wreath, stockings, pine tree, falling snow),
-  Halloween (pumpkins, bats, cobweb, ghost) — manual choice, persisted.
-  Mochi the cat sleeps on the sofa: click her to pet her (synthesized
-  local meow, mutable in her panel + happy bounce with sparkles/notes).
-  Studying earns treats (1 per 10 minutes in a notebook/whiteboard,
-  1 per 5 distinct pages edited per day); feeding restores her fullness
-  and happiness, which decay slowly in real time. Her panel (🐱 Mochi
-  button) shows fullness/happiness bars, treats, Feed/Pet and the meow
-  mute. State persists in `localStorage['macnotes-room-life-v1']`.
+- **Seasonal room** (`renderer/room-life.js`): a header picker dresses
+  the pixel room — Cozy default, **Tet** (lanterns, peach-blossom
+  branches with falling petals, red couplets, kumquat tree), Christmas
+  (garland lights, wreath, stockings, pine tree, falling snow),
+  Halloween (pumpkins, bats, cobweb, ghost) — manual choice, persisted
+  in `localStorage['macnotes-room-life-v1']`. The cat asleep on the
+  sofa is room decoration only (breathing + Zzz, no interaction).
   Screenshots: `docs/shots/season-tet.png`, `season-christmas.png`,
   `season-halloween.png` (regenerate with
   `node tools/render-season-cat-demo.js`).
