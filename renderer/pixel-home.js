@@ -151,32 +151,69 @@
      casts a soft shadow to its left and below; frames are bevelled
      (light top/left, dark bottom/right) and wood carries grain. */
   function wallShadow(x, y, w, h) {
-    var a = isDark() ? 0.30 : 0.20;
-    R(x - 5, y + 5, 2, h - 2, 'rgba(93,45,55,' + (a * 0.45) + ')');
-    R(x - 3, y + 4, 2, h - 1, 'rgba(93,45,55,' + (a * 0.75) + ')');
+    // Reference demo: a wide, soft cast shadow falling left + below,
+    // fading out in many faint steps (not hard stripes).
+    var a = isDark() ? 0.42 : 0.34;
+    for (var i = 11; i >= 1; i--) {
+      var t = i / 11, alpha = a * Math.pow(1 - t, 1.4) + a * 0.05;
+      R(x - i, y + 2 + Math.round((11 - i) * 0.6), 1, h - 1,
+        'rgba(93,45,55,' + alpha.toFixed(3) + ')');
+      R(x - i + 1, y + h + Math.round(i * 0.55), w + i - 1, 1,
+        'rgba(93,45,55,' + (alpha * 0.85).toFixed(3) + ')');
+    }
     R(x - 1, y + 3, 1, h, 'rgba(93,45,55,' + a + ')');
-    R(x - 3, y + h, w + 2, 2, 'rgba(93,45,55,' + (a * 0.8) + ')');
-    R(x - 5, y + h + 2, w + 4, 2, 'rgba(93,45,55,' + (a * 0.4) + ')');
+  }
+  /* Cork board texture (reminders + pinboard), reference demo: warm
+     tan base with fine, irregular dark/light speckles and short
+     fibres — never a regular dot grid. */
+  function corkTexture(x, y, w, h, seed) {
+    R(x, y, w, h, isDark() ? '#7A5836' : '#C9975A');
+    var rand = seedRand('cork' + seed);
+    var count = Math.round(w * h * 0.50);
+    for (var i = 0; i < count; i++) {
+      var sx = x + Math.floor(rand() * w), sy = y + Math.floor(rand() * h);
+      var kind = rand();
+      var col = kind < 0.42 ? 'rgba(110,72,34,0.16)'
+        : kind < 0.78 ? 'rgba(240,205,150,0.18)' : 'rgba(84,52,24,0.12)';
+      R(sx, sy, 1, 1, col);
+      if (rand() < 0.05) R(sx, sy + 1, 1, 1, col); // short fibre
+    }
+    R(x, y, w, 2, 'rgba(80,50,20,0.40)'); // inner frame shadow
+    R(x, y, 2, h, 'rgba(80,50,20,0.30)');
+    R(x, y + h - 1, w, 1, 'rgba(255,226,178,0.28)');
   }
   function bevel(x, y, w, h, light, dark) {
     R(x, y, w, 1, light); R(x, y, 1, h, light);
     R(x, y + h - 1, w, 1, dark); R(x + w - 1, y, 1, h, dark);
   }
   function woodGrain(x, y, w, h, seed, vertical) {
-    if (w < 4 || h < 4) return;
+    // Reference demo: long, fine, gently wavy grain lines running the
+    // full length of the board, closely spaced, dark + light pairs —
+    // not short scattered dashes.
+    if (w < 3 || h < 3) return;
     var rand = seedRand('grain' + seed);
-    var count = Math.max(3, Math.min(46, Math.round(w * h / 130)));
-    for (var i = 0; i < count; i++) {
-      var dark = rand() > 0.32;
-      var col = dark ? 'rgba(74,44,18,0.28)' : 'rgba(255,224,178,0.30)';
-      if (vertical) {
-        var gx = x + 1 + Math.floor(rand() * (w - 2));
-        var gy = y + Math.floor(rand() * Math.max(1, h - 10));
-        R(gx, gy, 1, 5 + Math.floor(rand() * 9), col);
-      } else {
-        var hx = x + Math.floor(rand() * Math.max(1, w - 12));
-        var hy = y + 1 + Math.floor(rand() * (h - 2));
-        R(hx, hy, 5 + Math.floor(rand() * 10), 1, col);
+    var span = vertical ? w : h, len = vertical ? h : w;
+    for (var base = 1.5 + rand() * 2; base < span - 0.5; base += 3.6 + rand() * 3.0) {
+      var phase = rand() * 6.28, amp = 0.5 + rand() * 0.9;
+      var dark = rand() > 0.30;
+      var col = dark ? 'rgba(74,44,18,0.22)' : 'rgba(255,224,178,0.26)';
+      var fade = rand(); // some lines only run part of the board
+      var start = fade < 0.25 ? Math.floor(rand() * len * 0.35) : 0;
+      var end = fade > 0.8 ? len - Math.floor(rand() * len * 0.3) : len;
+      for (var t = start; t < end; t++) {
+        if (rand() < 0.015) continue; // occasional break in the line
+        var off = Math.round(base + Math.sin(phase + t / 17) * amp);
+        if (off < 0 || off >= span) continue;
+        if (vertical) px(x + off, y + t, col); else px(x + t, y + off, col);
+      }
+      // companion light line beside dark grain, like the demo boards
+      if (dark && base + 1 < span - 0.5) {
+        for (var t2 = start; t2 < end; t2++) {
+          var off2 = Math.round(base + 1 + Math.sin(phase + t2 / 17) * amp);
+          if (off2 < 0 || off2 >= span) continue;
+          if (vertical) px(x + off2, y + t2, 'rgba(255,224,178,0.14)');
+          else px(x + t2, y + off2, 'rgba(255,224,178,0.14)');
+        }
       }
     }
   }
@@ -535,13 +572,13 @@
         R(jx + 1, fy + 1, 1, 12, 'rgba(255,228,180,0.35)');
       }
       // long grain streaks + the odd knot
-      var rand = seedRand('floor' + row);
-      for (var g = 0; g < 30; g++) {
-        var gx = Math.floor(rand() * W), gy = fy + 3 + Math.floor(rand() * 8);
-        R(gx, gy, 6 + Math.floor(rand() * 16), 1,
-          g % 3 ? 'rgba(124,78,36,0.40)' : 'rgba(255,226,178,0.40)');
-        if (g % 9 === 0) ellipse(gx + 4, gy, 2, 1, 'rgba(110,66,28,0.35)');
+      for (var seg = (row % 3) * 53 + 30 - 118; seg < W; seg += 118) {
+        var segX = Math.max(0, seg + 1);
+        woodGrain(segX, fy + 2, Math.min(seg + 118, W) - segX, 9, 'floor' + row + '-' + seg);
       }
+      var rand = seedRand('floorknot' + row);
+      for (var g = 0; g < 3; g++)
+        ellipse(Math.floor(rand() * W), fy + 4 + Math.floor(rand() * 6), 2, 1, 'rgba(110,66,28,0.35)');
     }
     // ambient occlusion where floor meets wall
     R(0, 209, W, 3, 'rgba(90,45,30,0.30)');
@@ -782,10 +819,7 @@
     woodGrain(x, y, w, 3, 'rem-top'); woodGrain(x, y + h - 3, w, 3, 'rem-bot');
     woodGrain(x, y, 3, h, 'rem-l', true); woodGrain(x + w - 3, y, 3, h, 'rem-r', true);
     bevel(x, y, w, h, P.woodLight, shade(P.woodDark, -0.35));
-    R(x + 3, y + 3, w - 6, h - 6, isDark() ? '#7A5836' : '#C9975A');
-    R(x + 3, y + 3, w - 6, 2, 'rgba(80,50,20,0.40)'); // inner frame shadow
-    R(x + 3, y + 3, 2, h - 6, 'rgba(80,50,20,0.30)');
-    dither(x + 3, y + 3, w - 6, h - 6, 'rgba(120,80,40,0.35)', 3);
+    corkTexture(x + 3, y + 3, w - 6, h - 6, 'reminders');
     // clock
     var cx = x + 25, cy = y + 24, r = 16;
     circle(cx - 1, cy + 2, r, 'rgba(80,50,20,0.35)'); // clock shadow on cork
@@ -832,10 +866,7 @@
     woodGrain(x, y, w, 3, 'pin-top'); woodGrain(x, y + h - 3, w, 3, 'pin-bot');
     woodGrain(x, y, 3, h, 'pin-l', true); woodGrain(x + w - 3, y, 3, h, 'pin-r', true);
     bevel(x, y, w, h, P.woodLight, shade(P.woodDark, -0.35));
-    R(x + 3, y + 3, w - 6, h - 6, isDark() ? '#7A5836' : '#C9975A');
-    R(x + 3, y + 3, w - 6, 2, 'rgba(80,50,20,0.40)');
-    R(x + 3, y + 3, 2, h - 6, 'rgba(80,50,20,0.30)');
-    dither(x + 3, y + 3, w - 6, h - 6, 'rgba(120,80,40,0.35)', 3);
+    corkTexture(x + 3, y + 3, w - 6, h - 6, 'pinboard');
     var notes = (data.pinNotes && data.pinNotes.length)
       ? data.pinNotes.slice(0, 6)
       : [{ text: 'Pin something lovely', color: '#FFE8A3' }, { text: '', color: '#FFC9D6' }, { text: '', color: '#C9E8D8' }];
@@ -953,14 +984,13 @@
     R(x, y, w, h, P.cavity);
     for (var vx = x + 9; vx < x + w - 4; vx += 10)
       R(vx, y, 1, h, 'rgba(0,0,0,0.12)');                  // back planks
-    woodGrain(x, y, w, h, seed, true);
     R(x, y, w, 7, P.cavityTop);
-    R(x, y + 7, w, 4, 'rgba(0,0,0,0.35)');
-    R(x, y + 11, w, 4, 'rgba(0,0,0,0.20)');
+    R(x, y + 7, w, 4, 'rgba(0,0,0,0.22)');
+    R(x, y + 11, w, 4, 'rgba(0,0,0,0.12)');
     R(x, y + 15, w, 4, 'rgba(0,0,0,0.10)');
-    R(x, y, 4, h, 'rgba(0,0,0,0.42)');                     // left wall
+    R(x, y, 4, h, 'rgba(0,0,0,0.30)');                     // left wall
     R(x + 4, y, 3, h, 'rgba(0,0,0,0.22)');
-    R(x + w - 4, y, 4, h, 'rgba(0,0,0,0.34)');             // right wall
+    R(x + w - 4, y, 4, h, 'rgba(0,0,0,0.24)');             // right wall
     R(x + w - 7, y, 3, h, 'rgba(0,0,0,0.16)');
     R(x, y + h - 5, w, 5, 'rgba(0,0,0,0.28)');             // floor shade
   }

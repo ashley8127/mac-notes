@@ -1,8 +1,8 @@
 # MacNotes
 
-## ⬇️ [Download MacNotes 0.7.6](https://github.com/ashley8127/mac-notes/releases/tag/v0.7.6)
+## ⬇️ [Download MacNotes 0.7.7](https://github.com/ashley8127/mac-notes/releases/tag/v0.7.7)
 
-Download `MacNotes-0.7.6-arm64-mac.zip` from the release page, unzip it,
+Download `MacNotes-0.7.7-arm64-mac.zip` from the release page, unzip it,
 then right-click `MacNotes.app` → **Open** on first launch (unsigned app).
 Apple Silicon (arm64) macOS. Existing installs update in-app with a
 per-file delta (only changed files, hash-verified — see Updating
@@ -584,6 +584,11 @@ network, no key).
   notebook header stays on one row down to 900px; before/after audit
   screenshots `docs/shots/buttons-{before,after}-*.png` (regenerate
   with `node tools/render-buttons-demo.js [prefix]`).
+- **0.7.7 (2026-12-14):** home-room textures matched to the approved
+  reference demo — fine continuous wood grain on frames, desk and
+  floor planks (grain stays inside each plank), soft wide cast
+  shadows on the wall, and fine low-contrast cork speckle on the
+  reminders + pinboard boards. Gramophone artwork unchanged.
 - **0.7.6 (2026-12-13):** study category picked by hand (not tied to
   the open notebook; old sessions kept as Uncategorized); home room
   shading synced to the reference demo (gramophone unchanged) and cat
@@ -694,7 +699,7 @@ network, no key).
   ~260 MB with the bundled soundtrack).
 
 ## Install
-1. Download and unzip `MacNotes-0.7.6-arm64-mac.zip` → `MacNotes.app`.
+1. Download and unzip `MacNotes-0.7.7-arm64-mac.zip` → `MacNotes.app`.
 2. The app is unsigned, so on first launch **right-click the app → Open**
    (don't double-click), then confirm **Open** in the dialog. If macOS
    still blocks it: System Settings → Privacy & Security → **Open Anyway**.
