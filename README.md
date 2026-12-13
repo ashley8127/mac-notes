@@ -1,17 +1,14 @@
 # MacNotes
 
-## ⬇️ [Download MacNotes 0.7.5](https://github.com/ashley8127/mac-notes/releases/tag/v0.7.5)
+## ⬇️ [Download MacNotes 0.7.6](https://github.com/ashley8127/mac-notes/releases/tag/v0.7.6)
 
-Download `MacNotes-0.7.5-arm64-mac.zip` (full, music bundled) or
-`MacNotes-0.7.5-arm64-mac-light.zip` (no music — the player downloads the
-soundtrack pack once, then plays offline) from the release page, unzip it,
+Download `MacNotes-0.7.6-arm64-mac.zip` from the release page, unzip it,
 then right-click `MacNotes.app` → **Open** on first launch (unsigned app).
-Apple Silicon (arm64) macOS. From 0.7.5 on, existing installs update
-in-app with a per-file delta (only changed files, hash-verified — see
-Updating MacNotes), so updates no longer re-download the soundtrack.
-(Updating **to** 0.7.5 from 0.7.4 downloads the light package once:
-0.7.4 shipped the delta engine but never called it. 0.7.5 wires it up,
-so the next update after this one is a small delta.)
+Apple Silicon (arm64) macOS. Existing installs update in-app with a
+per-file delta (only changed files, hash-verified — see Updating
+MacNotes). Focus music is link-based: paste a YouTube or direct audio
+link in the player and MacNotes downloads it once, then plays offline —
+no bundled soundtrack, so the download is much smaller.
 
 A local-first note-taking app for macOS. Notebooks, handwriting
 with pen-tablet pressure support, PDF annotation, autosave — no account
@@ -587,7 +584,13 @@ network, no key).
   notebook header stays on one row down to 900px; before/after audit
   screenshots `docs/shots/buttons-{before,after}-*.png` (regenerate
   with `node tools/render-buttons-demo.js [prefix]`).
-- **Unreleased:** focus music is now link-based — the bundled
+- **0.7.6 (2026-12-13):** study category picked by hand (not tied to
+  the open notebook; old sessions kept as Uncategorized); home room
+  shading synced to the reference demo (gramophone unchanged) and cat
+  care mode removed (cat stays as decoration); handwriting search
+  matches without diacritics; Drive auto-backup no longer triggers on
+  local backup/music folders; presentation page-flip race fixed.
+  Focus music is now link-based — the bundled
   soundtrack playlist and the separate music pack are removed
   (their files are cleaned off the Mac on first launch). Paste a
   YouTube link or a direct audio URL in the player; MacNotes
