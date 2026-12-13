@@ -1,14 +1,17 @@
 # MacNotes
 
-## ⬇️ [Download MacNotes 0.7.4](https://github.com/ashley8127/mac-notes/releases/tag/v0.7.4)
+## ⬇️ [Download MacNotes 0.7.5](https://github.com/ashley8127/mac-notes/releases/tag/v0.7.5)
 
-Download `MacNotes-0.7.4-arm64-mac.zip` (full, music bundled) or
-`MacNotes-0.7.4-arm64-mac-light.zip` (no music — the player downloads the
+Download `MacNotes-0.7.5-arm64-mac.zip` (full, music bundled) or
+`MacNotes-0.7.5-arm64-mac-light.zip` (no music — the player downloads the
 soundtrack pack once, then plays offline) from the release page, unzip it,
 then right-click `MacNotes.app` → **Open** on first launch (unsigned app).
-Apple Silicon (arm64) macOS. Existing installs update in-app with a
-per-file delta (only changed files, hash-verified — see Updating
-MacNotes), so updates no longer re-download the soundtrack.
+Apple Silicon (arm64) macOS. From 0.7.5 on, existing installs update
+in-app with a per-file delta (only changed files, hash-verified — see
+Updating MacNotes), so updates no longer re-download the soundtrack.
+(Updating **to** 0.7.5 from 0.7.4 downloads the light package once:
+0.7.4 shipped the delta engine but never called it. 0.7.5 wires it up,
+so the next update after this one is a small delta.)
 
 A local-first note-taking app for macOS. Notebooks, handwriting
 with pen-tablet pressure support, PDF annotation, autosave — no account
@@ -588,8 +591,17 @@ network, no key).
   notebook header stays on one row down to 900px; before/after audit
   screenshots `docs/shots/buttons-{before,after}-*.png` (regenerate
   with `node tools/render-buttons-demo.js [prefix]`).
-- **0.7.4 (2026-12-13):** delta updates (per-file, hash-verified; music
-  never re-downloaded), light update package + separate music pack,
+- **0.7.5 (2026-12-13):** delta-update wiring fix — 0.7.4 shipped the
+  per-file delta engine but the install path never called it, so
+  updates silently took the light zip. 0.7.5 tries the delta first
+  (hash-verified, music never re-downloaded) and falls back to the
+  light package on any failure; a harness check now pins the wiring.
+  Note: 0.7.4 → 0.7.5 itself downloads the light package once (the
+  0.7.4 binary cannot apply a delta); deltas start with the first
+  update **from** 0.7.5.
+- **0.7.4 (2026-12-13):** delta-update engine (per-file, hash-verified;
+  music never re-downloaded — wired into the install path in 0.7.5,
+  see above), light update package + separate music pack,
   writing reaches all four page edges at every zoom (double-zoom canvas
   fix), play icon optically centred (ink centre +2.3 → +0.9 grid units).
 - **0.7.3 (2026-12-13):** Settings ends with a cute "Support the little creator" section with the creator's MoMo/VietQR code.
@@ -677,7 +689,7 @@ network, no key).
   ~260 MB with the bundled soundtrack).
 
 ## Install
-1. Download and unzip `MacNotes-0.7.4-arm64-mac.zip` (or the `-light` zip) → `MacNotes.app`.
+1. Download and unzip `MacNotes-0.7.5-arm64-mac.zip` (or the `-light` zip) → `MacNotes.app`.
 2. The app is unsigned, so on first launch **right-click the app → Open**
    (don't double-click), then confirm **Open** in the dialog. If macOS
    still blocks it: System Settings → Privacy & Security → **Open Anyway**.
@@ -697,7 +709,7 @@ Instead it updates itself from GitHub Releases:
 2. **No token needed** — the repository is public, so update checks
    and downloads are unauthenticated. (Older versions asked for a
    GitHub token because the repo was private; that field is gone.)
-3. **Delta update (0.7.4+)** — when a newer version exists, Settings
+3. **Delta update (from 0.7.5)** — when a newer version exists, Settings
    shows its version, a release-notes snippet and the download size.
    Each release publishes a **manifest**
    (`MacNotes-<version>-manifest.json`) listing every file in
@@ -710,10 +722,13 @@ Instead it updates itself from GitHub Releases:
    are backed up under the app-data folder, new files are written
    (temp + rename), removed files deleted, and the result re-verified
    before relaunch. A code-only update is therefore a few hundred KB
-   instead of the full zip (measured 0.7.3 → 0.7.4: 33 changed files,
-   delta zip 572,046 bytes + manifest 97,076 bytes = 669,122 bytes
-   total, vs the 356,618,902-byte 0.7.3 full zip; the 0.7.4 light
-   zip is 105,802,007 bytes and the full zip 343,790,639 bytes). The focus-music soundtrack is
+   instead of the full zip (measured 0.7.4 → 0.7.5: 8 changed files,
+   delta zip 85,909 bytes + manifest 97,076 bytes = 182,985 bytes
+   total, vs the 105,802,366-byte light zip and 343,790,998-byte
+   full zip — though that particular step still downloads the light
+   zip once, per the note below; the delta asset is what an update
+   **from** 0.7.5 of this size would download).
+   The focus-music soundtrack is
    excluded from the bundle diff — it lives in the app-data cache
    (`music/`, downloaded once as `MacNotes-music-pack-v1.zip` on light
    installs, hash-verified per track) and is never re-downloaded for
@@ -735,9 +750,12 @@ Instead it updates itself from GitHub Releases:
    and relaunches. Any failure leaves the old app untouched or
    restores it, with a plain-language error. Your library data is
    never part of the update, and the music cache is excluded from
-   library backups. (The 0.7.3 → 0.7.4 transition itself uses the
-   light zip once, because 0.7.3 predates the delta updater and kept
-   its code inside `app.asar`; from 0.7.4 on, updates are deltas.)
+   library backups. (The 0.7.3 → 0.7.4 transition used the light zip
+   once, because 0.7.3 predates the delta updater and kept its code
+   inside `app.asar`; 0.7.4 → 0.7.5 also uses the light zip once,
+   because 0.7.4 shipped the delta engine but its install path never
+   called it. From 0.7.5 on, updates are deltas with the light zip
+   as fallback.)
 5. Manual fallback always works: download the full or light zip from
    the release page, unzip, and replace `MacNotes.app` yourself. On a
    light install with an empty music cache, open Focus music and press
