@@ -1,8 +1,8 @@
 # MacNotes
 
-## ⬇️ [Download MacNotes 0.7.9](https://github.com/ashley8127/mac-notes/releases/tag/v0.7.9)
+## ⬇️ [Download MacNotes 0.7.10](https://github.com/ashley8127/mac-notes/releases/tag/v0.7.10)
 
-Download `MacNotes-0.7.9-arm64-mac.zip` from the release page, unzip it,
+Download `MacNotes-0.7.10-arm64-mac.zip` from the release page, unzip it,
 then right-click `MacNotes.app` → **Open** on first launch (unsigned app).
 Apple Silicon (arm64) macOS. Existing installs update in-app with a
 per-file delta (only changed files, hash-verified — see Updating
@@ -584,6 +584,17 @@ network, no key).
   notebook header stays on one row down to 900px; before/after audit
   screenshots `docs/shots/buttons-{before,after}-*.png` (regenerate
   with `node tools/render-buttons-demo.js [prefix]`).
+- **0.7.10 (2026-12-14):** home-room shadows fixed — the reminders
+  board's cast shadow now fits the clear wall beside the bookcases
+  and hugs the board instead of being cut off behind them, the
+  gramophone and record stack cast a proper soft floor shadow, and
+  the standing whiteboard's shadow follows the room's window light
+  (soft band left + below the board, thin post shadows, contact
+  shadow under each foot) instead of a solid offset slab. The
+  Focus music panel is now explicitly opaque (solid card
+  background, no fade-in) with more readable small text in both
+  themes, instead of showing the room through it.
+  Gramophone artwork unchanged.
 - **0.7.9 (2026-12-14):** Tet kumquat tree and Christmas pine redrawn
   to the owner's picked design 2 — tall airy kumquat with visible
   branching trunk, sparse leaf clusters, shaded oranges and a red
@@ -710,7 +721,7 @@ network, no key).
   ~260 MB with the bundled soundtrack).
 
 ## Install
-1. Download and unzip `MacNotes-0.7.9-arm64-mac.zip` → `MacNotes.app`.
+1. Download and unzip `MacNotes-0.7.10-arm64-mac.zip` → `MacNotes.app`.
 2. The app is unsigned, so on first launch **right-click the app → Open**
    (don't double-click), then confirm **Open** in the dialog. If macOS
    still blocks it: System Settings → Privacy & Security → **Open Anyway**.

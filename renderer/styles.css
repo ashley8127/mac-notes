@@ -155,7 +155,20 @@ html[data-theme="dark"] .room-status{background:rgba(42,46,74,.8)}
 .panel-close{flex-shrink:0}
 
 /* focus-music player (vinyl crate zone panel + mini bar) */
-.zone-panel.zone-music{width:460px;padding-bottom:88px}
+/* Opaque panel, explicitly: solid card gradient (never see-through
+   to the room), no opacity fade-in — the panel slides in already
+   fully opaque, and its small muted text is darkened/lightened a
+   step from the room-wide muted tone so it stays readable on the
+   soft pink/navy card in both themes. */
+.zone-panel.zone-music{width:460px;padding-bottom:88px;opacity:1;
+  background:linear-gradient(150deg,var(--card-soft),var(--card));
+  animation:music-panel-in .22s ease}
+@keyframes music-panel-in{from{translate:0 14px}to{translate:0 0}}
+.zone-music .muted,.zone-music .music-time,
+.zone-music .music-track small{color:#7E5569}
+html[data-theme="dark"] .zone-music .muted,
+html[data-theme="dark"] .zone-music .music-time,
+html[data-theme="dark"] .zone-music .music-track small{color:#CDBBD8}
 .zone-music .card-head h2 .mn-ic-svg{width:24px;height:24px;vertical-align:-4px}
 .music-now{display:flex;align-items:center;gap:12px;background:var(--accent-soft);
   border-radius:16px;padding:12px 14px}
