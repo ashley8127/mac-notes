@@ -207,6 +207,16 @@
         <button id="btn-timer-toggle" class="pill-btn solid big"><span class="mn-ic" data-icon="play"></span> Start</button>
         <button id="btn-timer-reset" class="pill-btn big">↺ Reset</button>
       </div>
+      <div class="timer-category">
+        <label for="timer-category"><b>Study category</b></label>
+        <select id="timer-category" aria-label="Study category">
+          <option value="">Uncategorized</option>
+        </select>
+        <input id="timer-category-new" type="text" maxlength="60"
+          placeholder="New category, e.g. DSA" aria-label="New study category">
+        <button id="btn-timer-category-add" class="pill-btn" type="button">＋ Add</button>
+      </div>
+      <p class="muted small">Pick the category by hand — it is not tied to whichever notebook is open.</p>
       <label class="timer-pomodoro">
         <input id="timer-pomodoro" type="checkbox">
         <span><b>Pomodoro</b> <span class="muted small">focus / break cycles (optional)</span></span>
@@ -229,6 +239,8 @@
 
     <h3 class="coffee-subhead"><span class="mn-ic" data-icon="chart"></span> Your study stats</h3>
     <div class="stat-grid" id="stat-grid"></div>
+    <h4 class="coffee-subhead small">Study time by category</h4>
+    <ul class="session-list" id="category-list"></ul>
     <h4 class="coffee-subhead small">Last 7 days · study minutes</h4>
     <div class="stat-bars" id="stat-bars"></div>
     <h4 class="coffee-subhead small">Recent sessions</h4>

@@ -72,10 +72,15 @@ folder.
   - **Coffee cup (study corner)**: click the mug on the desk for study
     stats (notebooks/pages, pages edited today/this week, study time
     today/this week/all time, streak days, flashcard sets made,
-    last-7-days bars, recent sessions) and a study timer — plain
-    stopwatch/countdown, with **Pomodoro focus/break cycles as an
-    optional toggle**. Sessions feed the stats, completion sends a
-    gentle notification, and the mug steams harder while it runs.
+    study time by category, last-7-days bars, recent sessions) and a
+    study timer — plain stopwatch/countdown, with **Pomodoro
+    focus/break cycles as an optional toggle**. The **study category
+    is picked by hand** in the timer (choose an existing one or add
+    your own, e.g. a subject name); it is not tied to whichever
+    notebook is open, and sessions logged before categories existed
+    stay as they were, shown under **Uncategorized**. Sessions feed
+    the stats, completion sends a gentle notification, and the mug
+    steams harder while it runs.
     Screenshot: `docs/shots/coffee-study-panel.png`.
   - **Whiteboard**: infinite canvas with pan/zoom camera
     (strokes in world coordinates), pen/highlighter/eraser/text/images,
@@ -123,21 +128,8 @@ folder.
     music”). The soundtrack (audio-only `.opus`, ~80 kbps) plays **fully
     offline** — bundled inside the full download, or fetched once as the
     music pack into the app-data cache on light installs, so updates
-    never re-download it — 8 tracks, 238 MB total:
-    1. Fountain of Belleau · Disc 1: Chanson of Justice and Impartiality
-       (Genshin Impact · Fontaine OST, 61:49)
-    2. Where Roads Are Pledged to Cross · Disc 1: Nordic Spring
-       (Genshin Impact OST, 36:42)
-    3. Where Mercy Endures · Disc 4: Shifting Shadows, Wavering Minds
-       (Genshin Impact · Snezhnaya OST, 29:45)
-    4. Cantus Aeternus · Disc 3: Balemoon Rising
-       (Genshin Impact · Fontaine OST, 8:58)
-    5. Realm of Tranquil Eternity · Disc 3: Battles of Inazuma
-       (Genshin Impact · Inazuma OST, 17:14)
-    6. Cozy Undertale Piano Music with Relaxing Rain (79:22)
-    7. Playlist nhạc Trung remix x CORTIS (82:45)
-    8. 1+ hour calm Genshin impact music OST (63:05) Track list, play/pause, next/prev, stop, seek/progress, volume,
-    shuffle and loop (off / playlist / one track); the vinyl disc spins
+    never re-download it. Play/pause, next/prev, stop, seek/progress,
+    volume, shuffle and loop (off / all / one); the vinyl disc spins
     in the panel, the mini player and the room while playing. Playback
     continues while navigating (mini player bar on every view). Extra
     direct stream URLs (mp3/ogg/radio) can be added in the player;

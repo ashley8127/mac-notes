@@ -50,7 +50,7 @@
     spread: false, sidebar: true,
     scratch: { on: false, strokes: [], drawing: null, erasing: null },
     calCursor: null, calSelected: null, calNotes: {}, calEvents: [], exams: [],
-    studyPrefs: { pomodoro: false, plainMode: 'countdown', focusMin: 25, breakMin: 5, countdownMin: 30 },
+    studyPrefs: { pomodoro: false, plainMode: 'countdown', focusMin: 25, breakMin: 5, countdownMin: 30, category: '', categories: [] },
     timer: { running: false, phase: 'focus', elapsedSec: 0, unloggedSec: 0,
       segmentStartMs: null, cycle: 0, interval: null, done: false },
     pinNotes: [], settings: { autoBackup: false, backupFolder: '', shortcuts: [] },
@@ -1093,7 +1093,8 @@
     t.unloggedSec = 0;
     if (sec < 10) return;
     try {
-      await Organizer.logStudySession({ mode: timerMode(), seconds: sec, completed: !!completed });
+      await Organizer.logStudySession({ mode: timerMode(), seconds: sec,
+        completed: !!completed, category: state.studyPrefs.category || '' });
     } catch (e) { /* older backend: timer still works, stats just miss it */ }
   }
   function renderTimer() {
@@ -1173,6 +1174,30 @@
     renderTimer();
     if (!$('zone-coffee').classList.contains('hidden')) refreshCoffeeStats();
   }
+  /* Study category is picked by hand here; it never follows the
+     open notebook. The list is the user's own names, remembered in
+     study prefs; '' means Uncategorized. */
+  function cleanCategoryName(value) {
+    return String(value == null ? '' : value).replace(/\s+/g, ' ').trim().slice(0, 60);
+  }
+  function renderCategoryOptions() {
+    const select = $('timer-category');
+    if (!select) return;
+    const p = state.studyPrefs;
+    const names = [];
+    [...(Array.isArray(p.categories) ? p.categories : []), p.category].forEach((item) => {
+      const name = cleanCategoryName(item);
+      if (name && !names.some((x) => x.toLowerCase() === name.toLowerCase())) names.push(name);
+    });
+    select.innerHTML = '';
+    const none = el('option', null, 'Uncategorized'); none.value = '';
+    select.appendChild(none);
+    names.forEach((name) => {
+      const opt = el('option', null, name); opt.value = name;
+      select.appendChild(opt);
+    });
+    select.value = cleanCategoryName(p.category);
+  }
   function applyStudyPrefsToInputs() {
     const p = state.studyPrefs;
     $('timer-pomodoro').checked = !!p.pomodoro;
@@ -1180,6 +1205,7 @@
     $('timer-break-min').value = p.breakMin;
     $('timer-plain-mode').value = p.plainMode;
     $('timer-countdown-min').value = p.countdownMin;
+    renderCategoryOptions();
   }
   async function saveStudyPrefsFromInputs() {
     const num = (id, fallback) => {
@@ -1192,6 +1218,9 @@
       focusMin: num('timer-focus-min', 25),
       breakMin: num('timer-break-min', 5),
       countdownMin: num('timer-countdown-min', 30),
+      category: cleanCategoryName($('timer-category').value),
+      categories: Array.isArray(state.studyPrefs.categories)
+        ? state.studyPrefs.categories : [],
     };
     /* New settings apply to the next phase; an idle timer re-reads
        its target right away. */
@@ -1207,9 +1236,27 @@
     $('btn-timer-toggle').onclick = toggleTimer;
     $('btn-timer-reset').onclick = resetTimer;
     ['timer-pomodoro', 'timer-focus-min', 'timer-break-min',
-     'timer-plain-mode', 'timer-countdown-min'].forEach((id) => {
+     'timer-plain-mode', 'timer-countdown-min', 'timer-category'].forEach((id) => {
       $(id).addEventListener('change', saveStudyPrefsFromInputs);
     });
+    const addCategory = async () => {
+      const name = cleanCategoryName($('timer-category-new').value);
+      if (!name) { toast('Type a category name first'); $('timer-category-new').focus(); return; }
+      const names = Array.isArray(state.studyPrefs.categories)
+        ? state.studyPrefs.categories.slice() : [];
+      if (!names.some((x) => x.toLowerCase() === name.toLowerCase())) names.push(name);
+      state.studyPrefs.categories = names;
+      state.studyPrefs.category = name;
+      $('timer-category-new').value = '';
+      renderCategoryOptions();
+      await saveStudyPrefsFromInputs();
+      toast('Study category: ' + name);
+    };
+    $('btn-timer-category-add').onclick = addCategory;
+    $('timer-category-new').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); addCategory(); }
+    });
+    renderCategoryOptions();
     renderTimer();
   }
   async function refreshCoffeeStats() {
@@ -1221,7 +1268,18 @@
       grid.appendChild(el('div', 'stat-card', 'Stats need a newer backend'));
       return;
     }
-    if (stats.prefs) { state.studyPrefs = stats.prefs; applyStudyPrefsToInputs(); renderTimer(); }
+    if (stats.prefs) {
+      state.studyPrefs = stats.prefs;
+      if (Array.isArray(stats.categories)) {
+        const merged = [];
+        [...(state.studyPrefs.categories || []), ...stats.categories].forEach((item) => {
+          const name = cleanCategoryName(item);
+          if (name && !merged.some((x) => x.toLowerCase() === name.toLowerCase())) merged.push(name);
+        });
+        state.studyPrefs.categories = merged;
+      }
+      applyStudyPrefsToInputs(); renderTimer();
+    }
     const cards = [
       [stats.notebooks, 'Notebooks'], [stats.pages, 'Pages'],
       [' ' + stats.streakDays, stats.streakDays === 1 ? 'Day streak' : 'Days streak'],
@@ -1252,6 +1310,22 @@
       wrap.appendChild(el('span', 'bar-day', i === 6 ? 'Today' : dayNames[d.weekday]));
       bars.appendChild(wrap);
     });
+    const categoryList = $('category-list');
+    if (categoryList) {
+      categoryList.innerHTML = '';
+      const rows = Array.isArray(stats.byCategory) ? stats.byCategory : [];
+      if (!rows.length) {
+        categoryList.appendChild(el('li', null, 'No study time yet — pick a category and start the timer '));
+      }
+      rows.forEach((row) => {
+        const li = el('li');
+        li.appendChild(el('b', null, row.category || 'Uncategorized'));
+        li.appendChild(el('span', null, fmtDuration(row.studySeconds)));
+        li.appendChild(el('span', 's-when',
+          row.sessions + (row.sessions === 1 ? ' session' : ' sessions')));
+        categoryList.appendChild(li);
+      });
+    }
     if (!stats.recentSessions.length) {
       list.appendChild(el('li', null, 'No sessions yet — start the timer above '));
     }
@@ -1262,6 +1336,9 @@
     stats.recentSessions.forEach((sess) => {
       const li = el('li');
       li.appendChild(el('b', null, modeLabels[sess.mode] || sess.mode));
+      if (sess.mode !== 'pomodoro-break') {
+        li.appendChild(el('span', null, cleanCategoryName(sess.category) || 'Uncategorized'));
+      }
       li.appendChild(el('span', null, fmtDuration(sess.seconds) + (sess.completed ? ' ' : '')));
       li.appendChild(el('span', 's-when',
         new Date(sess.endedAt).toLocaleString('en-GB',
