@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /* Render the Settings dialog with the in-app updater section (real
    renderer/index.html + app.js + styles.css, mocked preload bridge
-   reporting a 0.7.4 delta update; public repo, no token), in
+   reporting a delta update from 0.7.5; public repo, no token), in
    light and dark. Headless Electron, like render-pixel-demo.js.
    Usage: node tools/render-updater-settings.js [outDir] */
 'use strict';
@@ -44,16 +44,16 @@ const notebooks = {
   bc2: [{ id: 'n4', title: 'Sketches', pageCount: 9 }, { id: 'n5', title: 'Poems', pageCount: 5 }],
 };
 const updaterState = {
-  currentVersion: '0.7.3', packaged: true,
+  currentVersion: '0.7.5', packaged: true,
   platform: 'darwin', installing: false,
   lastCheck: {
-    status: 'update-available', currentVersion: '0.7.3', latestVersion: '0.7.4',
-    releaseName: 'MacNotes 0.7.4',
-    notes: 'Delta updates: only changed files download, music stays ' +
-      'on your Mac. Writing reaches all four page edges.',
+    status: 'update-available', currentVersion: '0.7.5', latestVersion: '0.7.6',
+    releaseName: 'MacNotes 0.7.6',
+    notes: 'Delta updates are live from 0.7.5: only changed files ' +
+      'download, music stays on your Mac.',
     publishedAt: '2026-12-13T00:00:00Z', checkedAt: '2026-12-13T00:00:00Z',
-    asset: { name: 'MacNotes-0.7.4-arm64-mac-light.zip', size: 105802007, light: true },
-    delta: { size: 572046, manifestSize: 97076 },
+    asset: { name: 'MacNotes-0.7.6-arm64-mac-light.zip', size: 105802366, light: true },
+    delta: { size: 85909, manifestSize: 97076 },
   },
 };
 contextBridge.exposeInMainWorld('macNotes', {
@@ -107,7 +107,8 @@ app.whenReady().then(async () => {
       "document.getElementById('updater-status').textContent");
     const dot = await win.webContents.executeJavaScript(
       "!document.getElementById('settings-update-dot').classList.contains('hidden')");
-    if (!/0\\.7\\.4 is available/.test(status)) {
+    if (!/0\\.7\\.6 is available/.test(status) ||
+        !/falls back to the light package/.test(status)) {
       throw new Error(theme + ': updater section did not render update state: ' + status);
     }
     if (!dot) throw new Error(theme + ': settings badge dot not shown');

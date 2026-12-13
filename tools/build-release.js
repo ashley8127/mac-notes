@@ -135,8 +135,10 @@ async function buildManifest(fullApp) {
 // using the hashes recorded in the asar header, so the delta diff
 // compares file contents, not container formats. The 0.7.3 updater
 // itself cannot apply a delta — it takes the light zip once — but
-// the delta asset documents/measures exactly which files changed,
-// and from 0.7.4 on the in-app updater applies it directly.
+// the delta asset documents/measures exactly which files changed.
+// (0.7.4 shipped the delta engine unwired, so 0.7.4 -> 0.7.5 also
+// takes the light zip once; from 0.7.5 on the in-app updater
+// applies deltas directly, with the light zip as fallback.)
 function expandAsarEntries(asarPath, into) {
   const fd = fs.openSync(asarPath, 'r');
   try {

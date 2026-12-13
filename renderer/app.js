@@ -4939,8 +4939,9 @@
       const detail = check.delta
         ? 'Delta update: only the files that changed are downloaded (' +
          formatBytes(check.delta.size + check.delta.manifestSize) +
-         '), verified by hash. Your focus music stays on this Mac — it is ' +
-         'never re-downloaded for an update.'
+         '), verified by hash; if the delta cannot be applied, MacNotes ' +
+         'falls back to the light package. Your focus music stays on ' +
+         'this Mac — it is never re-downloaded for an update.'
         : check.asset
         ? 'Download size: ' + formatBytes(check.asset.size) +
          (check.asset.light

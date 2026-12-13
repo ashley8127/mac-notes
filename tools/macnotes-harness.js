@@ -3324,6 +3324,30 @@ async function updaterChecks() {
       'renderer state is not the public projection');
     return 'dot + section + quiet check present; renderer gets public state only';
   });
+
+  // Regression pin (0.7.4 shipped performDeltaUpdate with no caller,
+  // so installs silently took the light zip): installUpdateInner in
+  // main.js must actually try the delta first and fall back to the
+  // zip swap with userDataDir (music-cache migration) on failure.
+  check('updater: main.js wires performDeltaUpdate with zip fallback', () => {
+    const mainJs = readRepo('main.js');
+    const start = mainJs.indexOf('async function installUpdateInner()');
+    assert(start >= 0, 'installUpdateInner missing from main.js');
+    const body = mainJs.slice(start, mainJs.indexOf('\n}\n', start));
+    const deltaCall = body.indexOf('Updater.performDeltaUpdate({');
+    const zipCall = body.indexOf('Updater.performUpdate({');
+    assert(deltaCall >= 0,
+      'main.js never calls Updater.performDeltaUpdate (delta engine unwired)');
+    assert(/if \(lastUpdateCheck\.delta\)/.test(body),
+      'delta attempt is not guarded on lastUpdateCheck.delta');
+    assert(body.slice(deltaCall, deltaCall + 300).includes('userDataDir: getBaseDir()'),
+      'performDeltaUpdate call lacks userDataDir: getBaseDir()');
+    assert(zipCall > deltaCall,
+      'performUpdate fallback must come after the delta attempt');
+    assert(body.slice(zipCall, zipCall + 400).includes('userDataDir: getBaseDir()'),
+      'performUpdate fallback lacks userDataDir: getBaseDir() (music migration)');
+    return 'delta tried first when offered; zip fallback keeps music cache';
+  });
 }
 
 

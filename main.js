@@ -429,18 +429,48 @@ async function installUpdateInner() {
   }
 
   try {
-    const result = await Updater.performUpdate({
-      check: lastUpdateCheck,
-      token: null, // public repo: unauthenticated download
-      currentAppPath,
-      tmpRoot: app.getPath('temp'),
-      onProgress: sendUpdateProgress,
-      // ditto copy preserves the bundle exactly (symlinks, xattrs).
-      copyImpl: (src, dest) => new Promise((resolve, reject) => {
-        require('child_process').execFile('/usr/bin/ditto', [src, dest],
-          (err) => (err ? reject(err) : resolve()));
-      }),
-    });
+    // Delta first when this release publishes one for the installed
+    // version: only changed files download (music never does). Any
+    // delta failure has already rolled the bundle back inside
+    // performDeltaUpdate, so fall through to the light/full zip.
+    // (0.7.4 shipped the delta engine but never called it, so the
+    // 0.7.4 -> 0.7.5 step itself still downloads the light zip once;
+    // deltas apply from 0.7.5 on.)
+    let result = null;
+    if (lastUpdateCheck.delta) {
+      try {
+        result = await Updater.performDeltaUpdate({
+          check: lastUpdateCheck,
+          currentAppPath,
+          userDataDir: getBaseDir(),
+          tmpRoot: app.getPath('temp'),
+          onProgress: sendUpdateProgress,
+        });
+      } catch (deltaErr) {
+        console.error('Updater: delta update failed, falling back to the ' +
+          'regular package:', deltaErr);
+        sendUpdateProgress({
+          stage: 'installing',
+          message: 'The delta update could not be applied, so MacNotes is ' +
+            'downloading the regular update package instead…',
+        });
+      }
+    }
+    if (!result) {
+      result = await Updater.performUpdate({
+        check: lastUpdateCheck,
+        token: null, // public repo: unauthenticated download
+        currentAppPath,
+        userDataDir: getBaseDir(),
+        tmpRoot: app.getPath('temp'),
+        onProgress: sendUpdateProgress,
+        // ditto copy preserves the bundle exactly (symlinks, xattrs).
+        copyImpl: (src, dest) => new Promise((resolve, reject) => {
+          require('child_process').execFile('/usr/bin/ditto', [src, dest],
+            (err) => (err ? reject(err) : resolve()));
+        }),
+      });
+    }
     try {
       Updater.writePending(getBaseDir(), {
         newVersion: result.version,
