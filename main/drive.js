@@ -690,7 +690,7 @@ function isLibraryChange(relPath) {
   if (!relPath) return true;
   const name = String(relPath).split(path.sep).join('/');
   const top = name.split('/')[0];
-  if (top === 'backups' || top === 'music' ||
+  if (top === 'backups' || top === 'music' || top === 'music-user' ||
       top.startsWith('.update-backup-') ||
       top.startsWith('.restore-staging-')) return false;
   const base = name.split('/').pop();

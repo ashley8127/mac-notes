@@ -694,7 +694,7 @@ network, no key).
   ~260 MB with the bundled soundtrack).
 
 ## Install
-1. Download and unzip `MacNotes-0.7.5-arm64-mac.zip` (or the `-light` zip) → `MacNotes.app`.
+1. Download and unzip `MacNotes-0.7.6-arm64-mac.zip` → `MacNotes.app`.
 2. The app is unsigned, so on first launch **right-click the app → Open**
    (don't double-click), then confirm **Open** in the dialog. If macOS
    still blocks it: System Settings → Privacy & Security → **Open Anyway**.
@@ -754,7 +754,7 @@ Instead it updates itself from GitHub Releases:
    once, because 0.7.3 predates the delta updater and kept its code
    inside `app.asar`; 0.7.4 → 0.7.5 also uses the light zip once,
    because 0.7.4 shipped the delta engine but its install path never
-   called it. From 0.7.5 on, updates are deltas with the light zip
+   called it. From 0.7.5 on, updates are deltas with the app zip
    as fallback.)
 5. Manual fallback always works: download the app zip from the
    release page, unzip, and replace `MacNotes.app` yourself. Your

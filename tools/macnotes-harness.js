@@ -4480,7 +4480,7 @@ async function extrasChecks() {
       // trigger an upload by themselves (hourly local backup, music
       // cache download, update/restore staging).
       'backups/macnotes-backup-20261213-010000.zip', 'backups',
-      'music/track.mp3', '.update-backup-2026/renderer/app.js',
+      'music/track.mp3', 'music-user/track.mp3', '.update-backup-2026/renderer/app.js',
       '.restore-staging-x/bookcases/a.json']) {
       assert(Drive.isLibraryChange(rel) === false, rel + ' would retrigger backup');
     }
@@ -4506,7 +4506,7 @@ async function extrasChecks() {
       // A local scheduled backup / music cache write is not a library
       // edit and must not make the next launch upload again.
       const future0 = new Date(Date.now() + 120000);
-      for (const rel of ['backups/macnotes-backup-x.zip', 'music/track.mp3']) {
+      for (const rel of ['backups/macnotes-backup-x.zip', 'music/track.mp3', 'music-user/track.mp3']) {
         const f = path.join(tmp, rel);
         fs.mkdirSync(path.dirname(f), { recursive: true });
         fs.writeFileSync(f, 'x');
