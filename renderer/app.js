@@ -3942,31 +3942,42 @@
   async function presentRender(idx) {
     const pres = state.presenting;
     if (!pres || !state.currentNb) return;
-    pres.idx = Math.max(0, Math.min(idx, state.currentNb.pages.length - 1));
-    const page = state.currentNb.pages[pres.idx];
-    if (!pres.cache.has(pres.idx)) {
-      pres.cache.set(pres.idx, await compositePageCanvas(page, 2));
+    // Capture the target: compositing is async, and stepping again
+    // (or exiting) while it runs must not paint this page over the
+    // newer one, nor append a not-yet-cached canvas.
+    const target = Math.max(0, Math.min(idx, state.currentNb.pages.length - 1));
+    pres.idx = target;
+    const page = state.currentNb.pages[target];
+    if (!pres.cache.has(target)) {
+      pres.cache.set(target, await compositePageCanvas(page, 2));
     }
-    if (!state.presenting) return; // exited while rendering
+    if (state.presenting !== pres || pres.idx !== target) return;
     const holder = $('present-page');
     holder.innerHTML = '';
-    holder.appendChild(pres.cache.get(pres.idx));
+    holder.appendChild(pres.cache.get(target));
     $('present-counter').textContent =
-      state.currentNb.meta.title + ' · Page ' + (pres.idx + 1) +
+      state.currentNb.meta.title + ' · Page ' + (target + 1) +
      ' / ' + state.currentNb.pages.length;
-    $('present-prev').disabled = pres.idx === 0;
-    $('present-next').disabled = pres.idx === state.currentNb.pages.length - 1;
-    const next = pres.idx + 1;
+    $('present-prev').disabled = target === 0;
+    $('present-next').disabled = target === state.currentNb.pages.length - 1;
+    const next = target + 1;
     if (next < state.currentNb.pages.length && !pres.cache.has(next)) {
       compositePageCanvas(state.currentNb.pages[next], 2)
-        .then((cv) => { if (state.presenting) pres.cache.set(next, cv); })
+        .then((cv) => { if (state.presenting === pres) pres.cache.set(next, cv); })
         .catch(() => {});
     }
   }
   async function startPresentation() {
     if (!state.currentNb || state.presenting) return;
-    await saveCurrentPage();
-    state.presenting = { idx: state.currentPageIdx, cache: new Map() };
+    // Claim the mode before the async save, so a double-click on
+    // Present cannot start two presentations.
+    const pres = { idx: state.currentPageIdx, cache: new Map() };
+    state.presenting = pres;
+    try { await saveCurrentPage(); } catch (e) {
+      if (state.presenting === pres) state.presenting = null;
+      throw e;
+    }
+    if (state.presenting !== pres) return; // exited while saving
     $('present-overlay').classList.remove('hidden');
     await presentRender(state.currentPageIdx);
     const overlay = $('present-overlay');

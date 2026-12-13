@@ -681,10 +681,18 @@ function createDebouncer(fn, delayMs, timers) {
 }
 
 /* Watcher filter: our own credential/status writes and safety copies
-   must not retrigger a backup (that would loop forever). */
+   must not retrigger a backup (that would loop forever). Machine-local
+   folders that never enter the backup zip (local scheduled backups,
+   the music cache, update/restore staging — the same excludes as
+   storage.exportLibraryZip) are not library changes either: an hourly
+   local backup must not by itself trigger a Drive upload. */
 function isLibraryChange(relPath) {
   if (!relPath) return true;
   const name = String(relPath).split(path.sep).join('/');
+  const top = name.split('/')[0];
+  if (top === 'backups' || top === 'music' ||
+      top.startsWith('.update-backup-') ||
+      top.startsWith('.restore-staging-')) return false;
   const base = name.split('/').pop();
   if (SECRET_FILES.includes(base)) return false;
   if (/^before-restore-.*\.zip$/.test(base)) return false;

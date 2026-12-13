@@ -649,37 +649,60 @@ function movePage(baseDir, bcId, notebookId, pageId, newIndex) {
 
 /* ---------------- Search ---------------- */
 
+/* Fold for matching: lowercase + strip diacritics (d-with-stroke
+   -> d), so a no-diacritics query ("de quy") finds recognized
+   Vietnamese handwriting and vice versa. `map` sends each folded
+   character back to its index in the original text, for snippets. */
+function foldSearchText(text) {
+  const src = String(text || '');
+  let folded = '';
+  const map = [];
+  for (let i = 0; i < src.length; i++) {
+    const ch = src[i];
+    const f = (ch === '\u0111' || ch === '\u0110')
+      ? 'd'
+      : ch.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    for (const c of f) { folded += c; map.push(i); }
+  }
+  return { folded, map };
+}
+function searchIncludes(text, q) {
+  return foldSearchText(text).folded.includes(q);
+}
+
 /* Snippet with match context: whitespace collapsed, ~120 chars centred
-   on the first hit, ellipses where trimmed. */
+   on the first hit, ellipses where trimmed. `q` is already folded. */
 function searchSnippet(text, q) {
   const flat = String(text || '').replace(/\s+/g, ' ').trim();
   if (flat.length <= 120) return flat;
-  const at = flat.toLowerCase().indexOf(q);
+  const { folded, map } = foldSearchText(flat);
+  const hit = folded.indexOf(q);
+  const at = hit === -1 ? -1 : map[hit];
   const from = Math.max(0, (at === -1 ? 0 : at) - 40);
   return (from > 0 ? '…' : '') + flat.slice(from, from + 120) +
     (from + 120 < flat.length ? '…' : '');
 }
 
-/* Case-insensitive substring search over bookcase titles, notebook
-   titles, page text-box contents, and recognized handwriting
-   (page.aiText, saved by the AI recognize tool). One result per
-   matching title, per page with a matching text box, and per page
-   with matching handwriting; capped at 100. Locked notebooks only
-   contribute their title, never page content. */
+/* Case- and diacritic-insensitive substring search over bookcase
+   titles, notebook titles, page text-box contents, and recognized
+   handwriting (page.aiText, saved by the AI recognize tool). One
+   result per matching title, per page with a matching text box, and
+   per page with matching handwriting; capped at 100. Locked
+   notebooks only contribute their title, never page content. */
 function searchLibrary(baseDir, query) {
-  const q = String(query == null ? '' : query).trim().toLowerCase();
+  const q = foldSearchText(String(query == null ? '' : query).trim()).folded;
   if (!q) return [];
   const out = [];
   for (const bc of listBookcases(baseDir)) {
     if (out.length >= 100) break;
-    if (String(bc.title || '').toLowerCase().includes(q)) {
+    if (searchIncludes(bc.title || '', q)) {
       out.push({ bcId: bc.id, bcTitle: bc.title, nbId: null, nbTitle: null, pageId: null, match: 'bookcase', snippet: bc.title });
     }
     let notebooks;
     try { notebooks = listNotebooks(baseDir, bc.id); } catch { continue; }
     for (const nb of notebooks) {
       if (out.length >= 100) break;
-      if (String(nb.title || '').toLowerCase().includes(q)) {
+      if (searchIncludes(nb.title || '', q)) {
         out.push({ bcId: bc.id, bcTitle: bc.title, nbId: nb.id, nbTitle: nb.title, pageId: null, match: 'notebook', snippet: nb.title });
         if (out.length >= 100) break;
       }
@@ -695,7 +718,7 @@ function searchLibrary(baseDir, query) {
         if (Array.isArray(page.texts)) {
           for (const t of page.texts) {
             const text = String((t && t.text) || '');
-            if (!text.toLowerCase().includes(q)) continue;
+            if (!searchIncludes(text, q)) continue;
             out.push({
               bcId: bc.id, bcTitle: bc.title, nbId: nb.id, nbTitle: nb.title,
               pageId: pid, pageNumber: pageIdx + 1, match: 'text',
@@ -705,7 +728,7 @@ function searchLibrary(baseDir, query) {
           }
         }
         const aiText = typeof page.aiText === 'string' ? page.aiText : '';
-        if (aiText && aiText.toLowerCase().includes(q) && out.length < 100) {
+        if (aiText && searchIncludes(aiText, q) && out.length < 100) {
           out.push({
             bcId: bc.id, bcTitle: bc.title, nbId: nb.id, nbTitle: nb.title,
             pageId: pid, pageNumber: pageIdx + 1, match: 'handwriting',
