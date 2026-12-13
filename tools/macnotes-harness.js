@@ -3792,6 +3792,30 @@ async function extrasChecks() {
     }
   });
 
+  check('search: no-diacritics query finds Vietnamese handwriting', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-search-'));
+    try {
+      const bc = storage.createBookcase(tmp, 'Study');
+      const nb = storage.createNotebook(tmp, bc.id, 'DSA');
+      const page = storage.getNotebook(tmp, bc.id, nb.id).pages[0];
+      page.aiText = 'Cấu trúc dữ liệu: ' +
+        'đệ quy và cây nhị phân, '.repeat(8) + 'hàng đợi ưu tiên.';
+      storage.savePage(tmp, bc.id, nb.id, page);
+      for (const q of ['de quy', 'cau truc', 'hang doi', 'ĐỆ QUY']) {
+        const hits = storage.searchLibrary(tmp, q);
+        assert(hits.some((h) => h.match === 'handwriting' && h.pageNumber === 1),
+          'query ' + q + ' missed handwriting: ' + JSON.stringify(hits));
+      }
+      const hit = storage.searchLibrary(tmp, 'hang doi')
+        .find((h) => h.match === 'handwriting');
+      assert(/hàng đợi/.test(hit.snippet),
+        'snippet not centred on the folded hit: ' + hit.snippet);
+      return 'de quy/cau truc/hang doi find đệ quy/cấu trúc/hàng đợi, snippet centred';
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
   // ---- custom paper ----
   check('custom paper: save/list/update/delete + validation', () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-paper-'));
@@ -4289,7 +4313,13 @@ async function extrasChecks() {
     assert(!debouncer.pending(), 'cancel did not clear the timer');
     for (const rel of ['drive-config.json', 'drive-tokens.json', 'ai-config.json',
       'updater-token.json', 'before-restore-2026-01-01-000000.zip',
-      'bookcases/x/meta.json.tmp-123']) {
+      'bookcases/x/meta.json.tmp-123',
+      // Machine-local folders excluded from the backup zip must not
+      // trigger an upload by themselves (hourly local backup, music
+      // cache download, update/restore staging).
+      'backups/macnotes-backup-20261213-010000.zip', 'backups',
+      'music/track.mp3', '.update-backup-2026/renderer/app.js',
+      '.restore-staging-x/bookcases/a.json']) {
       assert(Drive.isLibraryChange(rel) === false, rel + ' would retrigger backup');
     }
     for (const rel of ['bookcases/x/notebooks/y/pages/z.json', 'settings.json',
@@ -4311,6 +4341,17 @@ async function extrasChecks() {
       cfg.lastBackupAt = new Date(Date.now() + 60000).toISOString();
       fs.writeFileSync(cfgFile, JSON.stringify(cfg));
       assert(Drive.needsBackup(tmp) === false, 'fresh backup should be enough');
+      // A local scheduled backup / music cache write is not a library
+      // edit and must not make the next launch upload again.
+      const future0 = new Date(Date.now() + 120000);
+      for (const rel of ['backups/macnotes-backup-x.zip', 'music/track.mp3']) {
+        const f = path.join(tmp, rel);
+        fs.mkdirSync(path.dirname(f), { recursive: true });
+        fs.writeFileSync(f, 'x');
+        fs.utimesSync(f, future0, future0);
+      }
+      assert(Drive.needsBackup(tmp) === false,
+        'local backup/music write alone demanded a Drive upload');
       const pageFile = path.join(tmp, 'pinboard.json');
       fs.writeFileSync(pageFile, '{}');
       const future = new Date(Date.now() + 120000);
@@ -4355,6 +4396,11 @@ async function extrasChecks() {
     assert(appJs.includes('requestFullscreen') && appJs.includes('stopPresentation') &&
       appJs.includes("e.key === 'Escape'") && appJs.includes('presentStep'),
       'presentation navigation/exit missing');
+    // Rapid stepping: render captures its target page and refuses to
+    // paint if the user already stepped on / exited mid-composite.
+    assert(appJs.includes('const target = Math.max(0, Math.min(idx,') &&
+      appJs.includes('state.presenting !== pres || pres.idx !== target'),
+      'presentation rapid-step race guard missing');
     assert(css.includes('.present-overlay{'), 'presentation CSS missing');
     assert(appJs.includes('driveSection') && appJs.includes('drive-connect-btn') &&
       appJs.includes('Back up now') && appJs.includes('Restore from Drive'),

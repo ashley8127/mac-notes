@@ -220,8 +220,10 @@ folder.
   page to insert it.
 - Search across notebooks from the header — bookcase/notebook titles,
   page text boxes, and **recognized handwriting** (`page.aiText` from the
-  AI recognize tool), labelled ✍️ Handwriting / 📝 Text with the page
-  number and a snippet around the match; clicking jumps straight to that
+  AI recognize tool; matching ignores case and diacritics, so a
+  no-diacritics query still finds Vietnamese handwriting), labelled
+  ✍️ Handwriting / 📝 Text with the page number and a snippet around
+  the match; clicking jumps straight to that
   page. Locked notebooks never contribute page content. Screenshot:
   `docs/shots/handwriting-search.png`. Autosave; export page PNG /
   notebook PDF (template + stickers composited).
