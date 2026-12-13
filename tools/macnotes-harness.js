@@ -2583,6 +2583,71 @@ function coffeeChecks() {
         'recent sessions wrong: ' + JSON.stringify(stats.recentSessions.map((x) => x.mode)));
       return 'counts, week, streak, bars data and session log all aggregate';
     });
+    check('study: hand-picked category, old sessions untouched', () => {
+      const tmp2 = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-category-'));
+      try {
+        // Pre-category data exactly as older versions wrote it.
+        const oldSession = { id: 'old-1', mode: 'countdown', seconds: 1800,
+          startedAt: '2026-12-12T10:00:00.000Z', endedAt: '2026-12-12T10:30:00.000Z',
+          completed: true };
+        fs.writeFileSync(path.join(tmp2, 'study.json'), JSON.stringify({
+          sessions: [oldSession], flashcardSets: [],
+          prefs: { pomodoro: false, plainMode: 'countdown', focusMin: 25,
+            breakMin: 5, countdownMin: 30 },
+          sets: [], attempts: [],
+        }), 'utf8');
+        const before = org.getStudyStats(tmp2, new Date(2026, 11, 13, 12, 0));
+        assert(before.studySecondsTotal === 1800 &&
+          before.byCategory.length === 1 &&
+          before.byCategory[0].category === 'Uncategorized' &&
+          before.byCategory[0].studySeconds === 1800,
+          'old session not kept as Uncategorized: ' + JSON.stringify(before.byCategory));
+        const entry = org.logStudySession(tmp2,
+          { mode: 'pomodoro-focus', seconds: 1500, completed: true,
+            category: '  DSA  ', endedAt: new Date(2026, 11, 13, 10, 0).toISOString() });
+        assert(entry.category === 'DSA', 'category not stored: ' + JSON.stringify(entry));
+        org.logStudySession(tmp2,
+          { mode: 'pomodoro-break', seconds: 300, completed: true, category: 'DSA',
+            endedAt: new Date(2026, 11, 13, 10, 5).toISOString() });
+        const stats = org.getStudyStats(tmp2, new Date(2026, 11, 13, 12, 0));
+        assert(stats.studySecondsTotal === 3300,
+          'total changed by categorising: ' + stats.studySecondsTotal);
+        const dsa = stats.byCategory.find((r) => r.category === 'DSA');
+        const unc = stats.byCategory.find((r) => r.category === 'Uncategorized');
+        assert(dsa && dsa.studySeconds === 1500 && dsa.sessions === 1,
+          'DSA breakdown wrong (break must not count): ' + JSON.stringify(stats.byCategory));
+        assert(unc && unc.studySeconds === 1800 && unc.sessions === 1,
+          'Uncategorized breakdown wrong: ' + JSON.stringify(stats.byCategory));
+        assert(stats.categories.includes('DSA') &&
+          stats.prefs.category === 'DSA' && stats.prefs.categories.includes('DSA'),
+          'category pick not remembered: ' + JSON.stringify(stats.prefs));
+        const disk = JSON.parse(fs.readFileSync(path.join(tmp2, 'study.json'), 'utf8'));
+        assert(JSON.stringify(disk.sessions[0]) === JSON.stringify(oldSession),
+          'old session was rewritten: ' + JSON.stringify(disk.sessions[0]));
+        // Picking a category by hand persists through prefs alone too.
+        const saved = org.saveStudyPrefs(tmp2,
+          { category: 'Operating Systems', categories: ['DSA', 'Operating Systems', 'dsa'] });
+        assert(saved.category === 'Operating Systems' &&
+          saved.categories.length === 2,
+          'prefs category dedupe wrong: ' + JSON.stringify(saved));
+        return 'old=Uncategorized 30m untouched; DSA 25m; break excluded; pick remembered';
+      } finally {
+        fs.rmSync(tmp2, { recursive: true, force: true });
+      }
+    });
+    check('readme: no CollaNote mention, no public music playlist', () => {
+      const readme = readRepo('README.md');
+      assert(!/collanote/i.test(readme), 'README still mentions CollaNote');
+      for (const name of ['Genshin', 'Undertale', 'CORTIS', 'Fountain of Belleau',
+        'Playlist nhạc']) {
+        assert(!readme.toLowerCase().includes(name.toLowerCase()),
+          'README still publishes playlist entry: ' + name);
+      }
+      assert(readme.includes('study category') &&
+        readme.includes('not tied to whichever'),
+        'README does not describe the hand-picked category');
+      return 'README clean of CollaNote + track listing; category documented';
+    });
     check('coffee: pixel-room countdown label + zones (coffee before calendar)', () => {
       const PixelHome = require(path.join(repoRoot, 'renderer', 'pixel-home.js'));
       const exams = [{ name: 'ESP', date: '2026-12-25' }, { name: 'OOP', date: '2026-12-16' }];
@@ -2611,7 +2676,9 @@ function coffeeChecks() {
       const appJs = readRepo('renderer/app.js');
       const css = readRepo('renderer/styles.css');
       for (const id of ['zone-coffee', 'timer-clock', 'timer-pomodoro', 'btn-timer-toggle',
-        'btn-timer-reset', 'stat-grid', 'stat-bars', 'session-list',
+        'btn-timer-reset', 'timer-category', 'timer-category-new',
+        'btn-timer-category-add', 'category-list',
+        'stat-grid', 'stat-bars', 'session-list',
         'exam-list', 'exam-name', 'exam-date', 'btn-add-exam']) {
         assert(html.includes('id="' + id + '"'), 'index.html missing #' + id);
       }
@@ -2619,6 +2686,12 @@ function coffeeChecks() {
         'coffee zone does not open the stats panel');
       assert(appJs.includes('logStudySession') && appJs.includes('completeTimerPhase') &&
         appJs.includes('Organizer.notify'), 'timer log/complete/notify wiring missing');
+      assert(appJs.includes('category: state.studyPrefs.category') &&
+        appJs.includes('renderCategoryOptions') && appJs.includes('byCategory'),
+        'hand-picked category wiring missing');
+      assert(css.includes('.timer-category select{') &&
+        css.includes('border-radius:999px'),
+        'category picker must keep the rounded pill shape');
       assert(css.includes('.zone-panel.zone-coffee{') && css.includes('.stat-bars{') &&
         css.includes('.exam-box{'), 'coffee/exam CSS missing');
       return 'coffee panel + exam countdown form + timer fully wired';

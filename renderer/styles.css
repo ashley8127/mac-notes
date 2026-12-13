@@ -1078,6 +1078,9 @@ html[data-theme="dark"] .timer-box{background:linear-gradient(150deg,var(--card-
 .timer-pomodoro input{width:19px;height:19px;accent-color:var(--accent)}
 .timer-settings{display:flex;gap:14px;flex-wrap:wrap;justify-content:center;align-items:center;font-size:13px}
 .timer-settings input[type=number]{width:68px;text-align:center}
+.timer-category{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;align-items:center;font-size:13px}
+.timer-category select{min-width:150px;border-radius:999px}
+.timer-category input[type=text]{width:190px;border-radius:999px}
 .timer-settings.hidden{display:none}
 .timer-box p{margin:0}
 .coffee-subhead{margin:16px 0 8px;color:var(--accent-strong);font-size:16px}

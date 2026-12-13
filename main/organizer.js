@@ -446,7 +446,27 @@ const DEFAULT_STUDY_PREFS = {
   pomodoro: false,        // OPTIONAL: off = plain stopwatch/countdown
   plainMode: 'countdown', // 'stopwatch' | 'countdown' (Pomodoro off)
   focusMin: 25, breakMin: 5, countdownMin: 30,
+  category: '',           // manually picked study category ('' = none)
+  categories: [],         // user-made category names, pickable by hand
 };
+
+/* Study categories are chosen by hand in the Study corner and are
+   deliberately NOT tied to any notebook: a session keeps the exact
+   category picked for it. Sessions logged before categories existed
+   have no category field and stay untouched (counted as
+   'Uncategorized' in the breakdown, totals unchanged). */
+function cleanStudyCategory(value) {
+  return String(value == null ? '' : value).replace(/\s+/g, ' ').trim().slice(0, 60);
+}
+function cleanStudyCategories(list) {
+  const out = [];
+  for (const item of Array.isArray(list) ? list : []) {
+    const name = cleanStudyCategory(item);
+    if (name && !out.some((x) => x.toLowerCase() === name.toLowerCase())) out.push(name);
+    if (out.length >= 50) break;
+  }
+  return out;
+}
 
 function normalizeStudyPrefs(prefs) {
   const p = prefs && typeof prefs === 'object' ? prefs : {};
@@ -454,12 +474,18 @@ function normalizeStudyPrefs(prefs) {
     const n = Math.round(Number(v));
     return isFinite(n) && n >= 1 && n <= max ? n : fallback;
   };
+  const categories = cleanStudyCategories(p.categories);
+  const category = cleanStudyCategory(p.category);
+  if (category && !categories.some((x) => x.toLowerCase() === category.toLowerCase())) {
+    categories.push(category);
+  }
   return {
     pomodoro: !!p.pomodoro,
     plainMode: p.plainMode === 'stopwatch' ? 'stopwatch' : 'countdown',
     focusMin: mins(p.focusMin, DEFAULT_STUDY_PREFS.focusMin, 240),
     breakMin: mins(p.breakMin, DEFAULT_STUDY_PREFS.breakMin, 120),
     countdownMin: mins(p.countdownMin, DEFAULT_STUDY_PREFS.countdownMin, 480),
+    category, categories,
   };
 }
 
@@ -499,13 +525,22 @@ function logStudySession(baseDir, session) {
   const mode = SESSION_MODES.includes(session.mode) ? session.mode : 'stopwatch';
   const endedAt = session.endedAt && !isNaN(Date.parse(session.endedAt))
     ? new Date(session.endedAt).toISOString() : nowIso();
+  const category = mode === 'pomodoro-break' ? '' : cleanStudyCategory(session.category);
   const entry = {
-    id: crypto.randomUUID(), mode, seconds,
+    id: crypto.randomUUID(), mode, seconds, category,
     startedAt: new Date(Date.parse(endedAt) - seconds * 1000).toISOString(),
     endedAt, completed: !!session.completed,
   };
   const study = readStudy(baseDir);
   study.sessions.push(entry);
+  if (category) {
+    // Remember the pick (and the name) for next time; existing
+    // sessions are never reclassified.
+    study.prefs = normalizeStudyPrefs({
+      ...study.prefs, category,
+      categories: [...study.prefs.categories, category],
+    });
+  }
   if (study.sessions.length > 2000) study.sessions = study.sessions.slice(-2000);
   writeStudy(baseDir, study);
   return entry;
@@ -579,6 +614,23 @@ function getStudyStats(baseDir, now) {
   const lib = scanLibrary(baseDir);
 
   const focus = study.sessions.filter((s) => s.mode !== 'pomodoro-break');
+  /* Breakdown by the hand-picked category. Pre-category sessions
+     (no category field) land in 'Uncategorized' exactly as logged;
+     nothing is inferred from notebooks and totals do not change. */
+  const byCategoryMap = new Map();
+  for (const s of focus) {
+    const name = cleanStudyCategory(s.category) || 'Uncategorized';
+    const row = byCategoryMap.get(name) || { category: name, studySeconds: 0, sessions: 0 };
+    row.studySeconds += Number(s.seconds) || 0;
+    row.sessions++;
+    byCategoryMap.set(name, row);
+  }
+  const byCategory = [...byCategoryMap.values()]
+    .sort((a, b) => b.studySeconds - a.studySeconds || a.category.localeCompare(b.category));
+  const categories = cleanStudyCategories([
+    ...study.prefs.categories,
+    ...focus.map((s) => s.category),
+  ]);
   const secondsOn = {};
   let studySecondsToday = 0, studySecondsWeek = 0, studySecondsTotal = 0;
   for (const s of focus) {
@@ -627,6 +679,8 @@ function getStudyStats(baseDir, now) {
     flashcardSets: study.flashcardSets.length,
     flashcardCards: study.flashcardSets.reduce((n, s) => n + (Number(s.cards) || 0), 0),
     last7Days,
+    byCategory,
+    categories,
     recentSessions: study.sessions.slice(-8).reverse(),
     prefs: study.prefs,
   };
@@ -913,6 +967,7 @@ module.exports = {
   getPinboard, savePinboard, addPinNote, addPinPicture, updatePinNote, deletePinNote,
   listExams, addExam, deleteExam, daysUntil, nearestExam,
   getStudyPrefs, saveStudyPrefs, logStudySession, recordFlashcardSet, getStudyStats,
+  cleanStudyCategory,
   listGoals, addGoal, updateGoal, deleteGoal,
   getTimetable, addTimetableBlock, updateTimetableBlock, deleteTimetableBlock, nextTimetableDue,
   listQuizSets, saveQuizSet, deleteQuizSet, listExamAttempts, saveExamAttempt,
