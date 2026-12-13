@@ -729,26 +729,47 @@
   function drawWhiteboard(P, now) {
     var dy = liftFor('whiteboard', now);
     var x = 36, y = 54 + dy, w = 72, bh = 92; // board
-    // Cast shadow like the approved demo: one soft mauve-grey band
-    // offset left + down from the board (light from the window),
-    // strongest against the frame and fading out over ~8px — not
-    // the striped gradient the generic wall shadow made here.
+    // Cast shadow, same light as the rest of the room (window on
+    // the right, so left + below) and the same shadow colour as
+    // wallShadow — but this board stands in front of the wall on
+    // legs, so its shadow is wider, softer and lighter than a
+    // wall-mounted board's, and it must end at the board's own
+    // bottom edge, not hang in the air: the old mauve band was
+    // near-solid with a hard left edge (its fade stopped at ~40%
+    // strength), had no shadow under the board at all, then
+    // continued as two blocky strips behind the legs and one
+    // contact blob centred under the empty space between the feet.
+    // Now: a 9px left band fading to nothing, bottom rows under
+    // the board/tray shifted left with the light, a thin soft
+    // shadow beside each post, and a floor contact shadow under
+    // each foot bar (fixed on the floor while the board lifts).
     (function () {
-      var a = isDark() ? 0.52 : 0.42;
-      for (var i = 10; i >= 1; i--) {
-        var alpha = a * (0.35 + 0.65 * Math.pow(1 - (i - 1) / 10, 1.3));
-        var top = y + 5 + Math.max(0, i - 5); // stepped top-left corner
-        R(x - i, top, 1, y + bh + 4 - top,
-          'rgba(122,82,92,' + alpha.toFixed(3) + ')');
+      var a = isDark() ? 0.34 : 0.26;
+      for (var i = 9; i >= 1; i--) {
+        var alpha = a * Math.pow(1 - (i - 1) / 9, 1.35);
+        var top = y + 3 + Math.round((i - 1) * 0.5);
+        R(x - i, top, 1, y + bh + 1 + Math.round((i - 1) * 0.5) - top,
+          'rgba(93,45,55,' + alpha.toFixed(3) + ')');
       }
-      // faint continuation behind the legs, fading with depth
-      for (var j = 0; j < 56; j += 4) {
-        var la = a * 0.55 * (1 - j / 64);
-        R(x - 4, y + bh + 4 + j, 4, 4, 'rgba(122,82,92,' + la.toFixed(3) + ')');
-        R(x + w - 9, y + bh + 4 + j, 4, 4, 'rgba(122,82,92,' + (la * 0.8).toFixed(3) + ')');
+      for (var j = 0; j < 5; j++) {
+        var ba = a * 0.85 * Math.pow(1 - j / 5, 1.35);
+        R(x - 6 + j, y + bh + j, w - 2 - 2 * j, 1,
+          'rgba(93,45,55,' + ba.toFixed(3) + ')');
       }
+      // thin shadow left of each post, tray to foot bar
+      [x + 2, x + w - 6].forEach(function (px0) {
+        for (var k = 3; k >= 1; k--) {
+          var la = a * 0.45 * Math.pow(1 - (k - 1) / 3, 1.2);
+          R(px0 - k, y + bh + 5, 1, 212 + dy - (y + bh + 5),
+            'rgba(93,45,55,' + la.toFixed(3) + ')');
+        }
+      });
+      // floor contact under each foot bar, nudged left with the light
+      [x + 4, x + w - 6].forEach(function (fx) {
+        ellipse(fx - 3, 221, 13, 3, 'rgba(80,40,25,' + (isDark() ? 0.30 : 0.20) + ')');
+        ellipse(fx - 3, 221, 9, 2, 'rgba(80,40,25,' + (isDark() ? 0.34 : 0.24) + ')');
+      });
     })();
-    contactShadow(x + w / 2, 220, 40);
     var metal = '#9AA3AD', metalDark = '#5A626C', metalLight = '#C7CED6';
     // foot bars + caster wheels
     [x + 4, x + w - 6].forEach(function (fx) {
@@ -832,7 +853,30 @@
   function drawReminders(P, now, date) {
     var dy = liftFor('reminds', now);
     var x = REMIND_RECT.x, y = REMIND_RECT.y + dy, w = REMIND_RECT.w, h = REMIND_RECT.h;
-    wallShadow(x, y, w, h);
+    // Cast shadow (light from the window on the right, so left +
+    // below, same colour/strength as wallShadow) fitted to the clear
+    // wall this board actually has: the bookcase wall ends at x=334
+    // and is drawn after this board, so the generic 11px shadow was
+    // cut off mid-fade behind the bookcases and its bottom rows
+    // started under them — the visible strip looked detached from
+    // the board. Here the left band is the 5px gap (x-5..x-1),
+    // fading to almost nothing at the bookcase edge, its top stepped
+    // down away from the board and its foot joining the bottom rows,
+    // which run the board's full width and fade downwards.
+    (function () {
+      var a = isDark() ? 0.42 : 0.34;
+      for (var i = 5; i >= 1; i--) {
+        var alpha = a * Math.pow(1 - (i - 1) / 5, 1.35);
+        var top = y + 2 + Math.round((i - 1) * 0.6);
+        R(x - i, top, 1, y + h + 1 + Math.round((i - 1) * 0.6) - top,
+          'rgba(93,45,55,' + alpha.toFixed(3) + ')');
+      }
+      for (var j = 0; j < 5; j++) {
+        var ba = a * 0.85 * Math.pow(1 - j / 5, 1.35);
+        R(x - 1 - j, y + h + j, w + 1 + j, 1,
+          'rgba(93,45,55,' + ba.toFixed(3) + ')');
+      }
+    })();
     R(x, y, w, h, P.wood); outline(x, y, w, h, P.woodDark);
     woodGrain(x, y, w, 3, 'rem-top'); woodGrain(x, y + h - 3, w, 3, 'rem-bot');
     woodGrain(x, y, 3, h, 'rem-l', true); woodGrain(x + w - 3, y, 3, h, 'rem-r', true);
@@ -1223,7 +1267,17 @@
   } catch (e) { gramoImg = null; }
   function drawVinylShelf(P, step, now) {
     var dy = liftFor('vinyl', now), dark = isDark();
-    ellipse(52, 286, 56, 4, 'rgba(90,45,30,0.25)');
+    // Floor shadow under the cabinet + record stack (feet/base end
+    // at y=284, stack base x=59..89): layered ellipses — a wide
+    // soft cast nudged left, away from the window light, over a
+    // darker contact patch under each base. The old single flat
+    // ellipse sat mostly hidden under the cabinet and read as a
+    // floor-plank shade, so the gramophone looked shadowless.
+    // The shadow stays on the floor while the gramophone lifts.
+    ellipse(44, 287, 48, 5, 'rgba(70,35,22,' + (dark ? 0.22 : 0.14) + ')');
+    ellipse(46, 286, 42, 4, 'rgba(70,35,22,' + (dark ? 0.26 : 0.18) + ')');
+    ellipse(30, 285, 30, 3, 'rgba(60,30,20,' + (dark ? 0.38 : 0.28) + ')');
+    ellipse(72, 285, 17, 3, 'rgba(60,30,20,' + (dark ? 0.38 : 0.28) + ')');
     if (gramoReady && gramoImg) {
       ctx.save();
       ctx.imageSmoothingEnabled = false;
