@@ -124,19 +124,7 @@ folder.
     offline** — bundled inside the full download, or fetched once as the
     music pack into the app-data cache on light installs, so updates
     never re-download it — 8 tracks, 238 MB total:
-    1. Fountain of Belleau · Disc 1: Chanson of Justice and Impartiality
-       (Genshin Impact · Fontaine OST, 61:49)
-    2. Where Roads Are Pledged to Cross · Disc 1: Nordic Spring
-       (Genshin Impact OST, 36:42)
-    3. Where Mercy Endures · Disc 4: Shifting Shadows, Wavering Minds
-       (Genshin Impact · Snezhnaya OST, 29:45)
-    4. Cantus Aeternus · Disc 3: Balemoon Rising
-       (Genshin Impact · Fontaine OST, 8:58)
-    5. Realm of Tranquil Eternity · Disc 3: Battles of Inazuma
-       (Genshin Impact · Inazuma OST, 17:14)
-    6. Cozy Undertale Piano Music with Relaxing Rain (79:22)
-    7. Playlist nhạc Trung remix x CORTIS (82:45)
-    8. 1+ hour calm Genshin impact music OST (63:05) Track list, play/pause, next/prev, stop, seek/progress, volume,
+    Track list, play/pause, next/prev, stop, seek/progress, volume,
     shuffle and loop (off / playlist / one track); the vinyl disc spins
     in the panel, the mini player and the room while playing. Playback
     continues while navigating (mini player bar on every view). Extra
