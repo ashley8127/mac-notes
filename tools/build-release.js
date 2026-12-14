@@ -50,6 +50,10 @@ function sizeOf(file) { return fs.statSync(file).size; }
 
 async function buildBundles() {
   if (skipBuild) return;
+  // Bundled yt-dlp (Contents/Resources/bin/yt-dlp via
+  // extraResources): fetched pinned + SHA-256-verified, cached
+  // in gitignored build-resources/ after the first download.
+  run('node', ['tools/fetch-ytdlp.js']);
   run('npx', ['electron-builder', '--mac', '--arm64', '--publish=never']);
 }
 

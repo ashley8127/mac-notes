@@ -6,18 +6,17 @@
 // plays that local file fully offline after that. Removing a track
 // in the player deletes its downloaded file.
 //
-// YouTube: the audio stream is resolved through YouTube's own
-// innertube player endpoint with an ANDROID_VR client context,
-// which returns plain (unsigned) adaptive audio formats; the best
-// bitrate audio format is downloaded. If that ever stops working,
-// a system yt-dlp (when installed) is tried as a fallback. Direct
-// links are fetched as-is and must answer with audio bytes.
+// YouTube: audio-only is downloaded with the yt-dlp bundled in
+// the app (Contents/Resources/bin/yt-dlp, fetched pinned +
+// hash-verified at build time by tools/fetch-ytdlp.js; a dev
+// checkout uses build-resources/bin/yt-dlp, then a system yt-dlp).
+// Direct links are fetched as-is and must answer with audio bytes.
 'use strict';
 
 const fs = require('fs');
 const fsp = require('fs/promises');
 const path = require('path');
-const { execFile } = require('child_process');
+const { spawn } = require('child_process');
 const { pathToFileURL } = require('url');
 const crypto = require('crypto');
 
@@ -302,143 +301,232 @@ async function saveChunks(userDataDir, id, ext, total, chunks, onProgress) {
   return { file, size: received, url: pathToFileURL(path.join(dir, file)).href };
 }
 
-const RANGE_CHUNK = 1024 * 1024;
+/* ---------------- YouTube via bundled yt-dlp ----------------
+   The packaged app carries a pinned standalone yt-dlp at
+   Contents/Resources/bin/yt-dlp (main.js passes that path in as
+   opts.ytDlpPath). Dev checkouts fall back to the build-time copy
+   in build-resources/bin/, then to a system yt-dlp. bestaudio is
+   audio-only (opus/webm or m4a — both play natively in Electron),
+   so no ffmpeg is bundled or needed. */
 
-// googlevideo (and some CDNs) terminate one long GET part-way;
-// bounded Range requests are served in full, so a download with a
-// known total is fetched chunk by chunk.
-async function* rangeChunks(url, headers, total, fetchImpl) {
-  let start = 0;
-  while (start < total) {
-    const end = Math.min(total, start + RANGE_CHUNK) - 1;
-    const res = await fetchImpl(url, {
-      headers: { ...headers, Range: 'bytes=' + start + '-' + end },
-      redirect: 'follow',
-    });
-    if ((res.status !== 206 && !(start === 0 && res.status === 200)) || !res.body) {
-      throw new Error('The audio download answered HTTP ' + res.status + '.');
+function ytDlpCandidates(opts) {
+  const o = opts || {};
+  const list = [];
+  if (o.ytDlpPath) list.push(o.ytDlpPath);
+  list.push(path.join(__dirname, '..', 'build-resources', 'bin', 'yt-dlp'));
+  list.push('/opt/homebrew/bin/yt-dlp', '/usr/local/bin/yt-dlp', 'yt-dlp');
+  return list;
+}
+
+function isExecutableFile(file, existsImpl) {
+  if (existsImpl) return !!existsImpl(file);
+  try {
+    fs.accessSync(file, fs.constants.X_OK);
+    return fs.statSync(file).isFile();
+  } catch (e) { return false; }
+}
+
+// First usable yt-dlp, in candidate order; a bare name is searched
+// on PATH. Returns the path to spawn, or null when none exists.
+function resolveYtDlpPath(opts) {
+  const o = opts || {};
+  const candidates = Array.isArray(o.ytDlpCandidates)
+    ? o.ytDlpCandidates : ytDlpCandidates(o);
+  const pathDirs = String(o.pathEnv != null ? o.pathEnv : (process.env.PATH || ''))
+    .split(path.delimiter).filter(Boolean);
+  for (const candidate of candidates) {
+    if (!candidate) continue;
+    if (candidate.includes(path.sep)) {
+      if (isExecutableFile(candidate, o.existsImpl)) return candidate;
+    } else {
+      for (const dir of pathDirs) {
+        const full = path.join(dir, candidate);
+        if (isExecutableFile(full, o.existsImpl)) return full;
+      }
     }
-    let got = 0;
-    for await (const chunk of res.body) {
-      got += chunk.length;
-      yield chunk;
-    }
-    if (got === 0) throw new Error('The audio download stalled. Try again.');
-    start += got;
-    if (res.status === 200) break; // server ignored Range: whole body arrived
   }
+  return null;
 }
 
-async function downloadUrl(userDataDir, id, url, ext, headers, knownTotal, fetchImpl, onProgress) {
-  if (knownTotal > 0) {
-    return saveChunks(userDataDir, id, ext, knownTotal,
-      rangeChunks(url, headers, knownTotal, fetchImpl), onProgress);
-  }
-  const res = await fetchImpl(url, { headers, redirect: 'follow' });
-  if (!res.ok || !res.body) {
-    throw new Error('The audio download answered HTTP ' + res.status + '.');
-  }
-  const total = Number(res.headers.get('content-length')) || 0;
-  return saveChunks(userDataDir, id, ext, total, res.body, onProgress);
+function ytDlpArgs(dir, id, url) {
+  return [
+    '--no-playlist',
+    '--no-simulate',
+    '--newline',
+    '--progress',
+    '-f', 'bestaudio',
+    '--max-filesize', Math.floor(MAX_BYTES / (1024 * 1024)) + 'M',
+    '--progress-template',
+    'download:MACNOTES_PROGRESS %(progress._percent_str)s ' +
+      '%(progress.downloaded_bytes)s %(progress.total_bytes)s',
+    '--print', 'before_dl:MACNOTES_TITLE %(title)j',
+    '--print', 'before_dl:MACNOTES_DURATION %(duration)j',
+    '--print', 'after_move:MACNOTES_FILE %(filepath)j',
+    '-o', path.join(dir, id + '.%(ext)s'),
+    '--', url,
+  ];
 }
 
-const YT_CLIENT = {
-  context: {
-    client: {
-      clientName: 'ANDROID_VR', clientVersion: '1.60.19',
-      deviceMake: 'Oculus', deviceModel: 'Quest 3',
-      osName: 'Android', osVersion: '12L', androidSdkVersion: 32,
-      hl: 'en', gl: 'US',
-    },
-  },
-};
-const YT_UA = 'com.google.android.apps.youtube.vr.oculus/1.60.19 ' +
-  '(Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip';
-
-// Resolve a YouTube video to { title, duration, audioUrl, ext }.
-async function resolveYoutube(videoId, fetchImpl) {
-  const res = await fetchImpl('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'User-Agent': YT_UA,
-      'X-YouTube-Client-Name': '28',
-      'X-YouTube-Client-Version': YT_CLIENT.context.client.clientVersion,
-    },
-    body: JSON.stringify({
-      ...YT_CLIENT, videoId,
-      playbackContext: { contentPlaybackContext: { html5Preference: 'HTML5_PREF_WANTS' } },
-      racyCheckOk: true, contentCheckOk: true,
-    }),
-  });
-  if (!res.ok) throw new Error('YouTube answered HTTP ' + res.status + '.');
-  const data = await res.json();
-  const status = data && data.playabilityStatus && data.playabilityStatus.status;
-  if (status && status !== 'OK') {
-    const reason = (data.playabilityStatus && data.playabilityStatus.reason) || status;
-    throw new Error('YouTube will not serve that video (' + reason + ').');
-  }
-  const formats = ((data.streamingData && data.streamingData.adaptiveFormats) || [])
-    .filter((f) => f && typeof f.url === 'string' &&
-      String(f.mimeType || '').startsWith('audio/'));
-  if (!formats.length) {
-    throw new Error('No downloadable audio stream was found for that YouTube video.');
-  }
-  formats.sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0));
-  const best = formats[0];
-  const details = data.videoDetails || {};
-  return {
-    title: typeof details.title === 'string' ? details.title : '',
-    duration: Number(details.lengthSeconds) || null,
-    audioUrl: best.url,
-    ext: extFor(best.url, best.mimeType) || 'm4a',
-    total: Number(best.contentLength) || 0,
-  };
-}
-
-// Fallback when innertube stops answering: a yt-dlp the owner
-// already has installed. Never downloaded or bundled by MacNotes.
-function findYtDlp(execFileImpl) {
-  const candidates = ['yt-dlp', '/opt/homebrew/bin/yt-dlp', '/usr/local/bin/yt-dlp'];
-  return new Promise((resolve) => {
-    let i = 0;
-    const tryNext = () => {
-      if (i >= candidates.length) { resolve(null); return; }
-      const bin = candidates[i++];
-      execFileImpl(bin, ['--version'], { timeout: 10000 }, (err) => {
-        if (err) tryNext();
-        else resolve(bin);
-      });
+// One stdout line from yt-dlp -> a progress event, or null.
+// Primary shape is our MACNOTES_PROGRESS template; the plain
+// [download] percent line is accepted too, in case a future
+// yt-dlp changes template handling.
+function parseYtDlpProgressLine(line) {
+  const text = String(line || '');
+  let m = /^MACNOTES_PROGRESS\s+([\d.]+)%\s+(\d+)\s+(\d+|NA)\s*$/.exec(text.trim());
+  if (m) {
+    const total = m[3] === 'NA' ? 0 : Number(m[3]);
+    return {
+      percent: Math.min(100, Math.max(0, Math.round(Number(m[1])))),
+      received: Number(m[2]),
+      total,
     };
-    tryNext();
-  });
+  }
+  m = /^\[download\]\s+([\d.]+)%/.exec(text.trim());
+  if (m) {
+    return {
+      percent: Math.min(100, Math.max(0, Math.round(Number(m[1])))),
+      received: 0,
+      total: 0,
+    };
+  }
+  return null;
 }
 
-async function downloadWithYtDlp(userDataDir, id, url, execFileImpl) {
-  const bin = await findYtDlp(execFileImpl);
-  if (!bin) return null;
+// MACNOTES_TITLE / MACNOTES_DURATION / MACNOTES_FILE lines carry a
+// JSON-encoded value (%(field)j), so titles with quotes or
+// newlines survive intact. Returns { key, value } or null.
+function parseYtDlpMetaLine(line) {
+  const m = /^MACNOTES_(TITLE|DURATION|FILE)\s+(.+)$/.exec(String(line || '').trim());
+  if (!m) return null;
+  try {
+    return { key: m[1].toLowerCase(), value: JSON.parse(m[2]) };
+  } catch (e) { return null; }
+}
+
+// yt-dlp stderr is never shown raw: map the failures the owner can
+// act on to one plain sentence each.
+function friendlyYtDlpError(stderr) {
+  const text = String(stderr || '');
+  if (/private video|unavailable|removed by the uploader|no longer available|does not exist/i.test(text)) {
+    return 'That YouTube video is private or no longer available, so it cannot be downloaded.';
+  }
+  if (/sign in to confirm|not a bot|age.restrict|confirm your age/i.test(text)) {
+    return 'YouTube is asking for a sign-in check on that video right now. ' +
+      'Wait a few minutes and tap the track to try again.';
+  }
+  if (/max-filesize|larger than/i.test(text)) {
+    return 'That audio file is larger than 600 MB, so it was not downloaded.';
+  }
+  if (/urlopen error|timed out|timeout|network|connection|temporary failure|name or service not known|getaddrinfo/i.test(text)) {
+    return 'The download could not reach YouTube. Check the connection and tap the track to try again.';
+  }
+  if (/unsupported url|not a valid url/i.test(text)) {
+    return 'That link is not a YouTube video MacNotes can download. Paste a link to a single video.';
+  }
+  return 'YouTube would not let MacNotes download that video. ' +
+    'Check the link, or tap the track to try again in a few minutes.';
+}
+
+async function downloadWithYtDlp(userDataDir, id, url, opts) {
+  const o = opts || {};
+  const onProgress = o.onProgress || null;
+  const spawnImpl = o.spawnImpl || spawn;
+  const bin = resolveYtDlpPath(o);
+  if (!bin) {
+    throw new Error('The built-in YouTube downloader is missing from this ' +
+      'copy of MacNotes. Reinstalling the app will bring it back.');
+  }
   const dir = userMusicDir(userDataDir);
   await fsp.mkdir(dir, { recursive: true });
-  const template = path.join(dir, id + '.%(ext)s');
+  const timeoutMs = o.timeoutMs || 60 * 60 * 1000;
+  const meta = { title: '', duration: null, file: null };
+  let lastPercent = -1;
   await new Promise((resolve, reject) => {
-    execFileImpl(bin, [
-      '--no-playlist', '-f', 'bestaudio', '--no-progress',
-      '-o', template, url,
-    ], { timeout: 30 * 60 * 1000, maxBuffer: 4 * 1024 * 1024 }, (err, stdout, stderr) => {
-      if (err) reject(new Error('yt-dlp could not download that link: ' +
-        String(stderr || err.message).trim().split('\n').pop()));
-      else resolve();
+    let child;
+    try {
+      child = spawnImpl(bin, ytDlpArgs(dir, id, url), {
+        env: process.env,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+    } catch (err) {
+      reject(new Error(friendlyYtDlpError(err && err.message)));
+      return;
+    }
+    let stderr = '';
+    let stdoutBuf = '';
+    let settled = false;
+    const timer = setTimeout(() => {
+      try { child.kill('SIGTERM'); } catch (e) { /* already gone */ }
+      finish(new Error('The download took too long and was stopped. ' +
+        'Tap the track to try again — it resumes where it left off.'));
+    }, timeoutMs);
+    function finish(err) {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (err) reject(err); else resolve();
+    }
+    function handleLine(line) {
+      const progress = parseYtDlpProgressLine(line);
+      if (progress) {
+        // yt-dlp reports many times a second; the UI only needs
+        // whole-percent steps.
+        if (onProgress && progress.percent !== lastPercent) {
+          lastPercent = progress.percent;
+          onProgress({ id, stage: 'downloading', ...progress });
+        }
+        return;
+      }
+      const parsed = parseYtDlpMetaLine(line);
+      if (parsed) meta[parsed.key] = parsed.value;
+    }
+    if (child.stdout) {
+      child.stdout.setEncoding('utf8');
+      child.stdout.on('data', (chunk) => {
+        stdoutBuf += chunk;
+        let nl;
+        while ((nl = stdoutBuf.indexOf('\n')) >= 0) {
+          handleLine(stdoutBuf.slice(0, nl));
+          stdoutBuf = stdoutBuf.slice(nl + 1);
+        }
+      });
+    }
+    if (child.stderr) {
+      child.stderr.setEncoding('utf8');
+      child.stderr.on('data', (chunk) => {
+        stderr = (stderr + chunk).slice(-8192);
+      });
+    }
+    child.on('error', (err) => finish(new Error(friendlyYtDlpError(
+      String(stderr || (err && err.message) || '')))));
+    child.on('close', (code) => {
+      if (stdoutBuf.trim()) handleLine(stdoutBuf);
+      if (code === 0) finish(null);
+      else finish(new Error(friendlyYtDlpError(stderr)));
     });
   });
   const got = downloadedTracks(userDataDir)[id];
-  if (!got) throw new Error('yt-dlp finished but no audio file appeared.');
-  return got;
+  if (!got) {
+    throw new Error('The download finished but no audio file appeared. ' +
+      'Tap the track to try again.');
+  }
+  if (got.size > MAX_BYTES) {
+    await removeTrack(userDataDir, id);
+    throw new Error('That audio file is larger than 600 MB, so it was not downloaded.');
+  }
+  return {
+    title: typeof meta.title === 'string' ? meta.title : '',
+    duration: typeof meta.duration === 'number' && meta.duration > 0
+      ? Math.round(meta.duration) : null,
+    ...got,
+  };
 }
 
 // Download one pasted link. Returns { id, title, duration, file,
 // size, url } — url is the local file:// URL the player plays.
 async function downloadTrack(userDataDir, input, opts) {
-  const { onProgress = null, fetchImpl = fetch, execFileImpl = execFile } = opts || {};
+  const { onProgress = null, fetchImpl = fetch } = opts || {};
   const id = safeId(input && input.id);
   const url = String((input && input.url) || '').trim();
   if (!id) throw new Error('That track has no valid id.');
@@ -459,18 +547,11 @@ async function downloadTrack(userDataDir, input, opts) {
     throw new Error('Paste a link to a single YouTube video (a playlist link will not download).');
   }
   if (videoId) {
-    try {
-      const resolved = await resolveYoutube(videoId, fetchImpl);
-      if (onProgress) onProgress({ id, stage: 'downloading', received: 0, total: resolved.total, percent: 0 });
-      const saved = await downloadUrl(userDataDir, id, resolved.audioUrl,
-        resolved.ext, { 'User-Agent': YT_UA }, resolved.total, fetchImpl, onProgress);
-      return { id, title: resolved.title, duration: resolved.duration, ...saved };
-    } catch (err) {
-      const viaYtDlp = await downloadWithYtDlp(userDataDir, id, url, execFileImpl)
-        .catch(() => null);
-      if (viaYtDlp) return { id, title: '', duration: null, ...viaYtDlp };
-      throw new Error('Could not download that YouTube video: ' + err.message);
+    if (onProgress) {
+      onProgress({ id, stage: 'downloading', received: 0, total: 0, percent: 0 });
     }
+    const saved = await downloadWithYtDlp(userDataDir, id, url, opts || {});
+    return { id, ...saved };
   }
 
   // Direct audio link.
@@ -506,7 +587,13 @@ module.exports = {
   state,
   removeTrack,
   cleanupOldPack,
-  resolveYoutube,
+  ytDlpCandidates,
+  resolveYtDlpPath,
+  ytDlpArgs,
+  parseYtDlpProgressLine,
+  parseYtDlpMetaLine,
+  friendlyYtDlpError,
+  downloadWithYtDlp,
   downloadTrack,
   IMPORT_EXTS,
   titleFromFilename,

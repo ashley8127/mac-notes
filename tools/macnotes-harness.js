@@ -3334,39 +3334,40 @@ async function updaterChecks() {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-usermusic-'));
     try {
       const userData = path.join(tmp, 'userData');
-      // Fake network: innertube player answer + ranged audio bytes
-      // for YouTube; a plain mp3 response for the direct link.
-      const ytBytes = Buffer.alloc(2500000, 7); // > 2 range chunks
+      // YouTube goes through the bundled yt-dlp: mock spawn writes
+      // the audio file and speaks the MACNOTES_* line protocol.
+      // Direct links use a fake fetch (plain mp3 response).
+      const ytBytes = Buffer.alloc(2500000, 7);
       const mp3Bytes = Buffer.from('fake mp3 bytes for the harness');
-      const ranges = [];
+      const { EventEmitter } = require('events');
+      let spawnCall = null;
+      const fakeSpawn = (bin, args) => {
+        spawnCall = { bin, args };
+        const child = new EventEmitter();
+        child.stdout = new EventEmitter();
+        child.stdout.setEncoding = () => {};
+        child.stderr = new EventEmitter();
+        child.stderr.setEncoding = () => {};
+        child.kill = () => {};
+        const template = args[args.indexOf('-o') + 1];
+        const outFile = template.replace('%(ext)s', 'webm');
+        setImmediate(() => {
+          fs.mkdirSync(path.dirname(outFile), { recursive: true });
+          fs.writeFileSync(outFile, ytBytes);
+          child.stdout.emit('data',
+            'MACNOTES_TITLE "Harness Song"\n' +
+            'MACNOTES_DURATION 213\n' +
+            'MACNOTES_PROGRESS   0.0% 1024 ' + ytBytes.length + '\n' +
+            'MACNOTES_PROGRESS  50.0% ' + (ytBytes.length / 2) + ' ' +
+              ytBytes.length + '\n' +
+            'MACNOTES_PROGRESS 100.0% ' + ytBytes.length + ' ' +
+              ytBytes.length + '\n' +
+            'MACNOTES_FILE ' + JSON.stringify(outFile) + '\n');
+          child.emit('close', 0);
+        });
+        return child;
+      };
       const fakeFetch = async (url, opts) => {
-        if (String(url).includes('youtubei/v1/player')) {
-          return {
-            ok: true, status: 200,
-            json: async () => ({
-              playabilityStatus: { status: 'OK' },
-              videoDetails: { title: 'Harness Song', lengthSeconds: '213' },
-              streamingData: { adaptiveFormats: [
-                { mimeType: 'audio/mp4; codecs="mp4a.40.2"', bitrate: 130000,
-                  contentLength: String(ytBytes.length),
-                  url: 'https://audio.example.com/yt-audio' },
-                { mimeType: 'video/mp4', bitrate: 900000, url: 'https://audio.example.com/v' },
-              ] },
-            }),
-          };
-        }
-        if (String(url).includes('yt-audio')) {
-          const range = opts && opts.headers && opts.headers.Range;
-          assert(range, 'youtube audio must be fetched with Range chunks');
-          ranges.push(range);
-          const m = /bytes=(\d+)-(\d+)/.exec(range);
-          const slice = ytBytes.subarray(Number(m[1]), Number(m[2]) + 1);
-          return {
-            ok: true, status: 206,
-            headers: { get: (h) => (h === 'content-length' ? String(slice.length) : null) },
-            body: (async function* () { yield slice; })(),
-          };
-        }
         if (String(url).includes('song.mp3')) {
           return {
             ok: true, status: 200,
@@ -3387,10 +3388,20 @@ async function updaterChecks() {
       let lastPercent = null;
       const yt = await UserMusic.downloadTrack(userData,
         { id: 'src-yt', url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' },
-        { fetchImpl: fakeFetch, onProgress: (p) => { lastPercent = p.percent; } });
+        { fetchImpl: fakeFetch, spawnImpl: fakeSpawn,
+          ytDlpPath: '/fake/MacNotes.app/Contents/Resources/bin/yt-dlp',
+          existsImpl: (f) => f === '/fake/MacNotes.app/Contents/Resources/bin/yt-dlp',
+          onProgress: (p) => { lastPercent = p.percent; } });
       assert(yt.title === 'Harness Song' && yt.duration === 213 && yt.size === ytBytes.length,
         'youtube download wrong: ' + JSON.stringify(yt));
-      assert(ranges.length === 3, 'expected 3 range chunks, got ' + ranges.join(','));
+      assert(spawnCall && spawnCall.bin ===
+        '/fake/MacNotes.app/Contents/Resources/bin/yt-dlp',
+        'bundled yt-dlp path not spawned: ' + JSON.stringify(spawnCall));
+      assert(spawnCall.args.includes('bestaudio') &&
+        spawnCall.args.includes('--no-playlist') &&
+        spawnCall.args[spawnCall.args.length - 1] ===
+          'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+        'yt-dlp args wrong: ' + spawnCall.args.join(' '));
       assert(lastPercent === 100, 'progress did not reach 100: ' + lastPercent);
       const ytFile = path.join(userData, 'music-user', yt.file);
       assert(fs.readFileSync(ytFile).equals(ytBytes), 'downloaded youtube bytes differ');
@@ -3408,7 +3419,8 @@ async function updaterChecks() {
       // Re-adding an already-downloaded track does not re-download.
       const again = await UserMusic.downloadTrack(userData,
         { id: 'src-yt', url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' },
-        { fetchImpl: async () => { throw new Error('must not fetch'); } });
+        { fetchImpl: async () => { throw new Error('must not fetch'); },
+          spawnImpl: () => { throw new Error('must not spawn'); } });
       assert(again.alreadyDownloaded === true, 'already-downloaded not short-circuited');
 
       // Bad links are rejected with a plain reason, nothing saved.
@@ -3460,10 +3472,186 @@ async function updaterChecks() {
         .execFileSync('unzip', ['-Z1', zipPath], { encoding: 'utf8' });
       assert(!listing.includes('music-user') && !listing.includes('.mp3'),
         'downloaded music leaked into library backup');
-      return 'youtube range-download + direct download offline; remove + old-pack cleanup exact';
+      return 'youtube via bundled yt-dlp (mock spawn) + direct download offline; remove + old-pack cleanup exact';
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
+  });
+
+  await check('user music: yt-dlp resolution order, parsing, friendly errors', async () => {
+    const UserMusic = require(path.join(repoRoot, 'main', 'user-music.js'));
+    // Resolution: packaged path first, then dev build-resources,
+    // then system locations, then PATH.
+    const bundled = '/Apps/MacNotes.app/Contents/Resources/bin/yt-dlp';
+    const dev = path.join(repoRoot, 'build-resources', 'bin', 'yt-dlp');
+    const only = (set) => (f) => set.includes(f);
+    assert(UserMusic.resolveYtDlpPath({
+      ytDlpPath: bundled, existsImpl: only([bundled, dev]), pathEnv: '',
+    }) === bundled, 'packaged yt-dlp not preferred');
+    assert(UserMusic.resolveYtDlpPath({
+      ytDlpPath: bundled, existsImpl: only([dev]), pathEnv: '',
+    }) === dev, 'dev build-resources yt-dlp not used next');
+    assert(UserMusic.resolveYtDlpPath({
+      ytDlpPath: null, existsImpl: only(['/usr/local/bin/yt-dlp']), pathEnv: '',
+    }) === '/usr/local/bin/yt-dlp', 'system yt-dlp not used as fallback');
+    assert(UserMusic.resolveYtDlpPath({
+      ytDlpPath: null,
+      existsImpl: only([path.join('/opt/tools', 'yt-dlp')]),
+      pathEnv: '/opt/tools',
+    }) === path.join('/opt/tools', 'yt-dlp'), 'PATH yt-dlp not found');
+    assert(UserMusic.resolveYtDlpPath({
+      ytDlpPath: bundled, existsImpl: () => false, pathEnv: '',
+    }) === null, 'missing yt-dlp must resolve to null');
+    // Args: audio-only, single video, metadata + progress protocol.
+    const args = UserMusic.ytDlpArgs('/data/music-user', 'src-x',
+      'https://youtu.be/abc123XYZ_-');
+    assert(args[args.indexOf('-f') + 1] === 'bestaudio', 'not bestaudio');
+    assert(args.includes('--no-playlist') && args.includes('--progress') &&
+      args.some((a) => a.includes('MACNOTES_PROGRESS')) &&
+      args.some((a) => a.includes('MACNOTES_TITLE')) &&
+      args.some((a) => a.includes('MACNOTES_DURATION')),
+      'yt-dlp args missing progress/metadata protocol');
+    assert(args[args.indexOf('-o') + 1] ===
+      path.join('/data/music-user', 'src-x.%(ext)s'), 'output template wrong');
+    // Progress + metadata line parsing.
+    assert(JSON.stringify(UserMusic.parseYtDlpProgressLine(
+      'MACNOTES_PROGRESS  42.3% 12345 30000')) ===
+      JSON.stringify({ percent: 42, received: 12345, total: 30000 }),
+      'progress template line misparsed');
+    assert(UserMusic.parseYtDlpProgressLine('[download]  7.5% of 10MiB')
+      .percent === 8, 'plain [download] line misparsed');
+    assert(UserMusic.parseYtDlpProgressLine('MACNOTES_TITLE "x"') === null,
+      'meta line parsed as progress');
+    const title = UserMusic.parseYtDlpMetaLine(
+      'MACNOTES_TITLE "A \\"quoted\\" song"');
+    assert(title && title.key === 'title' && title.value === 'A "quoted" song',
+      'title meta misparsed: ' + JSON.stringify(title));
+    assert(UserMusic.parseYtDlpMetaLine('MACNOTES_DURATION 213').value === 213,
+      'duration meta misparsed');
+    assert(UserMusic.parseYtDlpMetaLine('MACNOTES_DURATION null').value === null,
+      'null duration misparsed');
+    // Friendly errors: plain sentences, never raw stderr.
+    const raw = 'ERROR: [youtube] abc: Sign in to confirm you\'re not a bot';
+    const friendly = UserMusic.friendlyYtDlpError(raw);
+    assert(/sign-in check/.test(friendly) && !friendly.includes('ERROR:'),
+      'bot-block error not friendly: ' + friendly);
+    assert(/private or no longer available/.test(UserMusic.friendlyYtDlpError(
+      'ERROR: This video is unavailable')), 'unavailable error wrong');
+    assert(/could not reach YouTube/.test(UserMusic.friendlyYtDlpError(
+      'ERROR: <urlopen error [Errno 8] nodename nor servname provided>')),
+      'network error wrong');
+    assert(/would not let MacNotes download/.test(
+      UserMusic.friendlyYtDlpError('ERROR: something entirely new')),
+      'generic error wrong');
+    // A failing yt-dlp surfaces the friendly error, saves nothing.
+    const { EventEmitter } = require('events');
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-ytdlp-'));
+    try {
+      const failSpawn = () => {
+        const child = new EventEmitter();
+        child.stdout = new EventEmitter();
+        child.stdout.setEncoding = () => {};
+        child.stderr = new EventEmitter();
+        child.stderr.setEncoding = () => {};
+        child.kill = () => {};
+        setImmediate(() => {
+          child.stderr.emit('data', raw + '\n');
+          child.emit('close', 1);
+        });
+        return child;
+      };
+      let err = null;
+      try {
+        await UserMusic.downloadTrack(path.join(tmp, 'userData'),
+          { id: 'src-fail', url: 'https://youtu.be/abc123XYZ_-' },
+          { spawnImpl: failSpawn, ytDlpPath: bundled,
+            existsImpl: only([bundled]) });
+      } catch (e) { err = e; }
+      assert(err && /sign-in check/.test(err.message) &&
+        !err.message.includes('ERROR:'),
+        'download failure not friendly: ' + (err && err.message));
+      assert(!UserMusic.state(path.join(tmp, 'userData'), {}).tracks['src-fail'],
+        'failed yt-dlp download left a track file');
+      // No yt-dlp anywhere: plain reinstall message, no crash.
+      err = null;
+      try {
+        await UserMusic.downloadTrack(path.join(tmp, 'userData'),
+          { id: 'src-none', url: 'https://youtu.be/abc123XYZ_-' },
+          { spawnImpl: failSpawn, ytDlpPath: bundled,
+            existsImpl: () => false, pathEnv: '' });
+      } catch (e) { err = e; }
+      assert(err && /built-in YouTube downloader is missing/.test(err.message),
+        'missing yt-dlp error wrong: ' + (err && err.message));
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+    return 'bundled > dev > system > PATH; bestaudio args; progress/meta parsed; errors friendly';
+  });
+
+  check('music: bundled yt-dlp packaging wiring (0.9)', () => {
+    const pkg = JSON.parse(readRepo('package.json'));
+    assert(pkg.version === '0.9.0', 'package.json version not 0.9.0: ' + pkg.version);
+    const extra = (pkg.build && pkg.build.extraResources) || [];
+    assert(extra.some((e) => e.from === 'build-resources/bin/yt-dlp' &&
+      e.to === 'bin/yt-dlp'),
+      'extraResources does not bundle yt-dlp to bin/yt-dlp');
+    const fetchSrc = readRepo('tools/fetch-ytdlp.js');
+    assert(/const VERSION = '\d{4}\.\d{2}\.\d{2}'/.test(fetchSrc) &&
+      /const SHA256 = '[0-9a-f]{64}'/.test(fetchSrc) &&
+      fetchSrc.includes('yt-dlp_macos'),
+      'fetch-ytdlp pin (version + sha256 + macos asset) missing');
+    assert(readRepo('.gitignore').includes('build-resources/'),
+      'build-resources/ (yt-dlp binary) not gitignored');
+    assert(readRepo('tools/build-release.js').includes('tools/fetch-ytdlp.js'),
+      'build-release does not fetch yt-dlp before building');
+    const mainSrc = readRepo('main.js');
+    assert(mainSrc.includes("path.join(process.resourcesPath, 'bin', 'yt-dlp')") &&
+      mainSrc.includes('ytDlpPath: bundledYtDlpPath()'),
+      'main.js does not pass the bundled yt-dlp path');
+    const userMusicSrc = readRepo('main/user-music.js');
+    assert(!userMusicSrc.includes('innertube') &&
+      !userMusicSrc.includes('ANDROID_VR'),
+      'innertube resolve must be gone (yt-dlp is the YouTube path)');
+    return 'extraResources bin/yt-dlp; pinned fetch; gitignored; main passes resourcesPath';
+  });
+
+  await check('updater: delta apply preserves executable mode (added bin/yt-dlp)', async () => {
+    const Updater = require(path.join(repoRoot, 'main', 'updater.js'));
+    const crypto = require('crypto');
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-deltamode-'));
+    try {
+      const app = path.join(tmp, 'MacNotes.app');
+      const deltaDir = path.join(tmp, 'delta');
+      const backupDir = path.join(tmp, 'backup');
+      fs.mkdirSync(path.join(app, 'Contents', 'Resources'), { recursive: true });
+      const rel = 'Contents/Resources/bin/yt-dlp';
+      const bytes = Buffer.from('#!/bin/sh\necho fake yt-dlp\n');
+      const deltaFile = path.join(deltaDir, rel);
+      fs.mkdirSync(path.dirname(deltaFile), { recursive: true });
+      fs.writeFileSync(deltaFile, bytes);
+      fs.chmodSync(deltaFile, 0o644); // zip extraction may drop +x
+      const manifest = Updater.parseManifest(JSON.stringify({
+        format: 1, version: '0.9.0',
+        files: [{
+          path: rel, type: 'file', size: bytes.length,
+          sha256: crypto.createHash('sha256').update(bytes).digest('hex'),
+          mode: 0o755,
+        }],
+      }), '0.9.0');
+      const diff = Updater.diffManifest(new Map(), manifest);
+      assert(diff.changed.length === 1, 'added binary not in delta diff');
+      await Updater.applyDelta({
+        currentAppPath: app, manifest, diff, deltaDir, backupDir,
+      });
+      const installed = path.join(app, rel);
+      assert(fs.readFileSync(installed).equals(bytes), 'delta binary bytes differ');
+      assert((fs.statSync(installed).mode & 0o777) === 0o755,
+        'delta-added yt-dlp lost executable mode: ' +
+        (fs.statSync(installed).mode & 0o777).toString(8));
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+    return 'manifest mode 0755 chmodded on delta-added file';
   });
 
   check('updater: UI wiring (badge dot, Settings section, quiet check)', () => {

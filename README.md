@@ -1,14 +1,15 @@
 # MacNotes
 
-## ⬇️ [Download MacNotes 0.8](https://github.com/ashley8127/mac-notes/releases/tag/v0.8.0)
+## ⬇️ [Download MacNotes 0.9](https://github.com/ashley8127/mac-notes/releases/tag/v0.9.0)
 
-Download `MacNotes-0.8.0-arm64-mac.zip` from the release page, unzip it,
+Download `MacNotes-0.9.0-arm64-mac.zip` from the release page, unzip it,
 then right-click `MacNotes.app` → **Open** on first launch (unsigned app).
 Apple Silicon (arm64) macOS. Existing installs update in-app with a
 per-file delta (only changed files, hash-verified — see Updating
 MacNotes). Focus music is link-based: paste a YouTube or direct audio
-link in the player and MacNotes downloads it once, then plays offline —
-no bundled soundtrack, so the download is much smaller.
+link in the player and MacNotes downloads it once, then plays offline.
+YouTube links download audio-only with the yt-dlp bundled inside the
+app — nothing extra to install — and there is no bundled soundtrack.
 
 A local-first note-taking app for macOS. Notebooks, handwriting
 with pen-tablet pressure support, PDF annotation, autosave — no account
@@ -130,7 +131,13 @@ folder.
     or a **direct audio URL** (mp3/ogg/m4a…) into the player and
     MacNotes downloads the audio once to this Mac
     (`music-user/` in the app-data folder), then plays it **fully
-    offline**. Track list, play/pause, next/prev, stop, seek/progress,
+    offline**. YouTube links are downloaded audio-only by the
+    **yt-dlp bundled inside the app** (nothing to install), with the
+    video's real title and duration and a visible download progress;
+    if a download fails, the player says why in plain words and
+    tapping the track retries it. Audio files you already have can
+    also be imported (drag-drop or picker, copied in for offline
+    play; originals untouched). Track list, play/pause, next/prev, stop, seek/progress,
     volume, shuffle and loop (off / playlist / one track); the vinyl
     disc spins in the panel, the mini player and the room while
     playing. Playback continues while navigating (mini player bar on
@@ -584,6 +591,17 @@ network, no key).
   notebook header stays on one row down to 900px; before/after audit
   screenshots `docs/shots/buttons-{before,after}-*.png` (regenerate
   with `node tools/render-buttons-demo.js [prefix]`).
+- **0.9 (2026-12-14):** Focus music YouTube downloads now run on a
+  **yt-dlp bundled inside the app** (pinned version, fetched and
+  SHA-256-verified at build time into
+  `Contents/Resources/bin/yt-dlp`; never committed to the repo).
+  Pasting a YouTube link downloads **audio-only** for offline play,
+  with the real title/duration, visible progress, and plain-language
+  errors with tap-to-retry. Direct audio links and local-file import
+  (drag-drop + picker) work as before; no other UI changes. Because
+  the bundled downloader is new, the 0.8 → 0.9 delta update is
+  larger than usual (one-time, ~38 MB before compression); later
+  code-only updates are small again.
 - **0.8 (2026-12-14):** notebook toolbar regrouped into five segmented
   pill clusters on one line (Export PNG/PDF in one Export menu; only
   the selected segment is pink, flush with its cell). Study-time
@@ -733,7 +751,7 @@ network, no key).
   ~260 MB with the bundled soundtrack).
 
 ## Install
-1. Download and unzip `MacNotes-0.8.0-arm64-mac.zip` → `MacNotes.app`.
+1. Download and unzip `MacNotes-0.9.0-arm64-mac.zip` → `MacNotes.app`.
 2. The app is unsigned, so on first launch **right-click the app → Open**
    (don't double-click), then confirm **Open** in the dialog. If macOS
    still blocks it: System Settings → Privacy & Security → **Open Anyway**.
@@ -1030,4 +1048,13 @@ The .app is unsigned — on first launch, right-click it and choose Open.
 npm install
 npm start            # dev run
 npm run build        # macOS arm64 .zip with unsigned .app in dist/
+npm run build:release  # app zip + manifest + delta zip (see Updating)
 ```
+
+Both build commands first run `node tools/fetch-ytdlp.js`, which
+downloads the pinned standalone macOS yt-dlp from the yt-dlp GitHub
+releases, verifies its SHA-256, and places it in the gitignored
+`build-resources/bin/yt-dlp` for electron-builder to bundle as
+`Contents/Resources/bin/yt-dlp` (cached after the first fetch; the
+binary is never committed). In a dev run, Focus music uses that
+copy, then a system yt-dlp if present.

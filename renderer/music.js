@@ -3,7 +3,8 @@
    There is no bundled soundtrack: the owner pastes a link — a
    YouTube video or a direct audio URL (mp3/ogg/wav/m4a/aac/flac/
    opus, extensionless radio) — and the app downloads the audio
-   once into the app-data folder (main/user-music.js), then plays
+   once into the app-data folder (main/user-music.js; YouTube via
+   the yt-dlp bundled in the app, audio-only), then plays
    that local file fully offline. Removing a track deletes its
    downloaded file. Other embed pages (Spotify, SoundCloud, …)
    and playlist files cannot be downloaded: they can still be
@@ -258,7 +259,8 @@
       return true;
     } catch (e) {
       delete downloading[source.id];
-      setStatus('Could not download "' + displayTitle(source) + '": ' + e.message);
+      setStatus('Could not download "' + displayTitle(source) + '": ' + e.message +
+        (/try again/i.test(e.message) ? '' : ' Tap the track to try again.'));
       render();
       /* A direct audio link can still stream while it is not
          downloaded; a YouTube link cannot. */
