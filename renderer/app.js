@@ -74,6 +74,7 @@
     modalLocked: false,
     zoombox: { on: false, region: { x: 90, y: 320, w: 320, h: 95 }, drawing: null },
     selectedText: null, // {t, page, slot} while a text box is selected
+    textClipboard: null, // copied text-box snapshot for Cmd+V paste
   };
 
   /* ---------------- helpers ---------------- */
@@ -3577,6 +3578,66 @@
     syncTextFormatBar();
     markDirty();
   }
+  /* ---- duplicate / copy / paste text boxes (1.1) ---- */
+  function cloneTextBox(src) {
+    // Sync any in-progress typing first, so the copy matches the page.
+    const sel = state.selectedText;
+    if (sel && sel.t === src) {
+      const { content } = selectedTextEls();
+      if (content) src.text = content.innerText;
+    }
+    if (window.MacNotesTextBox && window.MacNotesTextBox.duplicateBox) {
+      return window.MacNotesTextBox.duplicateBox(src, crypto.randomUUID());
+    }
+    const t = tbNormalize(Object.assign({}, src, { id: crypto.randomUUID() }));
+    t.x = Math.max(0, Math.min(PAGE_W - t.w, t.x + 16));
+    t.y = Math.max(0, Math.min(PAGE_H - 40, t.y + 16));
+    return t;
+  }
+  function placeTextBoxCopy(copy, page, slot) {
+    page.texts = page.texts || [];
+    page.texts.push(copy);
+    renderOverlay(page, slot);
+    selectTextBox(copy, page, slot);
+    // Selected immediately for editing: focus the new box even though
+    // focus was in the source box / on the Duplicate button.
+    const { content } = selectedTextEls();
+    if (content) content.focus();
+    markDirty();
+    return copy;
+  }
+  function duplicateSelectedText() {
+    const sel = state.selectedText;
+    if (!sel || state.view !== 'notebook') return null;
+    return placeTextBoxCopy(cloneTextBox(sel.t), sel.page, sel.slot);
+  }
+  function copySelectedText() {
+    const sel = state.selectedText;
+    if (!sel) return false;
+    const { content } = selectedTextEls();
+    if (content) sel.t.text = content.innerText;
+    // Snapshot (not a reference): later edits to the source, or
+    // navigating to another page, must not change what pastes.
+    state.textClipboard = tbNormalize(Object.assign({}, sel.t));
+    return true;
+  }
+  function pasteTextBox() {
+    const page = currentPage();
+    if (!page || !state.textClipboard || state.view !== 'notebook') return null;
+    const copy = cloneTextBox(state.textClipboard);
+    // Cascade repeated pastes instead of stacking them in one spot.
+    state.textClipboard = Object.assign({}, copy);
+    return placeTextBoxCopy(copy, page, slotOfIdx(state.currentPageIdx));
+  }
+  /* True while the caret is in editable text (a text box being typed
+     in, an input/textarea/select, any contentEditable) — Cmd+C/Cmd+V
+     must keep doing normal text copy/paste there. */
+  function focusInEditableText(e) {
+    const nodes = [e && e.target, document.activeElement];
+    return nodes.some((n) => n && n.closest &&
+      (n.isContentEditable ||
+        n.closest('input,textarea,select,[contenteditable="true"],[contenteditable=""]')));
+  }
   function wireTextFormat() {
     const fontSel = $('text-font-select');
     if (fontSel && window.MacNotesTextBox) {
@@ -3616,6 +3677,7 @@
         if (content) content.focus();
       });
     });
+    $('text-duplicate-btn').onclick = () => duplicateSelectedText();
     // Buttons must not steal the caret from the text being edited.
     $('text-format-group').addEventListener('pointerdown', (e) => {
       if (e.target.closest('button')) e.preventDefault();
@@ -3628,8 +3690,30 @@
       deselectTextBox();
     });
     document.addEventListener('keydown', (e) => {
-      if (e.key !== 'Escape' || !state.selectedText || state.view !== 'notebook') return;
-      if ($('modal-root').children.length) return;
+      if (state.view !== 'notebook' || $('modal-root').children.length) return;
+      const mod = e.metaKey || e.ctrlKey;
+      const key = String(e.key || '').toLowerCase();
+      if (mod && !e.altKey && !e.shiftKey && key === 'd' && state.selectedText) {
+        // Duplicate works while typing in the box too (no text conflict).
+        e.preventDefault();
+        duplicateSelectedText();
+        return;
+      }
+      if (mod && !e.altKey && !e.shiftKey && (key === 'c' || key === 'v') &&
+          !focusInEditableText(e)) {
+        // Box-level copy/paste only outside editable text, so normal
+        // text copy/paste inside a box or field is never hijacked.
+        // Copy needs a selected box; paste needs a copied box and
+        // lands on the current page (that is how it crosses pages,
+        // since changing page deselects).
+        if (key === 'c' && state.selectedText && copySelectedText()) {
+          e.preventDefault();
+        } else if (key === 'v' && state.textClipboard && pasteTextBox()) {
+          e.preventDefault();
+        }
+        return;
+      }
+      if (e.key !== 'Escape' || !state.selectedText) return;
       if (!$('text-spacing-popover').classList.contains('hidden')) { closeTextSpacing(); return; }
       const { content } = selectedTextEls();
       deselectTextBox();
@@ -3660,6 +3744,7 @@
     drag.addEventListener('pointerdown', (e) => {
       e.preventDefault(); e.stopPropagation();
       selectTextBox(t, page, slot);
+      if (document.activeElement === content) content.blur();
       const startX = e.clientX, startY = e.clientY, ox = t.x, oy = t.y;
       const move = (ev) => {
         t.x = Math.max(0, Math.min(PAGE_W - t.w, ox + (ev.clientX - startX) / state.zoom));
@@ -3680,6 +3765,7 @@
     resize.addEventListener('pointerdown', (e) => {
       e.preventDefault(); e.stopPropagation();
       selectTextBox(t, page, slot);
+      if (document.activeElement === content) content.blur();
       const startX = e.clientX, ow = t.w;
       const minW = window.MacNotesTextBox ? window.MacNotesTextBox.WIDTH_MIN : 60;
       const move = (ev) => {

@@ -18,6 +18,7 @@
   'use strict';
 
   const PAGE_W = 794;
+  const PAGE_H = 1123;
   const PAD_X = 7;   // .text-content horizontal padding (styles.css)
   const PAD_Y = 5;   // .text-content vertical padding
   const SIZE_MIN = 10, SIZE_MAX = 72;
@@ -73,6 +74,18 @@
     if (typeof t.text !== 'string') t.text = t.text == null ? '' : String(t.text);
     if (typeof t.color !== 'string' || !t.color) t.color = '#2B2135';
     return t;
+  }
+  /* Clone a box for Duplicate / paste: every field (text, font,
+     size, colour, alignment, line/letter spacing, width) is kept,
+     the copy gets the caller's new id and is offset by dx/dy
+     (default +16/+16), clamped so it stays on the page. The source
+     is never mutated. */
+  function duplicateBox(src, id, dx, dy) {
+    const t = normalize(Object.assign({}, src));
+    t.id = id;
+    t.x = Math.max(0, Math.min(PAGE_W - t.w, t.x + (dx == null ? 16 : dx)));
+    t.y = Math.max(0, Math.min(PAGE_H - 40, t.y + (dy == null ? 16 : dy)));
+    return normalize(t);
   }
   function defaults(x, y, color) {
     return normalize({ x, y, w: 300, text: '', fontSize: 17, color,
@@ -190,7 +203,7 @@
     try { await document.fonts.ready; } catch (e) { /* noop */ }
   }
 
-  return { FONTS, fontOf, normalize, defaults, fontCss, lineWidth,
+  return { FONTS, fontOf, normalize, defaults, duplicateBox, fontCss, lineWidth,
     wrapLines, drawTextBox, ensureFontsLoaded,
     SIZE_MIN, SIZE_MAX, LINE_MIN, LINE_MAX, LETTER_MIN, LETTER_MAX,
     WIDTH_MIN, PAD_X, PAD_Y };
