@@ -5537,7 +5537,7 @@
   /* ---------------- init ---------------- */
   /* Zone panels float over the room; room objects open them. */
   function openPanel(name) {
-    ['calendar', 'reminds', 'pinboard', 'music', 'coffee', 'journey'].forEach((zone) => {
+    ['calendar', 'reminds', 'pinboard', 'music', 'coffee', 'journey', 'weather'].forEach((zone) => {
       $('zone-' + zone).classList.toggle('hidden', zone !== name);
     });
     $('panel-backdrop').classList.toggle('hidden', !name);
@@ -5585,6 +5585,7 @@
           return;
         }
         openPanel(zone);
+        if (zone === 'weather' && window.MacNotesWeather) window.MacNotesWeather.open();
         if (zone === 'coffee') refreshCoffeeStats();
         if (zone === 'calendar') { renderExams(); $('exam-date').value = state.calSelected || ''; }
       },
