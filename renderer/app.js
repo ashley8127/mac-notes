@@ -1133,11 +1133,20 @@
   /* Subjects (1.1): per-subject colour + weekly goal, rename/delete
      right in the timer panel. Tapping a subject starts the timer
      with it immediately. Names render at regular weight. */
-  const SUBJECT_COLORS = ['#E56B9F', '#7C6BD9', '#3FA7A3', '#E8A13D',
+  const SUBJECT_COLORS = ['#F4A7C3', '#A8D8C8', '#B7C9F2', '#F7D6A0',
+    '#D3B8E8', '#F2B8A0', '#9FD8D2', '#F6E3A1'];
+  /* 1.1 default colours: subjects still carrying one migrate to the
+     pastel slot of the same index; custom-picked colours stay. */
+  const LEGACY_SUBJECT_COLORS = ['#E56B9F', '#7C6BD9', '#3FA7A3', '#E8A13D',
     '#5B8DEF', '#D95F5F', '#6BAE5F', '#B45FD9'];
+  function migrateSubjectColor(color) {
+    const i = LEGACY_SUBJECT_COLORS.indexOf(String(color || '').toUpperCase());
+    return i >= 0 ? SUBJECT_COLORS[i] : color;
+  }
   function studySubjects() {
     const p = state.studyPrefs;
-    if (Array.isArray(p.subjects) && p.subjects.length) return p.subjects;
+    if (Array.isArray(p.subjects) && p.subjects.length) return p.subjects.map((x) =>
+      ({ ...x, color: migrateSubjectColor(x.color) }));
     return (Array.isArray(p.categories) ? p.categories : []).map((name, i) => ({
       name, color: SUBJECT_COLORS[i % SUBJECT_COLORS.length], weeklyGoalHours: 0,
     }));
@@ -1206,7 +1215,7 @@
       const colorInput = el('input', 'subject-color');
       colorInput.type = 'color';
       colorInput.value = /^#[0-9a-fA-F]{6}$/.test(subj.color || '')
-        ? subj.color : '#E56B9F';
+        ? subj.color : SUBJECT_COLORS[0];
       colorInput.title = 'Colour for ' + subj.name;
       colorInput.setAttribute('aria-label', 'Colour for ' + subj.name);
       colorInput.onchange = async () => {
