@@ -85,6 +85,7 @@
   var hover = null;          // hovered hit-zone
   var pop = null;            // {id, start} click bounce
   var sparkles = [];         // click sparkle particles
+  var decorHighlight = null; // {id, start} temporary pulse round a badge decor
   var dropZone = null;       // zone highlighted during PDF drag
   var focusIdx = -1;         // keyboard-focused zone index
   var visible = true, rafId = 0, lastDraw = 0;
@@ -1981,6 +1982,30 @@
   function hasItem(id) {
     return Array.isArray(data.decorations) && data.decorations.indexOf(id) >= 0;
   }
+  /* Known room rect per badge decor (mirrors the draw code below), so
+     a NEW badge click can pulse exactly where its item sits. */
+  var DECOR_RECTS = {
+    'sprout': [108, 228, 22, 26], 'star-rug': [134, 272, 186, 24],
+    'monstera': [310, 236, 38, 58], 'window-garland': [388, 20, 92, 92],
+    'wall-art': [364, 116, 28, 34], 'book-stack': [428, 256, 40, 36],
+    'trophy': [196, 250, 24, 24], 'cat-toy': [320, 278, 28, 18],
+    'star-cushion': [144, 240, 32, 32], 'pink-lamp-shade': [325, 146, 42, 34],
+    'hanging-plant': [1, 12, 20, 34], 'fairy-lights': [116, 28, 220, 16],
+    'sun-catcher': [420, 68, 27, 28]
+  };
+  function drawDecorHighlight(now) {
+    if (!decorHighlight) return;
+    var age = now - decorHighlight.start;
+    var rect = DECOR_RECTS[decorHighlight.id];
+    if (!rect || age > 2800) { decorHighlight = null; return; }
+    var pulse = Math.floor(age / 280) % 2; // stepped outline breathing
+    var pad = 3 + pulse * 2;
+    ctx.globalAlpha = age > 2200 ? Math.max(0, (2800 - age) / 600) : 1;
+    outline(rect[0] - pad, rect[1] - pad, rect[2] + pad * 2, rect[3] + pad * 2, '#E03131');
+    outline(rect[0] - pad - 1, rect[1] - pad - 1,
+      rect[2] + (pad + 1) * 2, rect[3] + (pad + 1) * 2, '#FFFFFF');
+    ctx.globalAlpha = 1;
+  }
   function drawUnlockedWall(P, step) {
     if (hasItem('fairy-lights')) {
       var cols = ['#F3C6D3', '#F5E2AC', '#A8DFCF', '#CEB5D4', '#B7D4EE'];
@@ -2146,6 +2171,7 @@
     ctx.restore();
     drawSeasonFall(step, now);
     drawUnlockedFloor(P, step);
+    drawDecorHighlight(now);
     // click sparkles
     sparkles = sparkles.filter(function (s) { return now - s.start < 520; });
     sparkles.forEach(function (s) {
@@ -2303,6 +2329,13 @@
       if (visible) { fitCanvas(); lastDraw = 0; }
     },
     refresh: function () { if (ctx) drawScene(performance.now(), new Date()); },
+    /* Pulse an outline round one badge decoration for ~2.8s. */
+    highlightDecor: function (id) {
+      if (!DECOR_RECTS[id]) return false;
+      decorHighlight = { id: id, start: performance.now() };
+      if (ctx) drawScene(performance.now(), new Date());
+      return true;
+    },
     setSeason: function (season) {
       data.season = season || 'default';
       if (ctx) drawScene(performance.now(), new Date());

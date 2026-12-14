@@ -107,6 +107,7 @@ contextBridge.exposeInMainWorld('macNotes', {
     setMood: (date, score, note) => ipcRenderer.invoke('wellness:set-mood', date, score, note),
     moodMonth: (yyyyMm) => ipcRenderer.invoke('wellness:mood-month', yyyyMm),
     dismissMoodPrompt: () => ipcRenderer.invoke('wellness:dismiss-mood-prompt'),
+    markBadgeSeen: (badgeId) => ipcRenderer.invoke('wellness:mark-badge-seen', badgeId),
   },
   drive: {
     getStatus: () => ipcRenderer.invoke('drive:get-status'),

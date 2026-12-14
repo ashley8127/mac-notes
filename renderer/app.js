@@ -5919,6 +5919,13 @@
           openPanel('journey');
           window.MacNotesWellness.openPanel(tab || 'mood');
         },
+        onViewDecor: (decor) => {
+          showView('home');
+          closePanels();
+          if (window.PixelHome && window.PixelHome.highlightDecor) {
+            window.PixelHome.highlightDecor(decor);
+          }
+        },
       });
     }
     wireTheme();

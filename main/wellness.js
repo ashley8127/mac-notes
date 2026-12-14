@@ -7,6 +7,9 @@
  *     pageIds: [every page id ever worked on],
  *     mood: { "yyyy-mm-dd": { score: 1..5, note, updatedAt } },
  *     unlocked: { badgeId: isoDate },
+ *     badgeSeen: [badgeId...] (unlocked badges already viewed in the
+ *       room; absent in pre-0.7.11 files = seed from unlocked, so old
+ *       badges never all turn NEW on upgrade),
  *     moodPromptDismissed: "yyyy-mm-dd" | null
  *   }
  *
@@ -74,7 +77,19 @@ function writeJsonAtomic(file, obj) {
 }
 
 function emptyData() {
-  return { activity: {}, pageIds: [], mood: {}, unlocked: {}, moodPromptDismissed: null };
+  return { activity: {}, pageIds: [], mood: {}, unlocked: {}, badgeSeen: [],
+    moodPromptDismissed: null };
+}
+
+/* Seed badgeSeen for files written before it existed: every badge
+   already unlocked then counts as seen. Returns true when seeded
+   (caller must persist, or a later restart would re-seed and clear
+   genuinely unseen badges). Must run BEFORE evaluateBadges stamps
+   new unlocks, so those stay unseen. */
+function ensureBadgeSeen(data) {
+  if (Array.isArray(data.badgeSeen)) return false;
+  data.badgeSeen = Object.keys(data.unlocked || {});
+  return true;
 }
 
 function readData(baseDir) {
@@ -85,6 +100,8 @@ function readData(baseDir) {
     pageIds: Array.isArray(data.pageIds) ? data.pageIds.filter((x) => typeof x === 'string') : [],
     mood: data.mood && typeof data.mood === 'object' ? data.mood : {},
     unlocked: data.unlocked && typeof data.unlocked === 'object' ? data.unlocked : {},
+    badgeSeen: Array.isArray(data.badgeSeen)
+      ? data.badgeSeen.filter((x) => typeof x === 'string') : null,
     moodPromptDismissed: typeof data.moodPromptDismissed === 'string' ? data.moodPromptDismissed : null,
   };
 }
@@ -171,6 +188,8 @@ function evaluateBadges(data, stats, nowIso) {
       rawValue: value,
       progress: Math.min(1, value / b.target),
       unlocked,
+      unseen: unlocked && (Array.isArray(data.badgeSeen)
+        ? !data.badgeSeen.includes(b.id) : newlyUnlocked.includes(b.id)),
       unlockedAt: data.unlocked[b.id] || null,
     };
   });
@@ -178,6 +197,7 @@ function evaluateBadges(data, stats, nowIso) {
 }
 
 function summary(baseDir, data, today) {
+  const badgeSeenSeeded = ensureBadgeSeen(data);
   const stats = computeStats(data, today);
   const { badges, newlyUnlocked } = evaluateBadges(data, stats, new Date().toISOString());
   return {
@@ -185,6 +205,8 @@ function summary(baseDir, data, today) {
     stats,
     badges,
     newlyUnlocked,
+    unseenBadges: badges.filter((b) => b.unseen).map((b) => b.id),
+    badgeSeenSeeded,
     decorations: badges.filter((b) => b.unlocked).map((b) => b.decor),
     moodToday: data.mood[today] || null,
     moodPromptDismissed: data.moodPromptDismissed === today,
@@ -196,7 +218,7 @@ function getSummary(baseDir, opts) {
   const today = checkDate((opts && opts.today) || todayKey());
   const data = readData(baseDir);
   const out = summary(baseDir, data, today);
-  if (out.newlyUnlocked.length) writeJsonAtomic(wellnessFile(baseDir), data);
+  if (out.newlyUnlocked.length || out.badgeSeenSeeded) writeJsonAtomic(wellnessFile(baseDir), data);
   return out;
 }
 
@@ -284,9 +306,24 @@ function getMoodMonth(baseDir, yyyyMm) {
   return { month: String(yyyyMm), entries, counts, average, moods: MOODS };
 }
 
+/* Mark one badge viewed (its decor was shown in the room); other
+   unseen badges stay unseen. Returns a fresh summary. */
+function markBadgeSeen(baseDir, badgeId, opts) {
+  const id = String(badgeId || '');
+  if (!BADGES.some((b) => b.id === id)) throw new Error('Unknown badge: ' + badgeId);
+  const today = checkDate((opts && opts.today) || todayKey());
+  const data = readData(baseDir);
+  ensureBadgeSeen(data);
+  if (!data.badgeSeen.includes(id)) data.badgeSeen.push(id);
+  const out = summary(baseDir, data, today);
+  writeJsonAtomic(wellnessFile(baseDir), data);
+  return out;
+}
+
 function dismissMoodPrompt(baseDir, opts) {
   const today = checkDate((opts && opts.today) || todayKey());
   const data = readData(baseDir);
+  ensureBadgeSeen(data);
   data.moodPromptDismissed = today;
   writeJsonAtomic(wellnessFile(baseDir), data);
   return { ok: true, moodPromptDismissed: true, today };
@@ -294,7 +331,7 @@ function dismissMoodPrompt(baseDir, opts) {
 
 module.exports = {
   MOODS, BADGES,
-  getSummary, recordActivity,
+  getSummary, recordActivity, markBadgeSeen,
   setMood, getMoodMonth, dismissMoodPrompt,
   computeStats, evaluateBadges, streaks, todayKey, shiftDate,
 };
