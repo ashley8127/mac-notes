@@ -69,7 +69,7 @@
       (page.strokes || []).forEach(function (st) {
         (st.points || []).forEach(function (pt) { pt.y = pt.y * s; });
       });
-      ['texts', 'images', 'stickers', 'codes'].forEach(function (key) {
+      ['texts', 'images', 'stickers', 'codeBoxes'].forEach(function (key) {
         (page[key] || []).forEach(function (o) {
           if (typeof o.y === 'number') o.y = o.y * s;
           if (typeof o.h === 'number') o.h = Math.max(12, o.h * s);

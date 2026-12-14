@@ -396,6 +396,7 @@ folder.
 - **Morning quote**: a motivational quote card (bundled English +
   Vietnamese quotes, `renderer/quotes.js`) on the first open each day,
   with a shuffle button; can be turned off on the card or in Settings.
+  The calendar also shows the quote of the selected day, with Copy.
   Screenshot: `docs/shots/morning-quote.png`.
 - Settings: check for updates (see Updating MacNotes below; a quiet
   launch check only dots the Settings button when an update is waiting),
