@@ -73,6 +73,7 @@
     updater: { currentVersion: '', hasToken: false, lastCheck: null, busy: false, installing: false },
     modalLocked: false,
     zoombox: { on: false, region: { x: 90, y: 320, w: 320, h: 95 }, drawing: null },
+    selectedText: null, // {t, page, slot} while a text box is selected
   };
 
   /* ---------------- helpers ---------------- */
@@ -2763,6 +2764,7 @@
     if (state.engine.setCalligraphyNib) state.nib = state.engine.setCalligraphyNib(state.nib);
   }
   async function selectPage(idx, skipSave) {
+    if (state.selectedText) deselectTextBox();
     if (!skipSave) await saveCurrentPage();
     if (!state.currentNb || !state.currentNb.pages.length) return;
     state.currentPageIdx = window.SpreadView.clampIdx(idx, state.currentNb.pages.length);
@@ -3245,26 +3247,231 @@
       if (box) t.text = box.innerText;
     });
   }
+  /* ---- text boxes: selection + zoom-row formatting cluster ---- */
+  function tbNormalize(t) {
+    return window.MacNotesTextBox ? window.MacNotesTextBox.normalize(t) : t;
+  }
+  function applyTextStyle(content, t) {
+    tbNormalize(t);
+    content.style.fontFamily = window.MacNotesTextBox
+      ? window.MacNotesTextBox.fontOf(t.font).family : '';
+    content.style.fontSize = t.fontSize + 'px';
+    content.style.color = t.color;
+    content.style.textAlign = t.align;
+    content.style.lineHeight = String(t.lineSpacing);
+    content.style.letterSpacing = t.letterSpacing ? t.letterSpacing + 'px' : '';
+  }
+  function selectedTextEls() {
+    const sel = state.selectedText;
+    if (!sel) return {};
+    const box = slotEls(sel.slot).overlay
+      .querySelector('.text-box[data-id="' + sel.t.id + '"]');
+    return { box, content: box ? box.querySelector('.text-content') : null };
+  }
+  function syncTextFormatBar() {
+    const sel = state.selectedText;
+    const group = $('text-format-group'), middle = $('page-tools-group');
+    if (group) group.classList.toggle('hidden', !sel);
+    if (middle) middle.classList.toggle('hidden', !!sel);
+    if (!sel) { closeTextSpacing(); return; }
+    const t = tbNormalize(sel.t);
+    const fontSel = $('text-font-select');
+    if (fontSel) {
+      fontSel.value = t.font;
+      fontSel.style.fontFamily = window.MacNotesTextBox
+        ? window.MacNotesTextBox.fontOf(t.font).family : '';
+    }
+    $('text-size-label').textContent = t.fontSize;
+    $('text-size-range').value = t.fontSize;
+    document.querySelectorAll('.text-align-btn').forEach((b) =>
+      b.classList.toggle('active', b.dataset.align === t.align));
+    $('text-line-range').value = t.lineSpacing;
+    $('text-line-label').textContent = t.lineSpacing.toFixed(2);
+    $('text-letter-range').value = t.letterSpacing;
+    $('text-letter-label').textContent =
+      (Math.round(t.letterSpacing * 10) / 10).toString();
+    const colors = $('color-swatches');
+    if (colors) colors.querySelectorAll('.swatch').forEach((x) =>
+      x.classList.toggle('active', x.title.toLowerCase() === String(t.color).toLowerCase()));
+  }
+  function closeTextSpacing() {
+    const pop = $('text-spacing-popover'), btn = $('text-spacing-btn');
+    if (pop) pop.classList.add('hidden');
+    if (btn) { btn.classList.remove('active'); btn.setAttribute('aria-expanded', 'false'); }
+  }
+  function selectTextBox(t, page, slot) {
+    if (state.selectedText && state.selectedText.t !== t) deselectTextBox();
+    const idx = state.currentNb ? state.currentNb.pages.indexOf(page) : -1;
+    if (idx >= 0 && idx !== state.currentPageIdx) setActivePage(idx);
+    state.selectedText = { t, page, slot };
+    document.querySelectorAll('.text-box.selected')
+      .forEach((b) => b.classList.remove('selected'));
+    const { box, content } = selectedTextEls();
+    if (box) box.classList.add('selected');
+    // Deselecting an empty box re-renders the overlay, replacing the
+    // element that was just clicked — restore focus so typing works.
+    if (content && document.activeElement === document.body) content.focus();
+    syncTextFormatBar();
+  }
+  function deselectTextBox() {
+    const sel = state.selectedText;
+    if (!sel) { syncTextFormatBar(); return; }
+    state.selectedText = null;
+    document.querySelectorAll('.text-box.selected')
+      .forEach((b) => b.classList.remove('selected'));
+    // An empty box left behind (clicked, never typed in) is removed
+    // rather than persisted as an invisible box.
+    const box = slotEls(sel.slot).overlay
+      .querySelector('.text-box[data-id="' + sel.t.id + '"] .text-content');
+    if (box) sel.t.text = box.innerText;
+    if (!String(sel.t.text || '').trim() &&
+        (sel.page.texts || []).some((x) => x.id === sel.t.id)) {
+      sel.page.texts = sel.page.texts.filter((x) => x.id !== sel.t.id);
+      renderOverlay(sel.page, sel.slot);
+      markDirty();
+    }
+    syncTextFormatBar();
+  }
+  function updateSelectedText(patch) {
+    const sel = state.selectedText;
+    if (!sel) return;
+    patch(sel.t);
+    tbNormalize(sel.t);
+    const { content } = selectedTextEls();
+    if (content) applyTextStyle(content, sel.t);
+    syncTextFormatBar();
+    markDirty();
+  }
+  function wireTextFormat() {
+    const fontSel = $('text-font-select');
+    if (fontSel && window.MacNotesTextBox) {
+      window.MacNotesTextBox.FONTS.forEach((f) => {
+        const opt = el('option', null, f.label);
+        opt.value = f.id; opt.style.fontFamily = f.family;
+        fontSel.appendChild(opt);
+      });
+      fontSel.onchange = () => {
+        updateSelectedText((t) => { t.font = fontSel.value; });
+        const { content } = selectedTextEls();
+        if (content) content.focus();
+      };
+    }
+    const stepSize = (d) => updateSelectedText((t) => { t.fontSize += d; });
+    $('text-size-down').onclick = () => stepSize(-1);
+    $('text-size-up').onclick = () => stepSize(1);
+    $('text-size-range').oninput = (e) =>
+      updateSelectedText((t) => { t.fontSize = parseInt(e.target.value, 10); });
+    document.querySelectorAll('.text-align-btn').forEach((b) => {
+      b.onclick = () => updateSelectedText((t) => { t.align = b.dataset.align; });
+    });
+    $('text-spacing-btn').onclick = () => {
+      const pop = $('text-spacing-popover');
+      const open = pop.classList.contains('hidden');
+      pop.classList.toggle('hidden', !open);
+      $('text-spacing-btn').classList.toggle('active', open);
+      $('text-spacing-btn').setAttribute('aria-expanded', String(open));
+    };
+    $('text-line-range').oninput = (e) =>
+      updateSelectedText((t) => { t.lineSpacing = parseFloat(e.target.value); });
+    $('text-letter-range').oninput = (e) =>
+      updateSelectedText((t) => { t.letterSpacing = parseFloat(e.target.value); });
+    ['text-size-range', 'text-line-range', 'text-letter-range'].forEach((id) => {
+      $(id).addEventListener('change', () => {
+        const { content } = selectedTextEls();
+        if (content) content.focus();
+      });
+    });
+    // Buttons must not steal the caret from the text being edited.
+    $('text-format-group').addEventListener('pointerdown', (e) => {
+      if (e.target.closest('button')) e.preventDefault();
+    });
+    document.addEventListener('pointerdown', (e) => {
+      if (!state.selectedText || state.view !== 'notebook') return;
+      if (!e.target.closest('#text-format-group')) closeTextSpacing();
+      if (e.target.closest('#text-format-group,#color-swatches,' +
+          '#page-zoom-group,#tool-buttons,.text-box,#stage')) return;
+      deselectTextBox();
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape' || !state.selectedText || state.view !== 'notebook') return;
+      if ($('modal-root').children.length) return;
+      if (!$('text-spacing-popover').classList.contains('hidden')) { closeTextSpacing(); return; }
+      const { content } = selectedTextEls();
+      deselectTextBox();
+      if (content) content.blur();
+    });
+  }
   function makeTextBox(t, page, slot) {
+    tbNormalize(t);
     const box = el('div', 'text-box');
-    box.style.left = t.x + 'px'; box.style.top = t.y + 'px'; box.style.width = (t.w || 300) + 'px';
+    box.style.left = t.x + 'px'; box.style.top = t.y + 'px'; box.style.width = t.w + 'px';
     box.dataset.id = t.id;
+    if (state.selectedText && state.selectedText.t === t) box.classList.add('selected');
     const content = el('div', 'text-content');
     content.contentEditable = 'true';
-    content.style.fontSize = (t.fontSize || 17) + 'px';
-    content.style.color = t.color || '#2B2135';
+    applyTextStyle(content, t);
     content.innerText = t.text || '';
-    content.addEventListener('input', markDirty);
+    content.addEventListener('pointerdown', () => selectTextBox(t, page, slot));
+    content.addEventListener('input', () => { t.text = content.innerText; markDirty(); });
+    content.addEventListener('paste', (e) => {
+      // Plain text only, so pasted formatting never overrides the box font.
+      e.preventDefault();
+      const text = (e.clipboardData || window.clipboardData).getData('text/plain');
+      document.execCommand('insertText', false, text);
+    });
     box.appendChild(content);
+    const drag = el('span', 'text-drag', '⠿');
+    drag.title = 'Drag to move';
+    drag.addEventListener('pointerdown', (e) => {
+      e.preventDefault(); e.stopPropagation();
+      selectTextBox(t, page, slot);
+      const startX = e.clientX, startY = e.clientY, ox = t.x, oy = t.y;
+      const move = (ev) => {
+        t.x = Math.max(0, Math.min(PAGE_W - t.w, ox + (ev.clientX - startX) / state.zoom));
+        t.y = Math.max(0, Math.min(PAGE_H - 40, oy + (ev.clientY - startY) / state.zoom));
+        box.style.left = t.x + 'px'; box.style.top = t.y + 'px';
+      };
+      const up = () => {
+        window.removeEventListener('pointermove', move);
+        window.removeEventListener('pointerup', up);
+        markDirty();
+      };
+      window.addEventListener('pointermove', move);
+      window.addEventListener('pointerup', up);
+    });
+    box.appendChild(drag);
+    const resize = el('span', 'text-resize', '⤡');
+    resize.title = 'Drag to change width';
+    resize.addEventListener('pointerdown', (e) => {
+      e.preventDefault(); e.stopPropagation();
+      selectTextBox(t, page, slot);
+      const startX = e.clientX, ow = t.w;
+      const minW = window.MacNotesTextBox ? window.MacNotesTextBox.WIDTH_MIN : 60;
+      const move = (ev) => {
+        t.w = Math.round(Math.max(minW,
+          Math.min(PAGE_W - t.x, ow + (ev.clientX - startX) / state.zoom)));
+        box.style.width = t.w + 'px';
+      };
+      const up = () => {
+        window.removeEventListener('pointermove', move);
+        window.removeEventListener('pointerup', up);
+        markDirty();
+      };
+      window.addEventListener('pointermove', move);
+      window.addEventListener('pointerup', up);
+    });
+    box.appendChild(resize);
     const del = el('button', 'box-del', '×');
+    del.title = 'Delete text box';
     del.onclick = (e) => {
       e.stopPropagation();
+      if (state.selectedText && state.selectedText.t === t) {
+        state.selectedText = null; syncTextFormatBar();
+      }
       page.texts = page.texts.filter((x) => x.id !== t.id);
       renderOverlay(page, slot); markDirty();
     };
     box.appendChild(del);
-    makeDraggable(box, t, (e) => e.target.classList.contains('text-content'));
-    box.addEventListener('dblclick', () => content.focus());
     return box;
   }
   function makeImageBox(page, img, slot) {
@@ -3748,6 +3955,7 @@
 
   /* ---------------- toolbar ---------------- */
   function setTool(tool) {
+    if (tool !== 'text' && state.selectedText) deselectTextBox();
     state.tool = tool;
     const nibGroup = $('nib-group');
     if (nibGroup) nibGroup.classList.toggle('hidden', tool !== 'calligraphy');
@@ -3874,7 +4082,7 @@
           return;
         }
         setTool(tool);
-        if (tool === 'text') toast('Double-click the page to add a text box');
+        if (tool === 'text') toast('Click the page to add a text box');
       };
     });
     const colors = $('color-swatches');
@@ -3885,12 +4093,13 @@
         state.color = hex;
         [state.engine, state.engineR].forEach((eng) => { if (eng) eng.setColor(hex); });
         colors.querySelectorAll('.swatch').forEach((x) => x.classList.toggle('active', x === b));
+        if (state.selectedText) updateSelectedText((t) => { t.color = hex; });
       };
       colors.appendChild(b);
     });
     const custom = el('input', 'swatch-input'); custom.type = 'color'; custom.value = '#C65D7B';
     custom.title = 'Custom colour';
-    custom.oninput = () => { state.color = custom.value; [state.engine, state.engineR].forEach((eng) => { if (eng) eng.setColor(custom.value); }); };
+    custom.oninput = () => { state.color = custom.value; [state.engine, state.engineR].forEach((eng) => { if (eng) eng.setColor(custom.value); }); if (state.selectedText) updateSelectedText((t) => { t.color = custom.value; }); };
     colors.appendChild(custom);
 
     $('btn-undo').onclick = () => { const eng = activeEngine(); if (eng) { eng.undo(); markDirty(); } };
@@ -3926,23 +4135,43 @@
       state.zoom = Math.max(0.35, Math.min(2.2, state.zoom + (e.deltaY < 0 ? 0.08 : -0.08)));
       applyZoom();
     }, { passive: false });
+    wireTextFormat();
     ['l', 'r'].forEach((slot) => {
       const els = slotEls(slot);
-      els.wrap.addEventListener('dblclick', (e) => {
-        if (state.tool !== 'text' || !state.currentNb) return;
+      // One click with the Text tool places a text box and starts
+      // typing; clicking an existing box edits it (handled there).
+      els.wrap.addEventListener('pointerdown', (e) => {
+        if (!state.currentNb) return;
+        if (e.target.closest('.text-box')) return;
+        if (state.tool !== 'text') { deselectTextBox(); return; }
+        if (e.target.closest('.img-box,.sticker-box,.zoom-region')) {
+          deselectTextBox(); return;
+        }
         const idx = slotIdx(slot);
         const page = state.currentNb.pages[idx]; if (!page) return;
+        e.preventDefault();
         setActivePage(idx);
         const r = els.wrap.getBoundingClientRect();
+        let x = (e.clientX - r.left) / state.zoom;
+        const y = Math.max(8, Math.min(PAGE_H - 60, (e.clientY - r.top) / state.zoom));
+        x = Math.max(8, x);
+        let w = Math.min(300, PAGE_W - 8 - x);
+        if (w < 140) { x = PAGE_W - 148; w = 140; }
         page.texts = page.texts || [];
-        const t = { id: crypto.randomUUID(), x: (e.clientX - r.left) / state.zoom,
-          y: (e.clientY - r.top) / state.zoom, w: 300, text: '', fontSize: 17, color: state.color };
+        const t = window.MacNotesTextBox
+          ? window.MacNotesTextBox.defaults(x, y, state.color)
+          : { x, y, w: 300, text: '', fontSize: 17, color: state.color };
+        t.id = crypto.randomUUID(); t.w = Math.round(w);
         page.texts.push(t);
         renderOverlay(page, slot);
+        selectTextBox(t, page, slot);
         const box = els.overlay.querySelector('[data-id="' + t.id + '"] .text-content');
         if (box) box.focus();
         markDirty();
       });
+    });
+    $('stage').addEventListener('pointerdown', (e) => {
+      if (e.target === $('stage') || e.target === $('page-row')) deselectTextBox();
     });
     // Click page edges to flip (only with pen-like tools, near the very edge).
     $('stage').addEventListener('pointerdown', (e) => {
@@ -4160,11 +4389,9 @@
       }
       ctx.restore();
     }
-    for (const t of page.texts || []) {
-      ctx.fillStyle = t.color || '#2B2135';
-      ctx.font = (t.fontSize || 17) + 'px sans-serif';
-      let y = t.y + (t.fontSize || 17);
-      for (const line of (t.text || '').split('\n')) { ctx.fillText(line, t.x, y); y += (t.fontSize || 17) * 1.45; }
+    if (window.MacNotesTextBox) {
+      await window.MacNotesTextBox.ensureFontsLoaded(page.texts || []);
+      for (const t of page.texts || []) window.MacNotesTextBox.drawTextBox(ctx, t);
     }
     if (opts && opts.footer) drawExportFooter(ctx, opts.footerName);
     return out;
@@ -5882,7 +6109,8 @@
           if (!page) return;
           page.texts = page.texts || [];
           page.texts.push({ id: crypto.randomUUID(), x: 60, y: 60, w: 660,
-            text, fontSize: 16, color: '#2B2135' });
+            text, fontSize: 16, color: '#2B2135', font: 'sans', align: 'left',
+            lineSpacing: 1.45, letterSpacing: 0 });
           renderOverlay(page);
           markDirty();
         },

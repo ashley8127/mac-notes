@@ -193,6 +193,21 @@ folder.
   Zoom box: draggable page region with a magnified writing panel. Stickers
   + washi tape: place, drag, rotate, resize, delete (stored in
   `page.stickers`).
+- **Text boxes** (1.0): with the Text tool, one click on the page places a
+  text box and typing starts immediately (Enter = new line). While a box is
+  selected, a formatting cluster takes the middle of the zoom row (colour
+  swatches stay left and set the text colour, page zoom stays right): font
+  (Sans / Serif / Rounded / Mono plus bundled offline OFL handwriting and
+  calligraphy fonts — Patrick Hand, Mali, Itim, Fuzzy Bubbles, Great Vibes,
+  Dancing Script, licences in `renderer/assets/fonts/`), size A−/A+ and a
+  10–72 slider, left/centre/right alignment, and a **Spacing** popover with
+  line-spacing (1.0–2.2) and letter-spacing sliders. Drag the ⠿ handle on
+  top to move a box; drag its bottom-right corner to change width (text
+  re-wraps, height auto-grows). Clicking outside deselects — the text sits
+  on the page like ink; clicking it brings the box and cluster back. Font,
+  size, alignment, spacing, width, position and colour persist per box
+  (`renderer/text-box.js`), and PNG/PDF export renders them as on the page.
+  Demo screenshots regenerate with `node tools/render-textbox-demo.js`.
 - **Calligraphy pen** (C): five nibs — Flat, Italic, Brush pen, Chisel
   marker, Pointed flex (picker appears in the toolbar). Flat-style nibs are
   directional (broad across the nib edge, hairline along it), pressure

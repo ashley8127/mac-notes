@@ -351,7 +351,7 @@
       <button class="tool-btn" data-tool="highlighter" title="Highlighter (H)"><span class="mn-ic" data-icon="highlight"></span><span>Highlight</span></button>
       <button class="tool-btn" data-tool="eraser" title="Eraser (E)"><span class="mn-ic" data-icon="eraser"></span><span>Eraser</span></button>
       <button class="tool-btn" data-tool="calligraphy" title="Calligraphy pen (C) — ink shifts colour with writing speed"><span class="mn-ic" data-icon="brush"></span><span>Calligraphy</span></button>
-      <button class="tool-btn" data-tool="text" title="Text box (T) — double-click the page">T<span>Text</span></button>
+      <button class="tool-btn" data-tool="text" title="Text box (T) — click the page to place one">T<span>Text</span></button>
       <button class="tool-btn" data-tool="image" title="Insert image (I)"><span class="mn-ic" data-icon="image"></span><span>Image</span></button>
       <button class="tool-btn" data-tool="shape-line" title="Straight line"><span class="mn-ic" data-icon="line"></span><span>Line</span></button>
       <button class="tool-btn" data-tool="shape-rect" title="Rectangle"><span class="mn-ic" data-icon="rect"></span><span>Rectangle</span></button>
@@ -378,14 +378,29 @@
       <input id="size-range" type="range" min="1" max="20" value="3" step="1">
     </div>
     <div class="tool-group" id="color-swatches"></div>
-    <div class="tool-group">
+    <div class="tool-group text-format-group hidden" id="text-format-group" aria-label="Text box formatting">
+      <select id="text-font-select" title="Text font" aria-label="Text font"></select>
+      <button id="text-size-down" class="text-fmt-btn" title="Smaller text">A−</button>
+      <span id="text-size-label" class="text-size-label">17</span>
+      <button id="text-size-up" class="text-fmt-btn" title="Bigger text">A+</button>
+      <input id="text-size-range" type="range" min="10" max="72" step="1" value="17" title="Text size" aria-label="Text size">
+      <button class="text-fmt-btn text-align-btn" data-align="left" title="Align left" aria-label="Align left"><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M2 3.5h12M2 8h7M2 12.5h9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none"/></svg></button>
+      <button class="text-fmt-btn text-align-btn" data-align="center" title="Align centre" aria-label="Align centre"><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M2 3.5h12M4.5 8h7M3.5 12.5h9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none"/></svg></button>
+      <button class="text-fmt-btn text-align-btn" data-align="right" title="Align right" aria-label="Align right"><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M2 3.5h12M7 8h7M5 12.5h9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none"/></svg></button>
+      <button id="text-spacing-btn" class="text-fmt-btn text-spacing-btn" title="Line and letter spacing" aria-expanded="false">Spacing</button>
+      <div id="text-spacing-popover" class="text-spacing-popover hidden">
+        <label class="text-spacing-row"><span>Line spacing</span><input id="text-line-range" type="range" min="1" max="2.2" step="0.05" value="1.45" aria-label="Line spacing"><span id="text-line-label" class="text-spacing-value">1.45</span></label>
+        <label class="text-spacing-row"><span>Letter spacing</span><input id="text-letter-range" type="range" min="-1" max="8" step="0.1" value="0" aria-label="Letter spacing"><span id="text-letter-label" class="text-spacing-value">0</span></label>
+      </div>
+    </div>
+    <div class="tool-group" id="page-tools-group">
       <button id="btn-sticker" class="tool-btn" title="Sticker & washi tape"><span class="mn-ic" data-icon="sakura"></span><span>Sticker</span></button>
       <button id="btn-page-template" class="tool-btn" title="This page's paper"><span class="mn-ic" data-icon="paper"></span><span>Paper</span></button>
       <button id="btn-zoombox" class="tool-btn" title="Zoom box for writing small"><span class="mn-ic" data-icon="search"></span><span>Zoom box</span></button>
       <button id="btn-versions" class="tool-btn" title="Page version history"><span class="mn-ic" data-icon="history"></span><span>History</span></button>
       <button id="btn-scratch" class="tool-btn" title="Scratch paper for rough work — not saved" aria-pressed="false"><span class="mn-ic" data-icon="note2"></span><span>Scratch paper</span></button>
     </div>
-    <div class="tool-group">
+    <div class="tool-group" id="page-zoom-group">
       <button id="tool-zoom-out" class="tool-btn" title="Zoom out">−</button>
       <span id="zoom-label" class="zoom-label">100%</span>
       <button id="tool-zoom-in" class="tool-btn" title="Zoom in">＋</button>
@@ -542,6 +557,7 @@
 <script src="pen-settings.js"></script>
 <script src="room-life.js"></script>
 <script src="study-helpers.js"></script>
+<script src="text-box.js"></script>
 <script src="ai.js"></script>
 <script src="qr.js"></script>
 <script src="study.js"></script>
