@@ -460,8 +460,8 @@ async function verifyAppBundle(appPath, opts) {
   const executable = readPlistValue(xml, 'CFBundleExecutable');
   if (!version || compareVersions(version, expectedVersion) !== 0) {
     throw new UpdateError('version-mismatch',
-      'The downloaded app reports version ' + (version || '(unknown)') +
-      ' but the release is ' + expectedVersion + ', so nothing was installed.');
+      'The downloaded app reports version ' + displayVersion(version || '(unknown)') +
+      ' but the release is ' + displayVersion(expectedVersion) + ', so nothing was installed.');
   }
   if (expectedBundleId && bundleId && bundleId !== expectedBundleId) {
     throw new UpdateError('bad-bundle',
@@ -645,8 +645,8 @@ function parseManifest(raw, expectedVersion) {
   }
   if (expectedVersion && compareVersions(data.version, expectedVersion) !== 0) {
     throw new UpdateError('bad-manifest',
-      'The update manifest is for version ' + (data.version || '(unknown)') +
-      ' but the release is ' + expectedVersion + ', so the delta update was skipped.');
+      'The update manifest is for version ' + displayVersion(data.version || '(unknown)') +
+      ' but the release is ' + displayVersion(expectedVersion) + ', so the delta update was skipped.');
   }
   const seen = new Set();
   const files = data.files.map((f) => {

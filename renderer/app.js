@@ -6269,7 +6269,7 @@
     const available = !!(check && check.status === 'update-available');
     dot.classList.toggle('hidden', !available);
     btn.title = available
-      ? 'MacNotes ' + check.latestVersion + ' is available — open Settings to update'
+      ? 'MacNotes ' + displayVersion(check.latestVersion) + ' is available — open Settings to update'
       : 'Backup & settings';
   }
   function applyUpdaterState(s) {
