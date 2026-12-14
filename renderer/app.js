@@ -6306,8 +6306,9 @@
   }
   function displayVersion(v) {
     // User-facing versions have one number after the dot (0.8, 0.9, 1.0);
-    // semver x.y.0 stays internal where the updater/builder requires it.
-    return typeof v === 'string' ? v.replace(/^(\d+\.\d+)\.0$/, '$1') : v;
+    // semver x.y.z stays internal where the updater/builder requires it
+    // (a folded fix like 1.1.1 still displays as 1.1).
+    return typeof v === 'string' ? v.replace(/^(\d+\.\d+)\.\d+$/, '$1') : v;
   }
   function renderUpdaterSection() {
     const statusBox = $('updater-status');
