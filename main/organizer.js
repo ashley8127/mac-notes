@@ -679,6 +679,10 @@ function getStudyStats(baseDir, now) {
     flashcardSets: study.flashcardSets.length,
     flashcardCards: study.flashcardSets.reduce((n, s) => n + (Number(s.cards) || 0), 0),
     last7Days,
+    /* Full session history (breaks included, capped at log time) so the
+       renderer can bucket Day/Week/Month/Year + the study calendar and
+       show a clicked day's sessions without another round-trip. */
+    sessions: study.sessions,
     byCategory,
     categories,
     recentSessions: study.sessions.slice(-8).reverse(),
