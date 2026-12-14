@@ -363,6 +363,7 @@
       <button class="tool-btn" data-tool="eraser" title="Eraser (E)"><span class="mn-ic" data-icon="eraser"></span><span>Eraser</span></button>
       <button class="tool-btn" data-tool="calligraphy" title="Calligraphy pen (C) — ink shifts colour with writing speed"><span class="mn-ic" data-icon="brush"></span><span>Calligraphy</span></button>
       <button class="tool-btn" data-tool="text" title="Text box (T) — click the page to place one">T<span>Text</span></button>
+      <button class="tool-btn" data-tool="code" title="Add code — click the page to place a code box">&lt;/&gt;<span>Code</span></button>
       <button class="tool-btn" data-tool="image" title="Insert image (I)"><span class="mn-ic" data-icon="image"></span><span>Image</span></button>
       <button class="tool-btn" data-tool="shape-line" title="Straight line"><span class="mn-ic" data-icon="line"></span><span>Line</span></button>
       <button class="tool-btn" data-tool="shape-rect" title="Rectangle"><span class="mn-ic" data-icon="rect"></span><span>Rectangle</span></button>
@@ -404,6 +405,14 @@
         <label class="text-spacing-row"><span>Line spacing</span><input id="text-line-range" type="range" min="1" max="2.2" step="0.05" value="1.45" aria-label="Line spacing"><span id="text-line-label" class="text-spacing-value">1.45</span></label>
         <label class="text-spacing-row"><span>Letter spacing</span><input id="text-letter-range" type="range" min="-1" max="8" step="0.1" value="0" aria-label="Letter spacing"><span id="text-letter-label" class="text-spacing-value">0</span></label>
       </div>
+    </div>
+    <div class="tool-group text-format-group code-format-group hidden" id="code-format-group" aria-label="Code box controls">
+      <select id="code-language-select" title="Code language" aria-label="Code language"></select>
+      <button id="code-size-down" class="text-fmt-btn" title="Smaller code">A−</button>
+      <span id="code-size-label" class="text-size-label">13</span>
+      <button id="code-size-up" class="text-fmt-btn" title="Bigger code">A+</button>
+      <button id="code-copy-btn" class="text-fmt-btn code-copy-btn" title="Copy code" aria-label="Copy code">Copy</button>
+      <button id="code-run-btn" class="text-fmt-btn code-run-btn" title="Run code" aria-label="Run code">▶ Run</button>
     </div>
     <div class="tool-group" id="page-tools-group">
       <button id="btn-sticker" class="tool-btn" title="Sticker & washi tape"><span class="mn-ic" data-icon="sakura"></span><span>Sticker</span></button>
@@ -575,6 +584,7 @@
 <script src="room-life.js"></script>
 <script src="study-helpers.js"></script>
 <script src="text-box.js"></script>
+<script src="code-box.js"></script>
 <script src="ai.js"></script>
 <script src="qr.js"></script>
 <script src="study.js"></script>

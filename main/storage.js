@@ -60,7 +60,7 @@ function newPage(id, kind, pdfRef, template) {
   return {
     id, title: '', kind: kind || 'blank',
     width: PAGE_W, height: PAGE_H,
-    strokes: [], texts: [], images: [], stickers: [],
+    strokes: [], texts: [], codeBoxes: [], images: [], stickers: [],
     bookmark: null,
     template: template || 'blank',
     pdf: kind === 'pdf' ? (pdfRef || null) : null,
@@ -152,6 +152,7 @@ function normalizePage(page, notebookMeta) {
     ...page,
     width: PAGE_W, height: PAGE_H,
     stickers: Array.isArray(page.stickers) ? page.stickers : [],
+    codeBoxes: Array.isArray(page.codeBoxes) ? page.codeBoxes : [],
     bookmark: typeof page.bookmark === 'string' ? page.bookmark : null,
     template: PAGE_TEMPLATES.includes(page.template) ? page.template : fallbackTemplate,
     paperCustom: sanitizeCustomPaper(page.paperCustom),

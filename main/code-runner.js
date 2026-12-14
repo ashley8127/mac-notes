@@ -1,0 +1,199 @@
+// MacNotes — code-box runner (1.1).
+// Runs ONLY the code the user typed in their own code box, through
+// compilers/interpreters already installed on this Mac. Every
+// process is spawned with an argument array (never a shell, so no
+// interpolation), in a throwaway folder under userData/tmp, with a
+// hard timeout and an output cap. JavaScript runs in the renderer
+// sandbox instead (renderer/code-box.js); HTML/CSS preview there.
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { spawn } = require('child_process');
+
+const TIMEOUT_MS = 5000;
+const OUTPUT_CAP = 64 * 1024;
+const CODE_CAP = 200 * 1024;
+// A GUI-launched app inherits a minimal PATH on macOS, so look in
+// the usual install locations too.
+const EXTRA_DIRS = ['/usr/bin', '/bin', '/usr/local/bin', '/opt/homebrew/bin'];
+
+function findTool(names) {
+  const dirs = [...(process.env.PATH || '').split(path.delimiter), ...EXTRA_DIRS];
+  for (const name of names) {
+    for (const dir of dirs) {
+      if (!dir) continue;
+      const full = path.join(dir, name);
+      try {
+        fs.accessSync(full, fs.constants.X_OK);
+        return full;
+      } catch (e) { /* keep looking */ }
+    }
+  }
+  return null;
+}
+
+/* Spawn one process (args array, no shell), feed optional stdin,
+   collect stdout+stderr up to the cap, kill on timeout.
+   Resolves {code, stdout, stderr, timedOut, capped, spawnError}. */
+function runProcess(cmd, args, opts) {
+  opts = opts || {};
+  return new Promise((resolve) => {
+    let child;
+    try {
+      child = spawn(cmd, args, {
+        cwd: opts.cwd || undefined,
+        shell: false,
+        env: Object.assign({}, process.env, {
+          PATH: [...EXTRA_DIRS, process.env.PATH || ''].join(path.delimiter),
+        }),
+      });
+    } catch (e) {
+      resolve({ code: null, stdout: '', stderr: '', spawnError: e });
+      return;
+    }
+    let stdout = '', stderr = '', capped = false, timedOut = false, done = false;
+    const finish = (code, spawnError) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      resolve({ code, stdout, stderr, timedOut, capped, spawnError });
+    };
+    const timer = setTimeout(() => {
+      timedOut = true;
+      try { child.kill('SIGKILL'); } catch (e) { /* already gone */ }
+    }, opts.timeoutMs || TIMEOUT_MS);
+    const collect = (which) => (chunk) => {
+      const text = chunk.toString('utf8');
+      if (which === 'out') stdout += text; else stderr += text;
+      if (stdout.length + stderr.length > OUTPUT_CAP && !capped) {
+        capped = true;
+        try { child.kill('SIGKILL'); } catch (e) { /* already gone */ }
+      }
+    };
+    if (child.stdout) child.stdout.on('data', collect('out'));
+    if (child.stderr) child.stderr.on('data', collect('err'));
+    child.on('error', (e) => finish(null, e));
+    child.on('close', (code) => finish(code, null));
+    if (child.stdin) {
+      child.stdin.on('error', () => { /* process may exit early */ });
+      child.stdin.end(opts.input || '');
+    }
+  });
+}
+
+function result(r, label) {
+  const parts = [];
+  if (r.stdout) parts.push(r.stdout.replace(/\n$/, ''));
+  if (r.stderr) parts.push(r.stderr.replace(/\n$/, ''));
+  let output = parts.join('\n');
+  if (r.capped) output += '\n… (output truncated)';
+  if (r.timedOut) {
+    return { ok: false, timedOut: true, output,
+      error: 'Timed out after ' + Math.round(TIMEOUT_MS / 1000) +
+        's — check for an endless loop.' };
+  }
+  if (r.spawnError) {
+    return { ok: false, output,
+      error: 'Could not run ' + label + ': ' + r.spawnError.message };
+  }
+  if (r.code !== 0) {
+    return { ok: false, output, exitCode: r.code,
+      error: output ? '' : label + ' exited with code ' + r.code + '.' };
+  }
+  return { ok: true, output, exitCode: 0 };
+}
+
+function missing(toolLabel, hint) {
+  return { ok: false, output: '',
+    error: toolLabel + ' was not found on this Mac. ' + hint };
+}
+
+/* Java: run the public class the user wrote; a bare snippet with no
+   class at all is wrapped in Main.main so practice lines just run. */
+function javaSource(code) {
+  const pub = /public\s+(?:final\s+|abstract\s+)?class\s+([A-Za-z_$][\w$]*)/.exec(code);
+  if (pub) return { className: pub[1], source: code };
+  const any = /\bclass\s+([A-Za-z_$][\w$]*)/.exec(code);
+  if (any) return { className: any[1], source: code };
+  return { className: 'Main',
+    source: 'public class Main {\n  public static void main(String[] args) {\n' +
+      code + '\n  }\n}\n' };
+}
+
+async function runCode(baseDir, input) {
+  const language = input && input.language;
+  const code = String((input && input.code) || '');
+  if (code.length > CODE_CAP) {
+    return { ok: false, output: '', error: 'That code is too long to run (over 200 KB).' };
+  }
+  if (!code.trim()) {
+    return { ok: false, output: '', error: 'Write some code first, then press Run.' };
+  }
+  const tmpRoot = path.join(baseDir, 'tmp');
+  fs.mkdirSync(tmpRoot, { recursive: true });
+  const dir = fs.mkdtempSync(path.join(tmpRoot, 'code-' +
+    crypto.randomBytes(4).toString('hex') + '-'));
+  try {
+    if (language === 'python') {
+      const python = findTool(['python3', 'python']);
+      if (!python) return missing('Python 3', 'Install it from python.org, then try again.');
+      const file = path.join(dir, 'main.py');
+      fs.writeFileSync(file, code);
+      return result(await runProcess(python, ['-u', file], { cwd: dir }), 'Python');
+    }
+    if (language === 'cpp') {
+      const compiler = findTool(['clang++', 'g++', 'c++']);
+      if (!compiler) {
+        return missing('A C++ compiler (clang++)',
+          'Install the Xcode Command Line Tools (xcode-select --install), then try again.');
+      }
+      const src = path.join(dir, 'main.cpp');
+      const bin = path.join(dir, 'main');
+      fs.writeFileSync(src, code);
+      const built = await runProcess(compiler,
+        ['-std=c++17', '-O0', '-o', bin, src], { cwd: dir });
+      if (built.timedOut || built.spawnError || built.code !== 0) {
+        const r = result(built, 'The C++ compiler');
+        if (!r.error && !r.output) r.error = 'The C++ compiler failed.';
+        return r;
+      }
+      return result(await runProcess(bin, [], { cwd: dir }), 'Your program');
+    }
+    if (language === 'java') {
+      const javac = findTool(['javac']);
+      const java = findTool(['java']);
+      if (!javac || !java) {
+        return missing('Java (javac)',
+          'Install a JDK (e.g. from adoptium.net), then try again.');
+      }
+      const { className, source } = javaSource(code);
+      const src = path.join(dir, className + '.java');
+      fs.writeFileSync(src, source);
+      const built = await runProcess(javac, [src], { cwd: dir });
+      if (built.timedOut || built.spawnError || built.code !== 0) {
+        const r = result(built, 'The Java compiler');
+        if (!r.error && !r.output) r.error = 'The Java compiler failed.';
+        return r;
+      }
+      return result(await runProcess(java, ['-cp', dir, className], { cwd: dir }),
+        'Your program');
+    }
+    if (language === 'sql') {
+      const sqlite = findTool(['sqlite3']);
+      if (!sqlite) {
+        return { ok: false, output: '',
+          error: 'Run is not supported for SQL here — sqlite3 was not found on this Mac.' };
+      }
+      // Fresh in-memory database each run; code arrives on stdin.
+      return result(await runProcess(sqlite,
+        ['-batch', '-header', '-column', ':memory:'],
+        { cwd: dir, input: code.endsWith('\n') ? code : code + '\n' }), 'SQLite');
+    }
+    return { ok: false, output: '',
+      error: 'Run is not supported for ' + String(language || 'that language') + '.' };
+  } finally {
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) { /* noop */ }
+  }
+}
+
+module.exports = { runCode, findTool, javaSource, TIMEOUT_MS, OUTPUT_CAP };

@@ -225,6 +225,20 @@ folder.
   **Duplicate** (button in the cluster, or Cmd+D) copies a box with all
   formatting kept; Cmd+C / Cmd+V copy-pastes a box across pages.
   Demo screenshots regenerate with `node tools/render-textbox-demo.js`.
+- **Code boxes** (1.1): the **Code** tool beside Text places a code box on
+  the page (click, then type). C++, Python, Java, JavaScript, HTML, CSS and
+  SQL get syntax highlighting (own lightweight tokenizer in
+  `renderer/code-box.js`, no bundled library), line numbers, Tab indent,
+  auto-closing brackets and auto-indent. While selected, the zoom-row
+  cluster offers language, size A−/A+, **Copy** and **▶ Run**; drag the ⠿
+  handle to move, the corner to change width. Run shows **Output** under
+  the box: JavaScript runs in a sandboxed worker with a timeout, HTML/CSS
+  preview in place, and Python/C++/Java/SQL use the compilers already on
+  the Mac via `main/code-runner.js` (spawned with an argument array, never
+  a shell; 5s timeout, capped output, clear error when a compiler is
+  missing). Code, language, size, position, width and output persist per
+  page (`page.codeBoxes`), and PNG/PDF export renders the highlighted box
+  with line numbers.
 - **Calligraphy pen** (C): five nibs — Flat, Italic, Brush pen, Chisel
   marker, Pointed flex (picker appears in the toolbar). Flat-style nibs are
   directional (broad across the nib edge, hairline along it), pressure

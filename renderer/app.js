@@ -9,7 +9,7 @@
  'use strict';
   const $ = (id) => document.getElementById(id);
   const PAGE_W = 794, PAGE_H = 1123;
-  const TOOLS = ['pen', 'pencil', 'inkpen', 'calligraphy', 'highlighter', 'eraser', 'text', 'image',
+  const TOOLS = ['pen', 'pencil', 'inkpen', 'calligraphy', 'highlighter', 'eraser', 'text', 'code', 'image',
     'shape-line', 'shape-rect', 'shape-circle', 'shape-triangle',
     'shape-arrow', 'shape-star', 'shape-heart', 'lasso', 'ruler'];
   const INK_COLORS = ['#2B2135', '#C65D7B', '#E03131', '#F08C00', '#E9C46A', '#2F9E44',
@@ -74,6 +74,7 @@
     modalLocked: false,
     zoombox: { on: false, region: { x: 90, y: 320, w: 320, h: 95 }, drawing: null },
     selectedText: null, // {t, page, slot} while a text box is selected
+    selectedCode: null, // {c, page, slot} while a code box is selected
     textClipboard: null, // copied text-box snapshot for Cmd+V paste
   };
 
@@ -2962,17 +2963,23 @@
         const isSelected = (t) => state.selectedText && state.selectedText.t === t;
         const kept = (page.texts || []).filter((t) =>
           String(t.text || '').trim() || isSelected(t));
-        if (kept.length !== (page.texts || []).length) {
+        const isSelectedCode = (c) =>
+          state.selectedCode && state.selectedCode.c === c;
+        const keptCode = (page.codeBoxes || []).filter((c) =>
+          String(c.code || '').trim() || isSelectedCode(c));
+        if (kept.length !== (page.texts || []).length ||
+            keptCode.length !== (page.codeBoxes || []).length) {
           page.texts = kept;
+          page.codeBoxes = keptCode;
           renderOverlay(page, slot);
         }
         // A selected-but-still-empty box is excluded from disk (so
         // closing the app now leaves no invisible box) but kept in
         // memory, so typing into it still saves on the next pass.
-        const toSave = kept.some((t) => !String(t.text || '').trim())
-          ? Object.assign({}, page,
-              { texts: kept.filter((t) => String(t.text || '').trim()) })
-          : page;
+        const toSave = Object.assign({}, page, {
+          texts: kept.filter((t) => String(t.text || '').trim()),
+          codeBoxes: keptCode.filter((c) => String(c.code || '').trim()),
+        });
         await Store.savePage(state.currentBc, state.currentNb.meta.id, toSave);
       }
       setStatus('Saved ' + new Date().toLocaleTimeString('en-US'));
@@ -3702,6 +3709,7 @@
     slot = slot || slotOfIdx(state.currentNb ? state.currentNb.pages.indexOf(page) : 0);
     const ov = slotEls(slot).overlay; ov.innerHTML = '';
     (page.texts || []).forEach((t) => ov.appendChild(makeTextBox(t, page, slot)));
+    (page.codeBoxes || []).forEach((c) => ov.appendChild(makeCodeBox(c, page, slot)));
     (page.images || []).forEach((img) => ov.appendChild(makeImageBox(page, img, slot)));
     (page.stickers || []).forEach((st) => ov.appendChild(makeStickerBox(page, st, slot)));
     if (state.zoombox.on && slot === slotOfIdx(state.currentPageIdx)) {
@@ -3714,6 +3722,10 @@
     (page.texts || []).forEach((t) => {
       const box = ov.querySelector('[data-id="' + t.id + '"] .text-content');
       if (box) t.text = box.innerText;
+    });
+    (page.codeBoxes || []).forEach((c) => {
+      const input = ov.querySelector('.code-box[data-id="' + c.id + '"] .code-input');
+      if (input) c.code = input.value;
     });
   }
   /* ---- text boxes: selection + zoom-row formatting cluster ---- */
@@ -3752,7 +3764,7 @@
     const sel = state.selectedText;
     const group = $('text-format-group'), middle = $('page-tools-group');
     if (group) group.classList.toggle('hidden', !sel);
-    if (middle) middle.classList.toggle('hidden', !!sel);
+    if (middle) middle.classList.toggle('hidden', !!sel || !!state.selectedCode);
     if (!sel) { closeTextSpacing(); syncSwatches(state.color); return; }
     const t = tbNormalize(sel.t);
     const fontSel = $('text-font-select');
@@ -3778,6 +3790,7 @@
     if (btn) { btn.classList.remove('active'); btn.setAttribute('aria-expanded', 'false'); }
   }
   function selectTextBox(t, page, slot) {
+    if (state.selectedCode) deselectCodeBox();
     if (state.selectedText && state.selectedText.t !== t) deselectTextBox();
     const idx = state.currentNb ? state.currentNb.pages.indexOf(page) : -1;
     if (idx >= 0 && idx !== state.currentPageIdx) setActivePage(idx);
@@ -4032,6 +4045,327 @@
         state.selectedText = null; syncTextFormatBar();
       }
       page.texts = page.texts.filter((x) => x.id !== t.id);
+      renderOverlay(page, slot); markDirty();
+    };
+    box.appendChild(del);
+    return box;
+  }
+  /* ---- code boxes (1.1): selection + zoom-row cluster, mirroring
+     the text box (icon-only drag handle, corner resize, cluster on
+     the zoom row while selected, persisted per page) ---- */
+  function cbNormalize(c) {
+    return window.MacNotesCodeBox ? window.MacNotesCodeBox.normalize(c) : c;
+  }
+  function selectedCodeEls() {
+    const sel = state.selectedCode;
+    if (!sel) return {};
+    const box = slotEls(sel.slot).overlay
+      .querySelector('.code-box[data-id="' + sel.c.id + '"]');
+    return { box, input: box ? box.querySelector('.code-input') : null };
+  }
+  function syncCodeFormatBar() {
+    const sel = state.selectedCode;
+    const group = $('code-format-group'), middle = $('page-tools-group');
+    if (group) group.classList.toggle('hidden', !sel);
+    if (middle) middle.classList.toggle('hidden', !!sel || !!state.selectedText);
+    if (!sel) return;
+    const c = cbNormalize(sel.c);
+    const langSel = $('code-language-select');
+    if (langSel) langSel.value = c.language;
+    $('code-size-label').textContent = c.fontSize;
+  }
+  function selectCodeBox(c, page, slot) {
+    if (state.selectedText) deselectTextBox();
+    if (state.selectedCode && state.selectedCode.c !== c) deselectCodeBox();
+    const idx = state.currentNb ? state.currentNb.pages.indexOf(page) : -1;
+    if (idx >= 0 && idx !== state.currentPageIdx) setActivePage(idx);
+    state.selectedCode = { c, page, slot };
+    document.querySelectorAll('.code-box.selected')
+      .forEach((b) => b.classList.remove('selected'));
+    const { box, input } = selectedCodeEls();
+    if (box) box.classList.add('selected');
+    if (input && document.activeElement === document.body) input.focus();
+    syncCodeFormatBar();
+  }
+  function deselectCodeBox() {
+    const sel = state.selectedCode;
+    if (!sel) { syncCodeFormatBar(); return; }
+    state.selectedCode = null;
+    document.querySelectorAll('.code-box.selected')
+      .forEach((b) => b.classList.remove('selected'));
+    // An empty box left behind is removed, like an empty text box.
+    const input = slotEls(sel.slot).overlay
+      .querySelector('.code-box[data-id="' + sel.c.id + '"] .code-input');
+    if (input) sel.c.code = input.value;
+    if (!String(sel.c.code || '').trim() &&
+        (sel.page.codeBoxes || []).some((x) => x.id === sel.c.id)) {
+      sel.page.codeBoxes = sel.page.codeBoxes.filter((x) => x.id !== sel.c.id);
+      renderOverlay(sel.page, sel.slot);
+      markDirty();
+    }
+    syncCodeFormatBar();
+    syncTextFormatBar();
+  }
+  function updateSelectedCode(patch) {
+    const sel = state.selectedCode;
+    if (!sel) return;
+    patch(sel.c);
+    cbNormalize(sel.c);
+    renderOverlay(sel.page, sel.slot);
+    const { box, input } = selectedCodeEls();
+    if (box) box.classList.add('selected');
+    if (input) input.focus();
+    syncCodeFormatBar();
+    markDirty();
+  }
+  function setCodeOutput(c, page, slot, kind, text) {
+    c.outputKind = kind;
+    c.output = text || '';
+    renderOverlay(page, slot);
+    if (state.selectedCode && state.selectedCode.c === c) {
+      const { box } = selectedCodeEls();
+      if (box) box.classList.add('selected');
+      syncCodeFormatBar();
+    }
+    markDirty();
+  }
+  async function runSelectedCode() {
+    const sel = state.selectedCode;
+    if (!sel || !window.MacNotesCodeBox) return;
+    const { c, page, slot } = sel;
+    const { input } = selectedCodeEls();
+    if (input) c.code = input.value;
+    cbNormalize(c);
+    const runBtn = $('code-run-btn');
+    if (runBtn) { runBtn.disabled = true; runBtn.textContent = 'Running…'; }
+    setCodeOutput(c, page, slot, 'ok', 'Running…');
+    try {
+      let res;
+      if (c.language === 'javascript') {
+        res = await window.MacNotesCodeBox.runJavaScript(c.code, 3000);
+      } else if (c.language === 'html') {
+        res = { ok: true, preview: 'preview-html', output: '' };
+      } else if (c.language === 'css') {
+        res = { ok: true, preview: 'preview-css', output: '' };
+      } else if (window.macNotes && window.macNotes.code) {
+        res = await window.macNotes.code.run(
+          { language: c.language, code: c.code });
+      } else {
+        res = { ok: false, output: '',
+          error: 'Running ' + window.MacNotesCodeBox.languageOf(c.language).label +
+            ' needs the MacNotes app.' };
+      }
+      if (res.preview) {
+        setCodeOutput(c, page, slot, res.preview, '');
+      } else {
+        const text = [res.output, res.error].filter(Boolean).join('\n') ||
+          (res.ok ? '(no output)' : 'Something went wrong.');
+        setCodeOutput(c, page, slot, res.ok ? 'ok' : 'error', text);
+      }
+    } catch (e) {
+      setCodeOutput(c, page, slot, 'error', String((e && e.message) || e));
+    } finally {
+      if (runBtn) { runBtn.disabled = false; runBtn.textContent = '▶ Run'; }
+      const els = selectedCodeEls();
+      if (els.input) els.input.focus();
+    }
+  }
+  async function copySelectedCode() {
+    const sel = state.selectedCode;
+    if (!sel) return;
+    const { input } = selectedCodeEls();
+    if (input) sel.c.code = input.value;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(sel.c.code);
+      } else if (window.macNotes && window.macNotes.share) {
+        await window.macNotes.share.copyText(sel.c.code);
+      }
+      toast('Code copied');
+    } catch (e) {
+      toast('Could not copy the code: ' + (e.message || e));
+    }
+    if (input) input.focus();
+  }
+  function wireCodeFormat() {
+    const langSel = $('code-language-select');
+    if (langSel && window.MacNotesCodeBox) {
+      window.MacNotesCodeBox.LANGUAGES.forEach((l) => {
+        const opt = el('option', null, l.label);
+        opt.value = l.id;
+        langSel.appendChild(opt);
+      });
+      langSel.onchange = () =>
+        updateSelectedCode((c) => { c.language = langSel.value; });
+    }
+    const stepSize = (d) => updateSelectedCode((c) => { c.fontSize += d; });
+    $('code-size-down').onclick = () => stepSize(-1);
+    $('code-size-up').onclick = () => stepSize(1);
+    $('code-copy-btn').onclick = () => copySelectedCode();
+    $('code-run-btn').onclick = () => runSelectedCode();
+    // Buttons must not steal the caret from the code being edited.
+    $('code-format-group').addEventListener('pointerdown', (e) => {
+      if (e.target.closest('button')) e.preventDefault();
+    });
+    document.addEventListener('pointerdown', (e) => {
+      if (!state.selectedCode || state.view !== 'notebook') return;
+      if (e.target.closest('#code-format-group,#page-zoom-group,' +
+          '#tool-buttons,.code-box,#stage')) return;
+      deselectCodeBox();
+    });
+    document.addEventListener('keydown', (e) => {
+      if (state.view !== 'notebook' || $('modal-root').children.length) return;
+      if (e.key !== 'Escape' || !state.selectedCode) return;
+      const { input } = selectedCodeEls();
+      deselectCodeBox();
+      if (input) input.blur();
+    });
+  }
+  function makeCodeBox(c, page, slot) {
+    cbNormalize(c);
+    const CB = window.MacNotesCodeBox;
+    const box = el('div', 'code-box');
+    box.style.left = c.x + 'px'; box.style.top = c.y + 'px';
+    box.style.width = c.w + 'px';
+    box.dataset.id = c.id;
+    if (state.selectedCode && state.selectedCode.c === c) {
+      box.classList.add('selected');
+    }
+    const editor = el('div', 'code-editor');
+    const gutter = el('div', 'code-gutter');
+    gutter.style.fontSize = c.fontSize + 'px';
+    const scroll = el('div', 'code-scroll');
+    const highlight = el('pre', 'code-highlight');
+    highlight.style.fontSize = c.fontSize + 'px';
+    highlight.setAttribute('aria-hidden', 'true');
+    const input = el('textarea', 'code-input');
+    input.style.fontSize = c.fontSize + 'px';
+    input.value = c.code || '';
+    input.spellcheck = false;
+    input.setAttribute('aria-label',
+      'Code box (' + (CB ? CB.languageOf(c.language).label : c.language) + ')');
+    input.placeholder = 'Write code here…';
+    const paint = () => {
+      const lines = CB ? CB.lineCount(input.value) : 1;
+      gutter.textContent = Array.from({ length: lines },
+        (_, i) => i + 1).join('\n');
+      highlight.innerHTML = CB
+        ? CB.highlightHtml(input.value, c.language)
+        : '';
+      const h = CB ? CB.boxHeight(Object.assign({}, c, { code: input.value }))
+        : 60;
+      editor.style.height = h + 'px';
+      scroll.style.height = h + 'px';
+      highlight.style.transform =
+        'translateX(' + (-input.scrollLeft) + 'px)';
+    };
+    paint();
+    input.addEventListener('pointerdown', () => selectCodeBox(c, page, slot));
+    input.addEventListener('focus', () => {
+      if (!state.selectedCode || state.selectedCode.c !== c) {
+        selectCodeBox(c, page, slot);
+      }
+    });
+    input.addEventListener('input', () => {
+      c.code = input.value;
+      paint();
+      markDirty();
+    });
+    input.addEventListener('scroll', paint);
+    input.addEventListener('keydown', (e) => {
+      if (!CB) return;
+      const start = input.selectionStart, end = input.selectionEnd;
+      let edit = null;
+      if (e.key === 'Tab') edit = CB.editTab(input.value, start, end, e.shiftKey);
+      else if (e.key === 'Enter') edit = CB.editEnter(input.value, start, end);
+      else if (e.key === 'Backspace') edit = CB.editBackspace(input.value, start, end);
+      else if (e.key.length === 1 && !e.metaKey && !e.ctrlKey) {
+        edit = CB.editAutoClose(input.value, start, end, e.key);
+      }
+      if (!edit) return;
+      e.preventDefault();
+      input.value = edit.value;
+      input.selectionStart = edit.start;
+      input.selectionEnd = edit.end;
+      c.code = input.value;
+      paint();
+      markDirty();
+    });
+    scroll.appendChild(highlight);
+    scroll.appendChild(input);
+    editor.appendChild(gutter);
+    editor.appendChild(scroll);
+    box.appendChild(editor);
+    if (c.outputKind) {
+      const out = el('div', 'code-output' +
+        (c.outputKind === 'error' ? ' error' : ''));
+      out.appendChild(el('div', 'code-output-head', 'Output'));
+      if (c.outputKind === 'preview-html' || c.outputKind === 'preview-css') {
+        const frame = document.createElement('iframe');
+        frame.className = 'code-preview';
+        frame.setAttribute('sandbox', '');
+        frame.title = 'Code preview';
+        frame.srcdoc = c.outputKind === 'preview-html' ? c.code
+          : '<style>' + c.code.replace(/<\/style/gi, '<\\/style') + '</style>' +
+            '<h1>Heading</h1><p>Paragraph text with a <a href="#">link</a>.</p>' +
+            '<button>Button</button><ul><li>One</li><li>Two</li></ul>';
+        out.appendChild(frame);
+      } else {
+        out.appendChild(el('pre', 'code-output-body', c.output || ''));
+      }
+      box.appendChild(out);
+    }
+    const drag = el('span', 'code-drag', '⠿');
+    drag.title = 'Drag to move';
+    drag.addEventListener('pointerdown', (e) => {
+      e.preventDefault(); e.stopPropagation();
+      selectCodeBox(c, page, slot);
+      if (document.activeElement === input) input.blur();
+      const startX = e.clientX, startY = e.clientY, ox = c.x, oy = c.y;
+      const move = (ev) => {
+        c.x = Math.max(0, Math.min(PAGE_W - c.w, ox + (ev.clientX - startX) / state.zoom));
+        c.y = Math.max(0, Math.min(slotPageH(slot) - 40, oy + (ev.clientY - startY) / state.zoom));
+        box.style.left = c.x + 'px'; box.style.top = c.y + 'px';
+      };
+      const up = () => {
+        window.removeEventListener('pointermove', move);
+        window.removeEventListener('pointerup', up);
+        markDirty();
+      };
+      window.addEventListener('pointermove', move);
+      window.addEventListener('pointerup', up);
+    });
+    box.appendChild(drag);
+    const resize = el('span', 'code-resize', '⤡');
+    resize.title = 'Drag to change width';
+    resize.addEventListener('pointerdown', (e) => {
+      e.preventDefault(); e.stopPropagation();
+      selectCodeBox(c, page, slot);
+      if (document.activeElement === input) input.blur();
+      const startX = e.clientX, ow = c.w;
+      const minW = CB ? CB.WIDTH_MIN : 220;
+      const move = (ev) => {
+        c.w = Math.round(Math.max(minW,
+          Math.min(PAGE_W - c.x, ow + (ev.clientX - startX) / state.zoom)));
+        box.style.width = c.w + 'px';
+      };
+      const up = () => {
+        window.removeEventListener('pointermove', move);
+        window.removeEventListener('pointerup', up);
+        markDirty();
+      };
+      window.addEventListener('pointermove', move);
+      window.addEventListener('pointerup', up);
+    });
+    box.appendChild(resize);
+    const del = el('button', 'box-del', '×');
+    del.title = 'Delete code box';
+    del.onclick = (e) => {
+      e.stopPropagation();
+      if (state.selectedCode && state.selectedCode.c === c) {
+        state.selectedCode = null; syncCodeFormatBar(); syncTextFormatBar();
+      }
+      page.codeBoxes = page.codeBoxes.filter((x) => x.id !== c.id);
       renderOverlay(page, slot); markDirty();
     };
     box.appendChild(del);
@@ -4519,18 +4853,20 @@
   /* ---------------- toolbar ---------------- */
   function setTool(tool) {
     if (tool !== 'text' && state.selectedText) deselectTextBox();
+    if (tool !== 'code' && state.selectedCode) deselectCodeBox();
     state.tool = tool;
     const nibGroup = $('nib-group');
     if (nibGroup) nibGroup.classList.toggle('hidden', tool !== 'calligraphy');
     document.querySelectorAll('#tool-buttons [data-tool]').forEach((b) =>
       b.classList.toggle('active', b.dataset.tool === tool));
     [state.engine, state.engineR].forEach((eng) => {
-      if (eng) eng.setTool(tool === 'text' || tool === 'image' ? 'pen' : tool);
+      if (eng) eng.setTool(tool === 'text' || tool === 'code' || tool === 'image' ? 'pen' : tool);
     });
     ['l', 'r'].forEach((slot) => {
       const els = slotEls(slot);
-      els.draw.style.pointerEvents = (tool === 'text' || tool === 'image') ? 'none' : 'auto';
-      els.overlay.style.pointerEvents = (tool === 'text' || tool === 'image') ? 'auto' : 'none';
+      const overlayTool = tool === 'text' || tool === 'code' || tool === 'image';
+      els.draw.style.pointerEvents = overlayTool ? 'none' : 'auto';
+      els.overlay.style.pointerEvents = overlayTool ? 'auto' : 'none';
     });
   }
   /* ---------------- clipboard paste ----------------
@@ -4646,6 +4982,7 @@
         }
         setTool(tool);
         if (tool === 'text') toast('Click the page to add a text box');
+        if (tool === 'code') toast('Click the page to add a code box');
       };
     });
     const colors = $('color-swatches');
@@ -4705,20 +5042,22 @@
       applyZoom();
     }, { passive: false });
     wireTextFormat();
+    wireCodeFormat();
     ['l', 'r'].forEach((slot) => {
       const els = slotEls(slot);
       // One click with the Text tool places a text box and starts
       // typing; clicking an existing box edits it (handled there).
       els.wrap.addEventListener('pointerdown', (e) => {
         if (!state.currentNb) return;
-        if (e.target.closest('.text-box')) return;
+        if (e.target.closest('.text-box,.code-box')) return;
         // Clicking the page outside a selected box deselects it
         // (zoom row returns to normal); the next click places a
         // new box.
         if (state.selectedText) { deselectTextBox(); return; }
-        if (state.tool !== 'text') return;
+        if (state.selectedCode) { deselectCodeBox(); return; }
+        if (state.tool !== 'text' && state.tool !== 'code') return;
         if (e.target.closest('.img-box,.sticker-box,.zoom-region')) {
-          deselectTextBox(); return;
+          deselectTextBox(); deselectCodeBox(); return;
         }
         const idx = slotIdx(slot);
         const page = state.currentNb.pages[idx]; if (!page) return;
@@ -4728,6 +5067,23 @@
         let x = (e.clientX - r.left) / state.zoom;
         const y = Math.max(8, Math.min(slotPageH(slot) - 60, (e.clientY - r.top) / state.zoom));
         x = Math.max(8, x);
+        if (state.tool === 'code') {
+          let cw = Math.min(440, PAGE_W - 8 - x);
+          if (cw < 220) { x = PAGE_W - 228; cw = 220; }
+          page.codeBoxes = page.codeBoxes || [];
+          const c = window.MacNotesCodeBox
+            ? window.MacNotesCodeBox.defaults(x, y)
+            : { x, y, w: 440, code: '', language: 'cpp', fontSize: 13 };
+          c.id = crypto.randomUUID(); c.w = Math.round(cw);
+          page.codeBoxes.push(c);
+          renderOverlay(page, slot);
+          selectCodeBox(c, page, slot);
+          const input = els.overlay
+            .querySelector('.code-box[data-id="' + c.id + '"] .code-input');
+          if (input) input.focus();
+          markDirty();
+          return;
+        }
         let w = Math.min(300, PAGE_W - 8 - x);
         if (w < 140) { x = PAGE_W - 148; w = 140; }
         page.texts = page.texts || [];
@@ -4744,7 +5100,9 @@
       });
     });
     $('stage').addEventListener('pointerdown', (e) => {
-      if (e.target === $('stage') || e.target === $('page-row')) deselectTextBox();
+      if (e.target === $('stage') || e.target === $('page-row')) {
+        deselectTextBox(); deselectCodeBox();
+      }
     });
     // Click page edges to flip (only with pen-like tools, near the very edge).
     $('stage').addEventListener('pointerdown', (e) => {
@@ -4981,6 +5339,9 @@
     if (window.MacNotesTextBox) {
       await window.MacNotesTextBox.ensureFontsLoaded(page.texts || []);
       for (const t of page.texts || []) window.MacNotesTextBox.drawTextBox(ctx, t);
+    }
+    if (window.MacNotesCodeBox) {
+      for (const c of page.codeBoxes || []) window.MacNotesCodeBox.drawCodeBox(ctx, c);
     }
     ctx.restore();
     if (opts && opts.footer) drawExportFooter(ctx, opts.footerName, pageH);
