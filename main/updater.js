@@ -67,6 +67,12 @@ function parseVersion(input) {
   };
 }
 
+/* User-facing version: one number after the dot (1.1), even when the
+   internal semver carries a folded-fix patch (1.1.1). */
+function displayVersion(v) {
+  return typeof v === 'string' ? v.replace(/^(\d+\.\d+)\.\d+.*$/, '$1') : v;
+}
+
 // -1 / 0 / 1, or null when either side is unparseable.
 // A prerelease sorts before the release it precedes (1.0.0-beta < 1.0.0).
 function compareVersions(a, b) {
@@ -200,7 +206,7 @@ function interpretRelease(release, currentVersion, arch) {
   const base = {
     currentVersion,
     latestVersion,
-    releaseName: typeof release.name === 'string' && release.name ? release.name : 'MacNotes ' + latestVersion,
+    releaseName: typeof release.name === 'string' && release.name ? release.name : 'MacNotes ' + displayVersion(latestVersion),
     notes: notesSnippet(release.body),
     publishedAt: release.published_at || null,
     checkedAt: new Date().toISOString(),
@@ -928,7 +934,7 @@ async function performDeltaUpdate(opts) {
     progress({ stage: 'extracting', message: 'Unpacking the changed files…' });
     const extractDir = path.join(workDir, 'extracted');
     await unzipArchive({ zipPath, destDir: extractDir, execFileImpl, platform });
-    progress({ stage: 'installing', message: 'Installing MacNotes ' + check.latestVersion + ' (changed files only)…' });
+    progress({ stage: 'installing', message: 'Installing MacNotes ' + displayVersion(check.latestVersion) + ' (changed files only)…' });
     const backupDir = path.join(userDataDir,
       '.update-backup-' + timestampSuffix() + '-' + check.latestVersion);
     const result = await applyDelta({
@@ -977,7 +983,7 @@ async function performUpdate(opts) {
   }
   if (!check.asset) {
     throw new UpdateError('no-asset',
-      'MacNotes ' + check.latestVersion + ' is available, but that release has no ' +
+      'MacNotes ' + displayVersion(check.latestVersion) + ' is available, but that release has no ' +
       'downloadable macOS zip, so it cannot be installed from inside the app.');
   }
   const progress = (p) => { if (onProgress) onProgress(p); };
@@ -1002,7 +1008,7 @@ async function performUpdate(opts) {
 
     // Downloaded user music lives in userData, outside the bundle,
     // so the swap never touches it.
-    progress({ stage: 'installing', message: 'Installing MacNotes ' + check.latestVersion + '…' });
+    progress({ stage: 'installing', message: 'Installing MacNotes ' + displayVersion(check.latestVersion) + '…' });
     const { installedPath, backupPath } = await stageAndSwap({
       currentAppPath, newAppPath, copyImpl,
     });
