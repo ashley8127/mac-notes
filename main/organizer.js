@@ -454,12 +454,24 @@ const DEFAULT_STUDY_PREFS = {
 
 /* Default subject colours, assigned in order when a subject has none
    (including subjects migrated from the old categories-only prefs). */
-const SUBJECT_COLORS = ['#E56B9F', '#7C6BD9', '#3FA7A3', '#E8A13D',
+const SUBJECT_COLORS = [
+  '#F4A7C3', '#A8D8C8', '#B7C9F2', '#F7D6A0',
+  '#D3B8E8', '#F2B8A0', '#9FD8D2', '#F6E3A1',
+  '#F9C6D8', '#F2C4CE', '#E8B8D8', '#C3B2E8',
+  '#C9D6F2', '#A9D3E8', '#B8E0D2', '#CDEAC0',
+  '#D8E6B8', '#EAF2A0', '#EFC3A0', '#F7B7C8',
+];
+/* 1.1 defaults: a subject still carrying one migrates to the pastel
+   colour in the same slot; custom-picked colours are untouched. */
+const LEGACY_SUBJECT_COLORS = ['#E56B9F', '#7C6BD9', '#3FA7A3', '#E8A13D',
   '#5B8DEF', '#D95F5F', '#6BAE5F', '#B45FD9'];
 function cleanSubjectColor(value, idx) {
-  const v = String(value == null ? '' : value).trim();
-  return /^#[0-9a-fA-F]{6}$/.test(v) ? v.toUpperCase()
-    : SUBJECT_COLORS[(idx || 0) % SUBJECT_COLORS.length];
+  const v = String(value == null ? '' : value).trim().toUpperCase();
+  if (!/^#[0-9A-F]{6}$/.test(v)) {
+    return SUBJECT_COLORS[(idx || 0) % SUBJECT_COLORS.length];
+  }
+  const legacy = LEGACY_SUBJECT_COLORS.indexOf(v);
+  return legacy >= 0 ? SUBJECT_COLORS[legacy] : v;
 }
 function cleanWeeklyGoalHours(value) {
   const n = Number(value);

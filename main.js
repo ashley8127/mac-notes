@@ -422,7 +422,7 @@ async function installUpdateInner() {
   if (!lastUpdateCheck || (!lastUpdateCheck.asset && !lastUpdateCheck.delta)) {
     return {
       status: 'error', code: 'no-asset',
-      message: 'MacNotes ' + fresh.latestVersion + ' is available, but that release has no ' +
+      message: 'MacNotes ' + Updater.displayVersion(fresh.latestVersion) + ' is available, but that release has no ' +
         'downloadable macOS zip, so it cannot be installed from inside the app.',
       latestVersion: fresh.latestVersion,
     };
