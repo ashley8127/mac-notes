@@ -81,11 +81,14 @@
   var canvas = null, ctx = null, cb = {};
   var data = { bookcases: [], notebooksByBc: {}, pinNotes: [], remindCount: 0,
     musicPlaying: false, flashcardCount: 0, exams: [], timerRunning: false,
-    season: 'default', decorations: [], weather: null };
+    season: 'default', decorations: [], decorState: null, weather: null };
   var hover = null;          // hovered hit-zone
   var pop = null;            // {id, start} click bounce
   var sparkles = [];         // click sparkle particles
   var decorHighlight = null; // {id, start} temporary pulse round a badge decor
+  var catMode = null;        // {kind:'play'|'nap-cushion'|'nap-rug', start} decor cat visit
+  var waterFx = null;        // {id, start} droplet splash after watering a plant
+  var wallArtImg = null, wallArtSrc = null; // owner's framed photo, decoded
   var dropZone = null;       // zone highlighted during PDF drag
   var focusIdx = -1;         // keyboard-focused zone index
   var visible = true, rafId = 0, lastDraw = 0;
@@ -406,8 +409,60 @@
              spines: spines, plus: plus, freeAreas: freeAreas };
   }
 
+  var DECOR_TIPS = {
+    'sprout': 'Sprout — click to water', 'monstera': 'Monstera — click to water',
+    'hanging-plant': 'Hanging plant — click to water',
+    'wall-art': 'Framed picture — click to view or change the photo',
+    'pink-lamp-shade': 'Lamp shade — click to toggle the glow',
+    'fairy-lights': 'Fairy lights — click to toggle the glow',
+    'window-garland': 'Window garland — click to toggle the glow',
+    'sun-catcher': 'Sun-catcher — click to toggle the glow',
+    'cat-toy': 'Yarn ball — click to play with the cat',
+    'star-cushion': 'Star cushion — click and the cat naps here',
+    'star-rug': 'Star rug — click and the cat naps here',
+    'book-stack': 'Book stack — open your most recent notebook',
+    'trophy': 'Trophy — your study stats'
+  };
+  /* Tight click rects per decor (smaller than the highlight rects):
+     garland only its top/side strands, rug only its front strip, so
+     the window weather, shelves and sofa keep their clicks. */
+  var DECOR_HITS = {
+    'cat-toy': [[320, 278, 28, 18]],
+    'sun-catcher': [[421, 80, 25, 16]],
+    'wall-art': [[365, 117, 26, 32]],
+    'hanging-plant': [[1, 12, 20, 34]],
+    'fairy-lights': [[118, 26, 216, 14]],
+    'window-garland': [[388, 18, 92, 10], [387, 28, 7, 80], [473, 28, 7, 80]],
+    'pink-lamp-shade': [[327, 148, 38, 30]],
+    'sprout': [[109, 229, 20, 25]],
+    'monstera': [[312, 238, 36, 54]],
+    'book-stack': [[429, 257, 38, 35]],
+    'trophy': [[197, 251, 22, 22]],
+    'star-cushion': [[145, 241, 30, 30]],
+    'star-rug': [[142, 284, 166, 13]]
+  };
+  function decorClicked(id) {
+    var now = performance.now();
+    if (id === 'cat-toy') catMode = { kind: 'play', start: now };
+    else if (id === 'star-cushion' || id === 'star-rug') {
+      var kind = id === 'star-cushion' ? 'nap-cushion' : 'nap-rug';
+      catMode = (catMode && catMode.kind === kind) ? null : { kind: kind, start: now };
+    } else if (id === 'sprout' || id === 'monstera' || id === 'hanging-plant') {
+      waterFx = { id: id, start: now };
+    }
+    if (cb.onDecor) cb.onDecor(id);
+    if (ctx) drawScene(now, new Date());
+  }
   function buildZones() {
     zones = [];
+    Object.keys(DECOR_HITS).forEach(function (id) {
+      if (!hasItem(id)) return;
+      DECOR_HITS[id].forEach(function (r) {
+        zones.push({ id: 'decor:' + id, kind: 'decor', decor: id,
+          x: r[0], y: r[1], w: r[2], h: r[3], tip: DECOR_TIPS[id] || 'Decoration',
+          action: function () { decorClicked(id); } });
+      });
+    });
     bookcaseCells().forEach(function (cell) {
       if (cell.empty) {
         zones.push({ id: 'create-first', x: cell.x + 32, y: cell.y + 96, w: cell.w - 64, h: 20,
@@ -1396,6 +1451,7 @@
     // stepped flicker glow (stronger in the evening)
     var flicker = [0, 0.04, -0.02, 0.06, 0, -0.03][step % 6];
     var base = P.glow + flicker;
+    if (hasItem('pink-lamp-shade')) base *= glowOn('pink-lamp-shade') ? 1.25 : 0.2;
     [[52, 0.03], [44, 0.04], [36, 0.05], [28, 0.07], [20, 0.09], [13, 0.12]].forEach(function (g) {
       ctx.globalAlpha = Math.max(0, base * g[1] / 0.28 * 0.28);
       circle(cx, 164, g[0], '#FFDF9E');
@@ -1552,13 +1608,14 @@
     R(pxp, py - 9, 10, 2, '#8FB8DC');
   }
 
-  function drawCat(step, now) {
-    // Decorative only: curled asleep on the sofa's right cushion,
-    // breathing gently with an occasional tail flick and floating
-    // Zzz. No hit zone, no petting/feeding (owner: cat stays as
-    // room decoration, the care mode is removed).
+  function drawCat(step, now, at) {
+    // Normally curled asleep on the sofa's right cushion, breathing
+    // gently with floating Zzz. Clicking the yarn/cushion/rug decor
+    // sends her visiting instead (catMode): awake and batting the
+    // yarn, or napping on the cushion/rug (at = {x, y, awake}).
     var breathe = (step % 8 < 4) ? 0 : -1;
-    var cx = 286, cy = 261 + breathe;
+    var cx = at ? at.x : 286, cy = (at ? at.y : 261) + breathe;
+    var awake = !!(at && at.awake);
     var fur = '#F2B183', furDark = '#DE8F57', furDeep = '#C4743F', cream = '#FDEBD8';
     ellipse(cx + 2, cy + 11, 20, 3, 'rgba(60,40,90,0.35)'); // shadow on cushion
     // tail wrapping around, tip flicks now and then
@@ -1586,8 +1643,9 @@
       R(sx, cy - 4, 2, 5, furDark); R(sx + 1, cy - 4, 1, 5, furDeep);
     });
     R(cx - 16, cy - 9, 1, 3, furDark); R(cx - 12, cy - 10, 1, 3, furDark);
-    // closed sleeping eyes + nose + whiskers
-    R(cx - 18, cy - 1, 4, 1, '#8A5A3B'); R(cx - 11, cy - 1, 4, 1, '#8A5A3B');
+    // eyes (closed asleep, open dots while playing) + nose + whiskers
+    if (awake) { circle(cx - 16, cy - 1, 1, '#4A2E1B'); circle(cx - 9, cy - 1, 1, '#4A2E1B'); }
+    else { R(cx - 18, cy - 1, 4, 1, '#8A5A3B'); R(cx - 11, cy - 1, 4, 1, '#8A5A3B'); }
     px(cx - 14, cy + 2, '#C65D7B');
     R(cx - 15, cy + 4, 3, 1, 'rgba(138,90,59,0.7)');
     ellipse(cx - 20, cy + 3, 3, 2, 'rgba(232,140,160,0.55)'); // soft blush
@@ -1597,8 +1655,13 @@
     ellipse(cx + 4, cy + 10, 5, 2, fur);
     px(cx - 9, cy + 9, furDeep); px(cx - 6, cy + 9, furDeep);
     px(cx + 3, cy + 10, furDeep); px(cx + 6, cy + 10, furDeep);
-    // floating Zzz
-    for (var z = 0; z < 2; z++) {
+    if (awake) { // batting paw toward the yarn
+      var bat = (step % 4 < 2) ? 0 : -3;
+      line(cx + 16, cy + 8, cx + 27, cy + 10 + bat, fur, 3);
+      circle(cx + 28, cy + 10 + bat, 2, cream);
+    }
+    // floating Zzz (not while playing)
+    for (var z = 0; z < (awake ? 0 : 2); z++) {
       var zt = (step + z * 4) % 8;
       ctx.globalAlpha = 0.9 - zt * 0.1;
       drawText('z', cx - 6 + zt, cy - 18 - zt * 2, isDark() ? '#C9BEE8' : '#7E5FA8',
@@ -1669,7 +1732,25 @@
     R(228, 270, 2, 9, '#D9B98F');
     R(217, 273, 8, 1, '#C9A9B8'); R(217, 276, 8, 1, '#C9A9B8');
     R(233, 273, 8, 1, '#C9A9B8'); R(233, 276, 8, 1, '#C9A9B8');
-    drawCat(step, now);
+    if (!catMode) drawCat(step, now);
+  }
+
+  /* The cat visiting a decor spot (yarn play / cushion & rug naps),
+     drawn over the floor decor. Play lasts ~4.5s, then she returns
+     to the sofa; naps stay until the spot is clicked again. */
+  function drawVisitingCat(step, now) {
+    if (!catMode) return;
+    if (catMode.kind === 'play') {
+      var age = now - catMode.start;
+      if (age > 4500) { catMode = null; return; }
+      var hop = -Math.round(Math.abs(Math.sin(age / 280)) * 5);
+      drawCat(step, now, { x: 292, y: 272 + hop, awake: true });
+      if (step % 4 < 2) { star4(318, 262, '#F5C86B'); star4(306, 254, '#F3C6D3'); }
+    } else if (catMode.kind === 'nap-cushion' && hasItem('star-cushion')) {
+      drawCat(step, now, { x: 160, y: 250 });
+    } else if (catMode.kind === 'nap-rug' && hasItem('star-rug')) {
+      drawCat(step, now, { x: 224, y: 278 });
+    } else catMode = null;
   }
 
   function drawTable(P, step) {
@@ -2082,6 +2163,30 @@
   function hasItem(id) {
     return Array.isArray(data.decorations) && data.decorations.indexOf(id) >= 0;
   }
+  function glowOn(id) {
+    var g = data.decorState && data.decorState.glow;
+    if (g && typeof g[id] === 'boolean') return g[id];
+    return id === 'fairy-lights' || id === 'pink-lamp-shade';
+  }
+  /* Growth stage 0..3 from distinct watering days (main/wellness). */
+  function plantStage(id) {
+    var pl = data.decorState && data.decorState.plants &&
+      data.decorState.plants[id];
+    return Math.min(3, Math.max(0, (pl && pl.growth) || 0));
+  }
+  function drawWaterFx(now) {
+    if (!waterFx) return;
+    var age = now - waterFx.start, rect = DECOR_RECTS[waterFx.id];
+    if (!rect || age > 1300) { waterFx = null; return; }
+    var cx = rect[0] + rect[2] / 2;
+    for (var i = 0; i < 7; i++) {
+      var t = ((age / 1300) + i / 7) % 1;
+      var dx = ((i * 37) % 17) - 8;
+      ctx.globalAlpha = 1 - t;
+      R(cx + dx, rect[1] - 6 + t * (rect[3] * 0.55), 2, 3, '#7FB8E8');
+    }
+    ctx.globalAlpha = 1;
+  }
   /* Known room rect per badge decor (mirrors the draw code below), so
      a NEW badge click can pulse exactly where its item sits. */
   var DECOR_RECTS = {
@@ -2114,21 +2219,32 @@
         var y = Math.round(34 + Math.sin(t * Math.PI * 3) * 3);
         px(x, y, isDark() ? '#8A7BA8' : '#C98CA3');
         if ((x - 118) % 16 === 0) {
-          var tw = ((step + x) % 4 < 2);
-          circle(x, y + 3, tw ? 2 : 1, cols[((x - 118) / 16) % cols.length]);
-          if (isDark() && tw) { ctx.globalAlpha = 0.25; circle(x, y + 3, 4, '#FFE9BE'); ctx.globalAlpha = 1; }
+          var lit = glowOn('fairy-lights');
+          var tw = lit && ((step + x) % 4 < 2);
+          circle(x, y + 3, tw ? 2 : 1,
+            lit ? cols[((x - 118) / 16) % cols.length] : '#B9A8B4');
+          if (lit && tw) { ctx.globalAlpha = isDark() ? 0.3 : 0.18; circle(x, y + 3, 4, '#FFE9BE'); ctx.globalAlpha = 1; }
         }
       }
     }
     if (hasItem('window-garland')) {
       var gcols = ['#E88CA0', '#F5C86B', '#A8DFCF', '#CEB5D4'];
+      var garlandLit = glowOn('window-garland');
       for (var gx = 392; gx <= 474; gx += 6) {
         var gy = 24 + Math.round(Math.sin((gx - 392) / 82 * Math.PI) * 5);
+        if (garlandLit && (step + gx) % 4 < 2) {
+          ctx.globalAlpha = 0.28; circle(gx, gy, 4, '#FFE9BE'); ctx.globalAlpha = 1;
+        }
         circle(gx, gy, 2, gcols[((gx - 392) / 6) % gcols.length]);
         px(gx, gy + 3, '#63996B');
       }
       [390, 476].forEach(function (sx) {
-        for (var sy = 28; sy <= 104; sy += 8) circle(sx, sy, 2, gcols[(sy / 8) % gcols.length]);
+        for (var sy = 28; sy <= 104; sy += 8) {
+          if (garlandLit && (step + sy) % 4 < 2) {
+            ctx.globalAlpha = 0.28; circle(sx, sy, 4, '#FFE9BE'); ctx.globalAlpha = 1;
+          }
+          circle(sx, sy, 2, gcols[(sy / 8) % gcols.length]);
+        }
       });
     }
     if (hasItem('sun-catcher')) {
@@ -2142,27 +2258,48 @@
         }
       });
       R(421, 92, 25, 2, '#FFF3E2');
+      if (glowOn('sun-catcher')) {
+        ctx.globalAlpha = 0.22; circle(433, 90, 15, '#FFE9BE'); ctx.globalAlpha = 1;
+        if (step % 4 < 2) { star4(420, 82, '#F5C86B'); star4(447, 86, '#F3C6D3'); }
+        else { star4(446, 78, '#A8DFCF'); star4(422, 94, '#B7D4EE'); }
+      }
     }
     if (hasItem('wall-art')) {
       var x = 366, y = 118;
       R(x, y, 24, 30, P.woodDark); R(x + 2, y + 2, 20, 26, '#FFF9F0');
+      if (wallArtImg && wallArtImg.complete && wallArtImg.naturalWidth) {
+        // owner's own photo, centre-cropped into the frame
+        var iw = wallArtImg.naturalWidth, ih = wallArtImg.naturalHeight;
+        var scale = Math.max(20 / iw, 26 / ih);
+        var sw = 20 / scale, sh = 26 / scale;
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(wallArtImg, (iw - sw) / 2, (ih - sh) / 2, sw, sh,
+          (x + 2) * SS, (y + 2) * SS, 20 * SS, 26 * SS);
+        ctx.imageSmoothingEnabled = true;
+      } else {
       circle(x + 16, y + 9, 3, '#F5C86B');
       for (var hx = 0; hx < 20; hx++) {
         var hh = 5 + Math.round(Math.abs(Math.sin(hx / 4.5)) * 6);
         R(x + 2 + hx, y + 28 - hh, 1, hh, hx % 2 ? '#7FAE86' : '#9CC49A');
       }
       px(x + 6, y + 8, '#E88CA0'); R(x + 5, y + 9, 3, 3, '#E88CA0');
+      }
     }
     if (hasItem('hanging-plant')) {
       line(10, 0, 6, 18, P.woodDark); line(10, 0, 14, 18, P.woodDark);
       R(3, 18, 15, 4, '#CEB5D4'); outline(3, 18, 15, 4, '#A98BC0');
       for (var r = 0; r < 8; r++) R(4 + Math.floor(r / 4), 22 + r, 13 - Math.floor(r / 2), 1, '#B79CC4');
       var sway = (step % 6 < 3) ? 0 : 1;
+      var hStage = plantStage('hanging-plant');
       [[4, 34], [8, 40], [13, 36], [16, 31]].forEach(function (v, i) {
-        line(10, 20, v[0] + sway, v[1], '#63996B');
-        ellipse(v[0] + sway, v[1] + 2, 3, 2, i % 2 ? '#7FB27E' : '#8FC48E');
+        var vy = v[1] + hStage * 3;
+        line(10, 20, v[0] + sway, vy, '#63996B');
+        ellipse(v[0] + sway, vy + 2, 3, 2, i % 2 ? '#7FB27E' : '#8FC48E');
+        if (hStage >= 2) ellipse(v[0] + sway, Math.round((20 + vy) / 2), 2, 2, '#8FC48E');
       });
-      ellipse(10, 15, 6, 4, '#7FB27E'); ellipse(6, 17, 4, 3, '#63996B');
+      ellipse(10, 15 - hStage, 6 + hStage, 4, '#7FB27E'); ellipse(6, 17, 4, 3, '#63996B');
+      if (hStage >= 1) ellipse(14, 14 - hStage, 4, 3, '#8FC48E');
+      if (hStage >= 3) { px(7, 10, '#F3C6D3'); px(13, 9, '#F5C86B'); }
     }
   }
   function drawUnlockedFloor(P, step) {
@@ -2177,30 +2314,48 @@
       R(112, 242, 13, 4, '#CE7E90'); outline(112, 242, 13, 4, '#9E5568');
       R(114, 246, 9, 6, '#B56576');
       var sway2 = (step % 6 < 3) ? 0 : 1;
-      line(118, 242, 118 + sway2, 234, '#4E7A52', 2);
-      ellipse(114 + sway2, 233, 4, 2, '#7FB27E');
-      ellipse(122 + sway2, 231, 4, 2, '#8FC48E');
+      var sStage = plantStage('sprout');
+      var topY = 234 - sStage * 4;
+      line(118, 242, 118 + sway2, topY, '#4E7A52', 2);
+      ellipse(114 + sway2, topY - 1, 4 + sStage, 2, '#7FB27E');
+      ellipse(122 + sway2, topY - 3, 4 + sStage, 2, '#8FC48E');
+      if (sStage >= 1) ellipse(113 + sway2, topY + 5, 3, 2, '#63996B');
+      if (sStage >= 2) ellipse(123 + sway2, topY + 4, 3, 2, '#7FB27E');
+      if (sStage >= 3) { circle(118 + sway2, topY - 6, 3, '#F3C6D3'); px(118 + sway2, topY - 6, '#F5C86B'); }
     }
     if (hasItem('monstera')) {
       ellipse(329, 292, 17, 3, 'rgba(90,45,30,0.28)');
       R(318, 272, 23, 5, '#8B7BC0'); outline(318, 272, 23, 5, '#6C5B9E');
       for (var r2 = 0; r2 < 15; r2++) R(319 + Math.floor(r2 / 5), 277 + r2, 21 - Math.floor(r2 / 3), 1, '#7E6BB0');
       var sway3 = (step % 8 < 4) ? 0 : 1;
-      [[317, 252], [325, 242], [335, 246], [341, 258], [329, 256]].forEach(function (leaf, i) {
-        line(329, 274, leaf[0] + sway3, leaf[1] + 6, '#4E7A52');
-        ellipse(leaf[0] + sway3, leaf[1], 7, 5, i % 2 ? '#63996B' : '#5B8A5E');
-        px(leaf[0] - 3 + sway3, leaf[1], '#F9E3EC'); px(leaf[0] + 3 + sway3, leaf[1] - 2, '#F9E3EC');
+      var mStage = plantStage('monstera');
+      var leaves = [[317, 252], [325, 242], [335, 246], [341, 258], [329, 256]];
+      if (mStage >= 1) leaves.push([320, 240]);
+      if (mStage >= 2) leaves.push([338, 238]);
+      if (mStage >= 3) leaves.push([329, 232]);
+      leaves.forEach(function (leaf, i) {
+        var ly = leaf[1] - mStage;
+        line(329, 274, leaf[0] + sway3, ly + 6, '#4E7A52');
+        ellipse(leaf[0] + sway3, ly, 7 + mStage, 5, i % 2 ? '#63996B' : '#5B8A5E');
+        px(leaf[0] - 3 + sway3, ly, '#F9E3EC'); px(leaf[0] + 3 + sway3, ly - 2, '#F9E3EC');
       });
     }
     if (hasItem('pink-lamp-shade')) {
       var cx = 346;
+      var lampLit = glowOn('pink-lamp-shade');
+      if (lampLit) {
+        ctx.globalAlpha = isDark() ? 0.3 : 0.16;
+        circle(cx, 164, 30, '#FFD9E4'); ctx.globalAlpha = 1;
+      }
       for (var r3 = 0; r3 < 24; r3++) {
         var half = 9 + Math.floor(r3 * 0.42);
         R(cx - half, 150 + r3, half * 2, 1,
-          r3 < 3 ? '#FBDCE6' : (r3 % 6 === 5 ? '#E88CA0' : '#F3C6D3'));
+          lampLit
+            ? (r3 < 3 ? '#FBDCE6' : (r3 % 6 === 5 ? '#E88CA0' : '#F3C6D3'))
+            : (r3 < 3 ? '#E3D5DA' : (r3 % 6 === 5 ? '#B79CA6' : '#CDB9C2')));
       }
-      R(cx - 19, 173, 38, 2, '#C65D7B');
-      circle(cx, 177, 3, '#F3C6D3');
+      R(cx - 19, 173, 38, 2, lampLit ? '#C65D7B' : '#9E7E8A');
+      circle(cx, 177, 3, lampLit ? '#F3C6D3' : '#CDB9C2');
     }
     if (hasItem('book-stack')) {
       ellipse(448, 290, 24, 3, 'rgba(90,45,30,0.25)');
@@ -2211,11 +2366,13 @@
       px(450, 258, '#C65D7B'); R(449, 259, 3, 2, '#C65D7B');
     }
     if (hasItem('cat-toy')) {
-      var bounce = (step % 8 < 4) ? 0 : -1;
-      circle(328, 286 + bounce, 6, '#E88CA0');
-      line(323, 283 + bounce, 333, 289 + bounce, '#C65D7B');
-      line(333, 283 + bounce, 323, 289 + bounce, '#C65D7B');
-      line(334, 290, 344, 293, '#C65D7B'); px(345, 293, '#E88CA0');
+      var playing = catMode && catMode.kind === 'play';
+      var bounce = playing ? -Math.abs((step % 4) - 1) : ((step % 8 < 4) ? 0 : -1);
+      var roll = playing ? ((step % 6 < 3) ? 3 : -2) : 0;
+      circle(328 + roll, 286 + bounce, 6, '#E88CA0');
+      line(323 + roll, 283 + bounce, 333 + roll, 289 + bounce, '#C65D7B');
+      line(333 + roll, 283 + bounce, 323 + roll, 289 + bounce, '#C65D7B');
+      line(334 + roll, 290, 344, 293, '#C65D7B'); px(345, 293, '#E88CA0');
     }
     if (hasItem('star-cushion')) {
       var scx = 176 + SOFA_DX, scy = 256;
@@ -2271,6 +2428,8 @@
     ctx.restore();
     drawSeasonFall(step, now);
     drawUnlockedFloor(P, step);
+    drawVisitingCat(step, now);
+    drawWaterFx(now);
     drawHighlightRing(now);
     // click sparkles
     sparkles = sparkles.filter(function (s) { return now - s.start < 520; });
@@ -2421,6 +2580,18 @@
       if (typeof d.timerRunning === 'boolean') data.timerRunning = d.timerRunning;
       if (d.season) data.season = d.season;
       if (Array.isArray(d.decorations)) data.decorations = d.decorations;
+      if ('decorState' in d) {
+        data.decorState = d.decorState || null;
+        var src = data.decorState && data.decorState.wallArt;
+        if (src !== wallArtSrc) {
+          wallArtSrc = src || null; wallArtImg = null;
+          if (src && typeof Image !== 'undefined') {
+            wallArtImg = new Image();
+            wallArtImg.onload = function () { if (ctx) drawScene(performance.now(), new Date()); };
+            wallArtImg.src = src;
+          }
+        }
+      }
       if ('weather' in d) data.weather = d.weather || null;
       buildZones();
       if (ctx) drawScene(performance.now(), new Date());

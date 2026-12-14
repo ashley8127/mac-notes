@@ -110,6 +110,11 @@ contextBridge.exposeInMainWorld('macNotes', {
     moodMonth: (yyyyMm) => ipcRenderer.invoke('wellness:mood-month', yyyyMm),
     dismissMoodPrompt: () => ipcRenderer.invoke('wellness:dismiss-mood-prompt'),
     markBadgeSeen: (badgeId) => ipcRenderer.invoke('wellness:mark-badge-seen', badgeId),
+    setDecorStored: (decorId, stored) => ipcRenderer.invoke('wellness:set-decor-stored', decorId, stored),
+    toggleDecorGlow: (decorId) => ipcRenderer.invoke('wellness:toggle-decor-glow', decorId),
+    waterPlant: (decorId) => ipcRenderer.invoke('wellness:water-plant', decorId),
+    setWallArt: (dataUrl) => ipcRenderer.invoke('wellness:set-wall-art', dataUrl),
+    clearWallArt: () => ipcRenderer.invoke('wellness:clear-wall-art'),
   },
   drive: {
     getStatus: () => ipcRenderer.invoke('drive:get-status'),

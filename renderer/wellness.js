@@ -17,7 +17,7 @@
 (function () {
   'use strict';
 
-  var deps = null; // {el, toast, onDecorations, openJourney, onViewDecor}
+  var deps = null; // {el, toast, onDecorations, openJourney, onViewDecor, openModal, closeModal, onOpenRecentNotebook}
   var summary = null;
   var tab = 'badges'; // 'badges' | 'mood'
   var moodCursor = null; // Date at month start
@@ -93,7 +93,7 @@
   function applySummary(next, quiet) {
     if (!next) return;
     summary = next;
-    if (deps && deps.onDecorations) deps.onDecorations(next.decorations || []);
+    if (deps && deps.onDecorations) deps.onDecorations(next.decorations || [], next.decorState || null);
     updateJourneyDot();
     renderPrompt();
     var panel = document.getElementById('journey-body');
@@ -223,8 +223,9 @@
     );
     body.appendChild(chips);
     body.appendChild(el('p', 'muted small',
-      'Unlocked badges place a pixel decoration in your library room — ' +
-      'click one to see it there. Keep studying — the room grows with you.'));
+      'Unlocked badges place a decoration in your library room — click the ' +
+      'decoration there to use it, or Store it here to tuck it away ' +
+      '(your badge stays). Keep studying — the room grows with you.'));
 
     var grid = el('div', 'badge-grid');
     summary.badges.forEach(function (b) {
@@ -238,7 +239,9 @@
       text.appendChild(nameRow);
       text.appendChild(el('small', 'muted',
         b.unlocked
-          ? 'Unlocked — ' + b.decorName + ' is in your room.'
+          ? (b.stored
+            ? 'Stored — ' + b.decorName + ' is tucked away. Your badge stays yours.'
+            : 'In your room — ' + b.decorName + '. Click it there to use it.')
           : b.value + ' / ' + b.target + ' ' + b.unit + ' · unlocks ' + b.decorName));
       var track = el('div', 'badge-progress');
       var fill = el('div', 'badge-progress-fill');
@@ -247,14 +250,26 @@
       text.appendChild(track);
       card.appendChild(text);
       if (b.unlocked) {
-        card.classList.add('badge-clickable');
-        card.title = 'See it in your room';
-        card.setAttribute('role', 'button');
-        card.tabIndex = 0;
-        card.onclick = function () { viewBadge(b); };
-        card.onkeydown = function (e) {
-          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); viewBadge(b); }
+        var placeBtn = el('button', 'pill-btn badge-place-btn', b.stored ? 'Place' : 'Store');
+        placeBtn.title = b.stored ? 'Put it back in your room' : 'Tuck it away (badge kept)';
+        placeBtn.onclick = async function (e) {
+          e.stopPropagation();
+          try {
+            applySummary(await call('setDecorStored', b.decor, !b.stored), true);
+            deps.toast(b.stored ? 'Placed back in your room' : 'Stored — badge kept');
+          } catch (err) { deps.toast(err.message); }
         };
+        card.appendChild(placeBtn);
+        if (!b.stored) {
+          card.classList.add('badge-clickable');
+          card.title = 'See it in your room';
+          card.setAttribute('role', 'button');
+          card.tabIndex = 0;
+          card.onclick = function () { viewBadge(b); };
+          card.onkeydown = function (e) {
+            if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); viewBadge(b); }
+          };
+        }
       }
       grid.appendChild(card);
     });
@@ -402,6 +417,119 @@
     body.appendChild(editor);
   }
 
+  /* ---------------- decor clicks in the room (1.1) ---------------- */
+  var GLOW_NAMES = { 'pink-lamp-shade': 'Lamp shade', 'fairy-lights': 'Fairy lights',
+    'window-garland': 'Window garland', 'sun-catcher': 'Sun-catcher' };
+  var PLANT_NAMES = { 'sprout': 'Sprout', 'monstera': 'Monstera',
+    'hanging-plant': 'Hanging plant' };
+
+  function mimeFromName(name) {
+    var ext = String(name || '').split('.').pop().toLowerCase();
+    return { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg',
+      webp: 'image/webp', gif: 'image/gif' }[ext] || 'image/png';
+  }
+
+  function wallArtModal() {
+    if (!deps.openModal) return;
+    var modal = deps.openModal('Framed picture',
+      'Your own photo can hang in the room frame.');
+    var photo = summary && summary.decorState && summary.decorState.wallArt;
+    var img = null;
+    if (photo) {
+      img = document.createElement('img');
+      img.src = photo; img.alt = 'Your framed picture';
+      img.className = 'wall-art-preview';
+      modal.body.appendChild(img);
+    } else {
+      modal.body.appendChild(el('p', 'muted',
+        'Right now the frame holds the painted hills. Choose a photo of ' +
+        'your own and it will hang in your room instead.'));
+    }
+    var choose = el('button', 'pill-btn solid', photo ? 'Change photo' : 'Choose photo');
+    choose.onclick = async function () {
+      try {
+        var res = await window.macNotes.dialog.openImage();
+        if (!res || res.canceled) return;
+        var dataUrl = 'data:' + mimeFromName(res.name) + ';base64,' + res.dataBase64;
+        applySummary(await call('setWallArt', dataUrl), true);
+        deps.toast('Photo hung in your room');
+        wallArtModal();
+      } catch (e) { deps.toast(e.message); }
+    };
+    modal.actions.appendChild(choose);
+    if (img) {
+      var zoom = el('button', 'pill-btn', 'Zoom');
+      zoom.onclick = function () {
+        var big = img.classList.toggle('zoomed');
+        zoom.textContent = big ? 'Shrink' : 'Zoom';
+      };
+      modal.actions.appendChild(zoom);
+      var remove = el('button', 'pill-btn', 'Remove photo');
+      remove.onclick = async function () {
+        try {
+          applySummary(await call('clearWallArt'), true);
+          deps.toast('Back to the painted hills');
+          wallArtModal();
+        } catch (e) { deps.toast(e.message); }
+      };
+      modal.actions.appendChild(remove);
+    }
+    var close = el('button', 'pill-btn', 'Close');
+    close.onclick = function () { if (deps.closeModal) deps.closeModal(); };
+    modal.actions.appendChild(close);
+  }
+
+  function trophyModal() {
+    if (!deps.openModal || !summary) return;
+    var stats = summary.stats;
+    var unlocked = summary.badges.filter(function (b) { return b.unlocked; }).length;
+    var modal = deps.openModal('Your trophy',
+      'Everything you have earned so far — keep going.');
+    var chips = el('div', 'journey-stats');
+    chips.append(
+      statChip('timer', stats.timerHours + 'h', 'focus time'),
+      statChip('paper', stats.pages, 'pages'),
+      statChip('trophy', unlocked + ' / ' + summary.badges.length, 'badges'),
+      statChip('flame', stats.currentStreak, 'day streak'),
+      statChip('calendar', stats.studyDays, 'study days'),
+      statChip('cards', stats.flashcards, 'flashcards'));
+    modal.body.appendChild(chips);
+    var close = el('button', 'pill-btn solid', 'Close');
+    close.onclick = function () { if (deps.closeModal) deps.closeModal(); };
+    modal.actions.appendChild(close);
+  }
+
+  async function decorClicked(id) {
+    try {
+      if (PLANT_NAMES[id]) {
+        var next = await call('waterPlant', id);
+        applySummary(next, true);
+        var w = next.watered || {};
+        deps.toast(w.alreadyToday
+          ? PLANT_NAMES[id] + ' is already watered today — growth stage ' + w.stage + ' of 3'
+          : 'Watered the ' + PLANT_NAMES[id].toLowerCase() +
+            ' — growth stage ' + w.stage + ' of 3');
+      } else if (GLOW_NAMES[id]) {
+        var glowNext = await call('toggleDecorGlow', id);
+        applySummary(glowNext, true);
+        deps.toast(GLOW_NAMES[id] + (glowNext.glowOn ? ' glow on' : ' glow off'));
+      } else if (id === 'wall-art') {
+        if (!summary) await refresh(true);
+        wallArtModal();
+      } else if (id === 'trophy') {
+        if (!summary) await refresh(true);
+        trophyModal();
+      } else if (id === 'book-stack') {
+        var title = deps.onOpenRecentNotebook ? deps.onOpenRecentNotebook() : null;
+        if (!title) deps.toast('No notebooks yet — create one from a bookcase');
+      } else if (id === 'cat-toy') {
+        deps.toast('The cat pounces on the yarn');
+      } else if (id === 'star-cushion' || id === 'star-rug') {
+        deps.toast('The cat curls up for a nap — click again to send her back');
+      }
+    } catch (e) { deps.toast(e.message); }
+  }
+
   /* ---------------- panel shell ---------------- */
   function renderPanel() {
     var body = document.getElementById('journey-body');
@@ -446,6 +574,7 @@
     openPanel: openPanel,
     refresh: refresh,
     record: record,
+    decorClicked: decorClicked,
     _internals: { dateKey: dateKey, monthKey: monthKey, fmtClock: fmtClock },
   };
 })();

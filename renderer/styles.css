@@ -1604,6 +1604,9 @@ html[data-theme="dark"] .reading-mode{background:radial-gradient(110% 90% at 50%
 .badge-card.badge-clickable{cursor:pointer}
 .badge-card.badge-clickable:hover{border-color:var(--accent)}
 .badge-card.badge-clickable:focus-visible{outline:2.5px solid var(--accent);outline-offset:2px}
+.badge-place-btn{flex:0 0 auto}
+.wall-art-preview{display:block;max-width:100%;max-height:300px;margin:0 auto;border-radius:10px;transition:max-height .25s ease}
+.wall-art-preview.zoomed{max-height:70vh}
 .badge-progress{height:8px;border-radius:99px;background:var(--border);margin-top:6px;overflow:hidden}
 .badge-progress-fill{height:100%;border-radius:99px;
   background:linear-gradient(90deg,var(--card-pink2),var(--accent));transition:width .3s ease}
