@@ -548,7 +548,7 @@ html[data-theme="dark"] .pill-btn.active{color:#2A1830}
   color:#fff;border-color:transparent}
 .text-size-label{min-width:26px;text-align:center;font-size:14px;font-weight:800;color:var(--text)}
 .text-format-group input[type=range]{width:92px;flex:0 1 92px}
-.text-spacing-btn{padding:0 15px}
+.text-spacing-btn,.text-duplicate-btn{padding:0 15px}
 .text-spacing-popover{position:absolute;top:calc(100% + 8px);right:0;z-index:60;width:318px;
   background:var(--card);border:1px solid var(--border);border-radius:16px;
   box-shadow:var(--shadow);padding:14px 16px;display:flex;flex-direction:column;gap:12px}

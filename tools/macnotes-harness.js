@@ -6321,6 +6321,37 @@ function textBoxChecks() {
       'double-click creation must be replaced by one click');
     return '8 TTFs + 6 OFL licences, @font-face, cluster HTML, packaged via renderer/**/*';
   });
+  check('text box: duplicate/paste clone keeps format, offsets, clamps (1.1)', () => {
+    const src = { id: 'orig', x: 100, y: 120, w: 260, text: 'Heading',
+      fontSize: 28, color: '#C65D7B', font: 'mali', align: 'center',
+      lineSpacing: 1.8, letterSpacing: 1.5 };
+    const copy = TB.duplicateBox(src, 'copy-1');
+    assert(copy.id === 'copy-1' && copy.x === 116 && copy.y === 136,
+      'duplicate id/offset wrong: ' + JSON.stringify(copy));
+    for (const k of ['w', 'text', 'fontSize', 'color', 'font', 'align',
+      'lineSpacing', 'letterSpacing']) {
+      assert(copy[k] === src[k], 'duplicate lost ' + k);
+    }
+    assert(src.id === 'orig' && src.x === 100 && src.y === 120,
+      'duplicate mutated the source box');
+    // Clamped on page at the right/bottom edges.
+    const edge = TB.duplicateBox(Object.assign({}, src, { x: 700, y: 1100 }), 'copy-2');
+    assert(edge.x === 794 - 260 && edge.y === 1123 - 40,
+      'duplicate not clamped on page: ' + JSON.stringify(edge));
+    // Wiring: Duplicate button in the zoom-row cluster, Cmd+D, and
+    // box copy/paste guarded so editable text keeps normal Cmd+C/V.
+    const html = fs.readFileSync(path.join(repoRoot, 'renderer', 'index.html'), 'utf8');
+    assert(html.includes('id="text-duplicate-btn"') && html.includes('>Duplicate<'),
+      'Duplicate button missing from text-format cluster');
+    const app = fs.readFileSync(path.join(repoRoot, 'renderer', 'app.js'), 'utf8');
+    for (const needle of ['duplicateSelectedText', 'copySelectedText',
+      'pasteTextBox', 'textClipboard', 'focusInEditableText',
+      '!focusInEditableText(e)', "key === 'd'", "key === 'c'", "key === 'v'",
+      "$('text-duplicate-btn').onclick"]) {
+      assert(app.includes(needle), 'app.js missing duplicate/paste wiring: ' + needle);
+    }
+    return 'clone keeps text/font/size/colour/align/spacing/width, +16 offset clamped, button + Cmd+D/C/V guarded';
+  });
 }
 
 // ------------------------------------------------------------------- main
