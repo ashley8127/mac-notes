@@ -506,8 +506,16 @@ async function installUpdateInner() {
    No bundled soundtrack: the owner pastes a YouTube or direct
    audio link in the player, the audio is downloaded once into
    <userData>/music-user (main/user-music.js) and plays offline
-   from there. The old packaged soundtrack cache is removed on
-   launch (cleanupOldPack). */
+   from there. YouTube links download audio-only with the yt-dlp
+   bundled at Contents/Resources/bin/yt-dlp (electron-builder
+   extraResources; fetched pinned at build time). The old
+   packaged soundtrack cache is removed on launch
+   (cleanupOldPack). */
+function bundledYtDlpPath() {
+  return app.isPackaged
+    ? path.join(process.resourcesPath, 'bin', 'yt-dlp')
+    : null; // dev: user-music falls back to build-resources/, then system
+}
 const musicDownloading = {}; // track id -> percent (null = unknown)
 
 function musicState() {
@@ -536,7 +544,8 @@ async function downloadMusicTrack(input) {
   broadcastMusicState();
   try {
     const res = await UserMusic.downloadTrack(getBaseDir(),
-      { id, url: input && input.url }, { onProgress: sendMusicProgress });
+      { id, url: input && input.url },
+      { onProgress: sendMusicProgress, ytDlpPath: bundledYtDlpPath() });
     return { status: 'ready', ...res };
   } catch (err) {
     return { status: 'error', message: err.message || String(err) };
