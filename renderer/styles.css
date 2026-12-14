@@ -1574,3 +1574,40 @@ html[data-theme="dark"] .mood-prompt{background:rgba(42,46,74,.94)}
 .support-creator>b{font-size:17px}
 .support-creator .muted{max-width:420px;line-height:1.5}
 .support-qr{width:210px;height:210px;border-radius:18px;box-shadow:0 8px 24px rgba(0,0,0,.12)}
+
+/* Notebook header: 5 segmented pill clusters on one line (no wrap).
+   Only the selected (.active) segment is pink, and its fill is the
+   segment itself — borderless, full height, flush with the cell edges,
+   no offset outline. Keyboard focus is an inset ring, never offset. */
+.nb-header{position:relative;z-index:40;flex-wrap:nowrap}
+.nb-cluster{display:inline-flex;align-items:stretch;flex:0 0 auto;
+  background:var(--card);border:1.5px solid var(--border);border-radius:999px;
+  box-shadow:var(--shadow-sm)}
+.nb-cluster>*+*{border-left:1px solid var(--border)}
+.nb-cluster .pill-btn{border:none;border-radius:0;background:transparent;
+  box-shadow:none;min-height:34px;padding:6px 9px;font-size:12.5px;
+  flex:0 0 auto;overflow:visible}
+.nb-cluster>.pill-btn:first-child{border-radius:999px 0 0 999px}
+.nb-cluster>.pill-btn:last-child{border-radius:0 999px 999px 0}
+.nb-cluster .pill-btn:hover{transform:none;background:var(--accent-soft)}
+.nb-cluster .pill-btn.active{background:linear-gradient(135deg,var(--card-pink2),var(--accent));
+  color:#fff;border-color:transparent}
+html[data-theme="dark"] .nb-cluster .pill-btn.active{color:#2A1830}
+.nb-cluster .pill-btn:focus,.nb-export-menu .pill-btn:focus{outline:none}
+.nb-cluster .pill-btn:focus-visible,.nb-export-menu .pill-btn:focus-visible{
+  outline:none;box-shadow:inset 0 0 0 2px var(--accent-strong)}
+#btn-page-prev,#btn-page-next{padding:6px 11px;font-size:16px;line-height:1}
+.nb-export-wrap{position:relative;display:flex;align-items:stretch}
+.nb-export-wrap>#btn-export{border-radius:0 999px 999px 0}
+.nb-export-menu{position:absolute;top:calc(100% + 7px);right:0;z-index:50;
+  display:flex;flex-direction:column;gap:2px;padding:5px;min-width:148px;
+  background:var(--card);border:1.5px solid var(--border);border-radius:16px;
+  box-shadow:var(--shadow)}
+.nb-export-menu .pill-btn{border:none;border-radius:11px;background:transparent;
+  box-shadow:none;justify-content:flex-start;padding:7px 12px;font-size:12.5px}
+.nb-export-menu .pill-btn:hover{transform:none;background:var(--accent-soft)}
+@media(max-width:1420px){
+  .nb-header{gap:5px}
+  .nb-cluster .pill-btn{padding:6px 7px;font-size:11.5px}
+  #btn-page-prev,#btn-page-next{padding:6px 9px;font-size:15px}
+}

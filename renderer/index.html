@@ -260,22 +260,37 @@
       <span id="page-title" class="muted"></span>
     </div>
     <span id="nb-status" class="status">Saved</span>
-    <button id="btn-page-prev" class="pill-btn" title="Previous page">‹ Prev</button>
-    <button id="btn-page-next" class="pill-btn" title="Next page">Next ›</button>
-    <button id="btn-overview" class="pill-btn" title="View all pages"><span class="mn-ic" data-icon="grid"></span> Overview</button>
-    <button id="btn-toggle-sidebar" class="pill-btn" title="Show or hide the pages sidebar (⌘\)" aria-pressed="true"><span class="mn-ic" data-icon="sidebar"></span> Pages</button>
-    <button id="btn-spread" class="pill-btn" title="Two-page spread view, like an open book" aria-pressed="false"><span class="mn-ic" data-icon="spread"></span> Spread</button>
-    <button id="btn-present" class="pill-btn" title="Present this notebook fullscreen, page by page"><span class="mn-ic" data-icon="present"></span> Present</button>
     <button id="btn-lock-notebook" class="pill-btn hidden" title="Lock this notebook again"><span class="mn-ic" data-icon="lock"></span> Lock</button>
-    <button id="btn-ai" class="pill-btn" title="AI tools: recognize handwriting, summarize, ask, flashcards"><span class="mn-ic" data-icon="sparkles"></span> AI</button>
-    <button id="btn-study" class="pill-btn" title="Flashcard decks and spaced-repetition review"><span class="mn-ic" data-icon="cards"></span> Study</button>
-    <button id="btn-share" class="pill-btn" title="Share this notebook as a .macnotes file with a QR code"><span class="mn-ic" data-icon="share"></span> Share</button>
-    <button id="btn-story" class="pill-btn" title="Export this page as a pretty 9:16 story image"><span class="mn-ic" data-icon="image"></span> Story</button>
-    <button id="btn-toc" class="pill-btn" title="Auto table of contents"><span class="mn-ic" data-icon="list"></span> Contents</button>
-    <button id="btn-nb-exam" class="pill-btn" title="Timed mock exam from this notebook or a saved quiz set"><span class="mn-ic" data-icon="timer"></span> Mock exam</button>
-    <button id="btn-reading" class="pill-btn" title="Reading mode — flip through this notebook like a book"><span class="mn-ic" data-icon="book"></span> Read</button>
-    <button id="btn-export-png" class="pill-btn">Export PNG</button>
-    <button id="btn-export-pdf" class="pill-btn solid">Export PDF</button>
+    <div class="nb-cluster" role="group" aria-label="Page navigation">
+      <button id="btn-page-prev" class="pill-btn" title="Previous page" aria-label="Previous page">‹</button>
+      <button id="btn-page-next" class="pill-btn" title="Next page" aria-label="Next page">›</button>
+    </div>
+    <div class="nb-cluster" role="group" aria-label="Pages">
+      <button id="btn-overview" class="pill-btn" title="View all pages"><span class="mn-ic" data-icon="grid"></span> Overview</button>
+      <button id="btn-toggle-sidebar" class="pill-btn" title="Show or hide the pages sidebar (⌘\)" aria-pressed="true"><span class="mn-ic" data-icon="sidebar"></span> Pages</button>
+      <button id="btn-toc" class="pill-btn" title="Auto table of contents"><span class="mn-ic" data-icon="list"></span> Contents</button>
+    </div>
+    <div class="nb-cluster" role="group" aria-label="View">
+      <button id="btn-spread" class="pill-btn" title="Two-page spread view, like an open book" aria-pressed="false"><span class="mn-ic" data-icon="spread"></span> Spread</button>
+      <button id="btn-present" class="pill-btn" title="Present this notebook fullscreen, page by page"><span class="mn-ic" data-icon="present"></span> Present</button>
+      <button id="btn-reading" class="pill-btn" title="Reading mode — flip through this notebook like a book"><span class="mn-ic" data-icon="book"></span> Read</button>
+    </div>
+    <div class="nb-cluster" role="group" aria-label="Study">
+      <button id="btn-ai" class="pill-btn" title="AI tools: recognize handwriting, summarize, ask, flashcards"><span class="mn-ic" data-icon="sparkles"></span> AI</button>
+      <button id="btn-study" class="pill-btn" title="Flashcard decks and spaced-repetition review"><span class="mn-ic" data-icon="cards"></span> Study</button>
+      <button id="btn-nb-exam" class="pill-btn" title="Timed mock exam from this notebook or a saved quiz set"><span class="mn-ic" data-icon="timer"></span> Mock exam</button>
+    </div>
+    <div class="nb-cluster" role="group" aria-label="Share and export">
+      <button id="btn-share" class="pill-btn" title="Share this notebook as a .macnotes file with a QR code"><span class="mn-ic" data-icon="share"></span> Share</button>
+      <button id="btn-story" class="pill-btn" title="Export this page as a pretty 9:16 story image"><span class="mn-ic" data-icon="image"></span> Story</button>
+      <div class="nb-export-wrap">
+        <button id="btn-export" class="pill-btn" title="Export this notebook" aria-haspopup="menu" aria-expanded="false" aria-controls="nb-export-menu">Export ▾</button>
+        <div id="nb-export-menu" class="nb-export-menu hidden" role="menu" aria-label="Export">
+          <button id="btn-export-png" class="pill-btn" role="menuitem">Export PNG</button>
+          <button id="btn-export-pdf" class="pill-btn" role="menuitem">Export PDF</button>
+        </div>
+      </div>
+    </div>
   </header>
 
   <div id="toolbar" class="toolbar">
