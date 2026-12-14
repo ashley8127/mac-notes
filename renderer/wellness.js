@@ -2,8 +2,11 @@
  *
  * Badges unlock pixel-room decorations: this module asks the main
  * process (main/wellness.js) for the summary, hands the unlocked
- * decoration ids to PixelHome via deps.onDecorations, and toasts when
- * a new badge lands. Activity hooks (record) are called from app.js
+ * decoration ids to PixelHome via deps.onDecorations. A new badge
+ * never toasts: it puts a red dot on the Journey button and a NEW
+ * label on the badge; clicking the badge goes to the room, pulses
+ * its decoration, and only then clears dot/NEW (persisted main-side).
+ * Activity hooks (record) are called from app.js
  * (notebook opened / page saved) and ai.js (flashcard reviewed); the
  * focus timer below feeds timer minutes. A future timer module can
  * call MacNotesWellness.record('timer', minutes) the same way.
@@ -14,7 +17,7 @@
 (function () {
   'use strict';
 
-  var deps = null; // {el, toast, onDecorations, openJourney}
+  var deps = null; // {el, toast, onDecorations, openJourney, onViewDecor}
   var summary = null;
   var tab = 'badges'; // 'badges' | 'mood'
   var moodCursor = null; // Date at month start
@@ -47,18 +50,51 @@
     return list.find(function (m) { return m.score === score; }) || null;
   }
 
-  /* Apply a fresh summary: room decorations + unlock toast + prompt. */
+  /* Red dot on the Journey button only, while any badge is unseen. */
+  function updateJourneyDot() {
+    var btn = document.getElementById('btn-journey');
+    if (!btn) return;
+    var unseen = summary
+      ? (summary.unseenBadges || (summary.badges || [])
+          .filter(function (b) { return b.unseen; })
+          .map(function (b) { return b.id; }))
+      : [];
+    var dot = btn.querySelector('.journey-dot');
+    if (!dot) {
+      dot = document.createElement('span');
+      dot.className = 'journey-dot';
+      dot.setAttribute('aria-hidden', 'true');
+      btn.appendChild(dot);
+    }
+    dot.classList.toggle('hidden', !unseen.length);
+    btn.classList.toggle('has-unseen-badge', !!unseen.length);
+    if (unseen.length) btn.setAttribute('aria-label', 'Journey — new badge unlocked');
+    else btn.removeAttribute('aria-label');
+  }
+
+  /* Clicking an unlocked badge: go to the room, pulse its decor,
+     then mark just that badge seen (dot stays while others remain). */
+  async function viewBadge(b) {
+    if (deps && deps.onViewDecor) deps.onViewDecor(b.decor);
+    else if (window.PixelHome && window.PixelHome.highlightDecor) {
+      var panel = document.getElementById('zone-journey');
+      if (panel) panel.classList.add('hidden');
+      var backdrop = document.getElementById('panel-backdrop');
+      if (backdrop) backdrop.classList.add('hidden');
+      window.PixelHome.highlightDecor(b.decor);
+    }
+    if (!b.unseen) return;
+    try { applySummary(await call('markBadgeSeen', b.id), true); }
+    catch (e) { /* still unseen: dot + NEW stay for another try */ }
+  }
+
+  /* Apply a fresh summary: room decorations + Journey dot + prompt.
+     No unlock toast, ever (owner 0.7.11). */
   function applySummary(next, quiet) {
     if (!next) return;
-    var fresh = (next.newlyUnlocked || [])
-      .map(function (id) { return (next.badges || []).find(function (b) { return b.id === id; }); })
-      .filter(Boolean);
     summary = next;
     if (deps && deps.onDecorations) deps.onDecorations(next.decorations || []);
-    if (!quiet && fresh.length && deps) {
-      var b = fresh[0];
- deps.toast('Badge unlocked: ' + b.name + ' — ' + b.decorName + ' appeared in your room!');
-    }
+    updateJourneyDot();
     renderPrompt();
     var panel = document.getElementById('journey-body');
     if (panel && !document.getElementById('zone-journey').classList.contains('hidden')) {
@@ -187,15 +223,19 @@
     );
     body.appendChild(chips);
     body.appendChild(el('p', 'muted small',
-      'Unlocked badges place a pixel decoration in your library room. ' +
-      'Keep studying — the room grows with you.'));
+      'Unlocked badges place a pixel decoration in your library room — ' +
+      'click one to see it there. Keep studying — the room grows with you.'));
 
     var grid = el('div', 'badge-grid');
     summary.badges.forEach(function (b) {
-      var card = el('div', 'badge-card' + (b.unlocked ? ' unlocked' : ' locked'));
+      var card = el('div', 'badge-card' + (b.unlocked ? ' unlocked' : ' locked') +
+        (b.unseen ? ' unseen' : ''));
  var bi = el('div','badge-icon'); bi.innerHTML = window.MNIcon(b.unlocked ? b.icon : 'lock'); card.appendChild(bi);
       var text = el('div', 'badge-text');
-      text.appendChild(el('b', null, b.name));
+      var nameRow = el('span', 'badge-name-row');
+      nameRow.appendChild(el('b', null, b.name));
+      if (b.unseen) nameRow.appendChild(el('span', 'badge-new', 'NEW'));
+      text.appendChild(nameRow);
       text.appendChild(el('small', 'muted',
         b.unlocked
           ? 'Unlocked — ' + b.decorName + ' is in your room.'
@@ -206,6 +246,16 @@
       track.appendChild(fill);
       text.appendChild(track);
       card.appendChild(text);
+      if (b.unlocked) {
+        card.classList.add('badge-clickable');
+        card.title = 'See it in your room';
+        card.setAttribute('role', 'button');
+        card.tabIndex = 0;
+        card.onclick = function () { viewBadge(b); };
+        card.onkeydown = function (e) {
+          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); viewBadge(b); }
+        };
+      }
       grid.appendChild(card);
     });
     body.appendChild(grid);
