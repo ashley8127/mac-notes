@@ -3729,8 +3729,9 @@
     });
   }
   /* ---- text boxes: selection + zoom-row formatting cluster ---- */
-  function tbNormalize(t) {
-    return window.MacNotesTextBox ? window.MacNotesTextBox.normalize(t) : t;
+  function tbNormalize(t, page) {
+    return window.MacNotesTextBox
+      ? window.MacNotesTextBox.normalize(t, pageHOf(page || currentPage())) : t;
   }
   function applyTextStyle(content, t) {
     tbNormalize(t);
@@ -3842,7 +3843,7 @@
       if (content) src.text = content.innerText;
     }
     if (window.MacNotesTextBox && window.MacNotesTextBox.duplicateBox) {
-      return window.MacNotesTextBox.duplicateBox(src, crypto.randomUUID());
+      return window.MacNotesTextBox.duplicateBox(src, crypto.randomUUID(), 16, 16, pageHOf(currentPage()));
     }
     const t = tbNormalize(Object.assign({}, src, { id: crypto.randomUUID() }));
     t.x = Math.max(0, Math.min(PAGE_W - t.w, t.x + 16));
@@ -3976,7 +3977,7 @@
     });
   }
   function makeTextBox(t, page, slot) {
-    tbNormalize(t);
+    tbNormalize(t, page);
     const box = el('div', 'text-box');
     box.style.left = t.x + 'px'; box.style.top = t.y + 'px'; box.style.width = t.w + 'px';
     box.dataset.id = t.id;
@@ -4053,8 +4054,9 @@
   /* ---- code boxes (1.1): selection + zoom-row cluster, mirroring
      the text box (icon-only drag handle, corner resize, cluster on
      the zoom row while selected, persisted per page) ---- */
-  function cbNormalize(c) {
-    return window.MacNotesCodeBox ? window.MacNotesCodeBox.normalize(c) : c;
+  function cbNormalize(c, page) {
+    return window.MacNotesCodeBox
+      ? window.MacNotesCodeBox.normalize(c, pageHOf(page || currentPage())) : c;
   }
   function selectedCodeEls() {
     const sel = state.selectedCode;
@@ -4222,7 +4224,7 @@
     });
   }
   function makeCodeBox(c, page, slot) {
-    cbNormalize(c);
+    cbNormalize(c, page);
     const CB = window.MacNotesCodeBox;
     const box = el('div', 'code-box');
     box.style.left = c.x + 'px'; box.style.top = c.y + 'px';
@@ -5072,7 +5074,7 @@
           if (cw < 220) { x = PAGE_W - 228; cw = 220; }
           page.codeBoxes = page.codeBoxes || [];
           const c = window.MacNotesCodeBox
-            ? window.MacNotesCodeBox.defaults(x, y)
+            ? window.MacNotesCodeBox.defaults(x, y, slotPageH(slot))
             : { x, y, w: 440, code: '', language: 'cpp', fontSize: 13 };
           c.id = crypto.randomUUID(); c.w = Math.round(cw);
           page.codeBoxes.push(c);
@@ -5088,7 +5090,7 @@
         if (w < 140) { x = PAGE_W - 148; w = 140; }
         page.texts = page.texts || [];
         const t = window.MacNotesTextBox
-          ? window.MacNotesTextBox.defaults(x, y, state.color)
+          ? window.MacNotesTextBox.defaults(x, y, state.color, slotPageH(slot))
           : { x, y, w: 300, text: '', fontSize: 17, color: state.color };
         t.id = crypto.randomUUID(); t.w = Math.round(w);
         page.texts.push(t);

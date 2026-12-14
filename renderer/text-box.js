@@ -61,7 +61,7 @@
   /* Fill in defaults for boxes saved before 1.0 (only x/y/w/text/
      fontSize/color) and clamp every field to its UI range. Mutates
      and returns the box so the normalised values persist on save. */
-  function normalize(t) {
+  function normalize(t, pageH) {
     t = t || {};
     t.font = fontOf(t.font).id;
     t.fontSize = Math.round(clamp(t.fontSize, SIZE_MIN, SIZE_MAX, 17));
@@ -70,7 +70,7 @@
     t.letterSpacing = Math.round(clamp(t.letterSpacing, LETTER_MIN, LETTER_MAX, 0) * 10) / 10;
     t.w = Math.round(clamp(t.w, WIDTH_MIN, PAGE_W, 300));
     t.x = clamp(t.x, 0, PAGE_W - 30, 60);
-    t.y = clamp(t.y, 0, 1123 - 30, 60);
+    t.y = clamp(t.y, 0, (pageH || PAGE_H) - 30, 60);
     if (typeof t.text !== 'string') t.text = t.text == null ? '' : String(t.text);
     if (typeof t.color !== 'string' || !t.color) t.color = '#2B2135';
     return t;
@@ -80,16 +80,16 @@
      the copy gets the caller's new id and is offset by dx/dy
      (default +16/+16), clamped so it stays on the page. The source
      is never mutated. */
-  function duplicateBox(src, id, dx, dy) {
-    const t = normalize(Object.assign({}, src));
+  function duplicateBox(src, id, dx, dy, pageH) {
+    const t = normalize(Object.assign({}, src), pageH);
     t.id = id;
     t.x = Math.max(0, Math.min(PAGE_W - t.w, t.x + (dx == null ? 16 : dx)));
-    t.y = Math.max(0, Math.min(PAGE_H - 40, t.y + (dy == null ? 16 : dy)));
-    return normalize(t);
+    t.y = Math.max(0, Math.min((pageH || PAGE_H) - 40, t.y + (dy == null ? 16 : dy)));
+    return normalize(t, pageH);
   }
-  function defaults(x, y, color) {
+  function defaults(x, y, color, pageH) {
     return normalize({ x, y, w: 300, text: '', fontSize: 17, color,
-      font: 'sans', align: 'left', lineSpacing: 1.45, letterSpacing: 0 });
+      font: 'sans', align: 'left', lineSpacing: 1.45, letterSpacing: 0 }, pageH);
   }
   function fontCss(t) {
     return normalize(Object.assign({}, t)).fontSize + 'px ' + fontOf(t.font).family;

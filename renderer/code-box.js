@@ -53,13 +53,13 @@
 
   /* Fill defaults and clamp every field. Mutates and returns the box
      so normalised values persist on save (page.codeBoxes[]). */
-  function normalize(c) {
+  function normalize(c, pageH) {
     c = c || {};
     c.language = languageOf(c.language).id;
     c.fontSize = Math.round(clamp(c.fontSize, SIZE_MIN, SIZE_MAX, 13));
     c.w = Math.round(clamp(c.w, WIDTH_MIN, PAGE_W, 440));
     c.x = clamp(c.x, 0, PAGE_W - 30, 60);
-    c.y = clamp(c.y, 0, PAGE_H - 30, 60);
+    c.y = clamp(c.y, 0, (pageH || PAGE_H) - 30, 60);
     if (typeof c.code !== 'string') c.code = c.code == null ? '' : String(c.code);
     if (typeof c.output !== 'string') c.output = '';
     if (!['', 'ok', 'error', 'preview-html', 'preview-css'].includes(c.outputKind)) {
@@ -67,9 +67,9 @@
     }
     return c;
   }
-  function defaults(x, y) {
+  function defaults(x, y, pageH) {
     return normalize({ x, y, w: 440, code: '', language: 'cpp',
-      fontSize: 13, output: '', outputKind: '' });
+      fontSize: 13, output: '', outputKind: '' }, pageH);
   }
   function lineCount(code) {
     return Math.max(1, String(code == null ? '' : code).split('\n').length);
