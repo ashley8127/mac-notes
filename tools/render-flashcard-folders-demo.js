@@ -3,12 +3,16 @@
  * the real renderer/styles.css + ai.js, seeded localStorage (folders,
  * manual coloured sets, one old AI set in Loose sets — no network,
  * no API key). Drives the real UI by clicking: shelf -> folder ->
- * + New set (template guide, line error, preview) -> save -> study
- * flip. Throws if a step's expected text never appears, so it is
- * also a smoke test of the folder library.
+ * + New set (mixed-format guide, live cards-ready count) -> a bad
+ * line + Save (inline error beside Save, Save never disabled) ->
+ * fix, save, back in the folder with a NEW label -> study flip.
+ * Throws if a step's expected text never appears, so it is also a
+ * smoke test of the folder library.
  * Usage: node tools/render-flashcard-folders-demo.js [outDir]
  * Writes flashcard-folders.png, flashcard-folder.png,
- * flashcard-new-set.png, flashcard-study.png into outDir
+ * flashcard-new-set.png, flashcard-new-set-error.png,
+ * flashcard-draft-restored.png, flashcard-folder-new.png,
+ * flashcard-study.png into outDir
  * (default docs/shots). Electron is taken from $ELECTRON_PATH, this
  * repo's node_modules, or the main checkout's (~/workspace/mac-notes). */
 'use strict';
@@ -130,35 +134,100 @@ const page = `<!doctype html>
   window.stepNewSet = async function () {
     clickText('+ New set');
     await sleep(200);
-    expect('Template — one card is 4 lines'); expect('Set colour');
+    expect('Type your cards in any of these formats');
+    expect('laptop : a small portable computer');
+    expect('3 lines: Word / Meaning / Example');
+    expect('4 lines: Word / Pronunciation / Meaning / Example');
+    expect('Set colour');
     var title = document.querySelector('.study-set-title');
     title.value = 'Topic 3 — Software';
     title.dispatchEvent(new Event('input', { bubbles: true }));
     document.querySelectorAll('.study-color-row .swatch')[4].click();
     var area = document.querySelector('.study-template-input');
-    area.value = 'browser\\n/BROW-zer/\\na program for opening web pages\\n' +
-      'Open the browser and search.\\n\\nbroken\\nonly two lines';
+    area.value = 'browser : a program for opening web pages\\n' +
+      'database - an organised store of data\\n\\n' +
+      'library\\na place where you can borrow books\\n' +
+      'The library closes at nine tonight.';
     area.dispatchEvent(new Event('input', { bubbles: true }));
     await sleep(200);
-    expect('Card 2 (lines 6–7) has 2 lines');
-    expect('1 card ready');
+    expect('3 cards ready');
     var save = null;
     document.querySelectorAll('.modal-body button').forEach(function (b) {
       if (b.textContent === 'Save set') save = b;
     });
-    if (!save || !save.disabled) throw new Error('Save must stay disabled while a line is wrong');
+    if (!save || save.disabled) throw new Error('Save must always be clickable');
+    document.querySelector('.study-save-row').scrollIntoView({ block: 'end' });
+    await sleep(150);
   };
-  window.stepSaveAndStudy = async function () {
+  window.stepError = async function () {
     var area = document.querySelector('.study-template-input');
-    area.value = 'browser\\n/BROW-zer/\\na program for opening web pages\\n' +
-      'Open the browser and search.\\n\\ndatabase\\n/DAY-tuh-bays/\\n' +
-      'an organised store of data\\nThe database holds every student record.';
+    area.value = 'browser : a program for opening web pages\\n' +
+      'database an organised store of data\\n' +
+      'server : a computer that provides services to others';
     area.dispatchEvent(new Event('input', { bubbles: true }));
     await sleep(150);
-    expect('2 cards ready.');
+    expect('2 cards ready');
     clickText('Save set');
     await sleep(200);
-    expect('Topic 3 — Software'); expect('3 / 10 sets');
+    expect('Not saved yet');
+    expect('Line 2 could not be read as a card');
+    expect('New set'); // still on the form, not dumped in the room
+    var err = document.querySelector('.study-save-error');
+    if (!err || err.classList.contains('hidden')) {
+      throw new Error('save error must show beside the Save row');
+    }
+    if (area.selectionStart > area.value.indexOf('database') ||
+        area.selectionEnd < area.value.indexOf('database') + 8) {
+      throw new Error('first bad line must be selected in the textarea');
+    }
+    document.querySelector('.study-save-row').scrollIntoView({ block: 'end' });
+    await sleep(150);
+  };
+  window.stepDraftRestore = async function () {
+    clickText('Cancel');
+    await sleep(200);
+    expect('+ New set'); // back in the folder, never the room
+    if (!window.__toasts.some(function (t) { return /Draft kept/.test(t); })) {
+      throw new Error('cancel with content must say the draft is kept');
+    }
+    clickText('+ New set');
+    await sleep(200);
+    expect('Draft restored');
+    var title = document.querySelector('.study-set-title');
+    var area = document.querySelector('.study-template-input');
+    if (title.value !== 'Topic 3 — Software' ||
+        area.value.indexOf('database an organised store of data') < 0) {
+      throw new Error('draft title/cards must restore: ' +
+        title.value + ' / ' + area.value);
+    }
+  };
+  window.stepSaveToFolder = async function () {
+    var area = document.querySelector('.study-template-input');
+    area.value = 'browser : a program for opening web pages\\n' +
+      'database - an organised store of data\\n\\n' +
+      'library\\na place where you can borrow books\\n' +
+      'The library closes at nine tonight.';
+    area.dispatchEvent(new Event('input', { bubbles: true }));
+    await sleep(150);
+    expect('3 cards ready');
+    clickText('Save set');
+    await sleep(200);
+    expect('Topic 3 — Software'); expect('3 / 10 sets'); expect('NEW');
+    if (!window.__toasts.some(function (t) { return /saved in/.test(t); })) {
+      throw new Error('save must toast: ' + JSON.stringify(window.__toasts));
+    }
+    var sets = window.MacNotesAI.listFlashcardSets();
+    var saved = sets.filter(function (s) { return s.title === 'Topic 3 — Software'; })[0];
+    if (!saved || saved.folderId !== 'f-esp' || saved.color !== '#8FB8DD' ||
+        saved.cards.length !== 3 || saved.cards[0].word !== 'browser' ||
+        saved.cards[2].word !== 'library' || saved.cards[2].pronunciation !== '') {
+      throw new Error('saved set wrong in storage: ' + JSON.stringify(saved));
+    }
+    if (window.MacNotesAI.loadFlashcardDraft('f-esp')) {
+      throw new Error('draft must clear after a successful save');
+    }
+  };
+  window.stepStudy = async function () {
     var rows = document.querySelectorAll('.study-set-row');
     var studied = false;
     rows.forEach(function (row) {
@@ -168,17 +237,10 @@ const page = `<!doctype html>
     });
     if (!studied) throw new Error('saved set row not found');
     await sleep(200);
-    expect('browser'); expect('/BROW-zer/');
+    expect('browser');
     document.querySelector('.ai-flip').click();
     await sleep(700); // flip animation
     expect('a program for opening web pages');
-    expect('Open the browser and search.');
-    var sets = window.MacNotesAI.listFlashcardSets();
-    var saved = sets.filter(function (s) { return s.title === 'Topic 3 — Software'; })[0];
-    if (!saved || saved.folderId !== 'f-esp' || saved.color !== '#8FB8DD' ||
-        saved.cards.length !== 2 || saved.cards[0].word !== 'browser') {
-      throw new Error('saved set wrong in storage: ' + JSON.stringify(saved));
-    }
   };
 </script>
 <script src="${path.join(repo, 'renderer', 'ai.js')}"></script>
@@ -200,7 +262,10 @@ app.whenReady().then(async () => {
     ['stepShelf()', 'flashcard-folders.png'],
     ['stepFolder()', 'flashcard-folder.png'],
     ['stepNewSet()', 'flashcard-new-set.png'],
-    ['stepSaveAndStudy()', 'flashcard-study.png'],
+    ['stepError()', 'flashcard-new-set-error.png'],
+    ['stepDraftRestore()', 'flashcard-draft-restored.png'],
+    ['stepSaveToFolder()', 'flashcard-folder-new.png'],
+    ['stepStudy()', 'flashcard-study.png'],
   ];
   for (const [step, name] of shots) {
     await win.webContents.executeJavaScript(step);

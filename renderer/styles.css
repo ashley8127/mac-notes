@@ -1066,6 +1066,26 @@ html[data-theme="dark"] .ai-bubble.user{color:#2A1830}
   min-width:0;overflow-wrap:anywhere}
 .study-preview-front{flex:0 1 200px}
 .study-preview-back{flex:1 1 220px}
+/* Manual new-set flow: live ready count + inline save error beside
+   the Save row, restored-draft note, NEW label on the just-saved
+   set row. Save itself is never disabled. */
+.study-save-row{align-items:center}
+.study-save-count{font-weight:800;color:var(--accent-strong)}
+.study-save-count-bad{color:var(--danger)}
+.study-save-error{color:var(--danger);background:var(--accent-soft);
+  border:1.5px solid var(--danger);border-radius:12px;padding:10px 12px;
+  margin:4px 0 10px;line-height:1.5;overflow-wrap:anywhere}
+.study-input-error{border-color:var(--danger)!important;
+  box-shadow:0 0 0 2px var(--accent-soft)}
+.study-draft-note{display:flex;align-items:center;gap:10px;flex-wrap:wrap;
+  background:var(--accent-soft);border:1.5px dashed var(--border);
+  border-radius:12px;padding:9px 12px;margin:0 0 12px;font-weight:700}
+.study-draft-discard{flex:0 0 auto}
+.study-set-title-row{display:flex;align-items:center;gap:8px;min-width:0}
+.study-new-badge{flex:0 0 auto;background:#E03131;color:#fff;
+  font-size:11px;font-weight:800;letter-spacing:.06em;border-radius:999px;
+  padding:2px 8px}
+.study-set-row-new{outline:2px solid var(--accent);outline-offset:-2px}
 .ai-card-word{font-size:30px!important}
 .ai-card-pron{font-size:16px;color:var(--accent-strong);font-weight:700;
   overflow-wrap:anywhere}
