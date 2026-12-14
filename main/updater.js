@@ -1173,6 +1173,7 @@ module.exports = {
   EXPECTED_BUNDLE_ID,
   UpdateError,
   parseVersion,
+  displayVersion,
   compareVersions,
   isNewerVersion,
   notesSnippet,
