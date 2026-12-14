@@ -325,76 +325,164 @@
     return { deleted: true, moved: moved };
   }
 
-  /* ---------------- manual set template ----------------
-     One card = exactly 4 lines, cards split by a blank line:
-       word
-       pronunciation
-       meaning
-       example
-       <blank line>
-       next word
-       ...
+  /* ---------------- manual set input ----------------
+     Hand-typed cards, auto-detected per card; formats may be mixed
+     in one paste:
+       1. one line:  word : meaning     (a single colon; "::" also works)
+       2. one line:  word - meaning     (spaced hyphen, so hyphenated
+                                         words like "well-known" survive)
+       3. one line:  word<TAB>meaning
+       4. 3-line block: word / meaning / example
+       5. 4-line block: word / pronunciation / meaning / example
+     One-line cards may sit on consecutive lines. Block cards (3/4
+     lines) are separated from their neighbours by a blank line, so
+     an example sentence containing " : " or " - " is never mistaken
+     for a one-line card: a 3/4-line block is only read as one-line
+     cards when EVERY line in it has a word/meaning separator.
+     In a 3-line block whose 2nd line looks like a pronunciation
+     (/.../, [...] or IPA), it is read as word / pronunciation /
+     meaning with no example. Front = word + pronunciation, back =
+     meaning + example; absent fields stay empty.
      Returns {cards, errors, warnings, ok}; every error/warning
      names the 1-based line it is about so the owner can fix the
-     exact line. Cards with a wrong line count are left out of
-     `cards` (and block saving) instead of being guessed at. */
+     exact line. Unreadable lines are left out of `cards` (and block
+     saving) instead of being guessed at. */
+  var FLASHCARD_FORMAT_HINT =
+    'Use "word : meaning", "word - meaning", a Tab between word and ' +
+    'meaning, or a block of 3 lines (word / meaning / example) or ' +
+    '4 lines (word / pronunciation / meaning / example) with a blank ' +
+    'line between block cards.';
+  function isPronunciationLine(text) {
+    var t = String(text || '').trim();
+    if (/^\/[^/]+\/?$/.test(t) || /^\[[^\]]+\]$/.test(t)) return true;
+    /* Bare IPA (no slashes): IPA-only letters/stress marks and no
+       spaces, e.g. "ˈæp.əl". Plain respellings stay meaning lines. */
+    return !/\s/.test(t) && /[əɪʊæʌɑɔɛðθʃʒŋˈˌː]/.test(t);
+  }
+  /* Split one "word <sep> meaning" line. The earliest separator in
+     the line wins, so "laptop : a computer - portable" splits at
+     the colon and "well-known - famous: ..." at the hyphen.
+     Returns {word, meaning} or null when no separator is present,
+     or {error} when a separator is there but a side is empty. */
+  function splitFlashcardLine(text) {
+    var candidates = [];
+    var tab = text.indexOf('\t');
+    if (tab >= 0) candidates.push({ at: tab, len: 1 });
+    var colon = text.search(/::|:/);
+    if (colon >= 0) {
+      candidates.push({ at: colon, len: text.substr(colon, 2) === '::' ? 2 : 1 });
+    }
+    var dash = text.search(/\s[-\u2013\u2014]\s/);
+    if (dash >= 0) candidates.push({ at: dash + 1, len: 1 });
+    if (!candidates.length) return null;
+    candidates.sort(function (a, b) { return a.at - b.at; });
+    var sep = candidates[0];
+    var word = text.slice(0, sep.at).trim();
+    var meaning = text.slice(sep.at + sep.len).trim();
+    if (!word || !meaning) {
+      return { error: 'both sides are needed — write the word, the ' +
+        'separator, then the meaning, e.g. "laptop : portable computer".' };
+    }
+    return { word: word, meaning: meaning };
+  }
   function parseFlashcardTemplate(text) {
     var errors = [];
     var warnings = [];
-    var cards = [];
+    var entries = []; // {card, line} in input order
     var blocks = [];
     var block = [];
     String(text == null ? '' : text).replace(/\r\n?/g, '\n')
       .split('\n').forEach(function (raw, i) {
-        var line = raw.trim();
-        if (!line) {
+        if (!raw.trim()) {
           if (block.length) { blocks.push(block); block = []; }
           return;
         }
-        block.push({ line: i + 1, text: line });
+        /* Keep inner tabs (tab-separated cards); trim the edges. */
+        block.push({ line: i + 1, text: raw.trim() });
       });
     if (block.length) blocks.push(block);
     if (!blocks.length) {
-      errors.push({ line: 1, message: 'No cards yet — type at least one card: ' +
-        '4 lines (word / pronunciation / meaning / example).' });
-      return { cards: cards, errors: errors, warnings: warnings, ok: false };
+      errors.push({ line: 1, message: 'No cards yet — type at least one card. ' +
+        FLASHCARD_FORMAT_HINT });
+      return { cards: [], errors: errors, warnings: warnings, ok: false };
     }
-    if (blocks.length > FLASHCARD_CARD_CAP) {
-      errors.push({ line: blocks[FLASHCARD_CARD_CAP][0].line,
-        message: 'Too many cards — a set holds at most ' + FLASHCARD_CARD_CAP +
-          ' cards. Split the rest into another set.' });
+    function pushCard(line, word, pronunciation, meaning, example) {
+      entries.push({ line: line, card: {
+        word: word,
+        pronunciation: pronunciation || '',
+        meaning: meaning,
+        example: example || '',
+        front: pronunciation ? word + '\n' + pronunciation : word,
+        back: example ? meaning + '\n' + example : meaning,
+      } });
     }
-    var seenWords = {};
-    blocks.slice(0, FLASHCARD_CARD_CAP).forEach(function (lines, idx) {
-      var first = lines[0].line;
-      var last = lines[lines.length - 1].line;
-      if (lines.length !== 4) {
-        errors.push({ line: first, endLine: last, card: idx + 1,
-          message: 'Card ' + (idx + 1) + ' (line' + (first === last ? ' ' + first :
-            's ' + first + '–' + last) + ') has ' + lines.length +
-            (lines.length === 1 ? ' line' : ' lines') +
-            ' — each card needs exactly 4 lines: word / pronunciation / ' +
-            'meaning / example, then a blank line before the next card.' });
+    blocks.forEach(function (lines) {
+      var splits = lines.map(function (l) { return splitFlashcardLine(l.text); });
+      var splitsOk = splits.map(function (sp) { return !!(sp && !sp.error); });
+      /* One-line cards on consecutive lines vs one block card:
+         every line splitting means one-line cards; so does the
+         first line splitting (a block card's word line never holds
+         a separator, but a broken one-line card among good ones
+         must error, not be swallowed as a block). A 4-line block
+         whose 2nd line splits and is not a pronunciation is also
+         one-line cards with a broken first line, and so is a
+         3-line block whose last two lines split without the last
+         ending like an example sentence. Otherwise 3/4 lines are
+         one block card, however many separators its meaning and
+         example lines contain. */
+      var oneLineMode = splitsOk.every(Boolean) || splitsOk[0] ||
+        (lines.length === 4 && splitsOk[1] && splitsOk[2] && splitsOk[3] &&
+          !isPronunciationLine(lines[1].text)) ||
+        (lines.length === 3 && splitsOk[1] && splitsOk[2] &&
+          !/[.!?]$/.test(lines[2].text));
+      if ((lines.length === 3 || lines.length === 4) && !oneLineMode) {
+        /* A block card. */
+        if (lines.length === 4) {
+          pushCard(lines[0].line, lines[0].text, lines[1].text,
+            lines[2].text, lines[3].text);
+        } else if (isPronunciationLine(lines[1].text)) {
+          pushCard(lines[0].line, lines[0].text, lines[1].text, lines[2].text, '');
+        } else {
+          pushCard(lines[0].line, lines[0].text, '', lines[1].text, lines[2].text);
+        }
         return;
       }
-      var word = lines[0].text;
-      var key = word.toLowerCase();
-      if (seenWords[key]) {
-        warnings.push({ line: first, card: idx + 1,
-          message: 'Card ' + (idx + 1) + ' (line ' + first + '): “' + word +
-            '” already appears on line ' + seenWords[key] + '.' });
-      } else {
-        seenWords[key] = first;
+      if (lines.length > 1 && !splitsOk.some(Boolean)) {
+        errors.push({ line: lines[0].line,
+          endLine: lines[lines.length - 1].line,
+          message: 'Lines ' + lines[0].line + '–' +
+            lines[lines.length - 1].line +
+            ' could not be read as cards. ' + FLASHCARD_FORMAT_HINT });
+        return;
       }
-      cards.push({
-        word: word,
-        pronunciation: lines[1].text,
-        meaning: lines[2].text,
-        example: lines[3].text,
-        front: word + '\n' + lines[1].text,
-        back: lines[2].text + '\n' + lines[3].text,
+      lines.forEach(function (l, i) {
+        var sp = splits[i];
+        if (sp && !sp.error) { pushCard(l.line, sp.word, '', sp.meaning, ''); return; }
+        errors.push({ line: l.line, endLine: l.line,
+          message: sp && sp.error
+            ? 'Line ' + l.line + ': ' + sp.error
+            : 'Line ' + l.line + ' could not be read as a card. ' +
+              FLASHCARD_FORMAT_HINT });
       });
     });
+    if (entries.length > FLASHCARD_CARD_CAP) {
+      errors.push({ line: entries[FLASHCARD_CARD_CAP].line,
+        message: 'Too many cards — a set holds at most ' + FLASHCARD_CARD_CAP +
+          ' cards. Split the rest into another set.' });
+      entries = entries.slice(0, FLASHCARD_CARD_CAP);
+    }
+    var seenWords = {};
+    entries.forEach(function (entry, idx) {
+      var key = entry.card.word.toLowerCase();
+      if (seenWords[key]) {
+        warnings.push({ line: entry.line, card: idx + 1,
+          message: 'Card ' + (idx + 1) + ' (line ' + entry.line + '): “' +
+            entry.card.word + '” already appears on line ' + seenWords[key] + '.' });
+      } else {
+        seenWords[key] = entry.line;
+      }
+    });
+    var cards = entries.map(function (entry) { return entry.card; });
     return { cards: cards, errors: errors, warnings: warnings,
       ok: !errors.length && cards.length > 0 };
   }
@@ -411,12 +499,15 @@
       return { error: 'This folder already holds ' + FLASHCARD_FOLDER_SET_CAP +
         ' sets — make a new folder for more.' };
     }
+    if (!cleanText(input.title, 200)) {
+      return { error: 'Give the set a title first.' };
+    }
     var parsed = parseFlashcardTemplate(input.text);
     if (!parsed.ok) {
       return { error: 'Fix the highlighted lines first, then save.', errors: parsed.errors };
     }
     var set = saveFlashcardSet({
-      title: cleanText(input.title, 200) || 'Vocabulary set',
+      title: cleanText(input.title, 200),
       scope: 'manual', source: 'manual',
       folderId: folderId,
       color: input.color,
@@ -424,6 +515,49 @@
     });
     if (!set) return { error: 'Could not save the set on this Mac — storage may be full.' };
     return { set: set, warnings: parsed.warnings };
+  }
+
+  /* ---------------- new-set drafts ----------------
+     A half-typed manual set is kept per folder in localStorage, so
+     Cancel, the modal X, or closing the app never loses typed
+     cards. Reopening "+ New set" in that folder restores it; a
+     successful save (or clearing title + cards) removes it. */
+  var FLASHCARD_DRAFT_KEY_PREFIX = 'macnotes-flashcard-draft-';
+  function loadFlashcardDraft(folderId) {
+    var store = flashcardStorage();
+    if (!store || !folderId) return null;
+    var raw;
+    try { raw = JSON.parse(store.getItem(FLASHCARD_DRAFT_KEY_PREFIX + folderId) || 'null'); }
+    catch (e) { return null; }
+    if (!raw || typeof raw !== 'object') return null;
+    var draft = {
+      title: cleanText(raw.title, 200),
+      text: String(raw.text == null ? '' : raw.text).slice(0, 60000),
+      color: normalizeFlashcardColor(raw.color, raw.title),
+    };
+    return (draft.title || draft.text.trim()) ? draft : null;
+  }
+  function saveFlashcardDraft(folderId, draft) {
+    var store = flashcardStorage();
+    if (!store || !folderId) return false;
+    draft = draft || {};
+    var title = cleanText(draft.title, 200);
+    var text = String(draft.text == null ? '' : draft.text).slice(0, 60000);
+    if (!title && !text.trim()) return clearFlashcardDraft(folderId);
+    try {
+      store.setItem(FLASHCARD_DRAFT_KEY_PREFIX + folderId, JSON.stringify({
+        title: title, text: text,
+        color: normalizeFlashcardColor(draft.color, title),
+        updatedAt: Date.now(),
+      }));
+      return true;
+    } catch (e) { return false; }
+  }
+  function clearFlashcardDraft(folderId) {
+    var store = flashcardStorage();
+    if (!store || !folderId) return false;
+    try { store.removeItem(FLASHCARD_DRAFT_KEY_PREFIX + folderId); return true; }
+    catch (e) { return false; }
   }
 
   /* ---------------- small helpers ---------------- */
@@ -558,7 +692,7 @@
       result.appendChild(el('p', 'muted small',
        'Saved with this page, so Summarize, Ask and Flashcards can use it. You can edit it before copying or inserting.'));
       var area = el('textarea', 'ai-textarea');
-      area.rows = 10; area.value = text;
+      area.rows = 8; area.value = text;
       result.appendChild(area);
       var row = el('div', 'row-gap ai-actions');
       var copyBtn = el('button', 'pill-btn', ' Copy text');
@@ -929,10 +1063,13 @@
     return parts.join(' · ');
   }
   var FLASHCARD_TEMPLATE_EXAMPLE =
+    'laptop : a small portable computer\n' +
+    'mouse - a device you move to control the pointer\n\n' +
+    'library\n' +
+    'a place where you can borrow books\n' +
+    'The library closes at nine tonight.\n\n' +
     'apple\n/AP-uhl/\na round fruit with red or green skin\n' +
-    'She eats an apple every morning.\n\n' +
-    'library\n/LY-brer-ee/\na place where you can borrow books\n' +
-    'The library closes at nine tonight.';
+    'She eats an apple every morning.';
   function openFlashcardLibrary() {
     var modal = deps.openModal(' Flashcard sets',
      'Folders on your desk, each holding about ' + FLASHCARD_FOLDER_SET_CAP +
@@ -940,6 +1077,10 @@
     var close = el('button', 'pill-btn', '← Back to room');
     close.onclick = deps.closeModal;
     modal.actions.appendChild(close);
+    /* Set just saved from "+ New set": its row wears a NEW label
+       until the owner leaves this folder view (All folders, Study,
+       or + New set again). */
+    var highlightSetId = null;
 
     function shortLabel(name) {
       return name.length > 26 ? name.slice(0, 25) + '…' : name;
@@ -966,6 +1107,7 @@
 
     /* ----- shelf of folders ----- */
     function renderFolders(showNewFolder) {
+      highlightSetId = null;
       modal.body.innerHTML = '';
       var folders = listFlashcardFolders();
       var sets = listFlashcardSets();
@@ -1149,19 +1291,23 @@
       if (!sets.length) {
         var empty = el('div', 'ai-empty study-empty');
         empty.appendChild(el('p', null, folder
-          ? 'This folder is empty. Tap “+ New set” and type your cards ' +
-            'with the template — word, pronunciation, meaning, example.'
+          ? 'This folder is empty. Tap “+ New set” and type your cards — ' +
+            'one line each ("word : meaning"), or 3/4-line blocks.'
           : 'No loose sets right now.'));
         modal.body.appendChild(empty);
         return;
       }
       var list = el('div', 'study-set-list');
       sets.forEach(function (set) {
-        var row = el('div', 'study-set-row');
+        var isNew = set.id === highlightSetId;
+        var row = el('div', 'study-set-row' + (isNew ? ' study-set-row-new' : ''));
         var spine = el('span', 'study-set-spine');
         spine.style.background = set.color;
         var grow = el('div', 'grow');
-        grow.appendChild(el('b', null, set.title));
+        var titleRow = el('span', 'study-set-title-row');
+        titleRow.appendChild(el('b', null, set.title));
+        if (isNew) titleRow.appendChild(el('span', 'study-new-badge', 'NEW'));
+        grow.appendChild(titleRow);
         grow.appendChild(el('small', 'muted', flashcardSetMeta(set)));
         var study = el('button', 'pill-btn solid', 'Study');
         study.onclick = function () { renderSet(set, folderId); };
@@ -1179,23 +1325,34 @@
       modal.body.appendChild(list);
     }
 
-    /* ----- add a set by hand, inside a folder ----- */
+    /* ----- add a set by hand, inside a folder -----
+       Save is ALWAYS clickable: an invalid save explains itself in
+       red right beside the Save row (and selects the first bad
+       line) instead of sitting silently disabled. Typed title,
+       cards and colour auto-save as a per-folder draft, so Cancel,
+       the back button and the modal X never lose work. */
     function renderNewSet(folderId) {
       var folder = folderById(folderId);
       if (!folder) { renderFolders(); return; }
+      highlightSetId = null;
       modal.body.innerHTML = '';
       modal.body.appendChild(headRow('‹ ' + shortLabel(folder.name),
         function () { renderFolder(folder.id); },
         'New set', 'in “' + folder.name + '”', folder.color));
 
+      var draft = loadFlashcardDraft(folder.id);
+      var draftNote = el('div', 'study-draft-note hidden');
+      modal.body.appendChild(draftNote);
+
       var titleInput = el('input', 'study-name-input study-set-title');
       titleInput.type = 'text';
       titleInput.placeholder = 'Set title, e.g. Topic 1 — Computer types';
       titleInput.maxLength = 200;
+      if (draft) titleInput.value = draft.title;
       modal.body.appendChild(el('label', 'ai-setting-label', 'Set title'));
       modal.body.appendChild(titleInput);
 
-      var color = FLASHCARD_DEFAULT_COLOR;
+      var color = draft ? draft.color : FLASHCARD_DEFAULT_COLOR;
       modal.body.appendChild(el('label', 'ai-setting-label', 'Set colour'));
       var colorRow = el('div', 'color-row study-color-row');
       modal.body.appendChild(colorRow);
@@ -1207,28 +1364,37 @@
           b.style.setProperty('--sw', hex);
           b.title = hex;
           b.setAttribute('aria-label', 'Colour ' + hex);
-          b.onclick = function () { color = hex; paintColors(); paintPreview(); };
+          b.onclick = function () {
+            color = hex; paintColors(); paintPreview(); keepDraft();
+          };
           colorRow.appendChild(b);
         });
         var custom = el('input', 'swatch-input');
         custom.type = 'color';
         custom.value = color;
         custom.title = 'Custom colour';
-        custom.oninput = function () { color = custom.value.toUpperCase(); paintPreview(); };
+        custom.oninput = function () {
+          color = custom.value.toUpperCase(); paintPreview(); keepDraft();
+        };
         colorRow.appendChild(custom);
       }
       paintColors();
 
       var guide = el('div', 'study-template-guide');
-      guide.appendChild(el('b', null, 'Template — one card is 4 lines, ' +
-        'then a blank line before the next card:'));
-      var guideList = el('ol', 'study-template-lines');
-      ['Word', 'Pronunciation (e.g. /AP-uhl/ — IPA works too)', 'Meaning', 'Example sentence']
-        .forEach(function (line) { guideList.appendChild(el('li', null, line)); });
+      guide.appendChild(el('b', null, 'Type your cards in any of these ' +
+        'formats — you can mix them:'));
+      var guideList = el('ul', 'study-template-lines study-format-lines');
+      [
+        'One line:  laptop : a small portable computer',
+        'One line:  laptop - a small portable computer',
+        'One line with a Tab between the word and the meaning',
+        '3 lines: Word / Meaning / Example, then a blank line',
+        '4 lines: Word / Pronunciation / Meaning / Example, then a blank line',
+      ].forEach(function (line) { guideList.appendChild(el('li', null, line)); });
       guide.appendChild(guideList);
       guide.appendChild(el('p', 'muted small',
         'Front of the card: word + pronunciation. Back: meaning + example. ' +
-        'Leave exactly one blank line between cards.'));
+        'Put a blank line before and after each 3/4-line block card.'));
       var examplePre = el('pre', 'study-template-example', FLASHCARD_TEMPLATE_EXAMPLE);
       guide.appendChild(examplePre);
       var insertExample = el('button', 'pill-btn', 'Insert this example');
@@ -1236,27 +1402,86 @@
       modal.body.appendChild(guide);
 
       var area = el('textarea', 'ai-textarea study-template-input');
-      area.rows = 10;
+      area.rows = 8;
       area.spellcheck = false;
       area.placeholder = FLASHCARD_TEMPLATE_EXAMPLE;
+      if (draft) area.value = draft.text;
       modal.body.appendChild(el('label', 'ai-setting-label', 'Your cards'));
       modal.body.appendChild(area);
       insertExample.onclick = function () {
         area.value = FLASHCARD_TEMPLATE_EXAMPLE;
         paintPreview();
+        keepDraft();
         area.focus();
       };
 
       var preview = el('div', 'study-template-preview');
       modal.body.appendChild(preview);
 
-      var saveRow = el('div', 'row-gap ai-actions');
+      var saveRow = el('div', 'row-gap ai-actions study-save-row');
       var save = el('button', 'pill-btn solid', 'Save set');
+      save.type = 'button';
       var cancel = el('button', 'pill-btn', 'Cancel');
-      cancel.onclick = function () { renderFolder(folder.id); };
-      saveRow.append(save, cancel);
+      cancel.type = 'button';
+      var readyCount = el('span', 'study-save-count', '0 cards ready');
+      saveRow.append(save, cancel, readyCount);
+      /* Error sits directly above the Save row so scrolling Save
+         into view always shows why it did not save. */
+      var saveError = el('div', 'study-save-error hidden');
+      saveError.setAttribute('role', 'alert');
+      modal.body.appendChild(saveError);
       modal.body.appendChild(saveRow);
 
+      function keepDraft() {
+        saveFlashcardDraft(folder.id, {
+          title: titleInput.value, text: area.value, color: color,
+        });
+      }
+      if (draft) {
+        draftNote.appendChild(el('span', null,
+          'Draft restored — your typed title and cards were kept from last time.'));
+        var discard = el('button', 'pill-btn study-draft-discard', 'Discard draft');
+        discard.type = 'button';
+        discard.onclick = function () {
+          clearFlashcardDraft(folder.id);
+          titleInput.value = '';
+          area.value = '';
+          draftNote.classList.add('hidden');
+          draftNote.innerHTML = '';
+          paintPreview();
+          titleInput.focus();
+        };
+        draftNote.appendChild(discard);
+        draftNote.classList.remove('hidden');
+      }
+      cancel.onclick = function () {
+        keepDraft();
+        if (titleInput.value.trim() || area.value.trim()) {
+          deps.toast('Draft kept — open “+ New set” in “' + folder.name +
+            '” to carry on');
+        }
+        renderFolder(folder.id);
+      };
+
+      var saveErrorShown = false;
+      function paintSaveError(parsed) {
+        var problems = [];
+        if (!titleInput.value.trim()) {
+          problems.push('Give the set a title first (the box at the top).');
+        }
+        parsed.errors.forEach(function (err) { problems.push(err.message); });
+        if (!problems.length) {
+          saveError.classList.add('hidden');
+          saveError.innerHTML = '';
+          saveErrorShown = false;
+          return;
+        }
+        saveError.innerHTML = '';
+        saveError.appendChild(el('b', null, 'Not saved yet — '));
+        saveError.appendChild(document.createTextNode(problems.join(' ')));
+        saveError.classList.remove('hidden');
+        saveErrorShown = true;
+      }
       function paintPreview() {
         var parsed = parseFlashcardTemplate(area.value);
         preview.innerHTML = '';
@@ -1265,27 +1490,24 @@
             'Preview: type or paste your cards above and they will appear here.'));
         } else {
           parsed.errors.forEach(function (err) {
-            preview.appendChild(el('p', 'study-template-error',
-              'Line ' + err.line + ': ' + err.message));
+            preview.appendChild(el('p', 'study-template-error', err.message));
           });
           parsed.warnings.forEach(function (warn) {
-            preview.appendChild(el('p', 'study-template-warning',
-              'Line ' + warn.line + ': ' + warn.message));
+            preview.appendChild(el('p', 'study-template-warning', warn.message));
           });
           if (parsed.cards.length) {
-            preview.appendChild(el('p', 'study-template-count',
-              parsed.cards.length + (parsed.cards.length === 1 ? ' card' : ' cards') +
-              ' ready' + (parsed.errors.length ? ' — fix the lines above to save.' : '.')));
             var mini = el('div', 'study-preview-list');
             parsed.cards.slice(0, 5).forEach(function (card) {
               var row = el('div', 'study-preview-row');
               row.style.borderLeftColor = color;
               var front = el('span', 'study-preview-front');
               front.appendChild(el('b', null, card.word));
-              front.appendChild(el('small', 'muted', card.pronunciation));
+              if (card.pronunciation) {
+                front.appendChild(el('small', 'muted', card.pronunciation));
+              }
               var back = el('span', 'study-preview-back');
               back.appendChild(el('span', null, card.meaning));
-              back.appendChild(el('small', 'muted', card.example));
+              if (card.example) back.appendChild(el('small', 'muted', card.example));
               row.append(front, back);
               mini.appendChild(row);
             });
@@ -1296,25 +1518,66 @@
             preview.appendChild(mini);
           }
         }
-        save.disabled = !parsed.ok || !titleInput.value.trim();
-        save.title = !titleInput.value.trim()
-          ? 'Give the set a title first'
-          : (parsed.ok ? '' : 'Fix the template lines first');
+        readyCount.textContent = parsed.cards.length +
+          (parsed.cards.length === 1 ? ' card ready' : ' cards ready') +
+          (parsed.errors.length && area.value.trim() ? ' — fix the lines above' : '');
+        readyCount.classList.toggle('study-save-count-bad',
+          !!(parsed.errors.length && area.value.trim()));
+        titleInput.classList.toggle('study-input-error',
+          saveErrorShown && !titleInput.value.trim());
+        area.classList.toggle('study-input-error',
+          saveErrorShown && parsed.errors.length > 0);
+        if (saveErrorShown) paintSaveError(parsed);
         return parsed;
       }
-      area.addEventListener('input', paintPreview);
-      titleInput.addEventListener('input', paintPreview);
+      function selectErrorLine(line) {
+        var lines = area.value.split('\n');
+        var start = 0;
+        for (var i = 0; i < line - 1 && i < lines.length; i++) {
+          start += lines[i].length + 1;
+        }
+        var end = start + (lines[line - 1] || '').length;
+        area.focus();
+        try { area.setSelectionRange(start, end); } catch (e) { /* older WebKit */ }
+        var lineHeight = parseFloat(
+          window.getComputedStyle(area).lineHeight) || 21;
+        area.scrollTop = Math.max(0, (line - 2) * lineHeight);
+        area.scrollIntoView({ block: 'center' });
+      }
+      area.addEventListener('input', function () { paintPreview(); keepDraft(); });
+      titleInput.addEventListener('input', function () { paintPreview(); keepDraft(); });
       paintPreview();
       save.onclick = function () {
+        var parsed = paintPreview();
+        if (!titleInput.value.trim() || !parsed.ok) {
+          paintSaveError(parsed);
+          paintPreview();
+          saveError.scrollIntoView({ block: 'nearest' });
+          if (!titleInput.value.trim()) {
+            titleInput.focus();
+            titleInput.scrollIntoView({ block: 'center' });
+          } else if (parsed.errors.length) {
+            selectErrorLine(parsed.errors[0].line);
+            saveError.scrollIntoView({ block: 'nearest' });
+          }
+          return;
+        }
         var out = addManualFlashcardSet({
           title: titleInput.value, color: color,
           folderId: folder.id, text: area.value,
         });
         if (!out.set) {
-          deps.toast(out.error || 'Could not save the set');
-          paintPreview();
+          saveError.innerHTML = '';
+          saveError.appendChild(el('b', null, 'Not saved yet — '));
+          saveError.appendChild(document.createTextNode(
+            out.error || 'Could not save the set.'));
+          saveError.classList.remove('hidden');
+          saveErrorShown = true;
+          saveError.scrollIntoView({ block: 'nearest' });
           return;
         }
+        clearFlashcardDraft(folder.id);
+        highlightSetId = out.set.id;
         deps.toast('Set “' + out.set.title + '” saved in “' + folder.name + '”');
         renderFolder(folder.id);
       };
@@ -1322,6 +1585,7 @@
     }
 
     function renderSet(set, folderId) {
+      highlightSetId = null;
       modal.body.innerHTML = '';
       var folder = folderId ? folderById(folderId) : null;
       modal.body.appendChild(headRow(
@@ -2460,6 +2724,9 @@
     flashcardSetsInFolder: flashcardSetsInFolder,
     parseFlashcardTemplate: parseFlashcardTemplate,
     addManualFlashcardSet: addManualFlashcardSet,
+    loadFlashcardDraft: loadFlashcardDraft,
+    saveFlashcardDraft: saveFlashcardDraft,
+    clearFlashcardDraft: clearFlashcardDraft,
     renderSettingsSection: renderSettingsSection,
     _internals: {
       collectPageText: collectPageText,

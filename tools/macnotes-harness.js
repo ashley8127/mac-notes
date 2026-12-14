@@ -2281,15 +2281,15 @@ function roomZonesChecks() {
     vm.runInContext(readRepo('renderer/ai.js'), sandbox, { filename: 'renderer/ai.js' });
     const ai = sandbox.window.MacNotesAI;
     const bad = ai.parseFlashcardTemplate(
-      'only\nthree\nlines\n\na\nb\nc\nd\ne\n\napple\n/x/\nquả táo\nAn apple.');
+      'only\ntwo\n\na\nb\nc\nd\ne\n\napple\n/x/\nquả táo\nAn apple.');
     assert(!bad.ok && bad.cards.length === 1,
       'bad blocks must block saving, good card still previews: ' +
         JSON.stringify(bad));
     assert(bad.errors.length === 2 && bad.errors[0].line === 1 &&
-           bad.errors[0].endLine === 3 && /Card 1 \(lines 1–3\) has 3 lines/.test(bad.errors[0].message) &&
-           bad.errors[1].line === 5 && bad.errors[1].endLine === 9 &&
-           /Card 2 \(lines 5–9\) has 5 lines/.test(bad.errors[1].message),
-      'errors must name card + line range: ' + JSON.stringify(bad.errors));
+           bad.errors[0].endLine === 2 && /Lines 1–2 could not be read/.test(bad.errors[0].message) &&
+           bad.errors[1].line === 4 && bad.errors[1].endLine === 8 &&
+           /Lines 4–8 could not be read/.test(bad.errors[1].message),
+      'errors must name the line range: ' + JSON.stringify(bad.errors));
     const empty = ai.parseFlashcardTemplate('  \n\n');
     assert(!empty.ok && empty.errors.length === 1 && empty.errors[0].line === 1,
       'empty input must error at line 1: ' + JSON.stringify(empty));
@@ -2304,7 +2304,179 @@ function roomZonesChecks() {
     assert(!capped.ok && capped.cards.length === 100 &&
            capped.errors.some((e) => /at most 100 cards/.test(e.message)),
       'over-cap template must error, not truncate silently');
-    return '3/5-line blocks, empty, duplicate and >100 all reported by line';
+    return '2/5-line blocks, empty, duplicate and >100 all reported by line';
+  });
+
+  check('flashcard input: colon/hyphen/tab one-line formats parse', () => {
+    const store = new Map();
+    const sandbox = {
+      console, setTimeout, clearTimeout,
+      localStorage: {
+        getItem: (k) => (store.has(k) ? store.get(k) : null),
+        setItem: (k, v) => store.set(k, String(v)),
+        removeItem: (k) => store.delete(k),
+      },
+    };
+    sandbox.window = sandbox;
+    vm.createContext(sandbox);
+    vm.runInContext(readRepo('renderer/ai.js'), sandbox, { filename: 'renderer/ai.js' });
+    const ai = sandbox.window.MacNotesAI;
+    // Single colon (the owner's format), consecutive lines, no blanks.
+    const colon = ai.parseFlashcardTemplate(
+      'laptop : máy tính xách tay\nmouse : chuột\nkeyboard : bàn phím');
+    assert(colon.ok && colon.cards.length === 3 &&
+           colon.cards[0].word === 'laptop' &&
+           colon.cards[0].meaning === 'máy tính xách tay' &&
+           colon.cards[0].pronunciation === '' && colon.cards[0].example === '' &&
+           colon.cards[0].front === 'laptop' &&
+           colon.cards[0].back === 'máy tính xách tay',
+      'single-colon lines must each be a card: ' + JSON.stringify(colon));
+    const doubleColon = ai.parseFlashcardTemplate('laptop :: portable computer');
+    assert(doubleColon.ok && doubleColon.cards[0].meaning === 'portable computer',
+      '"::" must still be accepted harmlessly: ' + JSON.stringify(doubleColon));
+    const hyphen = ai.parseFlashcardTemplate(
+      'well-known - famous\nmother-in-law - spouse\'s mother');
+    assert(hyphen.ok && hyphen.cards.length === 2 &&
+           hyphen.cards[0].word === 'well-known' &&
+           hyphen.cards[1].word === 'mother-in-law',
+      'spaced hyphen splits, hyphenated words survive: ' + JSON.stringify(hyphen));
+    const tab = ai.parseFlashcardTemplate('laptop\tportable computer\nmouse\tchuột');
+    assert(tab.ok && tab.cards.length === 2 && tab.cards[1].meaning === 'chuột',
+      'tab-separated lines must parse: ' + JSON.stringify(tab));
+    // Earliest separator wins inside one line.
+    const earliest = ai.parseFlashcardTemplate(
+      'laptop : a computer - portable\nwell-known - famous: everyone knows it');
+    assert(earliest.ok && earliest.cards[0].meaning === 'a computer - portable' &&
+           earliest.cards[1].word === 'well-known' &&
+           earliest.cards[1].meaning === 'famous: everyone knows it',
+      'earliest separator must win: ' + JSON.stringify(earliest));
+    const emptySide = ai.parseFlashcardTemplate('apple :\ncat : animal');
+    assert(!emptySide.ok && emptySide.cards.length === 1 &&
+           emptySide.errors.length === 1 && emptySide.errors[0].line === 1,
+      'empty meaning side must error on its line: ' + JSON.stringify(emptySide));
+    return 'single colon, "::", spaced hyphen, tab, earliest-separator, empty side';
+  });
+
+  check('flashcard input: 3-line, 4-line and mixed formats, no misreads', () => {
+    const store = new Map();
+    const sandbox = {
+      console, setTimeout, clearTimeout,
+      localStorage: {
+        getItem: (k) => (store.has(k) ? store.get(k) : null),
+        setItem: (k, v) => store.set(k, String(v)),
+        removeItem: (k) => store.delete(k),
+      },
+    };
+    sandbox.window = sandbox;
+    vm.createContext(sandbox);
+    vm.runInContext(readRepo('renderer/ai.js'), sandbox, { filename: 'renderer/ai.js' });
+    const ai = sandbox.window.MacNotesAI;
+    const three = ai.parseFlashcardTemplate(
+      'library\na place where you can borrow books\nThe library closes at nine.');
+    assert(three.ok && three.cards.length === 1 &&
+           three.cards[0].word === 'library' &&
+           three.cards[0].pronunciation === '' &&
+           three.cards[0].meaning === 'a place where you can borrow books' &&
+           three.cards[0].example === 'The library closes at nine.' &&
+           three.cards[0].front === 'library' &&
+           three.cards[0].back ===
+             'a place where you can borrow books\nThe library closes at nine.',
+      '3-line block (no pronunciation) must parse: ' + JSON.stringify(three));
+    // Separators inside a block's meaning/example must not split it.
+    const threeSep = ai.parseFlashcardTemplate(
+      'laptop\nmáy tính - xách tay\nNote : I use it every day.');
+    assert(threeSep.ok && threeSep.cards.length === 1 &&
+           threeSep.cards[0].meaning === 'máy tính - xách tay' &&
+           threeSep.cards[0].example === 'Note : I use it every day.',
+      'separators inside a 3-line block must not misclassify: ' +
+        JSON.stringify(threeSep));
+    const fourSep = ai.parseFlashcardTemplate(
+      'apple\n/ˈæp.əl/\nfruit : red or green\nNote - she eats one daily.');
+    assert(fourSep.ok && fourSep.cards.length === 1 &&
+           fourSep.cards[0].pronunciation === '/ˈæp.əl/' &&
+           fourSep.cards[0].meaning === 'fruit : red or green',
+      'separators inside a 4-line block must not misclassify: ' +
+        JSON.stringify(fourSep));
+    const pronThree = ai.parseFlashcardTemplate('apple\n/ˈæp.əl/\nquả táo');
+    assert(pronThree.ok && pronThree.cards[0].pronunciation === '/ˈæp.əl/' &&
+           pronThree.cards[0].meaning === 'quả táo' &&
+           pronThree.cards[0].example === '',
+      '3 lines with a pronunciation line read as word/pron/meaning: ' +
+        JSON.stringify(pronThree));
+    const mixed = ai.parseFlashcardTemplate(
+      'laptop : portable computer\nmouse - pointing device\n\n' +
+      'library\na place to borrow books\nThe library closes at nine.\n\n' +
+      'apple\n/AP-uhl/\na round fruit\nShe eats an apple.\n\n' +
+      'server\ta computer that provides services');
+    assert(mixed.ok && mixed.cards.length === 5 &&
+           mixed.cards.map((c) => c.word).join(',') ===
+             'laptop,mouse,library,apple,server',
+      'mixed formats in one paste must all parse: ' + JSON.stringify(mixed));
+    // A broken one-line card among good ones errors on its own line
+    // instead of being swallowed as a block card.
+    const broken = ai.parseFlashcardTemplate(
+      'apple : fruit\nbanana yellow fruit\ncat : animal');
+    assert(!broken.ok && broken.cards.length === 2 &&
+           broken.errors.length === 1 && broken.errors[0].line === 2,
+      'broken middle line must error by line: ' + JSON.stringify(broken));
+    const dup = ai.parseFlashcardTemplate('apple : fruit\nApple - fruit');
+    assert(dup.ok && dup.warnings.length === 1 && dup.warnings[0].line === 2,
+      'duplicate warning must keep working for one-line cards: ' +
+        JSON.stringify(dup));
+    return '3-line, 4-line, pronunciation detection, mixed, broken-line errors';
+  });
+
+  check('flashcard drafts: per-folder keep/restore/clear, title required', () => {
+    const store = new Map();
+    const sandbox = {
+      console, setTimeout, clearTimeout,
+      localStorage: {
+        getItem: (k) => (store.has(k) ? store.get(k) : null),
+        setItem: (k, v) => store.set(k, String(v)),
+        removeItem: (k) => store.delete(k),
+      },
+    };
+    sandbox.window = sandbox;
+    vm.createContext(sandbox);
+    vm.runInContext(readRepo('renderer/ai.js'), sandbox, { filename: 'renderer/ai.js' });
+    const ai = sandbox.window.MacNotesAI;
+    const folder = ai.createFlashcardFolder('English for IT');
+    const other = ai.createFlashcardFolder('DSA');
+    assert(ai.loadFlashcardDraft(folder.id) === null, 'no draft at first');
+    assert(ai.saveFlashcardDraft(folder.id, {
+      title: 'Topic 3', text: 'laptop : portable computer', color: '#8fb8dd',
+    }) === true, 'draft save failed');
+    const draft = ai.loadFlashcardDraft(folder.id);
+    assert(draft && draft.title === 'Topic 3' &&
+           draft.text === 'laptop : portable computer' &&
+           draft.color === '#8FB8DD',
+      'draft must restore title/cards/colour: ' + JSON.stringify(draft));
+    assert(ai.loadFlashcardDraft(other.id) === null,
+      'drafts are per folder, not shared');
+    // Clearing the fields clears the draft.
+    ai.saveFlashcardDraft(folder.id, { title: '', text: '  ', color: '#8FB8DD' });
+    assert(ai.loadFlashcardDraft(folder.id) === null,
+      'empty fields must clear the draft');
+    ai.saveFlashcardDraft(folder.id, { title: 'T', text: 'a : b' });
+    ai.clearFlashcardDraft(folder.id);
+    assert(ai.loadFlashcardDraft(folder.id) === null, 'explicit clear failed');
+    store.set('macnotes-flashcard-draft-' + folder.id, '{corrupt');
+    assert(ai.loadFlashcardDraft(folder.id) === null,
+      'corrupt draft must read as none');
+    const noTitle = ai.addManualFlashcardSet({
+      title: '  ', folderId: folder.id, text: 'laptop : portable computer',
+    });
+    assert(!noTitle.set && /title/.test(noTitle.error),
+      'missing title must be refused with a message: ' + JSON.stringify(noTitle));
+    const saved = ai.addManualFlashcardSet({
+      title: 'Topic 3', folderId: folder.id,
+      text: 'laptop : portable computer\nmouse - pointing device',
+    });
+    assert(saved.set && saved.set.cards.length === 2 &&
+           saved.set.cards[0].front === 'laptop' &&
+           saved.set.cards[1].back === 'pointing device',
+      'one-line manual set must save: ' + JSON.stringify(saved));
+    return 'draft keep/restore/clear per folder; title required; one-line save';
   });
 
   check('flashcard folders: CRUD, manual set + colour, old AI sets loose', () => {

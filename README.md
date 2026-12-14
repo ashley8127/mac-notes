@@ -91,10 +91,18 @@ folder.
     each hold about 10 sets, like files in a folder. Create, rename and
     delete folders (deleting one moves its sets to **Loose sets**, it
     never deletes cards), and inside a folder add your own set: pick a
-    title and a **colour**, then type cards with the template — one
-    card is 4 lines (word / pronunciation / meaning / example), cards
-    split by a blank line — with a guide, a live preview and
-    line-numbered errors for blocks that are not exactly 4 lines.
+    title and a **colour**, then type cards in any mix of formats —
+    one line each (`word : meaning` with a single colon,
+    `word - meaning`, or a Tab between word and meaning), a 3-line
+    block (word / meaning / example) or the 4-line block (word /
+    pronunciation / meaning / example), block cards split by a blank
+    line. A guide, a live preview and an "X cards ready" count sit by
+    the Save button, which is always clickable: an invalid save says
+    what is wrong right beside it and selects the first bad line
+    instead of sitting silently disabled. Typed title/cards/colour
+    auto-save as a per-folder draft (Cancel or closing keeps it;
+    reopening **+ New set** restores it, Discard draft removes it),
+    and a saved set returns to its folder wearing a **NEW** label.
     Vocabulary cards flip word + pronunciation → meaning + example,
     tinted with the set colour. AI-generated flashcard/quiz sets are
     saved too and listed under Loose sets with card/quiz counts and
@@ -105,8 +113,9 @@ folder.
     part of the library backup zip. Sets saved by older versions
     (front/back only) open unchanged under Loose sets. Screenshots:
     `docs/shots/flashcard-folders.png` / `flashcard-folder.png` /
-    `flashcard-new-set.png` / `flashcard-study.png` (regenerate with
-    `node tools/render-flashcard-folders-demo.js`).
+    `flashcard-new-set.png` / `flashcard-new-set-error.png` /
+    `flashcard-folder-new.png` / `flashcard-study.png` (regenerate
+    with `node tools/render-flashcard-folders-demo.js`).
   - **Pen settings** (pen cup): smoothness/stabilization, pressure
     sensitivity (0–200% around the mouse midpoint), and min/max width
     (% of pen size), with a live preview stroke. Persisted in
@@ -606,6 +615,15 @@ network, no key).
   notebook header stays on one row down to 900px; before/after audit
   screenshots `docs/shots/buttons-{before,after}-*.png` (regenerate
   with `node tools/render-buttons-demo.js [prefix]`).
+- **1.0 (in progress):** manual flashcard sets are forgiving to
+  type — `word : meaning` (single colon), `word - meaning`,
+  Tab-separated, 3-line blocks without pronunciation, and the old
+  4-line template all parse, mixed in one paste. Save is always
+  clickable with a live "X cards ready" count; problems are
+  explained in red beside Save with the first bad line selected.
+  Drafts auto-save per folder and restore on reopen, Cancel returns
+  to the folder, and a saved set lands back in its folder with a
+  NEW label.
 - **0.9 (2026-12-14):** Focus music YouTube downloads now run on a
   **yt-dlp bundled inside the app** (pinned version, fetched and
   SHA-256-verified at build time into
