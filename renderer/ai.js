@@ -322,6 +322,7 @@
     });
     if (moved && !writeFlashcardSets(sets)) return null;
     if (!writeFlashcardFolders(next)) return null;
+    clearFlashcardDraft(id);
     return { deleted: true, moved: moved };
   }
 
@@ -424,20 +425,29 @@
          first line splitting (a block card's word line never holds
          a separator, but a broken one-line card among good ones
          must error, not be swallowed as a block). A 4-line block
-         whose 2nd line splits and is not a pronunciation is also
-         one-line cards with a broken first line, and so is a
-         3-line block whose last two lines split without the last
-         ending like an example sentence. Otherwise 3/4 lines are
-         one block card, however many separators its meaning and
-         example lines contain. */
+         whose last three lines split and whose 2nd line is not a
+         pronunciation is also one-line cards with a broken first
+         line. Otherwise 3/4 lines are one block card, however many
+         separators its meaning and example lines contain — a word
+         line with no separator plus two following lines is always
+         the 3-line format, even when the meaning and example both
+         hold separators and the example has no final punctuation.
+         (The mirror ambiguity — a broken first one-liner followed
+         by two good ones — is by that same rule a valid 3-line
+         block; the preview shows exactly how it was read.) */
       var oneLineMode = splitsOk.every(Boolean) || splitsOk[0] ||
         (lines.length === 4 && splitsOk[1] && splitsOk[2] && splitsOk[3] &&
-          !isPronunciationLine(lines[1].text)) ||
-        (lines.length === 3 && splitsOk[1] && splitsOk[2] &&
-          !/[.!?]$/.test(lines[2].text));
+          !isPronunciationLine(lines[1].text));
       if ((lines.length === 3 || lines.length === 4) && !oneLineMode) {
         /* A block card. */
         if (lines.length === 4) {
+          if (!isPronunciationLine(lines[1].text) && splitsOk[3] &&
+              !splitsOk[1] && !splitsOk[2]) {
+            warnings.push({ line: lines[3].line,
+              message: 'Line ' + lines[3].line + ' was read as the example ' +
+                'of the card above. If it is its own one-line card, put a ' +
+                'blank line before it.' });
+          }
           pushCard(lines[0].line, lines[0].text, lines[1].text,
             lines[2].text, lines[3].text);
         } else if (isPronunciationLine(lines[1].text)) {
@@ -692,7 +702,7 @@
       result.appendChild(el('p', 'muted small',
        'Saved with this page, so Summarize, Ask and Flashcards can use it. You can edit it before copying or inserting.'));
       var area = el('textarea', 'ai-textarea');
-      area.rows = 8; area.value = text;
+      area.rows = 10; area.value = text;
       result.appendChild(area);
       var row = el('div', 'row-gap ai-actions');
       var copyBtn = el('button', 'pill-btn', ' Copy text');
