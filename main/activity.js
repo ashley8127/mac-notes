@@ -83,6 +83,24 @@ function recordPageEdit(baseDir, bcId, nbId, pageId, now) {
   return { ok: true, counted };
 }
 
+/* Legacy heartbeat time (pre-1.1, credited per open notebook) is no
+   longer shown per notebook: callers lump it into 'Uncategorized' so
+   totals survive. Returns { 'yyyy-mm-dd': studySeconds }. Data on disk
+   is kept untouched. */
+function legacyStudySecondsByDay(baseDir) {
+  const data = load(baseDir);
+  const byDay = {};
+  for (const [day, entries] of Object.entries(data.days)) {
+    if (!entries || typeof entries !== 'object') continue;
+    let sec = 0;
+    for (const bucket of Object.values(entries)) {
+      if (bucket) sec += Math.max(0, Number(bucket.studySeconds) || 0);
+    }
+    if (sec > 0) byDay[day] = sec;
+  }
+  return byDay;
+}
+
 /* Rank notebooks. `catalog` maps '<bcId>/<nbId>' -> {title, bookcaseTitle,
    coverColor} for notebooks that still exist; activity for deleted
    notebooks is dropped from the board. Score blends both signals:
@@ -136,4 +154,4 @@ function leaderboard(baseDir, period, catalog, now) {
   };
 }
 
-module.exports = { recordStudy, recordPageEdit, leaderboard, dayKey };
+module.exports = { recordStudy, recordPageEdit, leaderboard, dayKey, legacyStudySecondsByDay };

@@ -50,7 +50,7 @@
     spread: false, sidebar: true,
     scratch: { on: false, strokes: [], drawing: null, erasing: null },
     calCursor: null, calSelected: null, calNotes: {}, calEvents: [], exams: [],
-    studyPrefs: { pomodoro: false, plainMode: 'countdown', focusMin: 25, breakMin: 5, countdownMin: 30, category: '', categories: [] },
+    studyPrefs: { pomodoro: false, plainMode: 'countdown', focusMin: 25, breakMin: 5, countdownMin: 30, category: '', categories: [], subjects: [] },
     timer: { running: false, phase: 'focus', elapsedSec: 0, unloggedSec: 0,
       segmentStartMs: null, cycle: 0, interval: null, done: false },
     pinNotes: [], settings: { autoBackup: false, backupFolder: '', shortcuts: [] },
@@ -1089,6 +1089,173 @@
       select.appendChild(opt);
     });
     select.value = cleanCategoryName(p.category);
+    renderSubjectList();
+  }
+
+  /* Subjects (1.1): per-subject colour + weekly goal, rename/delete
+     right in the timer panel. Tapping a subject starts the timer
+     with it immediately. Names render at regular weight. */
+  const SUBJECT_COLORS = ['#E56B9F', '#7C6BD9', '#3FA7A3', '#E8A13D',
+    '#5B8DEF', '#D95F5F', '#6BAE5F', '#B45FD9'];
+  function studySubjects() {
+    const p = state.studyPrefs;
+    if (Array.isArray(p.subjects) && p.subjects.length) return p.subjects;
+    return (Array.isArray(p.categories) ? p.categories : []).map((name, i) => ({
+      name, color: SUBJECT_COLORS[i % SUBJECT_COLORS.length], weeklyGoalHours: 0,
+    }));
+  }
+  function subjectColor(name) {
+    const clean = cleanCategoryName(name);
+    if (!clean) return '#B9A8B8'; // Uncategorized
+    const subj = studySubjects().find(
+      (x) => x.name.toLowerCase() === clean.toLowerCase());
+    return (subj && subj.color) || '#B9A8B8';
+  }
+  function subjectWeekSeconds(name) {
+    const rows = coffeeStats && Array.isArray(coffeeStats.byCategory)
+      ? coffeeStats.byCategory : [];
+    const row = rows.find((r) => (r.category || '').toLowerCase() ===
+      String(name || '').toLowerCase());
+    return row ? (Number(row.weekSeconds) || 0) : 0;
+  }
+  function goalProgressEl(subj) {
+    const wrap = el('span', 'subject-goal');
+    const goalSec = (Number(subj.weeklyGoalHours) || 0) * 3600;
+    if (!goalSec) {
+      wrap.appendChild(el('span', 'muted small', 'No weekly goal'));
+      return wrap;
+    }
+    const weekSec = subjectWeekSeconds(subj.name);
+    const pct = Math.min(100, Math.round((weekSec / goalSec) * 100));
+    const bar = el('span', 'subject-goal-bar');
+    const fill = el('span', 'subject-goal-fill');
+    fill.style.width = pct + '%';
+    fill.style.background = subj.color || 'var(--accent)';
+    bar.appendChild(fill);
+    wrap.append(bar, el('span', 'muted small',
+      fmtDuration(weekSec) + ' / ' + subj.weeklyGoalHours + ' h this week'));
+    return wrap;
+  }
+  async function startTimerForSubject(name) {
+    const t = state.timer;
+    if (t.running) { // credit the running segment to the old subject first
+      foldTimerSegment();
+      setTimerRunning(false);
+      await logTimerSegment(false);
+    }
+    state.studyPrefs.category = name;
+    renderCategoryOptions();
+    await saveStudyPrefsFromInputs();
+    if (t.done) { t.done = false; t.elapsedSec = 0; t.cycle = 0; t.phase = 'focus'; }
+    t.segmentStartMs = Date.now();
+    setTimerRunning(true);
+    toast('Timer started — ' + (name || 'Uncategorized'));
+  }
+  function renderSubjectList() {
+    const list = $('subject-list');
+    if (!list) return;
+    list.innerHTML = '';
+    const subjects = studySubjects();
+    if (!subjects.length) {
+      list.appendChild(el('li', 'muted small subject-empty',
+        'No subjects yet — add one above.'));
+      return;
+    }
+    subjects.forEach((subj) => {
+      const li = el('li', 'subject-row' +
+        (cleanCategoryName(state.studyPrefs.category).toLowerCase() ===
+          subj.name.toLowerCase() ? ' selected' : ''));
+      const colorInput = el('input', 'subject-color');
+      colorInput.type = 'color';
+      colorInput.value = /^#[0-9a-fA-F]{6}$/.test(subj.color || '')
+        ? subj.color : '#E56B9F';
+      colorInput.title = 'Colour for ' + subj.name;
+      colorInput.setAttribute('aria-label', 'Colour for ' + subj.name);
+      colorInput.onchange = async () => {
+        try {
+          const res = await Organizer.updateStudySubject(subj.name,
+            { color: colorInput.value });
+          if (res && res.prefs) state.studyPrefs = res.prefs;
+        } catch (e) { toast(e.message); }
+        renderCategoryOptions();
+        if (!$('zone-coffee').classList.contains('hidden')) refreshCoffeeStats();
+      };
+      const main = el('button', 'subject-main');
+      main.type = 'button';
+      main.title = 'Start timer — ' + subj.name;
+      const dot = el('span', 'subject-dot');
+      dot.style.background = subj.color || '#B9A8B8';
+      main.append(dot, el('span', 'subject-name', subj.name), goalProgressEl(subj));
+      main.onclick = () => startTimerForSubject(subj.name);
+      const goalInput = el('input', 'subject-goal-input');
+      goalInput.type = 'number'; goalInput.min = '0'; goalInput.max = '168';
+      goalInput.step = '0.5';
+      goalInput.value = subj.weeklyGoalHours || '';
+      goalInput.placeholder = 'Goal h/week';
+      goalInput.title = 'Weekly goal (hours) for ' + subj.name;
+      goalInput.setAttribute('aria-label', 'Weekly goal hours for ' + subj.name);
+      goalInput.onchange = async () => {
+        try {
+          const res = await Organizer.updateStudySubject(subj.name,
+            { weeklyGoalHours: Number(goalInput.value) || 0 });
+          if (res && res.prefs) state.studyPrefs = res.prefs;
+          toast('Weekly goal saved — ' + subj.name);
+        } catch (e) { toast(e.message); }
+        renderCategoryOptions();
+        if (!$('zone-coffee').classList.contains('hidden')) refreshCoffeeStats();
+      };
+      const renameBtn = el('button', 'pill-btn subject-action', 'Rename');
+      renameBtn.type = 'button';
+      renameBtn.onclick = () => {
+        li.innerHTML = '';
+        const input = el('input', 'subject-rename-input');
+        input.type = 'text'; input.maxLength = 60; input.value = subj.name;
+        input.setAttribute('aria-label', 'New name for ' + subj.name);
+        const save = el('button', 'pill-btn solid subject-action', 'Save');
+        save.type = 'button';
+        const cancel = el('button', 'pill-btn subject-action', 'Cancel');
+        cancel.type = 'button';
+        cancel.onclick = renderSubjectList;
+        const doRename = async () => {
+          const next = cleanCategoryName(input.value);
+          if (!next) { toast('Subject needs a name'); input.focus(); return; }
+          if (next.toLowerCase() !== subj.name.toLowerCase() &&
+              studySubjects().some((x) => x.name.toLowerCase() === next.toLowerCase())) {
+            toast('A subject called “' + next + '” already exists');
+            input.focus(); return;
+          }
+          try {
+            const res = await Organizer.renameStudyCategory(subj.name, next);
+            if (res && res.prefs) state.studyPrefs = res.prefs;
+            toast('Renamed to ' + next + ' — past sessions follow');
+          } catch (e) { toast(e.message); }
+          renderCategoryOptions();
+          if (!$('zone-coffee').classList.contains('hidden')) refreshCoffeeStats();
+        };
+        save.onclick = doRename;
+        input.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') { e.preventDefault(); doRename(); }
+          if (e.key === 'Escape') renderSubjectList();
+        });
+        li.append(input, save, cancel);
+        input.focus(); input.select();
+      };
+      const deleteBtn = el('button', 'pill-btn subject-action', 'Delete');
+      deleteBtn.type = 'button';
+      deleteBtn.onclick = async () => {
+        if (!window.confirm('Remove “' + subj.name + '” from the subject list? ' +
+          'Study time already recorded stays in your stats.')) return;
+        try {
+          const res = await Organizer.deleteStudyCategory(subj.name);
+          if (res && res.prefs) state.studyPrefs = res.prefs;
+          toast('Removed ' + subj.name + ' — recorded time kept');
+        } catch (e) { toast(e.message); }
+        renderCategoryOptions();
+        if (!$('zone-coffee').classList.contains('hidden')) refreshCoffeeStats();
+      };
+      li.append(colorInput, main, goalInput, renameBtn, deleteBtn);
+      list.appendChild(li);
+    });
   }
   function applyStudyPrefsToInputs() {
     const p = state.studyPrefs;
@@ -1113,6 +1280,8 @@
       category: cleanCategoryName($('timer-category').value),
       categories: Array.isArray(state.studyPrefs.categories)
         ? state.studyPrefs.categories : [],
+      subjects: Array.isArray(state.studyPrefs.subjects)
+        ? state.studyPrefs.subjects : [],
     };
     /* New settings apply to the next phase; an idle timer re-reads
        its target right away. */
@@ -1136,8 +1305,18 @@
       if (!name) { toast('Type a category name first'); $('timer-category-new').focus(); return; }
       const names = Array.isArray(state.studyPrefs.categories)
         ? state.studyPrefs.categories.slice() : [];
-      if (!names.some((x) => x.toLowerCase() === name.toLowerCase())) names.push(name);
+      if (names.some((x) => x.toLowerCase() === name.toLowerCase()) ||
+          name.toLowerCase() === 'uncategorized') {
+        toast('A subject called “' + name + '” already exists');
+        $('timer-category-new').focus(); return;
+      }
+      names.push(name);
       state.studyPrefs.categories = names;
+      const subjects = studySubjects().slice();
+      subjects.push({ name,
+        color: SUBJECT_COLORS[subjects.length % SUBJECT_COLORS.length],
+        weeklyGoalHours: 0 });
+      state.studyPrefs.subjects = subjects;
       state.studyPrefs.category = name;
       $('timer-category-new').value = '';
       renderCategoryOptions();
@@ -1313,6 +1492,23 @@
         { weekday: 'long', day: 'numeric', month: 'long' }) + ' · ' + fmtHM(sec) + ' studied');
       cell.appendChild(el('b', null, String(d)));
       cell.appendChild(el('span', null, fmtHM(sec)));
+      if (sec > 0) {
+        const bySubject = {};
+        studySessions().forEach((sess) => {
+          if (sess.mode === 'pomodoro-break') return;
+          if (studyDateKey(new Date(sess.endedAt)) !== key) return;
+          const name = cleanCategoryName(sess.category);
+          bySubject[name] = (bySubject[name] || 0) + (Number(sess.seconds) || 0);
+        });
+        const top = Object.keys(bySubject)
+          .sort((a, b) => bySubject[b] - bySubject[a])[0];
+        if (top !== undefined) {
+          const dot = el('span', 'study-cal-dot');
+          dot.style.background = subjectColor(top);
+          dot.title = top || 'Uncategorized';
+          cell.appendChild(dot);
+        }
+      }
       cell.onclick = () => { studySelectedDay = key; renderStudyCalendar(); };
       grid.appendChild(cell);
     }
@@ -1347,7 +1543,11 @@
       const li = el('li');
       li.appendChild(el('b', null, STUDY_MODE_LABELS[sess.mode] || sess.mode));
       if (sess.mode !== 'pomodoro-break') {
-        li.appendChild(el('span', null, cleanCategoryName(sess.category) || 'Uncategorized'));
+        const dot = el('span', 'subject-dot');
+        dot.style.background = subjectColor(sess.category);
+        li.appendChild(dot);
+        li.appendChild(el('span', 'subject-name',
+          cleanCategoryName(sess.category) || 'Uncategorized'));
       }
       li.appendChild(el('span', null, fmtDuration(sess.seconds)));
       li.appendChild(el('span', 's-when',
@@ -1424,14 +1624,22 @@
         categoryList.appendChild(el('li', null, 'No study time yet — pick a category and start the timer '));
       }
       rows.forEach((row) => {
-        const li = el('li');
-        li.appendChild(el('b', null, row.category || 'Uncategorized'));
+        const li = el('li', 'category-stat-row');
+        const dot = el('span', 'subject-dot');
+        dot.style.background = row.color || subjectColor(row.category);
+        li.appendChild(dot);
+        li.appendChild(el('span', 'subject-name', row.category || 'Uncategorized'));
         li.appendChild(el('span', null, fmtDuration(row.studySeconds)));
+        if (row.weeklyGoalHours) {
+          li.appendChild(goalProgressEl({ name: row.category,
+            color: row.color, weeklyGoalHours: row.weeklyGoalHours }));
+        }
         li.appendChild(el('span', 's-when',
           row.sessions + (row.sessions === 1 ? ' session' : ' sessions')));
         categoryList.appendChild(li);
       });
     }
+    renderSubjectList();
     if (!stats.recentSessions.length) {
       list.appendChild(el('li', null, 'No sessions yet — start the timer above '));
     }
@@ -1443,7 +1651,11 @@
       const li = el('li');
       li.appendChild(el('b', null, modeLabels[sess.mode] || sess.mode));
       if (sess.mode !== 'pomodoro-break') {
-        li.appendChild(el('span', null, cleanCategoryName(sess.category) || 'Uncategorized'));
+        const dot = el('span', 'subject-dot');
+        dot.style.background = subjectColor(sess.category);
+        li.appendChild(dot);
+        li.appendChild(el('span', 'subject-name',
+          cleanCategoryName(sess.category) || 'Uncategorized'));
       }
       li.appendChild(el('span', null, fmtDuration(sess.seconds) + (sess.completed ? ' ' : '')));
       li.appendChild(el('span', 's-when',
@@ -2738,7 +2950,6 @@
     $('nb-title').textContent = state.currentNb.meta.title;
     $('btn-lock-notebook').classList.toggle('hidden', !(state.currentNb.meta.locked || (listItem && listItem.locked)));
     showView('notebook');
-    startStudyHeartbeat();
     const idx = pageId ? state.currentNb.pages.findIndex((p) => p.id === pageId) : 0;
     state.currentPageIdx = idx >= 0 ? idx : 0;
     renderPageList();
@@ -4245,7 +4456,6 @@
       }
     });
     $('btn-back-library').onclick = async () => {
-      stopStudyHeartbeat();
       await saveCurrentPage();
       showView('home');
       await refreshLibrary();
@@ -4761,39 +4971,10 @@
       }
     });
   }
-  /* ---------------- study heartbeat + subject leaderboard ----------------
-     While a notebook is open and the window is visible, credit study
-     time in 30s heartbeats (main/activity.js clamps each credit).
-     Pages edited are counted in the main process on every savePage. */
-  let studyTimer = null;
-  let studyLastTick = 0;
-  function flushStudy() {
-    if (!studyLastTick || !state.currentBc || !state.currentNb) return;
-    const secs = Math.round((Date.now() - studyLastTick) / 1000);
-    studyLastTick = Date.now();
-    if (secs > 0 && state.view === 'notebook') {
-      Store.logStudy(state.currentBc, state.currentNb.meta.id, secs).catch(() => {});
-    }
-  }
-  function startStudyHeartbeat() {
-    stopStudyHeartbeat();
-    studyLastTick = Date.now();
-    studyTimer = setInterval(() => {
-      if (document.visibilityState === 'visible' && state.view === 'notebook') flushStudy();
-      else studyLastTick = Date.now(); // hidden/away time does not count
-    }, 30000);
-  }
-  function stopStudyHeartbeat() {
-    flushStudy();
-    if (studyTimer) clearInterval(studyTimer);
-    studyTimer = null;
-    studyLastTick = 0;
-  }
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden') flushStudy();
-    else studyLastTick = Date.now();
-  });
-
+  /* ---------------- subject leaderboard ----------------
+     Ranked by hand-picked subject study time only (timer sessions);
+     study time is no longer credited per open notebook. Legacy
+     heartbeat time shows under 'Uncategorized' (backend). */
   function formatStudy(minutes) {
     if (!minutes) return '0 min';
     if (minutes < 60) return minutes + ' min';
@@ -4804,7 +4985,7 @@
 
   async function leaderboardModal() {
  const modal = openModal('Subject leaderboard',
-      'Ranked by study time + pages edited (1 point per study minute, 5 per page). Just you against you.', true);
+      'Ranked by study time per subject, from your timer sessions. Just you against you.', true);
     const toggle = el('div', 'row-gap rank-toggle');
     const monthBtn = el('button', 'pill-btn solid', 'This month');
     const allBtn = el('button', 'pill-btn', 'All time');
@@ -4832,13 +5013,12 @@
       if (!rows.length) {
         body.appendChild(el('div', 'rank-empty',
           period === 'month'
- ?'No study time logged this month yet — open a notebook and the clock starts.'
- :'No study time logged yet — open a notebook and the clock starts.'));
+ ?'No study time logged this month yet — pick a subject and start the timer.'
+ :'No study time logged yet — pick a subject and start the timer.'));
         return;
       }
       body.appendChild(el('p', 'muted small rank-totals',
-        'Total: ' + formatStudy(data.totals.studyMinutes) + ' studied · ' +
-        data.totals.pagesEdited + (data.totals.pagesEdited === 1 ? ' page' : ' pages') + ' edited'));
+        'Total: ' + formatStudy(data.totals.studyMinutes) + ' studied'));
       // Podium: 2nd, 1st, 3rd (visual order), then the rest as a list.
  const medals = ['','',''];
       const podium = el('div', 'rank-podium');
@@ -4846,39 +5026,37 @@
         if (!row) { podium.appendChild(el('div', 'rank-pod rank-pod-empty')); return; }
         const pod = el('div', 'rank-pod rank-pod-' + row.rank);
         const cover = el('div', 'rank-cover');
-        if (row.coverColor) cover.style.background = row.coverColor;
-        cover.textContent = (row.title || '?').slice(0, 1).toUpperCase();
+        if (row.color) cover.style.background = row.color;
+        cover.textContent = (row.category || '?').slice(0, 1).toUpperCase();
         pod.append(
           el('div', 'rank-medal', medals[row.rank - 1]),
           cover,
-          el('b', 'rank-pod-title', row.title),
-          el('span', 'muted small', formatStudy(row.studyMinutes) + ' · ' + row.pagesEdited + ' pages'),
-          el('span', 'rank-score', row.score + ' pts'),
+          el('span', 'rank-pod-title subject-name', row.category),
+          el('span', 'muted small', formatStudy(row.studyMinutes)),
           el('div', 'rank-stand', String(row.rank)),
         );
         podium.appendChild(pod);
       });
       body.appendChild(podium);
-      const max = rows[0].score || 1;
+      const max = rows[0].studySeconds || 1;
       const list = el('div', 'rank-list');
       rows.forEach((row) => {
         const item = el('div', 'rank-row');
         const dot = el('span', 'rank-dot');
-        if (row.coverColor) dot.style.background = row.coverColor;
+        if (row.color) dot.style.background = row.color;
         const main = el('div', 'grow');
         const titleLine = el('div', 'rank-title-line');
-        titleLine.append(
-          el('b', null, row.rank + '. ' + row.title),
-          el('span', 'muted small', row.bookcaseTitle ? ' · ' + row.bookcaseTitle : ''),
-        );
+        titleLine.appendChild(el('span', 'subject-name',
+          row.rank + '. ' + row.category));
         const bar = el('div', 'rank-bar');
         const fill = el('div', 'rank-bar-fill');
-        fill.style.width = Math.max(3, Math.round((row.score / max) * 100)) + '%';
-        if (row.coverColor) fill.style.background = row.coverColor;
+        fill.style.width = Math.max(3, Math.round((row.studySeconds / max) * 100)) + '%';
+        if (row.color) fill.style.background = row.color;
         bar.appendChild(fill);
         main.append(titleLine, bar);
         item.append(dot, main, el('span', 'rank-meta',
-          formatStudy(row.studyMinutes) + ' · ' + row.pagesEdited + ' pg · ' + row.score + ' pts'));
+          formatStudy(row.studyMinutes) + ' · ' + row.sessions +
+          (row.sessions === 1 ? ' session' : ' sessions')));
         list.appendChild(item);
       });
       body.appendChild(list);

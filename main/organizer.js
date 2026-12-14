@@ -16,6 +16,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const Activity = require('./activity.js');
 
 function readJson(file, fallback) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); }
@@ -448,7 +449,42 @@ const DEFAULT_STUDY_PREFS = {
   focusMin: 25, breakMin: 5, countdownMin: 30,
   category: '',           // manually picked study category ('' = none)
   categories: [],         // user-made category names, pickable by hand
+  subjects: [],           // [{name, color, weeklyGoalHours}] per subject
 };
+
+/* Default subject colours, assigned in order when a subject has none
+   (including subjects migrated from the old categories-only prefs). */
+const SUBJECT_COLORS = ['#E56B9F', '#7C6BD9', '#3FA7A3', '#E8A13D',
+  '#5B8DEF', '#D95F5F', '#6BAE5F', '#B45FD9'];
+function cleanSubjectColor(value, idx) {
+  const v = String(value == null ? '' : value).trim();
+  return /^#[0-9a-fA-F]{6}$/.test(v) ? v.toUpperCase()
+    : SUBJECT_COLORS[(idx || 0) % SUBJECT_COLORS.length];
+}
+function cleanWeeklyGoalHours(value) {
+  const n = Number(value);
+  if (!isFinite(n) || n <= 0) return 0;
+  return Math.min(168, Math.round(n * 10) / 10);
+}
+/* Merge the pickable names (categories, the pre-1.1 shape) with the
+   richer subject rows: every category becomes a subject (default
+   colour, no goal) and every subject name stays pickable. */
+function cleanStudySubjects(subjects, categories) {
+  const out = [];
+  const add = (name, color, goal) => {
+    const clean = cleanStudyCategory(name);
+    if (!clean || out.some((x) => x.name.toLowerCase() === clean.toLowerCase())) return;
+    out.push({ name: clean, color: cleanSubjectColor(color, out.length),
+      weeklyGoalHours: cleanWeeklyGoalHours(goal) });
+  };
+  for (const item of Array.isArray(subjects) ? subjects : []) {
+    if (item && typeof item === 'object') add(item.name, item.color, item.weeklyGoalHours);
+    else add(item);
+    if (out.length >= 50) break;
+  }
+  for (const name of categories || []) { add(name); if (out.length >= 50) break; }
+  return out;
+}
 
 /* Study categories are chosen by hand in the Study corner and are
    deliberately NOT tied to any notebook: a session keeps the exact
@@ -474,18 +510,17 @@ function normalizeStudyPrefs(prefs) {
     const n = Math.round(Number(v));
     return isFinite(n) && n >= 1 && n <= max ? n : fallback;
   };
-  const categories = cleanStudyCategories(p.categories);
   const category = cleanStudyCategory(p.category);
-  if (category && !categories.some((x) => x.toLowerCase() === category.toLowerCase())) {
-    categories.push(category);
-  }
+  const subjects = cleanStudySubjects(p.subjects,
+    [...cleanStudyCategories(p.categories), category]);
+  const categories = subjects.map((x) => x.name);
   return {
     pomodoro: !!p.pomodoro,
     plainMode: p.plainMode === 'stopwatch' ? 'stopwatch' : 'countdown',
     focusMin: mins(p.focusMin, DEFAULT_STUDY_PREFS.focusMin, 240),
     breakMin: mins(p.breakMin, DEFAULT_STUDY_PREFS.breakMin, 120),
     countdownMin: mins(p.countdownMin, DEFAULT_STUDY_PREFS.countdownMin, 480),
-    category, categories,
+    category, categories, subjects,
   };
 }
 
@@ -509,6 +544,82 @@ function saveStudyPrefs(baseDir, prefs) {
   study.prefs = normalizeStudyPrefs({ ...study.prefs, ...(prefs || {}) });
   writeStudy(baseDir, study);
   return study.prefs;
+}
+
+/* Subject management (1.1). Rename rewrites past sessions so their
+   stats follow the new name; delete only drops the subject from the
+   picker — recorded time stays in the stats under its old name.
+   Deleting the selected subject falls back to Uncategorized ('').
+   Duplicate names (case-insensitive) are blocked. No archive. */
+function checkSubjectName(name, prefs, exceptName) {
+  const clean = cleanStudyCategory(name);
+  if (!clean) throw new Error('Subject needs a name');
+  if (clean.toLowerCase() === 'uncategorized') {
+    throw new Error('“Uncategorized” is reserved — pick another name');
+  }
+  const dup = prefs.subjects.some((x) =>
+    x.name.toLowerCase() === clean.toLowerCase() &&
+    x.name.toLowerCase() !== String(exceptName || '').toLowerCase());
+  if (dup) throw new Error('A subject called “' + clean + '” already exists');
+  return clean;
+}
+function renameStudyCategory(baseDir, oldName, newName) {
+  const study = readStudy(baseDir);
+  const from = cleanStudyCategory(oldName);
+  const to = checkSubjectName(newName, study.prefs, from);
+  let renamed = 0;
+  for (const sess of study.sessions) {
+    if (cleanStudyCategory(sess.category).toLowerCase() === from.toLowerCase() && from) {
+      sess.category = to; renamed++;
+    }
+  }
+  const subjects = study.prefs.subjects.map((x) =>
+    x.name.toLowerCase() === from.toLowerCase() ? { ...x, name: to } : x);
+  if (!subjects.some((x) => x.name.toLowerCase() === to.toLowerCase())) {
+    subjects.push({ name: to, color: cleanSubjectColor(null, subjects.length),
+      weeklyGoalHours: 0 });
+  }
+  study.prefs = normalizeStudyPrefs({
+    ...study.prefs, subjects,
+    categories: subjects.map((x) => x.name),
+    category: study.prefs.category.toLowerCase() === from.toLowerCase()
+      ? to : study.prefs.category,
+  });
+  writeStudy(baseDir, study);
+  return { prefs: study.prefs, renamedSessions: renamed };
+}
+function deleteStudyCategory(baseDir, name) {
+  const study = readStudy(baseDir);
+  const target = cleanStudyCategory(name).toLowerCase();
+  const subjects = study.prefs.subjects.filter(
+    (x) => x.name.toLowerCase() !== target);
+  study.prefs = normalizeStudyPrefs({
+    ...study.prefs, subjects,
+    categories: subjects.map((x) => x.name),
+    category: study.prefs.category.toLowerCase() === target
+      ? '' : study.prefs.category,
+  });
+  writeStudy(baseDir, study);
+  return { prefs: study.prefs };
+}
+function updateStudySubject(baseDir, name, patch) {
+  const study = readStudy(baseDir);
+  const target = cleanStudyCategory(name).toLowerCase();
+  patch = patch && typeof patch === 'object' ? patch : {};
+  let found = false;
+  const subjects = study.prefs.subjects.map((x) => {
+    if (x.name.toLowerCase() !== target) return x;
+    found = true;
+    return { ...x,
+      color: patch.color != null ? cleanSubjectColor(patch.color, 0) : x.color,
+      weeklyGoalHours: patch.weeklyGoalHours != null
+        ? cleanWeeklyGoalHours(patch.weeklyGoalHours) : x.weeklyGoalHours };
+  });
+  if (!found) throw new Error('Subject not found: ' + cleanStudyCategory(name));
+  study.prefs = normalizeStudyPrefs({ ...study.prefs, subjects,
+    categories: subjects.map((x) => x.name) });
+  writeStudy(baseDir, study);
+  return { prefs: study.prefs };
 }
 
 const SESSION_MODES = ['pomodoro-focus', 'pomodoro-break', 'stopwatch', 'countdown'];
@@ -614,23 +725,54 @@ function getStudyStats(baseDir, now) {
   const lib = scanLibrary(baseDir);
 
   const focus = study.sessions.filter((s) => s.mode !== 'pomodoro-break');
+  /* Legacy notebook-heartbeat time (pre-1.1 activity.json) is lumped
+     into 'Uncategorized' so totals survive; the data stays on disk,
+     only the attribution changes. New study time is credited only by
+     the hand-picked subject on timer sessions. */
+  const legacyByDay = Activity.legacyStudySecondsByDay(baseDir);
+  const subjectByName = new Map(study.prefs.subjects.map(
+    (x) => [x.name.toLowerCase(), x]));
   /* Breakdown by the hand-picked category. Pre-category sessions
-     (no category field) land in 'Uncategorized' exactly as logged;
-     nothing is inferred from notebooks and totals do not change. */
+     (no category field) land in 'Uncategorized' exactly as logged.
+     Every pickable subject appears (even at 0) so its colour + weekly
+     goal progress always show; deleted subjects keep their recorded
+     row under the old name but leave the picker (categories). */
   const byCategoryMap = new Map();
+  const catRow = (name) => {
+    const key = name.toLowerCase();
+    let row = byCategoryMap.get(key);
+    if (!row) {
+      const subj = subjectByName.get(key);
+      row = { category: name, studySeconds: 0, sessions: 0, weekSeconds: 0,
+        color: subj ? subj.color : (name === 'Uncategorized' ? '#B9A8B8' : null),
+        weeklyGoalHours: subj ? subj.weeklyGoalHours : 0 };
+      byCategoryMap.set(key, row);
+    }
+    return row;
+  };
+  for (const subj of study.prefs.subjects) catRow(subj.name);
   for (const s of focus) {
     const name = cleanStudyCategory(s.category) || 'Uncategorized';
-    const row = byCategoryMap.get(name) || { category: name, studySeconds: 0, sessions: 0 };
-    row.studySeconds += Number(s.seconds) || 0;
+    const row = catRow(name);
+    const secs = Number(s.seconds) || 0;
+    const key = localDateKey(new Date(s.endedAt));
+    row.studySeconds += secs;
+    if (key >= weekStartKey && key <= todayKey) row.weekSeconds += secs;
     row.sessions++;
-    byCategoryMap.set(name, row);
+  }
+  let legacySecondsTotal = 0;
+  for (const [day, secs] of Object.entries(legacyByDay)) {
+    legacySecondsTotal += secs;
+    const row = catRow('Uncategorized');
+    row.studySeconds += secs;
+    if (day >= weekStartKey && day <= todayKey) row.weekSeconds += secs;
   }
   const byCategory = [...byCategoryMap.values()]
+    .filter((r) => r.studySeconds > 0 || subjectByName.has(r.category.toLowerCase()))
     .sort((a, b) => b.studySeconds - a.studySeconds || a.category.localeCompare(b.category));
-  const categories = cleanStudyCategories([
-    ...study.prefs.categories,
-    ...focus.map((s) => s.category),
-  ]);
+  /* Picker list only — session names must not resurrect a deleted
+     subject back into the picker. */
+  const categories = study.prefs.categories.slice();
   const secondsOn = {};
   let studySecondsToday = 0, studySecondsWeek = 0, studySecondsTotal = 0;
   for (const s of focus) {
@@ -639,6 +781,12 @@ function getStudyStats(baseDir, now) {
     studySecondsTotal += Number(s.seconds) || 0;
     if (key === todayKey) studySecondsToday += Number(s.seconds) || 0;
     if (key >= weekStartKey && key <= todayKey) studySecondsWeek += Number(s.seconds) || 0;
+  }
+  for (const [day, secs] of Object.entries(legacyByDay)) {
+    secondsOn[day] = (secondsOn[day] || 0) + secs;
+    studySecondsTotal += secs;
+    if (day === todayKey) studySecondsToday += secs;
+    if (day >= weekStartKey && day <= todayKey) studySecondsWeek += secs;
   }
 
   const pagesEditedOn = (key) => lib.pageEditDays[key] || 0;
@@ -685,10 +833,60 @@ function getStudyStats(baseDir, now) {
     sessions: study.sessions,
     byCategory,
     categories,
+    subjects: study.prefs.subjects,
+    legacySecondsTotal,
     recentSessions: study.sessions.slice(-8).reverse(),
     prefs: study.prefs,
   };
 }
+/* Subject leaderboard (1.1): ranked by study time per hand-picked
+   subject only — no notebook rows, no pages-edited points. Legacy
+   heartbeat time counts under 'Uncategorized'. */
+function subjectLeaderboard(baseDir, period, now) {
+  const at = now instanceof Date ? now : new Date(now || Date.now());
+  const monthPrefix = localDateKey(at).slice(0, 7);
+  const inPeriod = (dayKey) => period === 'all' || dayKey.startsWith(monthPrefix);
+  const study = readStudy(baseDir);
+  const subjectByName = new Map(study.prefs.subjects.map(
+    (x) => [x.name.toLowerCase(), x]));
+  const bySubject = new Map();
+  const rowFor = (name) => {
+    const key = name.toLowerCase();
+    let row = bySubject.get(key);
+    if (!row) {
+      const subj = subjectByName.get(key);
+      row = { category: name, title: name, studySeconds: 0, sessions: 0,
+        color: subj ? subj.color : (name === 'Uncategorized' ? '#B9A8B8' : null),
+        weeklyGoalHours: subj ? subj.weeklyGoalHours : 0 };
+      bySubject.set(key, row);
+    }
+    return row;
+  };
+  for (const sess of study.sessions) {
+    if (sess.mode === 'pomodoro-break') continue;
+    const day = localDateKey(new Date(sess.endedAt));
+    if (!inPeriod(day)) continue;
+    const row = rowFor(cleanStudyCategory(sess.category) || 'Uncategorized');
+    row.studySeconds += Number(sess.seconds) || 0;
+    row.sessions++;
+  }
+  for (const [day, secs] of Object.entries(Activity.legacyStudySecondsByDay(baseDir))) {
+    if (inPeriod(day)) rowFor('Uncategorized').studySeconds += secs;
+  }
+  const rows = [...bySubject.values()]
+    .filter((r) => r.studySeconds > 0)
+    .map((r) => ({ ...r, studyMinutes: Math.round(r.studySeconds / 60) }))
+    .sort((a, b) => b.studySeconds - a.studySeconds ||
+      a.category.localeCompare(b.category));
+  rows.forEach((r, i) => { r.rank = i + 1; });
+  return {
+    period: period === 'all' ? 'all' : 'month',
+    month: monthPrefix,
+    rows,
+    totals: { studyMinutes: rows.reduce((sum, r) => sum + r.studyMinutes, 0) },
+  };
+}
+
 /* ---------------- Semester goals (pinned on the pinboard) ---------------- */
 
 function goalsFile(baseDir) { return path.join(baseDir, 'goals.json'); }
@@ -971,6 +1169,7 @@ module.exports = {
   getPinboard, savePinboard, addPinNote, addPinPicture, updatePinNote, deletePinNote,
   listExams, addExam, deleteExam, daysUntil, nearestExam,
   getStudyPrefs, saveStudyPrefs, logStudySession, recordFlashcardSet, getStudyStats,
+  renameStudyCategory, deleteStudyCategory, updateStudySubject, subjectLeaderboard,
   cleanStudyCategory,
   listGoals, addGoal, updateGoal, deleteGoal,
   getTimetable, addTimetableBlock, updateTimetableBlock, deleteTimetableBlock, nextTimetableDue,
