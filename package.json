@@ -1,6 +1,6 @@
 {
   "name": "mac-notes",
-  "version": "0.8",
+  "version": "0.8.0",
   "description": "Local-first note-taking app for macOS",
   "main": "main.js",
   "scripts": {

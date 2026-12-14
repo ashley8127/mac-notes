@@ -5118,6 +5118,11 @@
       if (label) label.textContent = p.message || 'Working…';
     }
   }
+  function displayVersion(v) {
+    // User-facing versions have one number after the dot (0.8, 0.9, 1.0);
+    // semver x.y.0 stays internal where the updater/builder requires it.
+    return typeof v === 'string' ? v.replace(/^(\d+\.\d+)\.0$/, '$1') : v;
+  }
   function renderUpdaterSection() {
     const statusBox = $('updater-status');
     if (!statusBox) return; // Settings dialog not open
@@ -5128,7 +5133,7 @@
     const versionLine = $('updater-version-line');
     if (versionLine) {
       versionLine.textContent = u.currentVersion
-        ? 'You are on MacNotes ' + u.currentVersion + '.'
+        ? 'You are on MacNotes ' + displayVersion(u.currentVersion) + '.'
         : 'Checking which version this is…';
     }
     statusBox.innerHTML = '';
@@ -5146,9 +5151,9 @@
     } else if (check.status === 'up-to-date') {
       statusBox.appendChild(el('b', null, 'You are up to date.'));
       statusBox.appendChild(el('div', null,
-       'MacNotes ' + (check.latestVersion || u.currentVersion) + ' is the latest release.'));
+       'MacNotes ' + displayVersion(check.latestVersion || u.currentVersion) + ' is the latest release.'));
     } else if (check.status === 'update-available') {
-      statusBox.appendChild(el('b', null, 'MacNotes ' + check.latestVersion + ' is available.'));
+      statusBox.appendChild(el('b', null, 'MacNotes ' + displayVersion(check.latestVersion) + ' is available.'));
       const detail = check.delta
         ? 'Delta update: only the files that changed are downloaded (' +
          formatBytes(check.delta.size + check.delta.manifestSize) +
@@ -5175,7 +5180,7 @@
       updateBtn.classList.toggle('hidden', !showUpdate && !u.installing);
       updateBtn.disabled = u.busy || u.installing;
       updateBtn.textContent = check && check.latestVersion
-        ? ' Update to ' + check.latestVersion : ' Update';
+        ? ' Update to ' + displayVersion(check.latestVersion) : ' Update';
     }
     // While installing, the dialog footer is inert too (the modal
     // itself is locked open so progress stays on screen).
