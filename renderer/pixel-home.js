@@ -2093,7 +2093,7 @@
     'hanging-plant': [1, 12, 20, 34], 'fairy-lights': [116, 28, 220, 16],
     'sun-catcher': [420, 68, 27, 28]
   };
-  function drawDecorHighlight(now) {
+  function drawHighlightRing(now) {
     if (!decorHighlight) return;
     var age = now - decorHighlight.start;
     var rect = DECOR_RECTS[decorHighlight.id];
@@ -2271,7 +2271,7 @@
     ctx.restore();
     drawSeasonFall(step, now);
     drawUnlockedFloor(P, step);
-    drawDecorHighlight(now);
+    drawHighlightRing(now);
     // click sparkles
     sparkles = sparkles.filter(function (s) { return now - s.start < 520; });
     sparkles.forEach(function (s) {
