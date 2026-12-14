@@ -3745,6 +3745,28 @@
     $('btn-versions').onclick = versionsModal;
     $('btn-export-png').onclick = exportCurrentPagePng;
     $('btn-export-pdf').onclick = exportNotebookPdf;
+    // Export ▾ menu: the PNG/PDF buttons keep their handlers above;
+    // this only opens/closes the small menu around them.
+    const exportBtn = $('btn-export');
+    const exportMenu = $('nb-export-menu');
+    const setExportMenu = (open) => {
+      exportMenu.classList.toggle('hidden', !open);
+      exportBtn.setAttribute('aria-expanded', String(open));
+    };
+    exportBtn.onclick = (e) => {
+      e.stopPropagation();
+      setExportMenu(exportMenu.classList.contains('hidden'));
+    };
+    exportMenu.addEventListener('click', () => setExportMenu(false));
+    document.addEventListener('click', (e) => {
+      if (!exportMenu.classList.contains('hidden') && !exportMenu.contains(e.target)) setExportMenu(false);
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !exportMenu.classList.contains('hidden')) {
+        setExportMenu(false);
+        exportBtn.focus();
+      }
+    });
     $('btn-back-library').onclick = async () => {
       stopStudyHeartbeat();
       await saveCurrentPage();
