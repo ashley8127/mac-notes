@@ -929,7 +929,7 @@ function a4Checks() {
     // Width always PAGE_W; height is PAGE_H or a page-height variable
     // (pageHOf: A4 for normal pages, true ratio for PDF pages).
     const bad = callLines.filter(({ line }) =>
-      !/Paper\.draw\(.*,\s*PAGE_W,\s*(PAGE_H|h|pageH|thumbH)\s*,/.test(line));
+      !/Paper\.draw\(.*,\s*PAGE_W,\s*(PAGE_H|h|pageH|thumbH|pageHOf\([^)]*\))\s*,/.test(line));
     assert(bad.length === 0, 'Paper.draw called with non-page dims: ' +
       bad.map(({ line, n }) => `app.js:${n}: ${line.slice(0, 90)}`).join(' | '));
     return `${callLines.length} Paper.draw call sites, all PAGE_W x page height`;

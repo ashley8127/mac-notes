@@ -642,7 +642,15 @@ network, no key).
   own colour and an optional weekly goal with a progress bar, tapping a
   subject starts the timer with it, and the leaderboard ranks by subject
   only. Text boxes can be duplicated (Duplicate button / Cmd+D) and
-  copy-pasted across pages (Cmd+C / Cmd+V), formatting kept.
+  copy-pasted across pages (Cmd+C / Cmd+V), formatting kept. Achievement
+  decorations can be placed/stored from Journey and now do something when
+  clicked in the room (photo frame, watering plants, glow toggles, cat
+  play/nap, recent notebook, trophy stats). Page turns flip one leaf
+  around the spine with a moving shadow, and dragging a page corner
+  flips by hand. **Add code** puts a highlighted code box on the page
+  (C++/Python/Java/JavaScript/HTML/CSS/SQL) with Copy and Run output.
+  PDF pages keep their original aspect ratio instead of stretching to
+  A4. The calendar shows the quote of the selected day with Copy.
 - **1.0 (2026-12-14):** notebook **text boxes** — one click with the
   Text tool places a box; selecting it puts font, size, alignment
   and Spacing (line/letter) controls on the zoom row. Ten fonts,
