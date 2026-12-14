@@ -1254,6 +1254,7 @@ html[data-theme="dark"] .timer-box{background:linear-gradient(150deg,var(--card-
 .subject-swatch:hover{transform:scale(1.14)}
 .subject-swatch.selected{box-shadow:0 0 0 2px var(--accent)}
 .subject-goal{display:inline-flex;gap:7px;align-items:center;flex:1 1 100%;margin-left:20px}
+.subject-main .subject-goal{margin-left:0}
 .subject-goal .muted{white-space:nowrap}
 .subject-name{overflow-wrap:anywhere}
 .subject-goal-bar{display:inline-block;width:84px;height:7px;border-radius:99px;background:var(--accent-soft);overflow:hidden;flex:0 0 auto}
