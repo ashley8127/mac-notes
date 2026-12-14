@@ -5992,6 +5992,67 @@ async function wellnessChecks() {
       assert(pixel.includes('d.decorations'), 'PixelHome.setData ignores decorations');
       return 'button, panel, prompt, hooks and all ' + wellness.BADGES.length + ' room items wired';
     });
+    await check('wellness: decor place/store, glow, watering, wall-art photo persist', () => {
+      // wall-art + sprout + pink-lamp-shade are unlocked by earlier checks
+      let out = wellness.setDecorStored(tmp, 'wall-art', true, { today: '2026-12-13' });
+      assert(!out.decorations.includes('wall-art'), 'stored decor still in room list');
+      const badge = out.badges.find((b) => b.decor === 'wall-art');
+      assert(badge.unlocked && badge.stored, 'storing must keep the badge unlocked');
+      out = wellness.getSummary(tmp, { today: '2026-12-14' }); // restart re-read
+      assert(!out.decorations.includes('wall-art') &&
+        out.decorState.stored.includes('wall-art'), 'stored state did not persist');
+      out = wellness.setDecorStored(tmp, 'wall-art', false, { today: '2026-12-14' });
+      assert(out.decorations.includes('wall-art'), 'placed decor missing from room list');
+      let threw = null;
+      try { wellness.setDecorStored(tmp, 'trophy', true, { today: '2026-12-14' }); } catch (e) { threw = e; }
+      assert(threw && /not unlocked/.test(threw.message), 'storing a locked decor must fail');
+      threw = null;
+      try { wellness.setDecorStored(tmp, 'nope', true); } catch (e) { threw = e; }
+      assert(threw && /Unknown decoration/.test(threw.message), 'unknown decor must fail');
+      // glow: defaults keep the old look, toggle persists
+      assert(out.decorState.glow['pink-lamp-shade'] === true &&
+        out.decorState.glow['sun-catcher'] === false, 'glow defaults wrong');
+      out = wellness.toggleDecorGlow(tmp, 'pink-lamp-shade', { today: '2026-12-14' });
+      assert(out.glowOn === false && out.decorState.glow['pink-lamp-shade'] === false,
+        'glow toggle off failed');
+      out = wellness.getSummary(tmp, { today: '2026-12-15' });
+      assert(out.decorState.glow['pink-lamp-shade'] === false, 'glow state did not persist');
+      wellness.toggleDecorGlow(tmp, 'pink-lamp-shade', { today: '2026-12-15' });
+      // watering: growth counts distinct days only
+      out = wellness.waterPlant(tmp, 'sprout', { today: '2026-12-15' });
+      assert(out.watered.growth === 1 && out.watered.stage === 1 && !out.watered.alreadyToday,
+        'first watering wrong: ' + JSON.stringify(out.watered));
+      out = wellness.waterPlant(tmp, 'sprout', { today: '2026-12-15' });
+      assert(out.watered.growth === 1 && out.watered.alreadyToday,
+        'same-day watering must not grow');
+      out = wellness.waterPlant(tmp, 'sprout', { today: '2026-12-16' });
+      assert(out.watered.growth === 2 &&
+        out.decorState.plants.sprout.lastWatered === '2026-12-16', 'next-day growth wrong');
+      out = wellness.getSummary(tmp, { today: '2026-12-17' });
+      assert(out.decorState.plants.sprout.growth === 2, 'plant growth did not persist');
+      // wall-art photo: file under userData, dataUrl handed back, clear removes
+      const png1px = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=';
+      out = wellness.setWallArt(tmp, png1px, { today: '2026-12-17' });
+      assert(out.decorState.wallArt === png1px, 'wall-art photo not returned');
+      assert(fs.existsSync(path.join(tmp, 'decor', 'wall-art.png')), 'wall-art file missing');
+      out = wellness.getSummary(tmp, { today: '2026-12-18' });
+      assert(out.decorState.wallArt === png1px, 'wall-art photo did not persist');
+      threw = null;
+      try { wellness.setWallArt(tmp, 'data:text/plain;base64,aGk='); } catch (e) { threw = e; }
+      assert(threw, 'non-image wall art must fail');
+      out = wellness.clearWallArt(tmp, { today: '2026-12-18' });
+      assert(out.decorState.wallArt === null &&
+        !fs.existsSync(path.join(tmp, 'decor', 'wall-art.png')), 'wall-art clear failed');
+      // decor state survives unrelated writes (mood/activity read-modify-write)
+      wellness.setDecorStored(tmp, 'sprout', true, { today: '2026-12-18' });
+      wellness.setMood(tmp, '2026-12-18', 4, '', { today: '2026-12-18' });
+      out = wellness.getSummary(tmp, { today: '2026-12-18' });
+      assert(out.decorState.stored.includes('sprout') &&
+        out.decorState.plants.sprout.growth === 2,
+        'decor state wiped by an unrelated wellness write');
+      wellness.setDecorStored(tmp, 'sprout', false, { today: '2026-12-18' });
+      return 'store/place + badge kept, glow, watering growth, photo file all persist';
+    });
     await check('ai: mind map JSON parsed, capped and validated (mocked)', async () => {
       const ai = require(path.join(repoRoot, 'main', 'ai.js'));
       const aiTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-mindmap-'));

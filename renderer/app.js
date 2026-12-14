@@ -6328,6 +6328,9 @@
       onNewNotebook: (bc) => notebookModal(bc, null),
       onNewBookcase: () => bookcaseModal(null),
       onOverflow: () => allBookcasesModal(),
+      onDecor: (decor) => {
+        if (window.MacNotesWellness) window.MacNotesWellness.decorClicked(decor);
+      },
       onZone: (zone) => {
         if (zone === 'whiteboard') { closePanels(); showView('whiteboard'); return; }
         if (zone === 'vinyl') { openPanel('music'); return; }
@@ -6443,9 +6446,22 @@
     }
     if (window.MacNotesWellness) {
       window.MacNotesWellness.init({
-        el, toast,
-        onDecorations: (decorations) => {
-          if (window.PixelHome) window.PixelHome.setData({ decorations });
+        el, toast, openModal, closeModal,
+        onDecorations: (decorations, decorState) => {
+          if (window.PixelHome) window.PixelHome.setData({ decorations, decorState });
+        },
+        onOpenRecentNotebook: () => {
+          let best = null;
+          state.bookcases.forEach((bc) => {
+            (state.notebooksByBc[bc.id] || []).forEach((nb) => {
+              if (!best || String(nb.updatedAt || '') > String(best.nb.updatedAt || '')) {
+                best = { bc, nb };
+              }
+            });
+          });
+          if (!best) return null;
+          openNotebook(best.bc.id, best.nb.id);
+          return best.nb.title;
         },
         openJourney: (tab) => {
           openPanel('journey');

@@ -940,6 +940,11 @@ function registerIpc() {
   ipcMain.handle('wellness:mood-month', safe((e, yyyyMm) => Wellness.getMoodMonth(baseDir, yyyyMm)));
   ipcMain.handle('wellness:dismiss-mood-prompt', safe(() => Wellness.dismissMoodPrompt(baseDir)));
   ipcMain.handle('wellness:mark-badge-seen', safe((e, badgeId) => Wellness.markBadgeSeen(baseDir, badgeId)));
+  ipcMain.handle('wellness:set-decor-stored', safe((e, decorId, stored) => Wellness.setDecorStored(baseDir, decorId, stored)));
+  ipcMain.handle('wellness:toggle-decor-glow', safe((e, decorId) => Wellness.toggleDecorGlow(baseDir, decorId)));
+  ipcMain.handle('wellness:water-plant', safe((e, decorId) => Wellness.waterPlant(baseDir, decorId)));
+  ipcMain.handle('wellness:set-wall-art', safe((e, dataUrl) => Wellness.setWallArt(baseDir, dataUrl)));
+  ipcMain.handle('wellness:clear-wall-art', safe(() => Wellness.clearWallArt(baseDir)));
   ipcMain.handle('ai:advisor', safe((e, input) => Ai.adviseStudy(baseDir, input)));
 
   ipcMain.handle('dialog:open-pdf', safe(async () => {

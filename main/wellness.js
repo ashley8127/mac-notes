@@ -10,7 +10,12 @@
  *     badgeSeen: [badgeId...] (unlocked badges already viewed in the
  *       room; absent in pre-0.7.11 files = seed from unlocked, so old
  *       badges never all turn NEW on upgrade),
- *     moodPromptDismissed: "yyyy-mm-dd" | null
+ *     moodPromptDismissed: "yyyy-mm-dd" | null,
+ *     decor: { stored: [decorId...] (unlocked but hidden from room;
+ *                badge stays unlocked), glow: {decorId: bool},
+ *                plants: {decorId: {lastWatered, growth}},
+ *                wallArt: "decor/wall-art.png" | null (photo file
+ *                under userData, chosen by the owner) }
  *   }
  *
  * Activity is fed by the renderer (notebook opened / page saved /
@@ -62,6 +67,14 @@ const BADGES = [
     unit: 'mood check-ins', decor: 'sun-catcher', decorName: 'a rainbow sun-catcher' },
 ];
 
+const DECOR_IDS = BADGES.map((b) => b.decor);
+const GLOW_DECOR = ['pink-lamp-shade', 'fairy-lights', 'window-garland', 'sun-catcher'];
+const PLANT_DECOR = ['sprout', 'monstera', 'hanging-plant'];
+/* Glow defaults keep the pre-1.1 look: fairy lights twinkle and the
+   lamp shade glows; garland/sun-catcher start unlit. */
+const GLOW_DEFAULTS = { 'pink-lamp-shade': true, 'fairy-lights': true,
+  'window-garland': false, 'sun-catcher': false };
+
 function wellnessFile(baseDir) { return path.join(baseDir, 'wellness.json'); }
 
 function readJson(file, fallback) {
@@ -78,7 +91,8 @@ function writeJsonAtomic(file, obj) {
 
 function emptyData() {
   return { activity: {}, pageIds: [], mood: {}, unlocked: {}, badgeSeen: [],
-    moodPromptDismissed: null };
+    moodPromptDismissed: null,
+    decor: { stored: [], glow: {}, plants: {}, wallArt: null } };
 }
 
 /* Seed badgeSeen for files written before it existed: every badge
@@ -103,6 +117,35 @@ function readData(baseDir) {
     badgeSeen: Array.isArray(data.badgeSeen)
       ? data.badgeSeen.filter((x) => typeof x === 'string') : null,
     moodPromptDismissed: typeof data.moodPromptDismissed === 'string' ? data.moodPromptDismissed : null,
+    decor: normalizeDecor(data.decor),
+  };
+}
+
+function normalizeDecor(raw) {
+  const d = raw && typeof raw === 'object' ? raw : {};
+  const plants = {};
+  if (d.plants && typeof d.plants === 'object') {
+    for (const id of PLANT_DECOR) {
+      const pl = d.plants[id];
+      if (pl && typeof pl === 'object') {
+        plants[id] = {
+          lastWatered: /^\d{4}-\d{2}-\d{2}$/.test(String(pl.lastWatered || ''))
+            ? String(pl.lastWatered) : null,
+          growth: Math.max(0, Math.min(999, Math.floor(Number(pl.growth) || 0))),
+        };
+      }
+    }
+  }
+  const glow = {};
+  if (d.glow && typeof d.glow === 'object') {
+    for (const id of GLOW_DECOR) if (typeof d.glow[id] === 'boolean') glow[id] = d.glow[id];
+  }
+  return {
+    stored: Array.isArray(d.stored)
+      ? [...new Set(d.stored.filter((x) => DECOR_IDS.includes(x)))] : [],
+    glow, plants,
+    wallArt: typeof d.wallArt === 'string' && /^decor\/wall-art\.(png|jpg|webp|gif)$/.test(d.wallArt)
+      ? d.wallArt : null,
   };
 }
 
@@ -196,10 +239,28 @@ function evaluateBadges(data, stats, nowIso) {
   return { badges, newlyUnlocked };
 }
 
+function wallArtDataUrl(baseDir, data) {
+  if (!baseDir || !data.decor || !data.decor.wallArt) return null;
+  try {
+    const file = path.join(baseDir, data.decor.wallArt);
+    const buf = fs.readFileSync(file);
+    if (!buf.length || buf.length > 12 * 1024 * 1024) return null;
+    const ext = data.decor.wallArt.split('.').pop();
+    const mime = { png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif' }[ext];
+    return 'data:' + mime + ';base64,' + buf.toString('base64');
+  } catch { return null; }
+}
+
 function summary(baseDir, data, today) {
   const badgeSeenSeeded = ensureBadgeSeen(data);
+  if (!data.decor) data.decor = normalizeDecor(null);
   const stats = computeStats(data, today);
   const { badges, newlyUnlocked } = evaluateBadges(data, stats, new Date().toISOString());
+  badges.forEach((b) => { b.stored = b.unlocked && data.decor.stored.includes(b.decor); });
+  const glow = {};
+  for (const id of GLOW_DECOR) {
+    glow[id] = typeof data.decor.glow[id] === 'boolean' ? data.decor.glow[id] : !!GLOW_DEFAULTS[id];
+  }
   return {
     today,
     stats,
@@ -207,7 +268,12 @@ function summary(baseDir, data, today) {
     newlyUnlocked,
     unseenBadges: badges.filter((b) => b.unseen).map((b) => b.id),
     badgeSeenSeeded,
-    decorations: badges.filter((b) => b.unlocked).map((b) => b.decor),
+    decorations: badges.filter((b) => b.unlocked && !b.stored).map((b) => b.decor),
+    decorState: {
+      stored: [...data.decor.stored], glow,
+      plants: JSON.parse(JSON.stringify(data.decor.plants)),
+      wallArt: wallArtDataUrl(baseDir, data),
+    },
     moodToday: data.mood[today] || null,
     moodPromptDismissed: data.moodPromptDismissed === today,
     moods: MOODS,
@@ -329,9 +395,105 @@ function dismissMoodPrompt(baseDir, opts) {
   return { ok: true, moodPromptDismissed: true, today };
 }
 
+/* ---------------- achievement decor (1.1) ---------------- */
+
+function checkDecor(decorId, allowed) {
+  const id = String(decorId || '');
+  if (!(allowed || DECOR_IDS).includes(id)) throw new Error('Unknown decoration: ' + decorId);
+  return id;
+}
+
+/* Place/Store one unlocked decor. Storing only hides it from the
+   room; the badge (data.unlocked) is never touched. */
+function setDecorStored(baseDir, decorId, stored, opts) {
+  const id = checkDecor(decorId);
+  const today = checkDate((opts && opts.today) || todayKey());
+  const data = readData(baseDir);
+  const badge = BADGES.find((b) => b.decor === id);
+  const stats = computeStats(data, today);
+  if (Math.max(0, Number(stats[badge.metric]) || 0) < badge.target && !data.unlocked[badge.id]) {
+    throw new Error('That decoration is not unlocked yet');
+  }
+  data.decor.stored = stored
+    ? [...new Set([...data.decor.stored, id])]
+    : data.decor.stored.filter((x) => x !== id);
+  const out = summary(baseDir, data, today);
+  writeJsonAtomic(wellnessFile(baseDir), data);
+  return out;
+}
+
+function toggleDecorGlow(baseDir, decorId, opts) {
+  const id = checkDecor(decorId, GLOW_DECOR);
+  const today = checkDate((opts && opts.today) || todayKey());
+  const data = readData(baseDir);
+  const current = typeof data.decor.glow[id] === 'boolean'
+    ? data.decor.glow[id] : !!GLOW_DEFAULTS[id];
+  data.decor.glow[id] = !current;
+  const out = summary(baseDir, data, today);
+  writeJsonAtomic(wellnessFile(baseDir), data);
+  return { ...out, glowOn: data.decor.glow[id] };
+}
+
+/* Water a plant: growth counts distinct watering days (stage caps
+   in the renderer); watering twice in a day changes nothing. */
+function waterPlant(baseDir, decorId, opts) {
+  const id = checkDecor(decorId, PLANT_DECOR);
+  const today = checkDate((opts && opts.today) || todayKey());
+  const data = readData(baseDir);
+  const plant = data.decor.plants[id] || { lastWatered: null, growth: 0 };
+  const alreadyToday = plant.lastWatered === today;
+  if (!alreadyToday) { plant.lastWatered = today; plant.growth += 1; }
+  data.decor.plants[id] = plant;
+  const out = summary(baseDir, data, today);
+  writeJsonAtomic(wellnessFile(baseDir), data);
+  return { ...out, watered: { decor: id, growth: plant.growth,
+    stage: Math.min(3, plant.growth), alreadyToday } };
+}
+
+/* Owner's own photo for the framed wall art: saved as a file under
+   <userData>/decor/ (survives updates like other user data). */
+function setWallArt(baseDir, dataUrl, opts) {
+  const m = /^data:image\/(png|jpeg|jpg|webp|gif);base64,([A-Za-z0-9+/=\s]+)$/
+    .exec(String(dataUrl || ''));
+  if (!m) throw new Error('Please choose a PNG, JPG, WebP or GIF picture');
+  const buf = Buffer.from(m[2], 'base64');
+  if (!buf.length) throw new Error('That picture could not be read');
+  if (buf.length > 12 * 1024 * 1024) throw new Error('That picture is too large (over 12 MB)');
+  const ext = m[1] === 'jpeg' ? 'jpg' : m[1];
+  const today = checkDate((opts && opts.today) || todayKey());
+  const data = readData(baseDir);
+  const dir = path.join(baseDir, 'decor');
+  fs.mkdirSync(dir, { recursive: true });
+  const rel = 'decor/wall-art.' + ext;
+  const tmp = path.join(dir, '.wall-art.tmp-' + process.pid);
+  fs.writeFileSync(tmp, buf);
+  fs.renameSync(tmp, path.join(baseDir, rel));
+  if (data.decor.wallArt && data.decor.wallArt !== rel) {
+    try { fs.unlinkSync(path.join(baseDir, data.decor.wallArt)); } catch { /* already gone */ }
+  }
+  data.decor.wallArt = rel;
+  const out = summary(baseDir, data, today);
+  writeJsonAtomic(wellnessFile(baseDir), data);
+  return out;
+}
+
+function clearWallArt(baseDir, opts) {
+  const today = checkDate((opts && opts.today) || todayKey());
+  const data = readData(baseDir);
+  if (data.decor.wallArt) {
+    try { fs.unlinkSync(path.join(baseDir, data.decor.wallArt)); } catch { /* already gone */ }
+  }
+  data.decor.wallArt = null;
+  const out = summary(baseDir, data, today);
+  writeJsonAtomic(wellnessFile(baseDir), data);
+  return out;
+}
+
 module.exports = {
   MOODS, BADGES,
   getSummary, recordActivity, markBadgeSeen,
   setMood, getMoodMonth, dismissMoodPrompt,
+  setDecorStored, toggleDecorGlow, waterPlant, setWallArt, clearWallArt,
+  DECOR_IDS, GLOW_DECOR, PLANT_DECOR,
   computeStats, evaluateBadges, streaks, todayKey, shiftDate,
 };
