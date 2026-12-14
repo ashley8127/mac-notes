@@ -1150,6 +1150,230 @@
     renderCategoryOptions();
     renderTimer();
   }
+
+  /* ---- Study-time chart (Day/Week/Month/Year) + monthly calendar ----
+     Buckets the session history from getStudyStats by local endedAt
+     (the same attribution the totals use); pomodoro breaks never
+     count as study time. View state survives stats refreshes. */
+  let coffeeStats = null;
+  let statRange = 'week';
+  let studyCalCursor = null;   // Date pinned to the 1st of shown month
+  let studySelectedDay = null; // local date key 'YYYY-MM-DD'
+  const STUDY_MODE_LABELS = {
+    'pomodoro-focus': '🍅 Focus', 'pomodoro-break': '☕ Break',
+    stopwatch: 'Stopwatch', countdown: 'Countdown',
+  };
+  function studyDateKey(d) {
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+  }
+  function fmtHM(sec) {
+    const min = Math.round((sec || 0) / 60);
+    return Math.floor(min / 60) + ':' + pad(min % 60);
+  }
+  function studySessions() {
+    const all = coffeeStats && Array.isArray(coffeeStats.sessions)
+      ? coffeeStats.sessions
+      : (coffeeStats && Array.isArray(coffeeStats.recentSessions) ? coffeeStats.recentSessions : []);
+    return all.filter((sess) => sess && !isNaN(Date.parse(sess.endedAt)));
+  }
+  function studySecondsByDay() {
+    const byDay = {};
+    studySessions().forEach((sess) => {
+      if (sess.mode === 'pomodoro-break') return;
+      const key = studyDateKey(new Date(sess.endedAt));
+      byDay[key] = (byDay[key] || 0) + (Number(sess.seconds) || 0);
+    });
+    /* Older backend without the session list: last7Days still fills
+       the Week chart + current calendar week. */
+    if (coffeeStats && !Array.isArray(coffeeStats.sessions) &&
+        Array.isArray(coffeeStats.last7Days)) {
+      coffeeStats.last7Days.forEach((d) => { byDay[d.date] = d.studySeconds || 0; });
+    }
+    return byDay;
+  }
+  function renderStudyChart() {
+    const bars = $('stat-bars'), title = $('stat-chart-title');
+    if (!bars || !coffeeStats) return;
+    document.querySelectorAll('[data-stat-range]').forEach((btn) => {
+      const on = btn.dataset.statRange === statRange;
+      btn.classList.toggle('active', on);
+      btn.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    const now = new Date(), todayKey = studyDateKey(now);
+    const byDay = studySecondsByDay();
+    const buckets = []; // {label, seconds, title, current}
+    if (statRange === 'day') {
+      const byHour = new Array(24).fill(0);
+      studySessions().forEach((sess) => {
+        if (sess.mode === 'pomodoro-break') return;
+        const end = new Date(sess.endedAt);
+        if (studyDateKey(end) === todayKey) byHour[end.getHours()] += Number(sess.seconds) || 0;
+      });
+      byHour.forEach((sec, h) => buckets.push({
+        label: h % 3 === 0 ? pad(h) : '', seconds: sec, current: h === now.getHours(),
+        title: pad(h) + ':00–' + pad((h + 1) % 24) + ':00 · ' + fmtDuration(sec),
+      }));
+      title.textContent = 'Today by hour · study minutes';
+    } else if (statRange === 'month') {
+      const days = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+      for (let d = 1; d <= days; d++) {
+        const date = new Date(now.getFullYear(), now.getMonth(), d);
+        const sec = byDay[studyDateKey(date)] || 0;
+        buckets.push({
+          label: (d === 1 || d % 5 === 0 || d === now.getDate()) ? String(d) : '',
+          seconds: sec, current: d === now.getDate(),
+          title: date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) +
+            ' · ' + fmtDuration(sec),
+        });
+      }
+      title.textContent = now.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' }) +
+        ' · study minutes';
+    } else if (statRange === 'year') {
+      const byMonth = new Array(12).fill(0);
+      Object.keys(byDay).forEach((key) => {
+        if (Number(key.slice(0, 4)) === now.getFullYear()) {
+          byMonth[Number(key.slice(5, 7)) - 1] += byDay[key];
+        }
+      });
+      byMonth.forEach((sec, m) => buckets.push({
+        label: new Date(now.getFullYear(), m, 1)
+          .toLocaleDateString('en-GB', { month: 'short' }),
+        seconds: sec, current: m === now.getMonth(),
+        title: new Date(now.getFullYear(), m, 1)
+          .toLocaleDateString('en-GB', { month: 'long', year: 'numeric' }) +
+          ' · ' + fmtDuration(sec),
+      }));
+      title.textContent = now.getFullYear() + ' by month · study minutes';
+    } else { // week: last 7 days ending today
+      const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+      for (let i = 6; i >= 0; i--) {
+        const date = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
+        const sec = byDay[studyDateKey(date)] || 0;
+        buckets.push({
+          label: i === 0 ? 'Today' : dayNames[date.getDay()],
+          seconds: sec, current: i === 0,
+          title: studyDateKey(date) + ' · ' + fmtDuration(sec),
+        });
+      }
+      title.textContent = 'Last 7 days · study minutes';
+    }
+    bars.innerHTML = '';
+    bars.classList.toggle('dense', buckets.length > 14);
+    const maxMin = Math.max(1, ...buckets.map((b) => b.seconds / 60));
+    buckets.forEach((b) => {
+      const mins = Math.round(b.seconds / 60);
+      const wrap = el('div', 'stat-bar' + (b.current ? ' today' : ''));
+      /* Empty buckets read 0 sitting on the baseline — never a blank
+         or a floating dash. */
+      wrap.appendChild(el('span', 'bar-val', String(mins)));
+      const track = el('div', 'bar-track');
+      const bar = el('div', 'bar' + (mins ? '' : ' empty'));
+      bar.style.height = mins
+        ? Math.max(6, Math.round((b.seconds / 60) / maxMin * 100)) + '%'
+        : '3px';
+      bar.title = b.title;
+      track.appendChild(bar);
+      wrap.appendChild(track);
+      wrap.appendChild(el('span', 'bar-day', b.label));
+      bars.appendChild(wrap);
+    });
+  }
+  function studyCalLevel(sec) {
+    if (!sec) return 0;
+    if (sec < 3600) return 1;
+    if (sec < 3 * 3600) return 2;
+    if (sec < 5 * 3600) return 3;
+    return 4;
+  }
+  function renderStudyCalendar() {
+    const grid = $('study-cal-grid');
+    if (!grid || !coffeeStats) return;
+    const now = new Date(), todayKey = studyDateKey(now);
+    if (!studyCalCursor) studyCalCursor = new Date(now.getFullYear(), now.getMonth(), 1);
+    if (!studySelectedDay) studySelectedDay = todayKey;
+    const year = studyCalCursor.getFullYear(), month = studyCalCursor.getMonth();
+    $('study-cal-title').textContent = studyCalCursor
+      .toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
+    const byDay = studySecondsByDay();
+    grid.innerHTML = '';
+    const lead = (new Date(year, month, 1).getDay() + 6) % 7; // Mon-first
+    for (let i = 0; i < lead; i++) grid.appendChild(el('span', 'study-cal-blank'));
+    const days = new Date(year, month + 1, 0).getDate();
+    let monthSec = 0;
+    for (let d = 1; d <= days; d++) {
+      const date = new Date(year, month, d), key = studyDateKey(date);
+      const sec = byDay[key] || 0;
+      monthSec += sec;
+      const cell = el('button', 'study-cal-day lvl' + studyCalLevel(sec) +
+        (key === todayKey ? ' today' : '') +
+        (key === studySelectedDay ? ' selected' : ''));
+      cell.type = 'button';
+      cell.setAttribute('aria-label', date.toLocaleDateString('en-GB',
+        { weekday: 'long', day: 'numeric', month: 'long' }) + ' · ' + fmtHM(sec) + ' studied');
+      cell.appendChild(el('b', null, String(d)));
+      cell.appendChild(el('span', null, fmtHM(sec)));
+      cell.onclick = () => { studySelectedDay = key; renderStudyCalendar(); };
+      grid.appendChild(cell);
+    }
+    $('study-cal-total').textContent = 'Month total ' + fmtHM(monthSec);
+    renderStudyDayDetail(byDay);
+  }
+  function renderStudyDayDetail(byDay) {
+    const box = $('study-day-detail');
+    if (!box) return;
+    box.innerHTML = '';
+    const key = studySelectedDay;
+    const date = new Date(Number(key.slice(0, 4)), Number(key.slice(5, 7)) - 1,
+      Number(key.slice(8, 10)));
+    const head = el('h4', 'coffee-subhead small',
+      date.toLocaleDateString('en-GB',
+        { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }) +
+      ' · ' + fmtHM(byDay[key] || 0) + ' studied');
+    box.appendChild(head);
+    const sessions = studySessions()
+      .filter((sess) => studyDateKey(new Date(sess.endedAt)) === key)
+      .sort((a, b) => Date.parse(a.endedAt) - Date.parse(b.endedAt));
+    if (!sessions.length) {
+      box.appendChild(el('p', 'muted small study-day-empty', 'No sessions this day.'));
+      return;
+    }
+    const list = el('ul', 'session-list');
+    sessions.forEach((sess) => {
+      const end = new Date(sess.endedAt);
+      const start = sess.startedAt && !isNaN(Date.parse(sess.startedAt))
+        ? new Date(sess.startedAt)
+        : new Date(end.getTime() - (Number(sess.seconds) || 0) * 1000);
+      const li = el('li');
+      li.appendChild(el('b', null, STUDY_MODE_LABELS[sess.mode] || sess.mode));
+      if (sess.mode !== 'pomodoro-break') {
+        li.appendChild(el('span', null, cleanCategoryName(sess.category) || 'Uncategorized'));
+      }
+      li.appendChild(el('span', null, fmtDuration(sess.seconds)));
+      li.appendChild(el('span', 's-when',
+        pad(start.getHours()) + ':' + pad(start.getMinutes()) + '–' +
+        pad(end.getHours()) + ':' + pad(end.getMinutes())));
+      list.appendChild(li);
+    });
+    box.appendChild(list);
+  }
+  function wireStudyStats() {
+    document.querySelectorAll('[data-stat-range]').forEach((btn) => {
+      if (btn.dataset.wired) return;
+      btn.dataset.wired = '1';
+      btn.onclick = () => { statRange = btn.dataset.statRange; renderStudyChart(); };
+    });
+    [['study-cal-prev', -1], ['study-cal-next', 1]].forEach(([id, delta]) => {
+      const btn = $(id);
+      if (!btn || btn.dataset.wired) return;
+      btn.dataset.wired = '1';
+      btn.onclick = () => {
+        const now = new Date();
+        const base = studyCalCursor || new Date(now.getFullYear(), now.getMonth(), 1);
+        studyCalCursor = new Date(base.getFullYear(), base.getMonth() + delta, 1);
+        renderStudyCalendar();
+      };
+    });
+  }
   async function refreshCoffeeStats() {
     let stats = null;
     try { stats = await Organizer.getStudyStats(); } catch (e) { /* older backend */ }
@@ -1187,20 +1411,10 @@
       card.appendChild(el('span', null, label));
       grid.appendChild(card);
     });
-    const maxMin = Math.max(1, ...stats.last7Days.map((d) => d.studySeconds / 60));
-    const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-    stats.last7Days.forEach((d, i) => {
-      const wrap = el('div', 'stat-bar' + (i === 6 ? ' today' : ''));
-      const mins = Math.round(d.studySeconds / 60);
-      wrap.appendChild(el('span', 'bar-val', mins ? String(mins) : ''));
-      const bar = el('div', 'bar');
-      bar.style.height = Math.max(4, Math.round((d.studySeconds / 60) / maxMin * 62)) + 'px';
-      bar.title = d.date + ' · ' + fmtDuration(d.studySeconds) + ' · ' +
-        d.pagesEdited + (d.pagesEdited === 1 ? ' page edited' : ' pages edited');
-      wrap.appendChild(bar);
-      wrap.appendChild(el('span', 'bar-day', i === 6 ? 'Today' : dayNames[d.weekday]));
-      bars.appendChild(wrap);
-    });
+    coffeeStats = stats;
+    wireStudyStats();
+    renderStudyChart();
+    renderStudyCalendar();
     const categoryList = $('category-list');
     if (categoryList) {
       categoryList.innerHTML = '';

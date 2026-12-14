@@ -230,8 +230,32 @@
     <div class="stat-grid" id="stat-grid"></div>
     <h4 class="coffee-subhead small">Study time by category</h4>
     <ul class="session-list" id="category-list"></ul>
-    <h4 class="coffee-subhead small">Last 7 days · study minutes</h4>
+    <h4 class="coffee-subhead small" id="stat-chart-title">Study minutes</h4>
+    <div class="stat-range" role="tablist" aria-label="Study chart range">
+      <button type="button" class="stat-range-btn" data-stat-range="day" role="tab" aria-selected="false">Day</button>
+      <button type="button" class="stat-range-btn active" data-stat-range="week" role="tab" aria-selected="true">Week</button>
+      <button type="button" class="stat-range-btn" data-stat-range="month" role="tab" aria-selected="false">Month</button>
+      <button type="button" class="stat-range-btn" data-stat-range="year" role="tab" aria-selected="false">Year</button>
+    </div>
     <div class="stat-bars" id="stat-bars"></div>
+    <div class="study-cal" aria-label="Monthly study calendar">
+      <div class="study-cal-head">
+        <button type="button" class="icon-btn" id="study-cal-prev" aria-label="Previous month">‹</button>
+        <b id="study-cal-title"></b>
+        <button type="button" class="icon-btn" id="study-cal-next" aria-label="Next month">›</button>
+      </div>
+      <div class="study-cal-weekdays" aria-hidden="true">
+        <span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span><span>Sun</span>
+      </div>
+      <div class="study-cal-grid" id="study-cal-grid"></div>
+      <div class="study-cal-foot">
+        <span class="study-cal-legend" aria-label="Calendar colour legend">
+          <span><i class="lvl0"></i>0</span><span><i class="lvl1"></i>&lt;1h</span><span><i class="lvl2"></i>1h+</span><span><i class="lvl3"></i>3h+</span><span><i class="lvl4"></i>5h+</span>
+        </span>
+        <b id="study-cal-total"></b>
+      </div>
+    </div>
+    <div class="study-day-detail" id="study-day-detail"></div>
     <h4 class="coffee-subhead small">Recent sessions</h4>
     <ul class="session-list" id="session-list"></ul>
   </section>
