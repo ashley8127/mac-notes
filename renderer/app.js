@@ -1133,8 +1133,13 @@
   /* Subjects (1.1): per-subject colour + weekly goal, rename/delete
      right in the timer panel. Tapping a subject starts the timer
      with it immediately. Names render at regular weight. */
-  const SUBJECT_COLORS = ['#F4A7C3', '#A8D8C8', '#B7C9F2', '#F7D6A0',
-    '#D3B8E8', '#F2B8A0', '#9FD8D2', '#F6E3A1'];
+  const SUBJECT_COLORS = [
+    '#F4A7C3', '#A8D8C8', '#B7C9F2', '#F7D6A0',
+    '#D3B8E8', '#F2B8A0', '#9FD8D2', '#F6E3A1',
+    '#F9C6D8', '#F2C4CE', '#E8B8D8', '#C3B2E8',
+    '#C9D6F2', '#A9D3E8', '#B8E0D2', '#CDEAC0',
+    '#D8E6B8', '#EAF2A0', '#EFC3A0', '#F7B7C8',
+  ];
   /* 1.1 default colours: subjects still carrying one migrate to the
      pastel slot of the same index; custom-picked colours stay. */
   const LEGACY_SUBJECT_COLORS = ['#E56B9F', '#7C6BD9', '#3FA7A3', '#E8A13D',
@@ -1212,27 +1217,49 @@
       const li = el('li', 'subject-row' +
         (cleanCategoryName(state.studyPrefs.category).toLowerCase() ===
           subj.name.toLowerCase() ? ' selected' : ''));
-      const colorInput = el('input', 'subject-color');
-      colorInput.type = 'color';
-      colorInput.value = /^#[0-9a-fA-F]{6}$/.test(subj.color || '')
-        ? subj.color : SUBJECT_COLORS[0];
-      colorInput.title = 'Colour for ' + subj.name;
-      colorInput.setAttribute('aria-label', 'Colour for ' + subj.name);
-      colorInput.onchange = async () => {
-        try {
-          const res = await Organizer.updateStudySubject(subj.name,
-            { color: colorInput.value });
-          if (res && res.prefs) state.studyPrefs = res.prefs;
-        } catch (e) { toast(e.message); }
-        renderCategoryOptions();
-        if (!$('zone-coffee').classList.contains('hidden')) refreshCoffeeStats();
+      /* Colour dot opens the 20-swatch Pastel macaron picker; the
+         chosen colour persists on the subject and shows everywhere
+         subjectColor() is used (stats, calendar, leaderboard). */
+      const dotBtn = el('button', 'subject-dot-btn');
+      dotBtn.type = 'button';
+      dotBtn.title = 'Pick a colour for ' + subj.name;
+      dotBtn.setAttribute('aria-label', 'Pick a colour for ' + subj.name);
+      const dot = el('span', 'subject-dot');
+      dot.style.background = subj.color || SUBJECT_COLORS[0];
+      dotBtn.appendChild(dot);
+      dotBtn.onclick = (e) => {
+        e.stopPropagation();
+        const existing = li.querySelector('.subject-picker');
+        list.querySelectorAll('.subject-picker').forEach((x) => x.remove());
+        if (existing) return;
+        const picker = el('div', 'subject-picker');
+        picker.setAttribute('role', 'listbox');
+        picker.setAttribute('aria-label', 'Pastel colours for ' + subj.name);
+        SUBJECT_COLORS.forEach((hex) => {
+          const sw = el('button', 'subject-swatch' +
+            (String(subj.color || '').toUpperCase() === hex ? ' selected' : ''));
+          sw.type = 'button';
+          sw.style.background = hex;
+          sw.title = hex;
+          sw.setAttribute('aria-label', 'Colour ' + hex);
+          sw.onclick = async (ev) => {
+            ev.stopPropagation();
+            try {
+              const res = await Organizer.updateStudySubject(subj.name,
+                { color: hex });
+              if (res && res.prefs) state.studyPrefs = res.prefs;
+            } catch (err) { toast(err.message); }
+            renderCategoryOptions();
+            if (!$('zone-coffee').classList.contains('hidden')) refreshCoffeeStats();
+          };
+          picker.appendChild(sw);
+        });
+        li.appendChild(picker);
       };
       const main = el('button', 'subject-main');
       main.type = 'button';
       main.title = 'Start timer — ' + subj.name;
-      const dot = el('span', 'subject-dot');
-      dot.style.background = subj.color || '#B9A8B8';
-      main.append(dot, el('span', 'subject-name', subj.name), goalProgressEl(subj));
+      main.append(el('span', 'subject-name', subj.name), goalProgressEl(subj));
       main.onclick = () => startTimerForSubject(subj.name);
       const goalInput = el('input', 'subject-goal-input');
       goalInput.type = 'number'; goalInput.min = '0'; goalInput.max = '168';
@@ -1300,7 +1327,7 @@
         renderCategoryOptions();
         if (!$('zone-coffee').classList.contains('hidden')) refreshCoffeeStats();
       };
-      li.append(colorInput, main, goalInput, renameBtn, deleteBtn);
+      li.append(dotBtn, main, goalInput, renameBtn, deleteBtn);
       list.appendChild(li);
     });
   }

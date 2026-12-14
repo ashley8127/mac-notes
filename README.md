@@ -640,7 +640,8 @@ network, no key).
   with `node tools/render-buttons-demo.js [prefix]`).
 - **1.1 (2026-12-14):** subject colours use the softer **Pastel
   macaron** palette (subjects on the old defaults move to the matching
-  pastel slot, custom-picked colours stay). Also: study **subjects**
+  pastel slot, custom-picked colours stay). Tap a subject's colour
+  dot to pick from 20 Pastel macaron swatches. Also: study **subjects**
   can be renamed and deleted
   (rename carries past study time to the new name), each subject has its
   own colour and an optional weekly goal with a progress bar, tapping a
