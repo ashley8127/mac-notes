@@ -2389,6 +2389,33 @@ function roomZonesChecks() {
            threeSep.cards[0].example === 'Note : I use it every day.',
       'separators inside a 3-line block must not misclassify: ' +
         JSON.stringify(threeSep));
+    // Reviewer probe: separators in BOTH meaning and example, and
+    // no final punctuation — still one 3-line block card.
+    const probe = ai.parseFlashcardTemplate(
+      'laptop\nmáy tính - xách tay\nI use it - every day');
+    assert(probe.ok && probe.cards.length === 1 && probe.errors.length === 0 &&
+           probe.cards[0].word === 'laptop' &&
+           probe.cards[0].meaning === 'máy tính - xách tay' &&
+           probe.cards[0].example === 'I use it - every day',
+      '3-line block with separators in meaning+example must parse as one card: ' +
+        JSON.stringify(probe));
+    const probeColon = ai.parseFlashcardTemplate(
+      'laptop\nmáy tính : xách tay\nNote : I use it every day');
+    assert(probeColon.ok && probeColon.cards.length === 1 &&
+           probeColon.cards[0].meaning === 'máy tính : xách tay' &&
+           probeColon.cards[0].example === 'Note : I use it every day',
+      'colon variant of the probe must parse as one card: ' +
+        JSON.stringify(probeColon));
+    // 3-line block + one-line card with no blank line reads as a
+    // 4-line block, but must warn instead of silently swallowing it.
+    const swallowed = ai.parseFlashcardTemplate(
+      'library\na place to borrow books\nThe library closes at nine\n' +
+      'mouse : pointing device');
+    assert(swallowed.ok && swallowed.cards.length === 1 &&
+           swallowed.warnings.length === 1 && swallowed.warnings[0].line === 4 &&
+           /blank line before it/.test(swallowed.warnings[0].message),
+      'ambiguous 4-line shape must warn about the blank line: ' +
+        JSON.stringify(swallowed));
     const fourSep = ai.parseFlashcardTemplate(
       'apple\n/ˈæp.əl/\nfruit : red or green\nNote - she eats one daily.');
     assert(fourSep.ok && fourSep.cards.length === 1 &&
@@ -2475,6 +2502,11 @@ function roomZonesChecks() {
            saved.set.cards[0].front === 'laptop' &&
            saved.set.cards[1].back === 'pointing device',
       'one-line manual set must save: ' + JSON.stringify(saved));
+    const doomed = ai.createFlashcardFolder('Doomed');
+    ai.saveFlashcardDraft(doomed.id, { title: 'T', text: 'a : b' });
+    ai.deleteFlashcardFolder(doomed.id);
+    assert(ai.loadFlashcardDraft(doomed.id) === null,
+      'deleting a folder must drop its draft');
     return 'draft keep/restore/clear per folder; title required; one-line save';
   });
 
