@@ -889,6 +889,22 @@ function sanitizeCustomStickers(list) {
   }
   return out;
 }
+/* Weather window: the user's chosen area for the Open-Meteo forecast
+   (renderer/weather.js). Only the place identity + coordinates are
+   kept; the forecast itself is cached renderer-side. Null (the
+   default, and what older settings.json files yield) = no area
+   chosen yet, so the window keeps its plain day/night scene. */
+function sanitizeWeather(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const lat = raw.latitude, lon = raw.longitude;
+  if (typeof lat !== 'number' || !Number.isFinite(lat) || lat < -90 || lat > 90) return null;
+  if (typeof lon !== 'number' || !Number.isFinite(lon) || lon < -180 || lon > 180) return null;
+  const name = typeof raw.name === 'string' ? raw.name.trim().slice(0, 120) : '';
+  if (!name) return null;
+  const text = (v) => (typeof v === 'string' ? v.trim().slice(0, 120) : '');
+  return { name, admin1: text(raw.admin1), country: text(raw.country),
+    latitude: lat, longitude: lon, timezone: text(raw.timezone) };
+}
 const BACKUP_INTERVALS = [1, 3, 6, 12, 24];
 
 function getSettings(baseDir) {
@@ -911,6 +927,7 @@ function getSettings(baseDir) {
       ? Math.min(data.backupKeepDaily, 60) : 7,
     // Morning quote card (renderer/quotes.js): on unless turned off;
     // lastQuoteDate is the yyyy-mm-dd it was last shown.
+    weather: sanitizeWeather(data.weather),
     morningQuote: data.morningQuote !== false,
     lastQuoteDate: typeof data.lastQuoteDate === 'string' ? data.lastQuoteDate : null,
   };
@@ -943,6 +960,13 @@ function saveSettings(baseDir, patch) {
       throw new Error('Invalid backupKeepDaily (needs an integer 0-60)');
     }
     settings.backupKeepDaily = patch.backupKeepDaily;
+  }
+  if ('weather' in patch) {
+    if (patch.weather === null) settings.weather = null;
+    else {
+      settings.weather = sanitizeWeather(patch.weather);
+      if (!settings.weather) throw new Error('Invalid weather area (needs name + latitude/longitude)');
+    }
   }
   if ('morningQuote' in patch) settings.morningQuote = !!patch.morningQuote;
   if ('lastQuoteDate' in patch) {
@@ -1055,6 +1079,6 @@ module.exports = {
   getSettings, saveSettings, sanitizeProfile, exportLibraryZip,
   searchLibrary, listCustomPapers, saveCustomPaper, deleteCustomPaper,
   validateCustomPaper,
-  getSettings, saveSettings, exportLibraryZip, sanitizeCustomStickers,
+  getSettings, saveSettings, exportLibraryZip, sanitizeCustomStickers, sanitizeWeather,
   searchLibrary,
 };

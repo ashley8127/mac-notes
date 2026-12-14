@@ -18,7 +18,7 @@
 <div id="view-home" class="view">
   <div class="room-stage" id="room-stage">
     <canvas id="pixel-canvas" width="1920" height="1200" tabindex="0" role="img"
-         aria-label="A cozy pixel-art library room. Click the bookshelves, desk calendar, book stack, pen cup, coffee cup, standing whiteboard, pinboard, clock or vinyl record crate to explore. Tab through the room objects and press Enter to open one."></canvas>
+         aria-label="A cozy pixel-art library room. Click the window for weather, the bookshelves, desk calendar, book stack, pen cup, coffee cup, standing whiteboard, pinboard, clock or vinyl record crate to explore. Tab through the room objects and press Enter to open one."></canvas>
 
     <!-- floating controls -->
     <header class="room-header">
@@ -265,6 +265,25 @@
     <div class="study-day-detail" id="study-day-detail"></div>
     <h4 class="coffee-subhead small">Recent sessions</h4>
     <ul class="session-list" id="session-list"></ul>
+  </section>
+  <section class="card card-pink-soft zone-panel zone-weather hidden" id="zone-weather" aria-label="Weather panel">
+    <div class="card-head">
+      <h2>Weather</h2>
+      <div class="row-gap">
+        <button class="pill-btn" id="weather-change" type="button">Change area</button>
+        <button class="pill-btn panel-close" data-close-panel>← Back to room</button>
+      </div>
+    </div>
+    <div id="weather-search" class="weather-search hidden">
+      <p class="muted small">Which area should the window look out on? Search by place name.</p>
+      <div class="weather-search-row">
+        <input id="weather-search-input" type="search" placeholder="e.g. Hanoi" autocomplete="off" aria-label="Search for your area">
+        <button class="pill-btn solid" id="weather-search-btn" type="button">Search</button>
+      </div>
+      <div id="weather-results" class="weather-results"></div>
+    </div>
+    <p id="weather-status" class="muted small" role="status"></p>
+    <div id="weather-body"></div>
   </section>
 </div>
 
@@ -518,6 +537,7 @@
 <script src="storage.js"></script>
 <script src="quotes.js"></script>
 <script src="pixel-home.js"></script>
+<script src="weather.js"></script>
 <script src="music.js"></script>
 <script src="pen-settings.js"></script>
 <script src="room-life.js"></script>

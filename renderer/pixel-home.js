@@ -81,7 +81,7 @@
   var canvas = null, ctx = null, cb = {};
   var data = { bookcases: [], notebooksByBc: {}, pinNotes: [], remindCount: 0,
     musicPlaying: false, flashcardCount: 0, exams: [], timerRunning: false,
-    season: 'default', decorations: [] };
+    season: 'default', decorations: [], weather: null };
   var hover = null;          // hovered hit-zone
   var pop = null;            // {id, start} click bounce
   var sparkles = [];         // click sparkle particles
@@ -456,6 +456,12 @@
     zones.push({ id: 'reminds', x: REMIND_RECT.x - 2, y: REMIND_RECT.y - 2,
       w: REMIND_RECT.w + 4, h: REMIND_RECT.h + 4, tip: 'Reminders — tap the clock',
       action: function () { cb.onZone && cb.onZone('reminds'); } });
+    zones.push({ id: 'weather', x: WINDOW_RECT.x - 3, y: WINDOW_RECT.y - 3,
+      w: WINDOW_RECT.w + 6, h: WINDOW_RECT.h + 6, tip: 'Weather',
+      action: function () {
+        if (cb.onZone) cb.onZone('weather');
+        else if (typeof window !== 'undefined' && window.MacNotesWeather) window.MacNotesWeather.open();
+      } });
     zones.push({ id: 'pinboard', x: 394, y: 114, w: 78, h: 62, tip: 'Pinboard — sticky notes & pictures',
       action: function () { cb.onZone && cb.onZone('pinboard'); } });
     /* Desk objects are separate zones (owner): desk calendar opens
@@ -634,6 +640,121 @@
     }
   }
 
+
+  /* ---------- window weather scenery (issue 6) ----------
+     data.weather = { code (WMO), isDay } from renderer/weather.js,
+     or null when no area is chosen — then the window keeps its
+     original theme day/night scene exactly. Weather is painted
+     only inside the glass (clipped), behind mullions, curtains,
+     wreath and sill, and animates on the room's stepped loop. */
+  function weatherKind(code) {
+    code = Number(code);
+    if (code === 0) return 'clear';
+    if (code === 1 || code === 2) return 'partly';
+    if (code === 3) return 'cloudy';
+    if (code === 45 || code === 48) return 'fog';
+    if (code >= 51 && code <= 57) return 'drizzle';
+    if ((code >= 61 && code <= 67) || (code >= 80 && code <= 82)) return 'rain';
+    if ((code >= 71 && code <= 77) || code === 85 || code === 86) return 'snow';
+    if (code >= 95) return 'storm';
+    return 'cloudy';
+  }
+  function skyColors(P) {
+    if (!data.weather) return [P.skyA, P.skyB];
+    var kind = weatherKind(data.weather.code), day = !!data.weather.isDay;
+    if (kind === 'clear' || kind === 'partly')
+      return day ? [DAY.skyA, DAY.skyB] : [EVE.skyA, EVE.skyB];
+    if (kind === 'storm') return day ? ['#5E6B84', '#8B97AB'] : ['#141A30', '#2A3350'];
+    if (kind === 'rain' || kind === 'drizzle')
+      return day ? ['#7E97AD', '#B9C9D4'] : ['#1C2742', '#35456B'];
+    if (kind === 'snow') return day ? ['#A9C4D8', '#E4EEF4'] : ['#232E4E', '#46557E'];
+    return day ? ['#93A9BC', '#CBD9E2'] : ['#202A48', '#3A476E']; // cloudy/fog
+  }
+  function pixelCloud(cx, cy, wdt, color, shadeCol) {
+    R(cx, cy, wdt, 4, color);
+    R(cx + 3, cy - 3, Math.max(4, wdt - 7), 3, color);
+    R(cx + 5, cy + 4, Math.max(3, wdt - 9), 2, color);
+    R(cx + 2, cy + 3, wdt - 4, 1, shadeCol);
+  }
+  /* Sky contents inside the glass rect (gx,gy,gw,gh), already clipped. */
+  function drawSkyContents(P, step, now, gx, gy, gw, gh) {
+    var w = data.weather;
+    var kind = w ? weatherKind(w.code) : 'clear';
+    var day = w ? !!w.isDay : !isDark();
+    var overcast = kind !== 'clear' && kind !== 'partly';
+    if (!day && (kind === 'clear' || kind === 'partly')) {
+      var rand = seedRand('stars');
+      var stars = kind === 'partly' ? 9 : 22;
+      for (var i = 0; i < 22; i++) {
+        var sx = gx + 2 + Math.floor(rand() * (gw - 4)), syy = gy + 2 + Math.floor(rand() * 38);
+        if (i >= stars) continue;
+        ctx.globalAlpha = ((step + i) % 4 < 2) ? 1 : 0.35;
+        px(sx, syy, '#FFEFC4');
+      }
+      ctx.globalAlpha = 1;
+      circle(gx + 50, gy + 16, 9, '#F7E7B8');
+      circle(gx + 55, gy + 12, 8, skyColors(P)[0]);
+    } else if (day && (kind === 'clear' || kind === 'partly')) {
+      circle(gx + 52, gy + 15, 10, '#FFDF8E');
+      circle(gx + 52, gy + 15, 7, '#FFEFAE');
+    }
+    // drifting pixel clouds: a couple in fair weather, a low grey
+    // deck when overcast/raining. They wrap through the glass.
+    var cloudCount = !w ? 2 : kind === 'clear' ? 1 : kind === 'partly' ? 3
+      : kind === 'fog' ? 2 : 4;
+    for (var ci = 0; ci < cloudCount; ci++) {
+      var cw = overcast ? 26 + (ci % 2) * 8 : 18;
+      var span = gw + cw + 12;
+      var cx = gx - cw - 6 + ((Math.floor(now / (overcast ? 700 : 900)) + ci * 37) % span);
+      var cy = gy + 9 + ci * (overcast ? 9 : 17) + (ci % 2) * 3;
+      var col = !day ? (overcast ? '#3D4A6E' : '#46557E')
+        : overcast ? (kind === 'storm' ? '#6E7A8F' : '#D7DEE6') : '#FFFFFF';
+      var shd = !day ? '#2E3A5E' : overcast ? '#A9B7C4' : '#DCEBF5';
+      pixelCloud(cx, cy, cw, col, shd);
+    }
+    // hills (unchanged shapes), dulled under grey weather
+    for (var hx = 0; hx < gw; hx++) {
+      var h1 = 12 + Math.round(Math.sin(hx / 11) * 4);
+      R(gx + hx, gy + gh - h1, 1, h1, P.hillA);
+      var h2 = 6 + Math.round(Math.cos(hx / 13) * 3);
+      R(gx + hx, gy + gh - h2, 1, h2, P.hillB);
+    }
+    if (w && overcast) R(gx, gy, gw, gh, day ? 'rgba(90,110,130,0.16)' : 'rgba(10,14,34,0.22)');
+    if (!w) return;
+    if (kind === 'rain' || kind === 'drizzle' || kind === 'storm') {
+      var drops = kind === 'drizzle' ? 16 : kind === 'storm' ? 44 : 32;
+      var rrand = seedRand('window-rain');
+      for (var d = 0; d < drops; d++) {
+        var rx = gx + Math.floor(rrand() * gw), ry0 = rrand() * (gh + 10);
+        var ry = gy - 6 + ((ry0 + now * (kind === 'drizzle' ? 0.035 : 0.06)) % (gh + 10));
+        line(Math.round(rx), Math.round(ry), Math.round(rx) - 2,
+          Math.round(ry) + (kind === 'drizzle' ? 3 : 5),
+          day ? 'rgba(70,120,170,0.75)' : 'rgba(160,195,235,0.8)');
+      }
+      if (kind === 'storm' && step % 30 < 2) { // lightning flash + bolt
+        R(gx, gy, gw, gh, 'rgba(255,244,190,0.28)');
+        var bx = gx + 38;
+        line(bx, gy + 18, bx - 5, gy + 30, '#FFE45E', 2);
+        line(bx - 5, gy + 30, bx + 1, gy + 30, '#FFE45E', 2);
+        line(bx + 1, gy + 30, bx - 6, gy + 44, '#FFE45E', 2);
+      }
+    } else if (kind === 'snow') {
+      var srand = seedRand('window-snow');
+      for (var f = 0; f < 34; f++) {
+        var fx0 = srand() * gw, fy0 = srand() * (gh + 8), ph = srand() * 6.28;
+        var fy = gy - 4 + ((fy0 + now * 0.016) % (gh + 8));
+        var fx = gx + fx0 + Math.sin(now / 600 + ph) * 3;
+        R(Math.round(fx), Math.round(fy), 2, 2, day ? '#FFFFFF' : '#E8EEFA');
+      }
+    } else if (kind === 'fog') {
+      for (var b = 0; b < 4; b++) {
+        var off = Math.floor(now / 500 + b * 23) % 24;
+        R(gx - 24 + off, gy + 14 + b * 13, gw + 24, 5,
+          day ? 'rgba(240,245,248,0.55)' : 'rgba(190,200,225,0.35)');
+      }
+    }
+  }
+
   function drawWindow(P, step, now) {
     var x = WINDOW_RECT.x, y = WINDOW_RECT.y, w = WINDOW_RECT.w, h = WINDOW_RECT.h;
     wallShadow(x - 3, y - 3, w + 6, h + 6);
@@ -641,35 +762,13 @@
     R(x, y, w, h, P.wood);
     woodGrain(x, y, w, 4, 'win-top'); woodGrain(x, y + h - 4, w, 4, 'win-bot');
     bevel(x - 3, y - 3, w + 6, h + 6, P.woodLight, shade(P.woodDark, -0.35));
-    // sky in bands
-    for (var sy = 0; sy < h - 8; sy += 8) R(x + 4, y + 4 + sy, w - 8, 8, sy < 28 ? P.skyA : P.skyB);
-    if (isDark()) {
-      var rand = seedRand('stars');
-      for (var i = 0; i < 22; i++) {
-        var sx = x + 6 + Math.floor(rand() * (w - 12)), syy = y + 6 + Math.floor(rand() * 38);
-        ctx.globalAlpha = ((step + i) % 4 < 2) ? 1 : 0.35;
-        px(sx, syy, '#FFEFC4');
-      }
-      ctx.globalAlpha = 1;
-      circle(x + 54, y + 20, 9, '#F7E7B8');
-      circle(x + 59, y + 16, 8, P.skyA);
-    } else {
-      circle(x + 56, y + 19, 10, '#FFDF8E');
-      circle(x + 56, y + 19, 7, '#FFEFAE');
-      // drifting pixel clouds
-      [0, 1].forEach(function (ci) {
-        var cx = x + 8 + ((Math.floor(now / 900) + ci * 37) % 58);
-        var cy = y + 13 + ci * 17;
-        R(cx, cy, 18, 4, '#FFFFFF'); R(cx + 3, cy - 3, 11, 3, '#FFFFFF'); R(cx + 5, cy + 4, 9, 2, '#FFFFFF');
-      });
-    }
-    // hills
-    for (var hx = 0; hx < w - 8; hx++) {
-      var h1 = 12 + Math.round(Math.sin(hx / 11) * 4);
-      R(x + 4 + hx, y + h - 4 - h1, 1, h1, P.hillA);
-      var h2 = 6 + Math.round(Math.cos(hx / 13) * 3);
-      R(x + 4 + hx, y + h - 4 - h2, 1, h2, P.hillB);
-    }
+    // sky + weather, clipped to the glass only
+    var gx = x + 4, gy = y + 4, gw = w - 8, gh = h - 8;
+    ctx.save();
+    if (ctx.rect && ctx.clip) { ctx.beginPath(); ctx.rect(gx * SS, gy * SS, gw * SS, gh * SS); ctx.clip(); }
+    var sky = skyColors(P);
+    for (var sy = 0; sy < gh; sy += 8) R(gx, gy + sy, gw, 8, sy < 28 ? sky[0] : sky[1]);
+    drawSkyContents(P, step, now, gx, gy, gw, gh);
     // glass sheen: two soft diagonal light bands
     ctx.globalAlpha = isDark() ? 0.10 : 0.20;
     for (var sh = 0; sh < 26; sh++) {
@@ -677,6 +776,7 @@
       R(x + 34 + sh, y + 66 - Math.floor(sh * 0.7), 5, 1, '#FFFFFF');
     }
     ctx.globalAlpha = 1;
+    ctx.restore();
     // inner frame shadow, then mullions with a lit edge
     R(x + 4, y + 4, w - 8, 2, 'rgba(70,40,20,0.35)');
     R(x + 4, y + 4, 2, h - 8, 'rgba(70,40,20,0.28)');
@@ -1894,7 +1994,7 @@
       // wreath on the window
       var wx = 433, wy = 52;
       circle(wx, wy, 13, '#2E7D4F');
-      circle(wx, wy, 8, P.skyA);
+      circle(wx, wy, 8, skyColors(P)[0]); // hole shows the real sky
       var rand = seedRand('wreath');
       for (var k = 0; k < 10; k++) {
         var a = rand() * Math.PI * 2;
@@ -2321,6 +2421,7 @@
       if (typeof d.timerRunning === 'boolean') data.timerRunning = d.timerRunning;
       if (d.season) data.season = d.season;
       if (Array.isArray(d.decorations)) data.decorations = d.decorations;
+      if ('weather' in d) data.weather = d.weather || null;
       buildZones();
       if (ctx) drawScene(performance.now(), new Date());
     },
