@@ -793,7 +793,13 @@
     const rel = await Store.saveAsset(bcId, nbId, name, dataBase64);
     const doc = await window.PDF.load(b64ToBytes(dataBase64));
     const count = Math.min(await window.PDF.pageCount(doc), 200);
-    for (let i = 0; i < count; i++) await Store.addPage(bcId, nbId, 'pdf', { file: rel, pageIndex: i });
+    for (let i = 0; i < count; i++) {
+      const size = await window.PDF.getPageSize(doc, i).catch(() => null);
+      await Store.addPage(bcId, nbId, 'pdf', {
+        file: rel, pageIndex: i,
+        width: size ? size.width : null, height: size ? size.height : null,
+      });
+    }
     return count;
   }
 
@@ -2875,6 +2881,69 @@
     return out;
   }
   function activeEngine() { return engineForSlot(slotOfIdx(state.currentPageIdx)); }
+  /* Page geometry: normal pages A4 (794x1123); PDF pages keep their
+     original aspect ratio — width normalised, height by ratio
+     (renderer/page-geometry.js). All annotation coordinates live in
+     794 x pageHOf(page) space. */
+  function pageHOf(page) {
+    return window.PageGeometry ? window.PageGeometry.pageHeight(page) : PAGE_H;
+  }
+  function slotPageH(slot) {
+    const page = state.currentNb && state.currentNb.pages[slotIdx(slot)];
+    return pageHOf(page);
+  }
+  function applySlotGeometry(slot, page) {
+    const els = slotEls(slot);
+    const h = pageHOf(page);
+    els.wrap.style.height = h + 'px';
+    [els.paper, els.pdf, els.draw].forEach((cv) => { cv.style.height = h + 'px'; });
+    els.overlay.style.height = h + 'px';
+    if (els.paper.height !== h) { els.paper.width = PAGE_W; els.paper.height = h; }
+    const eng = engineForSlot(slot);
+    if (eng && eng.pageH !== h) eng.resize(PAGE_W, h);
+    els.scaler.style.width = PAGE_W * state.zoom + 'px';
+    els.scaler.style.height = h * state.zoom + 'px';
+    return h;
+  }
+  /* Legacy PDF pages (no stored point size) were annotated against
+     the old stretched-A4 view. Derive the true size from the PDF,
+     rescale annotations once so they stay aligned, and persist —
+     reopening then uses the stored size directly. */
+  async function ensurePdfGeometry(page) {
+    if (!window.PageGeometry || !window.PageGeometry.isLegacyPdfPage(page)) return;
+    try {
+      const doc = await pdfDocByFile(page);
+      if (!doc) return;
+      const size = await window.PDF.getPageSize(doc, page.pdf.pageIndex || 0);
+      if (window.PageGeometry.migrateLegacyPdfPage(page, size) != null) {
+        await Store.savePage(state.currentBc, state.currentNb.meta.id, page);
+      }
+    } catch (e) { /* keep A4 geometry; renderPdfBackground reports */ }
+  }
+  async function pdfDocByFile(page) {
+    if (!page.pdf || !page.pdf.file) return null;
+    if (!pdfDocCache.has(page.pdf.file)) {
+      const b64 = await Store.readAsset(state.currentBc, state.currentNb.meta.id, page.pdf.file);
+      pdfDocCache.set(page.pdf.file, await window.PDF.load(b64ToBytes(b64)));
+    }
+    return pdfDocCache.get(page.pdf.file);
+  }
+  /* Corner fold handles: drag to turn the page. Shown only where a
+     turn in that direction exists (spread: outer corners only). */
+  function updateCornerHandles() {
+    if (!state.currentNb) return;
+    const count = state.currentNb.pages.length;
+    const left = visibleLeftIdx();
+    const set = (id, show) => { const n = $(id); if (n) n.classList.toggle('hidden', !show); };
+    if (state.spread) {
+      set('corner-l-prev', left > 0); set('corner-l-next', false);
+      set('corner-r-prev', false); set('corner-r-next', left + 2 < count);
+    } else {
+      set('corner-l-prev', state.currentPageIdx > 0);
+      set('corner-l-next', state.currentPageIdx < count - 1);
+      set('corner-r-prev', false); set('corner-r-next', false);
+    }
+  }
   function syncVisibleIntoPages() {
     visiblePages().forEach(({ idx, slot }) => {
       const page = state.currentNb.pages[idx]; if (!page) return;
@@ -3038,6 +3107,7 @@
       if (!hit) {
         // Empty right slot: odd page count, last spread. Show the
         // end-of-notebook sheet; nothing there is editable.
+        applySlotGeometry(slot, null);
         if (state.engineR) state.engineR.loadStrokes([]);
         els.paper.getContext('2d').clearRect(0, 0, PAGE_W, PAGE_H);
         els.pdf.style.display = 'none';
@@ -3047,6 +3117,8 @@
       }
       if (slot === 'r') $('spread-end').classList.add('hidden');
       const page = state.currentNb.pages[hit.idx];
+      await ensurePdfGeometry(page);
+      applySlotGeometry(slot, page);
       engineForSlot(slot).loadStrokes(page.strokes || []);
       renderPaper(slot);
       renderOverlay(page, slot);
@@ -3054,6 +3126,7 @@
     }
     setTool(state.tool);
     applyZoom();
+    updateCornerHandles();
     drawZoombox();
   }
   function renderPaper(slot) {
@@ -3061,8 +3134,9 @@
     const page = state.currentNb && state.currentNb.pages[slotIdx(slot)];
     if (!page) return;
     const cv = slotEls(slot).paper;
-    if (page.kind === 'pdf') { cv.getContext('2d').clearRect(0, 0, PAGE_W, PAGE_H); return; }
-    window.Paper.draw(cv.getContext('2d'), PAGE_W, PAGE_H, pagePaper(page));
+    const h = pageHOf(page);
+    if (page.kind === 'pdf') { cv.getContext('2d').clearRect(0, 0, PAGE_W, h); return; }
+    window.Paper.draw(cv.getContext('2d'), PAGE_W, h, pagePaper(page));
   }
   async function renderPdfBackground(page, slot) {
     slot = slot || slotOfIdx(state.currentPageIdx);
@@ -3073,12 +3147,13 @@
     if (slot === 'r') state.pdfDocR = null; else state.pdfDoc = null;
     if (page.kind !== 'pdf' || !page.pdf) return;
     try {
-      const b64 = await Store.readAsset(state.currentBc, state.currentNb.meta.id, page.pdf.file);
-      const doc = await window.PDF.load(b64ToBytes(b64));
+      const doc = await pdfDocByFile(page);
       if (slot === 'r') state.pdfDocR = doc; else state.pdfDoc = doc;
       const size = await window.PDF.getPageSize(doc, page.pdf.pageIndex || 0);
       await window.PDF.renderPage(doc, page.pdf.pageIndex || 0, cv, PAGE_W / size.width);
-      cv.style.width = PAGE_W + 'px'; cv.style.height = PAGE_H + 'px';
+      // True aspect ratio: height follows the PDF page, not A4.
+      cv.style.width = PAGE_W + 'px';
+      cv.style.height = pageHOf(page) + 'px';
     } catch (e) { setStatus('Couldn’t open PDF: ' + e.message); }
   }
   function applyZoom() {
@@ -3086,8 +3161,8 @@
     ['l', 'r'].forEach((slot) => {
       const els = slotEls(slot);
       els.scaler.style.width = PAGE_W * z + 'px';
-      els.scaler.style.height = PAGE_H * z + 'px';
-      if (!state.flipping) els.wrap.style.transform = 'scale(' + z + ')';
+      els.scaler.style.height = slotPageH(slot) * z + 'px';
+      els.wrap.style.transform = 'scale(' + z + ')';
     });
     $('zoom-label').textContent = Math.round(z * 100) + '%';
     [state.engine, state.engineR].forEach((eng) => { if (eng) eng.setZoom(z); });
@@ -3101,10 +3176,103 @@
     const fit = (stage.clientWidth - 70 - scratchW) / (sheets * PAGE_W);
     if (fit < state.zoom) { state.zoom = Math.max(0.35, fit); applyZoom(); }
   }
-  /* Page flip: rotate the sheet in 3D, swap the page mid-flip. In
-     spread view both sheets fold toward the centre spine (book
-     closing) and the next spread unfolds the same way. Jumping to
-     the facing page of the current spread just makes it active. */
+  /* Page flip: one leaf turning around the spine, like a real book.
+     The leaf's front is the page being left, its back is the page
+     that lands facing the reader (single view: the target page;
+     spread forward: the next spread's left page, landing on the
+     left sheet; spread backward mirrors). The target spread/page is
+     selected underneath first, a moving shadow sweeps the page
+     beneath, the leaf shades and curls slightly, ~450ms. Dragging a
+     corner fold drives the same leaf by hand: release past halfway
+     (or flick) completes, otherwise it falls back. Arrows/keys and
+     thumbnail jumps go through flipTo unchanged. */
+  function flipPlan(idx) {
+    const pages = state.currentNb.pages;
+    const dir = idx > state.currentPageIdx ? 1 : -1;
+    if (!state.spread) {
+      return { dir, slot: 'l', frontIdx: state.currentPageIdx, backIdx: idx };
+    }
+    const left = visibleLeftIdx();
+    if (dir > 0) {
+      // Right leaf turns to the left; its back is the next left page.
+      const backIdx = Math.min(window.SpreadView.spreadStart(idx, pages.length), pages.length - 1);
+      return { dir, slot: 'r', frontIdx: Math.min(left + 1, pages.length - 1), backIdx };
+    }
+    // Left leaf turns to the right; its back is the previous right page.
+    const backIdx = Math.min(window.SpreadView.spreadStart(idx, pages.length) + 1, pages.length - 1);
+    return { dir, slot: 'l', frontIdx: left, backIdx };
+  }
+  async function buildFlipLeaf(plan) {
+    const pages = state.currentNb.pages;
+    const k = state.zoom > 1 ? 2 : 1;
+    const frontPage = pages[plan.frontIdx];
+    const backPage = pages[plan.backIdx];
+    const [frontCv, backCv] = await Promise.all([
+      compositePageCanvas(frontPage, k),
+      compositePageCanvas(backPage, k),
+    ]);
+    const row = $('page-row');
+    const scaler = slotEls(plan.slot).scaler;
+    const leafH = Math.max(pageHOf(frontPage), pageHOf(backPage));
+    const leaf = el('div', 'flip-leaf');
+    leaf.style.left = scaler.offsetLeft + 'px';
+    leaf.style.top = scaler.offsetTop + 'px';
+    leaf.style.width = PAGE_W + 'px';
+    leaf.style.height = leafH + 'px';
+    leaf.style.transformOrigin = plan.dir > 0 ? 'left top' : 'right top';
+    const mkFace = (cv, page, isBack) => {
+      const face = el('div', 'flip-face' + (isBack ? ' flip-back' : ''));
+      face.style.height = pageHOf(page) + 'px';
+      cv.style.width = PAGE_W + 'px';
+      cv.style.height = pageHOf(page) + 'px';
+      face.appendChild(cv);
+      face.appendChild(el('div', 'flip-shade'));
+      return face;
+    };
+    leaf.appendChild(mkFace(frontCv, frontPage, false));
+    leaf.appendChild(mkFace(backCv, backPage, true));
+    // Shadow the leaf casts on the page beneath, sweeping with it.
+    const shadow = el('div', 'flip-shadow');
+    const destLeft = plan.dir > 0
+      ? scaler.offsetLeft - PAGE_W * state.zoom
+      : scaler.offsetLeft + PAGE_W * state.zoom;
+    shadow.style.left = (state.spread ? destLeft : scaler.offsetLeft) + 'px';
+    shadow.style.top = scaler.offsetTop + 'px';
+    shadow.style.width = PAGE_W * state.zoom + 'px';
+    shadow.style.height = leafH * state.zoom + 'px';
+    shadow.style.background = 'linear-gradient(' +
+      (plan.dir > 0 ? 'to left' : 'to right') +
+      ', rgba(70,35,55,.5), rgba(70,35,55,0) 70%)';
+    row.appendChild(shadow);
+    row.appendChild(leaf);
+    return { leaf, shadow, leafH };
+  }
+  function paintFlipLeaf(built, plan, progress) {
+    const PG = window.PageGeometry;
+    const angle = PG.flipAngle(progress, plan.dir);
+    const curl = PG.flipCurl(progress, plan.dir);
+    built.leaf.style.transform = 'scale(' + state.zoom + ') rotateY(' + angle +
+      'deg) skewY(' + curl.skewY + 'deg) scaleX(' + curl.scaleX + ')';
+    const sh = PG.flipShadow(progress);
+    built.shadow.style.opacity = String(0.55 * sh);
+    const shades = built.leaf.querySelectorAll('.flip-shade');
+    // Front darkens as it turns away; back starts dark, lands lit.
+    shades[0].style.opacity = String(0.38 * Math.min(1, progress * 2));
+    shades[1].style.opacity = String(0.38 * Math.min(1, (1 - progress) * 2));
+  }
+  function animateFlip(built, plan, from, to, ms) {
+    return new Promise((resolve) => {
+      const t0 = performance.now();
+      const step = (now) => {
+        const t = ms <= 0 ? 1 : Math.min(1, (now - t0) / ms);
+        const eased = window.PageGeometry.flipEase(t);
+        paintFlipLeaf(built, plan, from + (to - from) * eased);
+        if (t < 1) requestAnimationFrame(step);
+        else resolve();
+      };
+      requestAnimationFrame(step);
+    });
+  }
   async function flipTo(idx) {
     if (state.flipping || !state.currentNb) return;
     const count = state.currentNb.pages.length;
@@ -3113,53 +3281,95 @@
         window.SpreadView.spreadStart(idx, count) === visibleLeftIdx()) {
       setActivePage(idx); return;
     }
-    if (idx === state.currentPageIdx) return;
-    const dir = idx > state.currentPageIdx ? 1 : -1;
+    if (idx === state.currentPageIdx && !state.spread) return;
+    const plan = flipPlan(idx);
     state.flipping = true;
-    await saveCurrentPage();
-    const z = state.zoom;
-    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-    if (!state.spread) {
-      const wrap = $('page-wrap');
-      const dx = dir > 0 ? 0 : -(PAGE_W - PAGE_W * z);
-      const tf = (deg) => 'translateX(' + dx + 'px) scale(' + z + ') rotateY(' + deg + 'deg)';
-      wrap.style.transition = 'transform 270ms ease-in';
-      wrap.style.transformOrigin = dir > 0 ? 'left top' : 'right top';
-      wrap.style.transform = tf(dir > 0 ? -72 : 72);
-      await sleep(280);
+    $('stage').classList.add('flipping');
+    try {
+      await saveCurrentPage();
+      const built = await buildFlipLeaf(plan);
+      // Target goes underneath; the leaf covers the transition.
       await selectPage(idx, true);
-      wrap.style.transition = 'none';
-      wrap.style.transform = tf(dir > 0 ? 72 : -72);
-      requestAnimationFrame(() => {
-        wrap.style.transition = 'transform 300ms ease-out';
-        wrap.style.transform = tf(0);
-        setTimeout(() => {
-          wrap.style.transition = ''; wrap.style.transformOrigin = 'top left';
-          state.flipping = false; applyZoom();
-        }, 320);
-      });
-      return;
+      paintFlipLeaf(built, plan, 0);
+      await animateFlip(built, plan, 0, 1, window.PageGeometry.FLIP_MS);
+      built.leaf.remove(); built.shadow.remove();
+    } finally {
+      state.flipping = false;
+      $('stage').classList.remove('flipping');
+      applyZoom();
+      updateCornerHandles();
     }
-    const scalers = [$('page-scaler'), $('page-scaler-r')];
-    const fold = (deg, ms, ease) => {
-      scalers.forEach((sc, i) => {
-        sc.style.transition = ms ? 'transform ' + ms + 'ms ' + ease : 'none';
-        sc.style.transformOrigin = i === 0 ? 'right center' : 'left center';
-        sc.style.transform = 'rotateY(' + (i === 0 ? deg : -deg) + 'deg)';
+  }
+  /* Corner-fold drag: grab a bottom corner, the leaf follows the
+     pointer; release past halfway (or flick) to complete. */
+  function wireCornerDrag() {
+    const corners = [
+      ['corner-l-prev', -1], ['corner-l-next', 1],
+      ['corner-r-prev', -1], ['corner-r-next', 1],
+    ];
+    corners.forEach(([id, dir]) => {
+      const handle = $(id);
+      if (!handle) return;
+      handle.addEventListener('pointerdown', async (e) => {
+        if (state.flipping || !state.currentNb || state.view !== 'notebook') return;
+        e.preventDefault(); e.stopPropagation();
+        const count = state.currentNb.pages.length;
+        const fromIdx = state.currentPageIdx;
+        const target = state.spread
+          ? (dir > 0 ? window.SpreadView.nextSpreadStart(fromIdx, count)
+                     : window.SpreadView.prevSpreadStart(fromIdx, count))
+          : fromIdx + dir;
+        if (target == null || target < 0 || target >= count) return;
+        const plan = flipPlan(target);
+        state.flipping = true;
+        $('stage').classList.add('flipping');
+        let built = null;
+        try {
+          await saveCurrentPage();
+          built = await buildFlipLeaf(plan);
+          await selectPage(target, true);
+          const scaler = slotEls(plan.slot).scaler;
+          const rect = scaler.getBoundingClientRect();
+          const spineX = dir > 0 ? rect.left : rect.right;
+          const freeX = dir > 0 ? rect.right : rect.left;
+          let progress = 0;
+          let lastT = performance.now(); let lastP = 0; let velocity = 0;
+          paintFlipLeaf(built, plan, 0);
+          await new Promise((resolve) => {
+            const move = (ev) => {
+              const now = performance.now();
+              const p = window.PageGeometry.dragProgress(ev.clientX, spineX, freeX);
+              if (now > lastT) velocity = (p - lastP) / ((now - lastT) / 1000);
+              lastT = now; lastP = p; progress = p;
+              paintFlipLeaf(built, plan, p);
+            };
+            const up = () => {
+              window.removeEventListener('pointermove', move);
+              window.removeEventListener('pointerup', up);
+              window.removeEventListener('pointercancel', up);
+              resolve();
+            };
+            window.addEventListener('pointermove', move);
+            window.addEventListener('pointerup', up);
+            window.addEventListener('pointercancel', up);
+          });
+          const complete = window.PageGeometry.shouldComplete(progress, velocity);
+          if (complete) {
+            await animateFlip(built, plan, progress, 1,
+              Math.max(140, window.PageGeometry.FLIP_MS * (1 - progress)));
+          } else {
+            await animateFlip(built, plan, progress, 0, 260);
+            built.leaf.remove(); built.shadow.remove(); built = null;
+            await selectPage(fromIdx, true);
+          }
+        } finally {
+          if (built) { built.leaf.remove(); built.shadow.remove(); }
+          state.flipping = false;
+          $('stage').classList.remove('flipping');
+          applyZoom();
+          updateCornerHandles();
+        }
       });
-    };
-    fold(dir > 0 ? 62 : -62, 270, 'ease-in');
-    await sleep(280);
-    await selectPage(idx, true);
-    fold(dir > 0 ? -62 : 62, 0, '');
-    requestAnimationFrame(() => {
-      fold(0, 300, 'ease-out');
-      setTimeout(() => {
-        scalers.forEach((sc) => {
-          sc.style.transition = ''; sc.style.transform = ''; sc.style.transformOrigin = '';
-        });
-        state.flipping = false; applyZoom();
-      }, 320);
     });
   }
   /* Prev/Next: one page in single view, one whole spread in spread. */
@@ -3320,14 +3530,16 @@
     const wrap = el('div', 'page-thumb' + (idx === state.currentPageIdx ? ' active' : '') +
       (inSpread ? ' in-spread' : ''));
     const cv = document.createElement('canvas');
-    cv.width = big ? 236 : 208; cv.height = big ? 334 : 294;
+    const thumbH = pageHOf(page);
+    cv.width = big ? 236 : 208;
+    cv.height = Math.round(cv.width * thumbH / PAGE_W);
     const ctx = cv.getContext('2d');
-    ctx.scale(cv.width / PAGE_W, cv.height / PAGE_H);
+    ctx.scale(cv.width / PAGE_W, cv.width / PAGE_W);
     if (page.kind === 'pdf') {
-      ctx.fillStyle = '#FFF4E8'; ctx.fillRect(0, 0, PAGE_W, PAGE_H);
-      ctx.fillStyle = '#C65D7B'; ctx.font = '120px sans-serif'; ctx.fillText('', PAGE_W / 2 - 70, PAGE_H / 2);
+      ctx.fillStyle = '#FFF4E8'; ctx.fillRect(0, 0, PAGE_W, thumbH);
+      ctx.fillStyle = '#C65D7B'; ctx.font = '120px sans-serif'; ctx.fillText('', PAGE_W / 2 - 70, thumbH / 2);
     } else {
-      window.Paper.draw(ctx, PAGE_W, PAGE_H, pagePaper(page));
+      window.Paper.draw(ctx, PAGE_W, thumbH, pagePaper(page));
     }
     renderStrokesTo(ctx, page.strokes || [], 1);
     wrap.appendChild(cv);
@@ -3621,7 +3833,7 @@
     }
     const t = tbNormalize(Object.assign({}, src, { id: crypto.randomUUID() }));
     t.x = Math.max(0, Math.min(PAGE_W - t.w, t.x + 16));
-    t.y = Math.max(0, Math.min(PAGE_H - 40, t.y + 16));
+    t.y = Math.max(0, Math.min(pageHOf(currentPage()) - 40, t.y + 16));
     return t;
   }
   function placeTextBoxCopy(copy, page, slot) {
@@ -3778,7 +3990,7 @@
       const startX = e.clientX, startY = e.clientY, ox = t.x, oy = t.y;
       const move = (ev) => {
         t.x = Math.max(0, Math.min(PAGE_W - t.w, ox + (ev.clientX - startX) / state.zoom));
-        t.y = Math.max(0, Math.min(PAGE_H - 40, oy + (ev.clientY - startY) / state.zoom));
+        t.y = Math.max(0, Math.min(slotPageH(slot) - 40, oy + (ev.clientY - startY) / state.zoom));
         box.style.left = t.x + 'px'; box.style.top = t.y + 'px';
       };
       const up = () => {
@@ -3942,7 +4154,7 @@
       const startX = e.clientX, startY = e.clientY, ox = obj.x, oy = obj.y;
       const move = (ev) => {
         obj.x = Math.max(0, Math.min(PAGE_W - 30, ox + (ev.clientX - startX) / state.zoom));
-        obj.y = Math.max(0, Math.min(PAGE_H - 30, oy + (ev.clientY - startY) / state.zoom));
+        obj.y = Math.max(0, Math.min(slotPageH(boxEl.closest('#overlay-r') ? 'r' : 'l') - 30, oy + (ev.clientY - startY) / state.zoom));
         if (onPlace) onPlace();
         else { boxEl.style.left = obj.x + 'px'; boxEl.style.top = obj.y + 'px'; }
       };
@@ -4196,7 +4408,7 @@
       const startX = e.clientX, startY = e.clientY, ox = r.x, oy = r.y;
       const move = (ev) => {
         r.x = Math.max(0, Math.min(PAGE_W - r.w, ox + (ev.clientX - startX) / state.zoom));
-        r.y = Math.max(0, Math.min(PAGE_H - r.h, oy + (ev.clientY - startY) / state.zoom));
+        r.y = Math.max(0, Math.min(pageHOf(currentPage()) - r.h, oy + (ev.clientY - startY) / state.zoom));
         place(); drawZoombox();
       };
       const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
@@ -4214,7 +4426,7 @@
     ctx.clearRect(0, 0, cv.width, cv.height);
     ctx.scale(scale, scale); ctx.translate(-r.x, -r.y);
     const page = currentPage();
-    if (page && page.kind !== 'pdf') window.Paper.draw(ctx, PAGE_W, PAGE_H, pagePaper(page));
+    if (page && page.kind !== 'pdf') window.Paper.draw(ctx, PAGE_W, pageHOf(page), pagePaper(page));
     else { ctx.fillStyle = '#fff'; ctx.fillRect(r.x, r.y, r.w, r.h); }
     const eng = activeEngine();
     const strokes = eng ? eng.getStrokes() : (page && page.strokes) || [];
@@ -4371,13 +4583,13 @@
     try {
       const processed = await processImageBlob(blob, { trim: true });
       const fit = window.InkReading
-        ? InkReading.fitWithin(processed.srcW, processed.srcH, PAGE_W - 140, PAGE_H - 280, { upscale: true })
+        ? InkReading.fitWithin(processed.srcW, processed.srcH, PAGE_W - 140, Math.max(200, pageHOf(page) - 280), { upscale: true })
         : { w: 420, h: 300 };
       // Small pastes (icons, snippets) should not blow up to full width.
       const w = Math.min(fit.w, Math.max(processed.srcW, 180));
       const h = Math.round(fit.h * w / fit.w);
       const place = window.InkReading
-        ? InkReading.centeredPlacement(w, h, PAGE_W, PAGE_H) : { x: 90, y: 160 };
+        ? InkReading.centeredPlacement(w, h, PAGE_W, pageHOf(page)) : { x: 90, y: 160 };
       page.images = page.images || [];
       page.images.push({ id: crypto.randomUUID(), x: place.x, y: place.y, w, h,
         dataUrl: processed.dataUrl, pasted: true });
@@ -4514,7 +4726,7 @@
         setActivePage(idx);
         const r = els.wrap.getBoundingClientRect();
         let x = (e.clientX - r.left) / state.zoom;
-        const y = Math.max(8, Math.min(PAGE_H - 60, (e.clientY - r.top) / state.zoom));
+        const y = Math.max(8, Math.min(slotPageH(slot) - 60, (e.clientY - r.top) / state.zoom));
         x = Math.max(8, x);
         let w = Math.min(300, PAGE_W - 8 - x);
         if (w < 140) { x = PAGE_W - 148; w = 140; }
@@ -4634,7 +4846,7 @@
     const clean = String(name || '').trim();
     return clean ? 'This notebook was created by ' + clean + '!' : '';
   }
-  function drawExportFooter(ctx, name) {
+  function drawExportFooter(ctx, name, pageH) {
     if (name === undefined) {
       name = state.profile && state.profile.name;
     }
@@ -4647,7 +4859,7 @@
       text = text.slice(0, -2).trimEnd() + '…!';
     }
     const w = ctx.measureText(text).width;
-    const padX = 12, h = 23, x = (PAGE_W - w) / 2 - padX, y = PAGE_H - h - 14;
+    const padX = 12, h = 23, x = (PAGE_W - w) / 2 - padX, y = (pageH || PAGE_H) - h - 14;
     ctx.fillStyle = 'rgba(255, 251, 252, 0.88)';
     ctx.beginPath();
     if (ctx.roundRect) ctx.roundRect(x, y, w + padX * 2, h, h / 2);
@@ -4702,25 +4914,42 @@
     opts = opts || {};
     const k = opts.scale || 1;
     if (state.currentNb && state.view === 'notebook') syncVisibleIntoPages();
-    const out = document.createElement('canvas');
-    out.width = PAGE_W * k; out.height = PAGE_H * k;
-    const ctx = out.getContext('2d');
-    ctx.scale(k, k);
-    let drewPdf = false;
+    // PDF pages composite at their true aspect ratio (width 794,
+    // height by ratio); normal pages stay A4.
+    let pageH = pageHOf(page);
+    let legacyScaleY = 1;
+    let pdfTmp = null;
     if (page.kind === 'pdf') {
       try {
         const doc = await pdfDocFor(page);
         if (doc) {
-          ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, PAGE_W, PAGE_H);
-          const tmp = document.createElement('canvas');
           const psize = await window.PDF.getPageSize(doc, page.pdf.pageIndex || 0);
-          await window.PDF.renderPage(doc, page.pdf.pageIndex || 0, tmp, PAGE_W * k / psize.width);
-          ctx.drawImage(tmp, 0, 0, PAGE_W, PAGE_H);
-          drewPdf = true;
+          pageH = window.PageGeometry
+            ? window.PageGeometry.heightForPdfSize(psize.width, psize.height)
+            : PAGE_H;
+          // Not-yet-migrated legacy page: annotations are still in
+          // stretched-A4 space; rescale them onto the true ratio.
+          if (window.PageGeometry && window.PageGeometry.isLegacyPdfPage(page)) {
+            legacyScaleY = pageH / PAGE_H;
+          }
+          pdfTmp = document.createElement('canvas');
+          await window.PDF.renderPage(doc, page.pdf.pageIndex || 0, pdfTmp, PAGE_W * k / psize.width);
         }
-      } catch (e) { /* fall through to paper */ }
+      } catch (e) { pdfTmp = null; /* fall through to paper */ }
     }
-    if (!drewPdf) window.Paper.draw(ctx, PAGE_W, PAGE_H, pagePaper(page));
+    const out = document.createElement('canvas');
+    out.width = PAGE_W * k; out.height = pageH * k;
+    const ctx = out.getContext('2d');
+    ctx.scale(k, k);
+    let drewPdf = false;
+    if (pdfTmp) {
+      ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, PAGE_W, pageH);
+      ctx.drawImage(pdfTmp, 0, 0, PAGE_W, pageH);
+      drewPdf = true;
+    }
+    if (!drewPdf) window.Paper.draw(ctx, PAGE_W, pageH, pagePaper(page));
+    ctx.save();
+    if (legacyScaleY !== 1) ctx.scale(1, legacyScaleY);
     renderStrokesTo(ctx, page.strokes || [], 1);
     for (const img of page.images || []) {
       try {
@@ -4753,7 +4982,8 @@
       await window.MacNotesTextBox.ensureFontsLoaded(page.texts || []);
       for (const t of page.texts || []) window.MacNotesTextBox.drawTextBox(ctx, t);
     }
-    if (opts && opts.footer) drawExportFooter(ctx, opts.footerName);
+    ctx.restore();
+    if (opts && opts.footer) drawExportFooter(ctx, opts.footerName, pageH);
     return out;
   }
 
@@ -4868,23 +5098,25 @@
     const imgs = [];
     for (let i = 0; i < pages.length; i++) {
       await selectPage(i, true);
-      imgs.push((await compositePageCanvas(pages[i],
-        { footer: true, footerName })).toDataURL('image/png'));
+      const cv = await compositePageCanvas(pages[i],
+        { footer: true, footerName });
+      imgs.push({ src: cv.toDataURL('image/png'), w: cv.width, h: cv.height });
     }
     await selectPage(keepIdx, true);
     if (wasSpread) await setSpread(true);
     const printRoot = el('div'); printRoot.id = 'print-root';
-    imgs.forEach((src, i) => {
+    imgs.forEach((img, i) => {
       const im = document.createElement('img');
-      /* Exactly one A4 sheet per page image (210x297mm). Sizing in
-         px (794x1123) let Chromium's print layout scale/crop the
-         sheet — the footer at the very bottom was cut off and, with
-         the app body's overflow:hidden, multi-page exports clipped
-         to a single page. No break after the last page (would add
-         a blank page). */
-      im.style.cssText = 'width:210mm;height:297mm;display:block;' +
+      /* One A4 sheet per page image, sized in mm (px sizing let
+         Chromium's print layout scale/crop the sheet). The image
+         keeps its own aspect ratio — PDF pages are not stretched
+         to A4; a long page fits the sheet height instead. No break
+         after the last page (would add a blank page). */
+      const mmH = Math.min(297, 210 * img.h / img.w);
+      const mmW = mmH * img.w / img.h;
+      im.style.cssText = 'width:' + mmW + 'mm;height:' + mmH + 'mm;display:block;' +
         (i < imgs.length - 1 ? 'page-break-after:always;' : '');
-      im.src = src;
+      im.src = img.src;
       printRoot.appendChild(im);
     });
     document.body.classList.add('printing');
@@ -6524,6 +6756,7 @@
     wireReading();
     wireZoombox();
     wireSpreadSidebar();
+    wireCornerDrag();
     wireScratch();
     wireKeyboard();
     setTool('pen');

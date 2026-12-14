@@ -448,6 +448,8 @@
             <canvas id="pdf-canvas"></canvas>
             <canvas id="draw-canvas"></canvas>
             <div id="overlay"></div>
+            <div id="corner-l-prev" class="page-corner corner-prev hidden" title="Drag to turn back"></div>
+            <div id="corner-l-next" class="page-corner corner-next hidden" title="Drag to turn the page"></div>
           </div>
         </div>
         <div id="page-scaler-r" class="hidden">
@@ -456,6 +458,8 @@
             <canvas id="pdf-canvas-r"></canvas>
             <canvas id="draw-canvas-r"></canvas>
             <div id="overlay-r"></div>
+            <div id="corner-r-prev" class="page-corner corner-prev hidden" title="Drag to turn back"></div>
+            <div id="corner-r-next" class="page-corner corner-next hidden" title="Drag to turn the page"></div>
             <div id="spread-end" class="spread-end hidden"><span class="mn-ic" data-icon="sakura"></span><span>End of notebook</span></div>
           </div>
         </div>
@@ -560,6 +564,7 @@
 <script src="ink-reading.js"></script>
 <script src="draw.js"></script>
 <script src="spread.js"></script>
+<script src="page-geometry.js"></script>
 <script src="pdf.js"></script>
 <script src="storage.js"></script>
 <script src="quotes.js"></script>

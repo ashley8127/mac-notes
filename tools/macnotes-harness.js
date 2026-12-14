@@ -917,7 +917,7 @@ function a4Checks() {
     return 'no A3/A5/Letter/Legal/page-size picker; pages are auto-A4';
   });
 
-  check('a4: Paper.draw always called at PAGE_W x PAGE_H', () => {
+  check('a4: Paper.draw called at PAGE_W x page height (A4 normal, ratio PDF)', () => {
     // paper.js itself is size-agnostic (draw(ctx, w, h, paper)); every
     // caller in app.js must pass the A4 page dims (thumbnails scale the
     // ctx first, then still draw in PAGE_W/PAGE_H coordinates).
@@ -926,34 +926,39 @@ function a4Checks() {
       .map((line, i) => ({ line: line.trim(), n: i + 1 }))
       .filter(({ line }) => line.includes('Paper.draw('));
     assert(callLines.length > 0, 'no Paper.draw calls found in app.js');
-    const bad = callLines.filter(({ line }) => !/Paper\.draw\(.*,\s*PAGE_W,\s*PAGE_H\s*,/.test(line));
-    assert(bad.length === 0, 'Paper.draw called with non-A4 dims: ' +
+    // Width always PAGE_W; height is PAGE_H or a page-height variable
+    // (pageHOf: A4 for normal pages, true ratio for PDF pages).
+    const bad = callLines.filter(({ line }) =>
+      !/Paper\.draw\(.*,\s*PAGE_W,\s*(PAGE_H|h|pageH|thumbH)\s*,/.test(line));
+    assert(bad.length === 0, 'Paper.draw called with non-page dims: ' +
       bad.map(({ line, n }) => `app.js:${n}: ${line.slice(0, 90)}`).join(' | '));
-    return `${callLines.length} Paper.draw call sites, all PAGE_W x PAGE_H`;
+    return `${callLines.length} Paper.draw call sites, all PAGE_W x page height`;
   });
 
-  check('a4: PNG export composites at 794x1123 (A4 ratio)', () => {
+  check('a4: PNG export composites 794 wide, A4 normal / true ratio PDF', () => {
     const fn = appSrc.match(/async function compositePageCanvas\(page, opts\) \{([\s\S]*?)\n  \}/);
     assert(fn, 'compositePageCanvas not found in app.js');
     assert(/const k = opts\.scale \|\| 1;/.test(fn[1]) &&
-      /out\.width = PAGE_W \* k; out\.height = PAGE_H \* k;/.test(fn[1]),
-      'composite canvas is not PAGE_W x PAGE_H at scale 1 (export default)');
+      /out\.width = PAGE_W \* k; out\.height = pageH \* k;/.test(fn[1]) &&
+      /heightForPdfSize\(psize\.width, psize\.height\)/.test(fn[1]),
+      'composite canvas is not PAGE_W x pageH (PDF ratio) at scale 1');
     assert(/compositePageCanvas\(page, 2\)/.test(appSrc),
       'presentation mode does not composite at 2x');
     assert(/exportCurrentPagePng[\s\S]*?resolveExportProfileName[\s\S]*?compositePageCanvas\(currentPage\(\),\s*\{ footer: true, footerName \}\)/.test(appSrc),
       'exportCurrentPagePng does not export the composite canvas (with profile footer)');
     // 794x1123 px at 96dpi = 210.0x297.0mm; ratio checked in check 1 above.
-    return 'PNG is exactly 794x1123 px (A4 @ 96dpi)';
+    return 'PNG 794 wide; normal pages 794x1123, PDF pages keep ratio';
   });
 
-  check('a4: PDF export is A4 (printToPDF A4, no margins, 794x1123 images)', () => {
+  check('a4: PDF export A4 sheets, images keep page ratio (no stretch)', () => {
     const m = mainSrc.match(/printToPDF\(\{([\s\S]*?)\}\)/);
     assert(m, 'printToPDF call not found in main.js');
     assert(/pageSize:\s*'A4'/.test(m[1]), "printToPDF pageSize is not 'A4': " + m[1].trim());
     assert(/marginType:\s*'none'/.test(m[1]),
       'printToPDF margins not none — default margins clip the full-bleed A4 image');
-    assert(/width:210mm;height:297mm/.test(appSrc),
-      'PDF export page images are not styled 210x297mm in app.js ' +
+    assert(/const mmH = Math\.min\(297, 210 \* img\.h \/ img\.w\);/.test(appSrc) &&
+      /const mmW = mmH \* img\.w \/ img\.h;/.test(appSrc),
+      'PDF export images must fit the A4 sheet in mm keeping their ratio ' +
       '(px sizing let print layout crop the footer / clip pages)');
     const css = readRepo('renderer/styles.css');
     assert(/@media print\{[\s\S]*?html,body\{height:auto!important;overflow:visible!important/.test(css),
@@ -968,8 +973,8 @@ function a4Checks() {
     const ptH = A4_H / 96 * 72;
     assert(Math.abs(ptW - 595.3) < 1 && Math.abs(ptH - 841.9) < 1,
       `image size ${ptW}x${ptH}pt is not A4`);
-    return `pageSize 'A4' (=595x842pt), margins none, images 210x297mm ` +
-      `(=${ptW.toFixed(1)}x${ptH.toFixed(1)}pt @96dpi)`;
+    return `pageSize 'A4' (=595x842pt), margins none, images ratio-fit in mm ` +
+      `(normal page =${ptW.toFixed(1)}x${ptH.toFixed(1)}pt @96dpi)`;
   });
 }
 
@@ -4150,7 +4155,7 @@ function profileChecks() {
       'placeholder "created by you" must never be presented as the signature');
     assert(/exportNotebookPdf[\s\S]*?resolveExportProfileName[\s\S]*?compositePageCanvas\(pages\[i\],\s*\{ footer: true, footerName \}\)/.test(appJs),
       'PDF export does not request the footer (fresh profile name) on every page');
-    assert(/if \(opts && opts\.footer\) drawExportFooter\(ctx, opts\.footerName\);/.test(appJs),
+    assert(/if \(opts && opts\.footer\) drawExportFooter\(ctx, opts\.footerName, pageH\);/.test(appJs),
       'footer is not opt-in per composite (AI recognition would get it too)');
     assert(appJs.includes('async function resolveExportProfileName') &&
       appJs.includes('Store.getSettings()'),
@@ -4174,6 +4179,66 @@ function pagesChecks() {
     assert(SpreadView.spreadCount(5) === 3 && SpreadView.spreadCount(6) === 3 &&
       SpreadView.spreadCount(1) === 1 && SpreadView.spreadCount(0) === 0, 'spreadCount');
     return 'pairs (0,1)(2,3)(4,–) for 5 pages; 1-page and even counts ok';
+  });
+
+  check('pdf ratio: height follows original aspect, normal pages stay A4', () => {
+    const PG = require(path.join(repoRoot, 'renderer', 'page-geometry.js'));
+    assert(PG.heightForPdfSize(210, 297) === 1123, 'A4 pdf -> 1123');
+    assert(PG.heightForPdfSize(297, 210) === 561, 'landscape pdf -> short page');
+    assert(PG.heightForPdfSize(400, 1600) === 3176, 'long pdf -> tall page');
+    assert(PG.heightForPdfSize(0, 0) === 1123 && PG.heightForPdfSize(null, 'x') === 1123,
+      'bad size falls back to A4');
+    assert(PG.pageHeight({ kind: 'blank' }) === 1123, 'normal page A4');
+    assert(PG.pageHeight({ kind: 'pdf', pdf: { width: 297, height: 210 } }) === 561,
+      'stored pdf size drives height');
+    assert(PG.pageHeight({ kind: 'pdf', pdf: { file: 'a.pdf' } }) === 1123,
+      'legacy pdf page A4 until size derived');
+    return 'landscape 561, long 3176, A4 unchanged';
+  });
+
+  check('pdf ratio: legacy page migrates annotations once, no data loss', () => {
+    const PG = require(path.join(repoRoot, 'renderer', 'page-geometry.js'));
+    const page = { kind: 'pdf', pdf: { file: 'a.pdf', pageIndex: 0 },
+      strokes: [{ points: [{ x: 100, y: 1123 }] }],
+      texts: [{ x: 10, y: 561.5, fontSize: 20 }],
+      stickers: [{ x: 0, y: 1123, w: 84, h: 84 }] };
+    assert(PG.isLegacyPdfPage(page), 'legacy detected');
+    const h = PG.migrateLegacyPdfPage(page, { width: 297, height: 210 });
+    assert(h === 561 && page.pdf.width === 297, 'size stored, height by ratio');
+    assert(Math.abs(page.strokes[0].points[0].y - 561) < 1, 'ink y rescaled to page bottom');
+    assert(Math.abs(page.texts[0].y - 280.5) < 1 && page.texts[0].fontSize === 10,
+      'text rescaled with page');
+    assert(Math.abs(page.stickers[0].h - 42) < 1, 'sticker height rescaled');
+    assert(!PG.isLegacyPdfPage(page) &&
+      PG.migrateLegacyPdfPage(page, { width: 297, height: 210 }) === null,
+      'migration runs exactly once');
+    return 'annotations keep relative alignment; second open is a no-op';
+  });
+
+  check('flip: leaf angle/shadow/curl and corner-drag release rules', () => {
+    const PG = require(path.join(repoRoot, 'renderer', 'page-geometry.js'));
+    assert(PG.FLIP_MS === 450, 'flip duration ~450ms');
+    assert(PG.flipAngle(0, 1) === 0 && PG.flipAngle(1, 1) === -180 &&
+      PG.flipAngle(1, -1) === 180 && PG.flipAngle(0.5, 1) === -90, 'spine rotation');
+    assert(PG.flipShadow(0) === 0 && PG.flipShadow(1) < 1e-9 &&
+      Math.abs(PG.flipShadow(0.5) - 1) < 1e-9, 'shadow peaks mid-turn');
+    assert(PG.flipEase(0) === 0 && PG.flipEase(1) === 1 &&
+      PG.flipEase(0.25) < 0.25 && PG.flipEase(0.75) > 0.75, 'natural ease');
+    // Forward drag: spine x=100, free edge x=900 (800 wide sheet).
+    assert(PG.dragProgress(900, 100, 900) === 0, 'at rest');
+    assert(PG.dragProgress(100, 100, 900) === 0.5, 'pointer at spine = halfway');
+    assert(PG.dragProgress(-700, 100, 900) === 1, 'fully turned');
+    assert(PG.dragProgress(900, 900, 100) === 0.5 && PG.dragProgress(100, 900, 100) === 0, 'backward drag mirrors');
+    assert(PG.shouldComplete(0.5, 0) && !PG.shouldComplete(0.49, 0) &&
+      PG.shouldComplete(0.3, 2.5) && !PG.shouldComplete(0.1, 3),
+      'past half or flick completes, else falls back');
+    const appJs = readRepo('renderer/app.js');
+    const html = readRepo('renderer/index.html');
+    assert(html.includes('page-geometry.js') && html.includes('corner-l-next') &&
+      html.includes('corner-r-next'), 'geometry module + corner folds wired');
+    assert(appJs.includes('buildFlipLeaf') && appJs.includes('wireCornerDrag') &&
+      appJs.includes('ensurePdfGeometry'), 'leaf flip + drag + legacy migration in app');
+    return 'angle 0->180 around spine, drag past half completes';
   });
 
   check('spread: next/prev navigation stops at first/last spread', () => {
