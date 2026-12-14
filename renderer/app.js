@@ -1171,7 +1171,7 @@
     fill.style.background = subj.color || 'var(--accent)';
     bar.appendChild(fill);
     wrap.append(bar, el('span', 'muted small',
-      fmtDuration(weekSec) + ' / ' + subj.weeklyGoalHours + ' h this week'));
+      fmtDuration(weekSec) + ' / ' + subj.weeklyGoalHours + ' h'));
     return wrap;
   }
   async function startTimerForSubject(name) {
@@ -1229,7 +1229,7 @@
       goalInput.type = 'number'; goalInput.min = '0'; goalInput.max = '168';
       goalInput.step = '0.5';
       goalInput.value = subj.weeklyGoalHours || '';
-      goalInput.placeholder = 'Goal h/week';
+      goalInput.placeholder = 'Goal h';
       goalInput.title = 'Weekly goal (hours) for ' + subj.name;
       goalInput.setAttribute('aria-label', 'Weekly goal hours for ' + subj.name);
       goalInput.onchange = async () => {
