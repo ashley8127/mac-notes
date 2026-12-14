@@ -6276,8 +6276,12 @@ function rankBackupQuoteChecks() {
     const css = readRepo('renderer/styles.css');
     assert(html.includes('id="btn-leaderboard"') && html.includes('quotes.js'),
       'leaderboard button / quotes script missing from index.html');
+    assert(html.includes('id="cal-quote"') && html.includes('id="btn-copy-quote"') &&
+      html.includes('Copy quote'),
+      'calendar quote block / Copy quote button missing from index.html');
     for (const needle of ['leaderboardModal', 'rank-podium', 'This month', 'All time',
-      'maybeShowMorningQuote', 'New quote',
+      'maybeShowMorningQuote', 'New quote', 'renderCalQuote', 'quoteOfDay(key)',
+      'Quote of the day', 'Quote copied',
       'Backup versions', 'Back up now', 'Prune old', 'Morning quote', 'backupIntervalHours']) {
       assert(app.includes(needle), 'app.js missing: ' + needle);
     }
@@ -6285,7 +6289,7 @@ function rankBackupQuoteChecks() {
       'notebook heartbeat crediting must be gone');
     assert(readRepo('main/organizer.js').includes('subjectLeaderboard'),
       'organizer subjectLeaderboard missing');
-    for (const needle of ['.rank-podium', '.rank-stand', '.quote-card', '.backup-versions']) {
+    for (const needle of ['.rank-podium', '.rank-stand', '.quote-card', '.cal-quote', '.backup-versions']) {
       assert(css.includes(needle), 'styles.css missing: ' + needle);
     }
     const main = readRepo('main.js');

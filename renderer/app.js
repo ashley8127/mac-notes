@@ -831,8 +831,38 @@
       grid.appendChild(btn);
     }
   }
+  /* Quote for the selected calendar day (same deterministic pick as the
+     morning card, so any past/future day can be browsed and copied). */
+  function renderCalQuote(key) {
+    const box = $('cal-quote');
+    if (!box) return;
+    if (!window.MacNotesQuotes) { box.classList.add('hidden'); return; }
+    box.classList.remove('hidden');
+    const quote = window.MacNotesQuotes.quoteOfDay(key);
+    $('cal-quote-label').textContent =
+      key === dateKey(new Date()) ? 'Quote of the day' : 'Quote for this day';
+    $('cal-quote-text').textContent = '“' + quote.text + '”';
+    const author = $('cal-quote-author');
+    author.textContent = quote.author ? '— ' + quote.author : '';
+    author.classList.toggle('hidden', !quote.author);
+    $('btn-copy-quote').onclick = async () => {
+      const text = quote.text + (quote.author ? ' — ' + quote.author : '');
+      try {
+        await navigator.clipboard.writeText(text);
+        toast('Quote copied');
+      } catch (e) {
+        const ta = document.createElement('textarea');
+        ta.value = text; document.body.appendChild(ta);
+        ta.select();
+        try { document.execCommand('copy'); toast('Quote copied'); }
+        catch (e2) { toast('Copy failed — select the quote and press Cmd+C'); }
+        ta.remove();
+      }
+    };
+  }
   async function renderCalDetail() {
     const key = state.calSelected;
+    renderCalQuote(key);
     const d = new Date(key + 'T00:00:00');
     $('cal-selected-label').textContent =
       ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][d.getDay()] +

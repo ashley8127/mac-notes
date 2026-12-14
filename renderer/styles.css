@@ -308,6 +308,16 @@ html[data-theme="dark"] .bc-nb-row button{background:rgba(42,46,74,.92)}
 .cal-detail{margin-top:14px;border-top:1.5px dashed var(--border);padding-top:12px;display:flex;flex-direction:column;gap:10px}
 .cal-detail h3{font-size:16px;color:var(--accent-strong)}
 .cal-detail textarea{resize:vertical}
+.cal-quote{background:linear-gradient(160deg,var(--card),var(--card-soft));
+  border:1.5px solid var(--border);border-radius:16px;padding:12px 14px;
+  display:flex;flex-direction:column;gap:6px;min-width:0}
+.cal-quote-label{font-size:11px;font-weight:800;letter-spacing:.04em;
+  text-transform:uppercase;color:var(--accent-strong)}
+.cal-quote-text{font-family:var(--serif);font-size:16.5px;line-height:1.45;
+  color:var(--text);margin:0;overflow-wrap:anywhere}
+.cal-quote-author{color:var(--muted);font-style:italic;font-size:13px;margin:0;
+  overflow-wrap:anywhere}
+.cal-quote .pill-btn{align-self:flex-start;margin-top:2px}
 .event-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
 .event-list li{display:flex;gap:8px;align-items:center;background:var(--accent-soft);border-radius:12px;padding:6px 6px 6px 11px;font-size:13px;min-height:40px;line-height:1.4}
 .event-list li b{color:var(--accent-strong)}
