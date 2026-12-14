@@ -223,8 +223,10 @@ app.whenReady().then(async () => {
   }
   await shot('02-spacing-popover.png');
 
-  // 4) Drag handle moves, corner resizes width, align + colour apply,
-  //    click outside deselects, clicking the text reselects, and the
+  // 4) Drag handle moves, corner resizes width, align + colour apply
+  //    (text only — pen colour untouched), PAGE click outside the box
+  //    deselects without placing a new box, next page click places
+  //    one in the pen colour, clicking the text reselects, and the
   //    autosaved page carries every field.
   const moved = await run(\`(async () => {
     document.getElementById('text-spacing-btn').click(); // close popover
@@ -249,32 +251,75 @@ app.whenReady().then(async () => {
     const main = box.querySelector('.text-content');
     const align = main.style.textAlign;
     document.querySelector('.text-align-btn[data-align="left"]').click();
-    // Colour swatch (green) recolours the selected text.
+    // Palette recolours the selected TEXT only: custom colour first,
+    // then the green swatch. Pen colour must stay the default ink.
     const swatches = document.querySelectorAll('#color-swatches .swatch');
+    const penSwatch = document.querySelector('#color-swatches .swatch.active').title;
+    const custom = document.querySelector('#color-swatches .swatch-input');
+    custom.value = '#123456';
+    custom.dispatchEvent(new Event('input', { bubbles: true }));
+    const customColor = main.style.color;
     swatches[5].click();
     const color = main.style.color;
+    const activeWhileSelected =
+      document.querySelector('#color-swatches .swatch.active').title;
     await new Promise((r) => setTimeout(r, 1300)); // autosave debounce
     const saved = window.__saves[window.__saves.length - 1];
     const savedMain = saved.texts.find((t) => t.id === 'main');
-    // Click outside (stage background) deselects; cluster hides.
-    document.getElementById('stage').dispatchEvent(
-      new PointerEvent('pointerdown', { bubbles: true, pointerId: 4 }));
+    // PAGE click outside the selected box (Text tool still active)
+    // deselects ONLY: zoom row returns to normal, no new box.
+    const wrap = document.getElementById('page-wrap');
+    const wr = wrap.getBoundingClientRect();
+    const zoom = wr.width / 794;
+    const pageClick = (px, py, id) => wrap.dispatchEvent(
+      new PointerEvent('pointerdown', { bubbles: true, pointerId: id,
+        isPrimary: true, clientX: wr.left + px * zoom,
+        clientY: wr.top + py * zoom }));
+    const countBefore = document.querySelectorAll('.text-box').length;
+    pageClick(650, 950, 4);
     await new Promise((r) => setTimeout(r, 200));
     const deselected = document.getElementById('text-format-group').classList.contains('hidden') &&
       !document.getElementById('page-tools-group').classList.contains('hidden') &&
       !document.querySelector('.text-box.selected');
+    const countAfterDeselect = document.querySelectorAll('.text-box').length;
+    // Palette re-syncs to the pen colour after deselect.
+    const activeAfterDeselect =
+      document.querySelector('#color-swatches .swatch.active').title;
+    const customAfterDeselect = custom.value;
+    // Next page click places a new box — in the PEN colour, proving
+    // recolouring the text never touched state.color/pen engines.
+    pageClick(560, 950, 6);
+    await new Promise((r) => setTimeout(r, 200));
+    const newBox = document.querySelector('.text-box.selected .text-content');
+    const newBoxColor = newBox ? newBox.style.color : null;
+    const countAfterPlace = document.querySelectorAll('.text-box').length;
+    // Page click again: deselects and cleans up the empty box.
+    pageClick(650, 950, 7);
+    await new Promise((r) => setTimeout(r, 200));
+    const countAfterCleanup = document.querySelectorAll('.text-box').length;
     // Clicking the text brings box + cluster back.
     main.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 5 }));
     await new Promise((r) => setTimeout(r, 200));
     const reselected = !!document.querySelector('.text-box.selected') &&
       !document.getElementById('text-format-group').classList.contains('hidden');
     return { before, afterDrag, widthAfter: box.style.width, align, color,
-      savedMain, deselected, reselected };
+      penSwatch, customColor, activeWhileSelected, savedMain, deselected,
+      countBefore, countAfterDeselect, activeAfterDeselect,
+      customAfterDeselect, newBoxColor, countAfterPlace,
+      countAfterCleanup, reselected };
   })()\`);
   console.log('moved:', JSON.stringify(moved));
   if (moved.afterDrag.left === moved.before.left ||
       moved.widthAfter === moved.before.width || moved.align !== 'center' ||
-      !moved.deselected || !moved.reselected ||
+      moved.customColor !== 'rgb(18, 52, 86)' ||
+      moved.activeWhileSelected !== '#2F9E44' ||
+      !moved.deselected || moved.countAfterDeselect !== moved.countBefore ||
+      moved.activeAfterDeselect !== moved.penSwatch ||
+      moved.customAfterDeselect.toLowerCase() !== moved.penSwatch.toLowerCase() ||
+      moved.countAfterPlace !== moved.countBefore + 1 ||
+      moved.newBoxColor !== 'rgb(43, 33, 53)' ||
+      moved.countAfterCleanup !== moved.countBefore ||
+      !moved.reselected ||
       !moved.savedMain || moved.savedMain.font !== 'serif' ||
       moved.savedMain.fontSize !== 26 || moved.savedMain.lineSpacing !== 1.75 ||
       moved.savedMain.letterSpacing !== 1.8 || moved.savedMain.align !== 'left' ||
