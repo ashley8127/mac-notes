@@ -2645,8 +2645,23 @@
     if (!currentPage()) return;
     syncVisibleIntoPages();
     try {
-      for (const { idx } of visiblePages()) {
-        await Store.savePage(state.currentBc, state.currentNb.meta.id, state.currentNb.pages[idx]);
+      for (const { idx, slot } of visiblePages()) {
+        const page = state.currentNb.pages[idx];
+        const isSelected = (t) => state.selectedText && state.selectedText.t === t;
+        const kept = (page.texts || []).filter((t) =>
+          String(t.text || '').trim() || isSelected(t));
+        if (kept.length !== (page.texts || []).length) {
+          page.texts = kept;
+          renderOverlay(page, slot);
+        }
+        // A selected-but-still-empty box is excluded from disk (so
+        // closing the app now leaves no invisible box) but kept in
+        // memory, so typing into it still saves on the next pass.
+        const toSave = kept.some((t) => !String(t.text || '').trim())
+          ? Object.assign({}, page,
+              { texts: kept.filter((t) => String(t.text || '').trim()) })
+          : page;
+        await Store.savePage(state.currentBc, state.currentNb.meta.id, toSave);
       }
       setStatus('Saved ' + new Date().toLocaleTimeString('en-US'));
       const cp = currentPage();
@@ -3268,12 +3283,23 @@
       .querySelector('.text-box[data-id="' + sel.t.id + '"]');
     return { box, content: box ? box.querySelector('.text-content') : null };
   }
+  /* Palette reflects the selected text colour while a box is
+     selected, and the pen colour otherwise. */
+  function syncSwatches(color) {
+    const colors = $('color-swatches');
+    if (!colors) return;
+    colors.querySelectorAll('.swatch').forEach((x) =>
+      x.classList.toggle('active',
+        x.title.toLowerCase() === String(color).toLowerCase()));
+    const custom = colors.querySelector('.swatch-input');
+    if (custom && /^#[0-9a-f]{6}$/i.test(String(color))) custom.value = color;
+  }
   function syncTextFormatBar() {
     const sel = state.selectedText;
     const group = $('text-format-group'), middle = $('page-tools-group');
     if (group) group.classList.toggle('hidden', !sel);
     if (middle) middle.classList.toggle('hidden', !!sel);
-    if (!sel) { closeTextSpacing(); return; }
+    if (!sel) { closeTextSpacing(); syncSwatches(state.color); return; }
     const t = tbNormalize(sel.t);
     const fontSel = $('text-font-select');
     if (fontSel) {
@@ -3290,9 +3316,7 @@
     $('text-letter-range').value = t.letterSpacing;
     $('text-letter-label').textContent =
       (Math.round(t.letterSpacing * 10) / 10).toString();
-    const colors = $('color-swatches');
-    if (colors) colors.querySelectorAll('.swatch').forEach((x) =>
-      x.classList.toggle('active', x.title.toLowerCase() === String(t.color).toLowerCase()));
+    syncSwatches(t.color);
   }
   function closeTextSpacing() {
     const pop = $('text-spacing-popover'), btn = $('text-spacing-btn');
@@ -4090,16 +4114,22 @@
       const b = el('button', 'swatch' + (hex === state.color ? ' active' : ''));
       b.style.setProperty('--sw', hex); b.title = hex;
       b.onclick = () => {
+        // While a text box is selected the palette recolours the
+        // text only — the pen colour/engines stay untouched.
+        if (state.selectedText) { updateSelectedText((t) => { t.color = hex; }); return; }
         state.color = hex;
         [state.engine, state.engineR].forEach((eng) => { if (eng) eng.setColor(hex); });
         colors.querySelectorAll('.swatch').forEach((x) => x.classList.toggle('active', x === b));
-        if (state.selectedText) updateSelectedText((t) => { t.color = hex; });
       };
       colors.appendChild(b);
     });
     const custom = el('input', 'swatch-input'); custom.type = 'color'; custom.value = '#C65D7B';
     custom.title = 'Custom colour';
-    custom.oninput = () => { state.color = custom.value; [state.engine, state.engineR].forEach((eng) => { if (eng) eng.setColor(custom.value); }); if (state.selectedText) updateSelectedText((t) => { t.color = custom.value; }); };
+    custom.oninput = () => {
+      if (state.selectedText) { updateSelectedText((t) => { t.color = custom.value; }); return; }
+      state.color = custom.value;
+      [state.engine, state.engineR].forEach((eng) => { if (eng) eng.setColor(custom.value); });
+    };
     colors.appendChild(custom);
 
     $('btn-undo').onclick = () => { const eng = activeEngine(); if (eng) { eng.undo(); markDirty(); } };
@@ -4143,7 +4173,11 @@
       els.wrap.addEventListener('pointerdown', (e) => {
         if (!state.currentNb) return;
         if (e.target.closest('.text-box')) return;
-        if (state.tool !== 'text') { deselectTextBox(); return; }
+        // Clicking the page outside a selected box deselects it
+        // (zoom row returns to normal); the next click places a
+        // new box.
+        if (state.selectedText) { deselectTextBox(); return; }
+        if (state.tool !== 'text') return;
         if (e.target.closest('.img-box,.sticker-box,.zoom-region')) {
           deselectTextBox(); return;
         }
