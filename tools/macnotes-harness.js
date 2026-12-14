@@ -3859,7 +3859,7 @@ async function updaterChecks() {
 
   check('music: bundled yt-dlp packaging wiring (0.9)', () => {
     const pkg = JSON.parse(readRepo('package.json'));
-    assert(pkg.version === '1.0.0', 'package.json version not 1.0.0: ' + pkg.version);
+    assert(pkg.version === '1.1.0', 'package.json version not 1.1.0: ' + pkg.version);
     const extra = (pkg.build && pkg.build.extraResources) || [];
     assert(extra.some((e) => e.from === 'build-resources/bin/yt-dlp' &&
       e.to === 'bin/yt-dlp'),
