@@ -14,6 +14,7 @@ const Cards = require('./main/cards.js');
 const Share = require('./main/share.js');
 const Wellness = require('./main/wellness.js');
 const Backup = require('./main/backup.js');
+const CodeRunner = require('./main/code-runner.js');
 
 let mainWindow = null;
 
@@ -947,6 +948,7 @@ function registerIpc() {
   ipcMain.handle('wellness:clear-wall-art', safe(() => Wellness.clearWallArt(baseDir)));
   ipcMain.handle('ai:advisor', safe((e, input) => Ai.adviseStudy(baseDir, input)));
 
+  ipcMain.handle('code:run', safe((e, input) => CodeRunner.runCode(baseDir, input)));
   ipcMain.handle('dialog:open-pdf', safe(async () => {
     const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
       filters: [{ name: 'PDF', extensions: ['pdf'] }],

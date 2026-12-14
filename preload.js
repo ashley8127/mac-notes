@@ -151,6 +151,9 @@ contextBridge.exposeInMainWorld('macNotes', {
     reveal: (filePath) => ipcRenderer.invoke('share:reveal', filePath),
     copyText: (text) => ipcRenderer.invoke('share:copy-text', text),
   },
+  code: {
+    run: (input) => ipcRenderer.invoke('code:run', input),
+  },
   dialog: {
     openPdf: () => ipcRenderer.invoke('dialog:open-pdf'),
     openImage: () => ipcRenderer.invoke('dialog:open-image'),

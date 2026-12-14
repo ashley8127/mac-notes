@@ -6571,6 +6571,133 @@ function textBoxChecks() {
   });
 }
 
+
+// ------------------------------------------------- code boxes (1.1)
+async function codeBoxChecks() {
+  const CB = require(path.join(repoRoot, 'renderer', 'code-box.js'));
+  check('code box: tokenizer colours every language, round-trips source', () => {
+    const samples = {
+      cpp: '#include <bits/stdc++.h>\nint main() { std::cout << "hi"; // note\n  return 0; }',
+      python: 'def f(x):\n    return x + 1  # inc\nprint(f(2))',
+      java: 'public class Main { // note\n public static void main(String[] a) { System.out.println(1); } }',
+      javascript: 'const a = [1, 2]; // note\nconsole.log(a.map(x => x * 2));',
+      html: '<div class="box">Hi</div><!-- note -->',
+      css: '.box { color: #fff; margin: 0; } /* note */',
+      sql: "SELECT name FROM t WHERE note = 'it''s' GROUP BY name; -- note",
+    };
+    assert(CB.LANGUAGES.length === 7, 'expected 7 languages');
+    for (const [lang, code] of Object.entries(samples)) {
+      const toks = CB.tokenize(code, lang);
+      assert(toks.map((t) => t.text).join('') === code,
+        lang + ' tokens do not round-trip');
+      const types = new Set(toks.map((t) => t.type));
+      assert(types.has('keyword') || types.has('tag') || types.has('property'),
+        lang + ' has no keyword/tag/property token: ' + [...types].join(','));
+      assert(types.has('comment'), lang + ' comment not tokenized');
+    }
+    const cpp = CB.tokenize(samples.cpp, 'cpp');
+    assert(cpp[0].type === 'preproc', 'cpp #include must be preproc');
+    assert(CB.highlightHtml('<b>&', 'html').includes('&lt;'),
+      'highlight HTML must escape markup');
+    // Editor helpers: Tab indent/outdent, auto-close, Enter indent.
+    assert(CB.editTab('a\nb', 0, 3, false).value === '  a\n  b', 'tab indent wrong');
+    assert(CB.editTab('  a', 3, 3, true).value === 'a', 'shift-tab outdent wrong');
+    assert(CB.editAutoClose('f', 1, 1, '(').value === 'f()', 'auto-close wrong');
+    assert(CB.editAutoClose('f()', 2, 2, ')').start === 3, 'closer step-over wrong');
+    assert(CB.editBackspace('f()', 2, 2).value === 'f', 'pair backspace wrong');
+    assert(CB.editEnter('if (x) {', 8, 8).value === 'if (x) {\n  ',
+      'enter auto-indent wrong');
+    return '7 languages tokenized + escaped highlight + Tab/auto-close/Enter helpers';
+  });
+  check('code box: defaults/clamps, persistence shape, canvas draw (export)', () => {
+    const d = CB.defaults(80, 90);
+    assert(d.language === 'cpp' && d.fontSize === 13 && d.w === 440 &&
+      d.code === '', 'defaults wrong: ' + JSON.stringify(d));
+    const wild = CB.normalize({ language: 'rust', fontSize: 99, w: 1 });
+    assert(wild.language === 'cpp' && wild.fontSize === CB.SIZE_MAX &&
+      wild.w === CB.WIDTH_MIN, 'clamps wrong');
+    const saved = JSON.parse(JSON.stringify(CB.normalize({
+      id: 'c1', x: 40, y: 50, w: 520, code: 'print(1)', language: 'python',
+      fontSize: 15, output: '1', outputKind: 'ok' })));
+    const back = CB.normalize(saved);
+    assert(back.code === 'print(1)' && back.language === 'python' &&
+      back.fontSize === 15 && back.w === 520 && back.x === 40 &&
+      back.output === '1', 'persistence round-trip wrong');
+    const calls = [];
+    const ctx = { save() {}, restore() {}, beginPath() {}, moveTo() {},
+      arcTo() {}, closePath() {}, fill() {}, clip() {},
+      measureText: (s) => ({ width: s.length * 8 }),
+      fillText: (t, x, y) => calls.push([t, x, y]) };
+    CB.drawCodeBox(ctx, { x: 10, y: 20, w: 440, language: 'python',
+      fontSize: 13, code: 'print(1)\nprint(2)' });
+    const drawn = calls.map((c) => c[0]).join('|');
+    assert(drawn.includes('1') && drawn.includes('2') &&
+      drawn.includes('print'), 'line numbers/code not drawn: ' + drawn);
+    assert(ctx.font.includes('monospace'), 'mono font not set: ' + ctx.font);
+    return 'defaults, clamps, JSON round-trip, gutter + highlighted canvas draw';
+  });
+  await check('code box: JavaScript runs sandboxed with console + timeout', async () => {
+    const ok = await CB.runJavaScript('console.log(1 + 2); return 42;', 2000);
+    assert(ok.ok && ok.output === '3\n42', 'JS output wrong: ' + JSON.stringify(ok));
+    const bad = await CB.runJavaScript('throw new Error("boom")', 2000);
+    assert(!bad.ok && bad.error.includes('boom'), 'JS error not reported');
+    const loop = await CB.runJavaScript('while (true) {}', 300);
+    assert(!loop.ok && loop.timedOut, 'endless loop must time out');
+    return 'console capture, return value, error and endless-loop timeout';
+  });
+  await check('code box: main runner (python/cpp/sql) + wiring', async () => {
+    const Runner = require(path.join(repoRoot, 'main', 'code-runner.js'));
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-code-'));
+    if (Runner.findTool(['python3', 'python'])) {
+      const py = await Runner.runCode(tmp,
+        { language: 'python', code: 'print(6 * 7)' });
+      assert(py.ok && py.output === '42', 'python run wrong: ' + JSON.stringify(py));
+      const pyErr = await Runner.runCode(tmp,
+        { language: 'python', code: 'raise ValueError("nope")' });
+      assert(!pyErr.ok && (pyErr.output + pyErr.error).includes('nope'),
+        'python error not shown');
+    }
+    if (Runner.findTool(['clang++', 'g++', 'c++'])) {
+      const cpp = await Runner.runCode(tmp, { language: 'cpp',
+        code: '#include <iostream>\nint main() { std::cout << 42; }' });
+      assert(cpp.ok && cpp.output === '42', 'cpp run wrong: ' + JSON.stringify(cpp));
+    }
+    if (Runner.findTool(['sqlite3'])) {
+      const sql = await Runner.runCode(tmp, { language: 'sql',
+        code: 'CREATE TABLE t (a); INSERT INTO t VALUES (7); SELECT * FROM t;' });
+      assert(sql.ok && sql.output.includes('7'), 'sql run wrong: ' + JSON.stringify(sql));
+    }
+    assert(Runner.javaSource('System.out.println(1);').className === 'Main',
+      'java snippet wrap wrong');
+    assert(Runner.javaSource('public class Foo {}').className === 'Foo',
+      'java public class detect wrong');
+    const src = readRepo('main/code-runner.js');
+    assert(src.includes('shell: false') && src.includes('spawn(cmd, args') && !/child_process.*exec/.test(src),
+      'runner must spawn with an args array, never a shell');
+    const html = readRepo('renderer/index.html');
+    for (const needle of ['data-tool="code"', 'id="code-format-group"',
+        'id="code-language-select"', 'id="code-copy-btn"', 'id="code-run-btn"',
+        'code-box.js', '>Copy<', '▶ Run']) {
+      assert(html.includes(needle), 'index.html missing: ' + needle);
+    }
+    const app = readRepo('renderer/app.js');
+    for (const needle of ['makeCodeBox', 'selectCodeBox', 'deselectCodeBox',
+        'wireCodeFormat', 'runSelectedCode', 'copySelectedCode',
+        'page.codeBoxes', 'drawCodeBox', 'editTab', 'editAutoClose']) {
+      assert(app.includes(needle), 'app.js missing: ' + needle);
+    }
+    assert(readRepo('preload.js').includes("ipcRenderer.invoke('code:run'"),
+      'preload code bridge missing');
+    assert(readRepo('main.js').includes("ipcMain.handle('code:run'"),
+      'main code:run handler missing');
+    assert(readRepo('main/storage.js').includes('codeBoxes'),
+      'storage page shape missing codeBoxes');
+    assert(readRepo('renderer/styles.css').includes('.code-box'),
+      'styles.css code box styles missing');
+    return 'spawn-args runner runs python/cpp/sql, java wrap, full UI/IPC wiring';
+  });
+}
+
 // ------------------------------------------------------------------- main
 async function main() {
   console.log(`MacNotes QA harness — repo: ${repoRoot}`);
@@ -6602,6 +6729,7 @@ async function main() {
   studyChecks();
   rankBackupQuoteChecks();
   textBoxChecks();
+  await codeBoxChecks();
 
   const passed = results.filter((r) => r.status === 'PASS').length;
   const skipped = results.filter((r) => r.status === 'SKIP').length;
