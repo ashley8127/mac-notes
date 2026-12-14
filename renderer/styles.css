@@ -190,8 +190,17 @@ html[data-theme="dark"] .music-now-disc,html[data-theme="dark"] .music-disc{colo
   appearance:none;-webkit-appearance:none;margin:0;padding:0;line-height:0;
   display:inline-flex;align-items:center;justify-content:center;transition:.15s}
 .music-btn:hover{transform:translateY(-1px);border-color:var(--accent);background:var(--accent-soft)}
-.music-btn-play{width:54px;height:54px;font-size:20px;color:#fff;
-  background:linear-gradient(135deg,var(--card-pink2),var(--accent));border-color:transparent}
+/* One circle only: no border ring over the gradient (a transparent
+   border + padding-box gradient origin drew a second, offset circle —
+   pink crescent top-left, dark edge bottom-right). The gradient is
+   the button's sole background, clipped to its border box, and the
+   hover rule below keeps .music-btn:hover from repainting it. */
+.music-btn-play{width:54px;height:54px;font-size:20px;color:#fff;border:none;
+  background:linear-gradient(135deg,var(--card-pink2),var(--accent));
+  background-origin:border-box;background-clip:border-box;overflow:hidden}
+.music-btn-play:hover{border-color:transparent;
+  background:linear-gradient(135deg,var(--card-pink2),var(--accent));
+  background-origin:border-box;background-clip:border-box}
 html[data-theme="dark"] .music-btn-play{color:#2A1830}
 .music-progress-row,.music-volume-row{display:grid;grid-template-columns:76px 1fr 44px;align-items:center;column-gap:10px;margin:8px 0}
 .music-progress-row input[type=range],.music-volume-row input[type=range]{width:100%;min-width:0;height:20px;margin:0;accent-color:var(--accent);padding:0;border:none;background:none}
