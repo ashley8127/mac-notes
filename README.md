@@ -1,8 +1,8 @@
 # MacNotes
 
-## ⬇️ [Download MacNotes 0.9](https://github.com/ashley8127/mac-notes/releases/tag/v0.9.0)
+## ⬇️ [Download MacNotes 1.0](https://github.com/ashley8127/mac-notes/releases/tag/v1.0.0)
 
-Download `MacNotes-0.9.0-arm64-mac.zip` from the release page, unzip it,
+Download `MacNotes-1.0.0-arm64-mac.zip` from the release page, unzip it,
 then right-click `MacNotes.app` → **Open** on first launch (unsigned app).
 Apple Silicon (arm64) macOS. Existing installs update in-app with a
 per-file delta (only changed files, hash-verified — see Updating
@@ -615,7 +615,14 @@ network, no key).
   notebook header stays on one row down to 900px; before/after audit
   screenshots `docs/shots/buttons-{before,after}-*.png` (regenerate
   with `node tools/render-buttons-demo.js [prefix]`).
-- **1.0 (in progress):** manual flashcard sets are forgiving to
+- **1.0 (2026-12-14):** notebook **text boxes** — one click with the
+  Text tool places a box; selecting it puts font, size, alignment
+  and Spacing (line/letter) controls on the zoom row. Ten fonts,
+  including six bundled handwriting/calligraphy faces with full
+  Vietnamese diacritics (Patrick Hand, Mali, Itim, Fuzzy Bubbles,
+  Great Vibes, Dancing Script; OFL, offline). Drag to move, corner
+  drag re-wraps with auto height, and PNG/PDF export matches the
+  page. Manual flashcard sets are forgiving to
   type — `word : meaning` (single colon), `word - meaning`,
   Tab-separated, 3-line blocks without pronunciation, and the old
   4-line template all parse, mixed in one paste. Save is always
@@ -784,7 +791,7 @@ network, no key).
   ~260 MB with the bundled soundtrack).
 
 ## Install
-1. Download and unzip `MacNotes-0.9.0-arm64-mac.zip` → `MacNotes.app`.
+1. Download and unzip `MacNotes-1.0.0-arm64-mac.zip` → `MacNotes.app`.
 2. The app is unsigned, so on first launch **right-click the app → Open**
    (don't double-click), then confirm **Open** in the dialog. If macOS
    still blocks it: System Settings → Privacy & Security → **Open Anyway**.
