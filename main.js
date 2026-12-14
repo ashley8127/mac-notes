@@ -796,6 +796,28 @@ function registerIpc() {
   ipcMain.handle('music:get-state', safe(() => musicState()));
   ipcMain.handle('music:download', safe((e, input) => downloadMusicTrack(input)));
   ipcMain.handle('music:remove', safe((e, id) => UserMusic.removeTrack(getBaseDir(), id)));
+  // Import audio files the owner already has: pick via the native
+  // dialog, or copy paths the renderer got from drag-drop. Either
+  // way main copies into <userData>/music-user (originals untouched).
+  ipcMain.handle('music:import-pick', safe(async () => {
+    const picked = await dialog.showOpenDialog(mainWindow, {
+      title: 'Choose audio files',
+      properties: ['openFile', 'multiSelections'],
+      filters: [{ name: 'Audio', extensions: UserMusic.IMPORT_EXTS }],
+    });
+    if (picked.canceled || !picked.filePaths.length) {
+      return { canceled: true, imported: [], errors: [] };
+    }
+    const res = await UserMusic.importFiles(getBaseDir(), picked.filePaths);
+    broadcastMusicState();
+    return res;
+  }));
+  ipcMain.handle('music:import-paths', safe(async (e, paths) => {
+    const res = await UserMusic.importFiles(getBaseDir(),
+      Array.isArray(paths) ? paths.filter((p) => typeof p === 'string') : []);
+    broadcastMusicState();
+    return res;
+  }));
   ipcMain.handle('updater:open-token-page', safe(async () => {
     // Hardcoded destination only; the renderer cannot choose the URL.
     await shell.openExternal('https://github.com/settings/personal-access-tokens/new');

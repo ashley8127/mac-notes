@@ -809,14 +809,28 @@ function sanitizeMusic(raw) {
   if (Array.isArray(music.sources)) {
     for (const s of music.sources.slice(0, 100)) {
       if (!s || typeof s !== 'object') continue;
+      const duration = typeof s.duration === 'number' && Number.isFinite(s.duration) && s.duration > 0
+        ? Math.round(s.duration) : null;
+      // Imported files: no URL — the copy lives in music-user,
+      // keyed by a safe-slug id (see main/user-music.js importFiles).
+      if (s.kind === 'imported') {
+        if (typeof s.id !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(s.id)) continue;
+        sources.push({
+          id: s.id,
+          title: typeof s.title === 'string' ? s.title.trim().slice(0, 200) : '',
+          url: '',
+          kind: 'imported',
+          duration,
+        });
+        continue;
+      }
       const url = typeof s.url === 'string' ? s.url.trim().slice(0, 2048) : '';
       if (!/^https?:\/\//i.test(url)) continue;
       sources.push({
         id: typeof s.id === 'string' && s.id ? s.id.slice(0, 80) : 'src-' + (sources.length + 1),
         title: typeof s.title === 'string' ? s.title.trim().slice(0, 200) : '',
         url,
-        duration: typeof s.duration === 'number' && Number.isFinite(s.duration) && s.duration > 0
-          ? Math.round(s.duration) : null,
+        duration,
       });
     }
   }

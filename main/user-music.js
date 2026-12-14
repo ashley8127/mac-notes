@@ -19,6 +19,7 @@ const fsp = require('fs/promises');
 const path = require('path');
 const { execFile } = require('child_process');
 const { pathToFileURL } = require('url');
+const crypto = require('crypto');
 
 const DIR_NAME = 'music-user';
 // The old bundled soundtrack cache (<userData>/music). The packaged
@@ -37,6 +38,8 @@ const OLD_PACK_FILES = [
 ];
 const MAX_BYTES = 600 * 1024 * 1024; // generous cap for long mixes
 const AUDIO_EXTS = ['mp3', 'ogg', 'oga', 'opus', 'm4a', 'aac', 'wav', 'flac', 'webm'];
+// Formats the owner may import from files they already have.
+const IMPORT_EXTS = ['mp3', 'm4a', 'wav', 'ogg', 'flac'];
 const MIME_EXT = {
   'audio/mpeg': 'mp3', 'audio/mp3': 'mp3', 'audio/ogg': 'ogg',
   'audio/opus': 'opus', 'audio/mp4': 'm4a', 'audio/x-m4a': 'm4a',
@@ -119,6 +122,84 @@ async function removeTrack(userDataDir, id) {
     } catch (e) { /* not there */ }
   }
   return { removed };
+}
+
+function titleFromFilename(filePath) {
+  const base = path.basename(String(filePath || ''));
+  const title = base.replace(/\.[^.]+$/, '').trim().slice(0, 200);
+  return title || 'Imported track';
+}
+
+function hashFile(filePath) {
+  return new Promise((resolve, reject) => {
+    const hash = crypto.createHash('sha256');
+    const input = fs.createReadStream(filePath);
+    input.on('error', reject);
+    input.on('data', (chunk) => hash.update(chunk));
+    input.on('end', () => resolve(hash.digest('hex')));
+  });
+}
+
+// Import audio files the owner already has: copy each into
+// <userData>/music-user/ so it plays offline like a downloaded
+// track. The original file is never modified or deleted. The
+// track id is derived from the file contents, so importing the
+// same audio again (even under another name) dedupes instead of
+// copying twice. Per-file failures are reported, not thrown, so
+// one bad file never blocks the rest of a batch.
+async function importFiles(userDataDir, filePaths) {
+  const imported = [];
+  const errors = [];
+  const paths = Array.isArray(filePaths) ? filePaths.slice(0, 50) : [];
+  if (!paths.length) {
+    return { imported, errors: [{ name: '', message: 'No audio files were given to import.' }] };
+  }
+  const dir = userMusicDir(userDataDir);
+  for (const filePath of paths) {
+    const name = typeof filePath === 'string' ? path.basename(filePath) : '';
+    try {
+      if (typeof filePath !== 'string' || !filePath) {
+        throw new Error('That file could not be read.');
+      }
+      const ext = path.extname(filePath).slice(1).toLowerCase();
+      if (!IMPORT_EXTS.includes(ext)) {
+        throw new Error('Only mp3, m4a, wav, ogg or flac files can be imported.');
+      }
+      const st = await fsp.stat(filePath).catch(() => null);
+      if (!st || !st.isFile()) throw new Error('That file could not be found.');
+      if (st.size === 0) throw new Error('That file is empty.');
+      if (st.size > MAX_BYTES) {
+        throw new Error('That file is larger than 600 MB, so it was not imported.');
+      }
+      const id = 'imp-' + (await hashFile(filePath)).slice(0, 24);
+      const title = titleFromFilename(filePath);
+      const existing = downloadedTracks(userDataDir)[id];
+      if (existing) {
+        imported.push({ id, title, duplicate: true, ...existing });
+        continue;
+      }
+      await fsp.mkdir(dir, { recursive: true });
+      const file = id + '.' + ext;
+      const tmp = path.join(dir, id + '.part-' + process.pid + '-' +
+        Math.floor(Math.random() * 1e9).toString(36));
+      try {
+        await fsp.copyFile(filePath, tmp);
+        const copied = await fsp.stat(tmp);
+        if (copied.size !== st.size) throw new Error('The copy did not finish. Try again.');
+        await fsp.rename(tmp, path.join(dir, file));
+      } catch (err) {
+        await fsp.rm(tmp, { force: true }).catch(() => {});
+        throw err;
+      }
+      imported.push({
+        id, title, duplicate: false, file, size: st.size,
+        url: pathToFileURL(path.join(dir, file)).href,
+      });
+    } catch (err) {
+      errors.push({ name, message: err.message || 'That file could not be imported.' });
+    }
+  }
+  return { imported, errors };
 }
 
 // Remove the old packaged-soundtrack files: the userData cache
@@ -427,4 +508,7 @@ module.exports = {
   cleanupOldPack,
   resolveYoutube,
   downloadTrack,
+  IMPORT_EXTS,
+  titleFromFilename,
+  importFiles,
 };
