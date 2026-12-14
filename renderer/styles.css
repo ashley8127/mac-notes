@@ -1168,6 +1168,28 @@ html[data-theme="dark"] .timer-box{background:linear-gradient(150deg,var(--card-
 .timer-category select{min-width:150px;border-radius:999px}
 .timer-category input[type=text]{width:190px;border-radius:999px}
 .timer-settings.hidden{display:none}
+/* Subjects (1.1): manage list in the timer panel. Subject names are
+   regular weight (400) everywhere, never semibold/bold. */
+.subject-name{font-weight:400}
+.subject-manage{width:100%;text-align:left}
+.subject-manage-head{display:flex;justify-content:space-between;gap:8px;align-items:baseline;font-size:13px;margin-bottom:6px}
+.subject-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.subject-row{display:flex;gap:8px;align-items:center;background:var(--card);
+  border:1px solid var(--border);border-radius:12px;padding:7px 11px;font-size:13px;flex-wrap:wrap}
+.subject-row.selected{border-color:var(--accent)}
+.subject-main{display:flex;gap:8px;align-items:center;flex:1;min-width:140px;
+  background:none;border:none;cursor:pointer;color:inherit;font:inherit;text-align:left;padding:2px}
+.subject-dot{width:12px;height:12px;border-radius:50%;flex:0 0 auto;display:inline-block}
+.subject-color{width:30px;height:30px;border:none;background:none;padding:0;cursor:pointer;flex:0 0 auto}
+.subject-goal{display:inline-flex;gap:7px;align-items:center;margin-left:auto}
+.subject-goal-bar{display:inline-block;width:84px;height:7px;border-radius:99px;background:var(--accent-soft);overflow:hidden;flex:0 0 auto}
+.subject-goal-fill{display:block;height:100%;border-radius:99px;background:var(--accent)}
+.subject-goal-input{width:92px;border-radius:999px;text-align:center}
+.subject-rename-input{flex:1;min-width:140px;border-radius:999px}
+.subject-action{padding:5px 12px;font-size:12.5px}
+.subject-empty{padding:4px 2px}
+.study-cal-day{position:relative}
+.study-cal-dot{position:absolute;top:5px;right:5px;width:8px;height:8px;border-radius:50%}
 .timer-box p{margin:0}
 .coffee-subhead{margin:16px 0 8px;color:var(--accent-strong);font-size:16px}
 h4.coffee-subhead{font-size:13px;font-family:var(--sans);font-weight:800}

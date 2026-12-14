@@ -79,7 +79,7 @@
  *       gradient (draw.js), clipboard-paste trim + sticker background
  *       removal + library validation (ink-reading.js, storage
  *       settings), reading-mode swipe/step/sound plan, UI wiring.
- *   (l) subject leaderboard (activity aggregation, month/all-time),
+ *   (l) subject leaderboard (by subject, legacy heartbeat to Uncategorized),
  *       scheduled versioned backups (rotation, restore safety),
  *       morning quote (bundled EN+VI, daily pick + shuffle)
  *   (k) in-app updater (main/updater.js) with mocked fetch/fs only —
@@ -2846,6 +2846,62 @@ function coffeeChecks() {
         fs.rmSync(tmp2, { recursive: true, force: true });
       }
     });
+    check('subjects: rename carries sessions, duplicate blocked, delete keeps stats', () => {
+      const tmp3 = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-subjects-'));
+      try {
+        // Pre-1.1 prefs shape: categories = array of names only.
+        fs.writeFileSync(path.join(tmp3, 'study.json'), JSON.stringify({
+          sessions: [
+            { mode: 'countdown', seconds: 1800, category: 'DSA',
+              endedAt: new Date(2026, 11, 14, 10, 0).toISOString() },
+            { mode: 'stopwatch', seconds: 600, category: 'dsa',
+              endedAt: new Date(2026, 11, 14, 11, 0).toISOString() },
+          ],
+          prefs: { category: 'DSA', categories: ['DSA', 'OOP'] },
+        }));
+        const migrated = org.getStudyPrefs(tmp3);
+        assert(migrated.subjects.length === 2 &&
+          migrated.subjects.every((x) => /^#[0-9A-F]{6}$/.test(x.color) &&
+            x.weeklyGoalHours === 0),
+          'categories did not migrate to subjects: ' + JSON.stringify(migrated));
+        const renamed = org.renameStudyCategory(tmp3, 'DSA', 'Algorithms');
+        assert(renamed.renamedSessions === 2 &&
+          renamed.prefs.category === 'Algorithms' &&
+          renamed.prefs.categories.includes('Algorithms') &&
+          !renamed.prefs.categories.includes('DSA'),
+          'rename did not carry sessions/selection: ' + JSON.stringify(renamed));
+        let threw = false;
+        try { org.renameStudyCategory(tmp3, 'OOP', 'algorithms'); } catch { threw = true; }
+        assert(threw, 'case-insensitive duplicate rename must be blocked');
+        const updated = org.updateStudySubject(tmp3, 'Algorithms',
+          { color: '#112233', weeklyGoalHours: 5 });
+        const algo = updated.prefs.subjects.find((x) => x.name === 'Algorithms');
+        assert(algo.color === '#112233' && algo.weeklyGoalHours === 5,
+          'colour/goal not persisted: ' + JSON.stringify(algo));
+        const stats = org.getStudyStats(tmp3, new Date(2026, 11, 14, 12, 0));
+        const row = stats.byCategory.find((r) => r.category === 'Algorithms');
+        assert(row && row.studySeconds === 2400 && row.weekSeconds === 2400 &&
+          row.color === '#112233' && row.weeklyGoalHours === 5,
+          'stats row colour/goal/week wrong: ' + JSON.stringify(row));
+        // Delete the selected subject: picker drops it, selection falls
+        // back to Uncategorized, recorded time stays in stats.
+        const deleted = org.deleteStudyCategory(tmp3, 'Algorithms');
+        assert(deleted.prefs.category === '' &&
+          !deleted.prefs.categories.includes('Algorithms'),
+          'delete selected must fall back to Uncategorized: ' +
+            JSON.stringify(deleted.prefs));
+        const after = org.getStudyStats(tmp3, new Date(2026, 11, 14, 12, 0));
+        assert(after.byCategory.some((r) => r.category === 'Algorithms' &&
+            r.studySeconds === 2400) &&
+          !after.categories.includes('Algorithms') &&
+          after.studySecondsTotal === 2400,
+          'deleted subject time must stay in stats, out of picker: ' +
+            JSON.stringify(after.byCategory));
+        return 'migrate ok; rename 2 sessions; dup blocked; colour+goal; delete keeps 40m';
+      } finally {
+        fs.rmSync(tmp3, { recursive: true, force: true });
+      }
+    });
     check('readme: no CollaNote mention, no public music playlist', () => {
       const readme = readRepo('README.md');
       assert(!/collanote/i.test(readme), 'README still mentions CollaNote');
@@ -2888,7 +2944,7 @@ function coffeeChecks() {
       const css = readRepo('renderer/styles.css');
       for (const id of ['zone-coffee', 'timer-clock', 'timer-pomodoro', 'btn-timer-toggle',
         'btn-timer-reset', 'timer-category', 'timer-category-new',
-        'btn-timer-category-add', 'category-list',
+        'btn-timer-category-add', 'category-list', 'subject-list',
         'stat-grid', 'stat-bars', 'session-list',
         'exam-list', 'exam-name', 'exam-date', 'btn-add-exam']) {
         assert(html.includes('id="' + id + '"'), 'index.html missing #' + id);
@@ -2900,6 +2956,14 @@ function coffeeChecks() {
       assert(appJs.includes('category: state.studyPrefs.category') &&
         appJs.includes('renderCategoryOptions') && appJs.includes('byCategory'),
         'hand-picked category wiring missing');
+      for (const needle of ['renderSubjectList', 'startTimerForSubject',
+        'renameStudyCategory', 'deleteStudyCategory', 'updateStudySubject',
+        'subject-goal-bar']) {
+        assert(appJs.includes(needle) || css.includes(needle),
+          'subject management wiring missing: ' + needle);
+      }
+      assert(css.includes('.subject-name{font-weight:400}'),
+        'subject names must be regular weight (400)');
       assert(css.includes('.timer-category select{') &&
         css.includes('border-radius:999px'),
         'category picker must keep the rounded pill shape');
@@ -6028,52 +6092,71 @@ function rankBackupQuoteChecks() {
   const oop = storage.createNotebook(baseDir, bc.id, 'OOP');
   const now = new Date();
 
-  check('rank: study heartbeat clamps and aggregates per notebook', () => {
+  check('rank: leaderboard ranks subjects, legacy heartbeat lumped to Uncategorized', () => {
+    const org = require(path.join(repoRoot, 'main', 'organizer.js'));
+    // Legacy per-notebook heartbeat time (pre-1.1 activity.json).
     assert(activity.recordStudy(baseDir, bc.id, dsa.id, 3600, now).credited === 300,
       'a single heartbeat must credit at most 300s');
     for (let i = 0; i < 11; i++) activity.recordStudy(baseDir, bc.id, dsa.id, 300, now);
     activity.recordStudy(baseDir, bc.id, oop.id, 300, now);
+    // New time: hand-picked subject timer sessions only.
+    org.logStudySession(baseDir, { mode: 'countdown', seconds: 3600,
+      completed: true, category: 'DSA', endedAt: now.toISOString() });
+    org.logStudySession(baseDir, { mode: 'stopwatch', seconds: 1800,
+      completed: false, category: 'OOP', endedAt: now.toISOString() });
     const board = storage.getLeaderboard(baseDir, 'month');
-    assert(board.rows.length === 2 && board.rows[0].title === 'DSA', 'DSA should lead: ' + JSON.stringify(board.rows));
-    assert(board.rows[0].studyMinutes === 60, 'DSA minutes = ' + board.rows[0].studyMinutes);
-    assert(board.totals.studyMinutes === 65, 'total minutes = ' + board.totals.studyMinutes);
-    return 'clamp 300s/heartbeat; DSA 60 min leads OOP 5 min';
+    assert(board.rows.length === 3 && board.rows[0].category === 'Uncategorized' &&
+      board.rows[0].studyMinutes === 65,
+      'legacy 65m must lump into Uncategorized: ' + JSON.stringify(board.rows));
+    assert(board.rows[1].category === 'DSA' && board.rows[1].studyMinutes === 60 &&
+      board.rows[2].category === 'OOP' && board.rows[2].studyMinutes === 30,
+      'subject rows wrong: ' + JSON.stringify(board.rows));
+    assert(board.rows.every((r) => r.pagesEdited === undefined && r.score === undefined &&
+      r.title === r.category),
+      'notebook rows / page points must be gone: ' + JSON.stringify(board.rows));
+    assert(board.totals.studyMinutes === 155, 'total minutes = ' + board.totals.studyMinutes);
+    return 'Uncategorized 65m legacy; DSA 60m; OOP 30m; no notebook/page points';
   });
 
-  check('rank: pages edited counted once per page per day via savePage', () => {
+  check('rank: pages edited no longer affect the leaderboard', () => {
     const page = storage.getNotebook(baseDir, bc.id, dsa.id).pages[0];
     storage.savePage(baseDir, bc.id, dsa.id, { ...page, texts: [{ id: 't1', text: 'a' }] });
-    storage.savePage(baseDir, bc.id, dsa.id, { ...page, texts: [{ id: 't1', text: 'b' }] });
     const p2 = storage.addPage(baseDir, bc.id, dsa.id, 'blank', null);
     storage.savePage(baseDir, bc.id, dsa.id, { ...p2, texts: [{ id: 't2', text: 'c' }] });
-    const row = storage.getLeaderboard(baseDir, 'month').rows[0];
-    assert(row.pagesEdited === 2, 'pagesEdited = ' + row.pagesEdited + ', expected 2 (autosave dedupe)');
-    assert(row.score === 60 + 2 * 5, 'score = ' + row.score + ', expected 70');
-    return 'same page saved twice counts once; score = minutes + 5/page';
+    const board = storage.getLeaderboard(baseDir, 'month');
+    assert(board.totals.studyMinutes === 155 &&
+      board.rows.find((r) => r.category === 'DSA').studyMinutes === 60,
+      'page edits leaked into subject leaderboard: ' + JSON.stringify(board.rows));
+    return 'page edits recorded for stats, zero leaderboard effect';
   });
 
-  check('rank: month filter excludes old activity, all-time keeps it', () => {
+  check('rank: month filter excludes old subject time, all-time keeps it', () => {
+    const org = require(path.join(repoRoot, 'main', 'organizer.js'));
     const old = new Date(now.getFullYear(), now.getMonth() - 2, 15, 10, 0, 0);
+    org.logStudySession(baseDir, { mode: 'countdown', seconds: 600,
+      completed: true, category: 'OOP', endedAt: old.toISOString() });
     activity.recordStudy(baseDir, bc.id, oop.id, 300, old);
-    activity.recordPageEdit(baseDir, bc.id, oop.id, 'old-page', old);
     const month = storage.getLeaderboard(baseDir, 'month');
     const all = storage.getLeaderboard(baseDir, 'all');
-    const oopMonth = month.rows.find((r) => r.title === 'OOP');
-    const oopAll = all.rows.find((r) => r.title === 'OOP');
-    assert(oopMonth.studyMinutes === 5 && oopMonth.pagesEdited === 0, 'month leaked old activity');
-    assert(oopAll.studyMinutes === 10 && oopAll.pagesEdited === 1, 'all-time missing old activity');
-    return 'this-month vs all-time toggle data verified';
+    assert(month.rows.find((r) => r.category === 'OOP').studyMinutes === 30 &&
+      month.rows.find((r) => r.category === 'Uncategorized').studyMinutes === 65,
+      'month leaked old time: ' + JSON.stringify(month.rows));
+    assert(all.rows.find((r) => r.category === 'OOP').studyMinutes === 40 &&
+      all.rows.find((r) => r.category === 'Uncategorized').studyMinutes === 70,
+      'all-time missing old time: ' + JSON.stringify(all.rows));
+    return 'this-month vs all-time subject toggle verified';
   });
 
-  check('rank: deleted notebook drops off the board', () => {
+  check('rank: deleting a notebook does not change subject time', () => {
     const tmp = storage.createNotebook(baseDir, bc.id, 'Ephemeral');
     activity.recordStudy(baseDir, bc.id, tmp.id, 300, now);
-    assert(storage.getLeaderboard(baseDir, 'month').rows.some((r) => r.title === 'Ephemeral'),
-      'new notebook should appear');
     storage.deleteNotebook(baseDir, bc.id, tmp.id);
-    assert(!storage.getLeaderboard(baseDir, 'month').rows.some((r) => r.title === 'Ephemeral'),
-      'deleted notebook still ranked');
-    return 'catalog join drops deleted notebooks';
+    const board = storage.getLeaderboard(baseDir, 'month');
+    assert(!board.rows.some((r) => r.category === 'Ephemeral') &&
+      board.rows.find((r) => r.category === 'Uncategorized').studyMinutes === 70,
+      'legacy time must survive notebook deletion under Uncategorized: ' +
+        JSON.stringify(board.rows));
+    return 'no notebook rows; legacy minutes survive deletion';
   });
 
   check('backup: settings defaults + validation (hourly, keep 24+7, quote on)', () => {
@@ -6194,10 +6277,14 @@ function rankBackupQuoteChecks() {
     assert(html.includes('id="btn-leaderboard"') && html.includes('quotes.js'),
       'leaderboard button / quotes script missing from index.html');
     for (const needle of ['leaderboardModal', 'rank-podium', 'This month', 'All time',
-      'startStudyHeartbeat', 'logStudy', 'maybeShowMorningQuote', 'New quote',
+      'maybeShowMorningQuote', 'New quote',
       'Backup versions', 'Back up now', 'Prune old', 'Morning quote', 'backupIntervalHours']) {
       assert(app.includes(needle), 'app.js missing: ' + needle);
     }
+    assert(!app.includes('startStudyHeartbeat') && !app.includes('Store.logStudy'),
+      'notebook heartbeat crediting must be gone');
+    assert(readRepo('main/organizer.js').includes('subjectLeaderboard'),
+      'organizer subjectLeaderboard missing');
     for (const needle of ['.rank-podium', '.rank-stand', '.quote-card', '.backup-versions']) {
       assert(css.includes(needle), 'styles.css missing: ' + needle);
     }

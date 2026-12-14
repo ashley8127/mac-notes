@@ -80,7 +80,13 @@ folder.
     is picked by hand** in the timer (choose an existing one or add
     your own, e.g. a subject name); it is not tied to whichever
     notebook is open, and sessions logged before categories existed
-    stay as they were, shown under **Uncategorized**. Sessions feed
+    stay as they were, shown under **Uncategorized**. Subjects can be
+    renamed (past sessions follow the new name) or deleted (recorded
+    time stays in the stats) right in the timer panel, each with its
+    own colour and an optional weekly goal with a progress bar;
+    tapping a subject starts the timer with it. The subject
+    leaderboard ranks study time by subject only — older per-notebook
+    heartbeat time is lumped into **Uncategorized**. Sessions feed
     the stats, completion sends a gentle notification, and the mug
     steams harder while it runs.
     Screenshot: `docs/shots/coffee-study-panel.png`.
@@ -366,10 +372,10 @@ folder.
 - Backend details: library search covers bookcase/notebook titles, page
   text boxes and recognized handwriting; reminder notifications fire
   natively at due time (once only,
-- **Subject leaderboard** (🏆 Ranking, top bar): notebooks ranked by study
-  time (credited while a notebook is open and visible) + pages edited
-  (distinct pages per day), podium + list, **This month / All time**
-  toggle. Activity aggregates live in `activity.json`.
+- **Subject leaderboard** (🏆 Ranking, top bar): subjects ranked by
+  study time from timer sessions (hand-picked category), podium + list,
+  **This month / All time** toggle. Older per-notebook heartbeat time
+  in `activity.json` is lumped into **Uncategorized**.
   Screenshot: `docs/shots/leaderboard.png`.
 - **Morning quote**: a motivational quote card (bundled English +
   Vietnamese quotes, `renderer/quotes.js`) on the first open each day,

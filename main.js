@@ -14,7 +14,6 @@ const Cards = require('./main/cards.js');
 const Share = require('./main/share.js');
 const Wellness = require('./main/wellness.js');
 const Backup = require('./main/backup.js');
-const Activity = require('./main/activity.js');
 
 let mainWindow = null;
 
@@ -705,10 +704,8 @@ function registerIpc() {
     broadcastDriveState();
     return result;
   }));
-  /* Leaderboard + study heartbeat (main/activity.js) */
+  /* Subject leaderboard (by hand-picked subject; see organizer) */
   ipcMain.handle('storage:leaderboard', safe((e, period) => Store.getLeaderboard(baseDir, period)));
-  ipcMain.handle('storage:log-study', safe((e, bcId, nbId, seconds) =>
-    Activity.recordStudy(baseDir, bcId, nbId, seconds)));
   /* Versioned backups (main/backup.js): list / back up now / restore /
      delete / prune. Restore swaps the library on disk; the renderer
      reloads itself afterwards. */
@@ -755,6 +752,12 @@ function registerIpc() {
   ipcMain.handle('organizer:get-study-stats', safe(() => org().getStudyStats(baseDir)));
   ipcMain.handle('organizer:log-study-session', safe((e, session) => org().logStudySession(baseDir, session)));
   ipcMain.handle('organizer:save-study-prefs', safe((e, prefs) => org().saveStudyPrefs(baseDir, prefs)));
+  ipcMain.handle('organizer:rename-study-category', safe((e, oldName, newName) =>
+    org().renameStudyCategory(baseDir, oldName, newName)));
+  ipcMain.handle('organizer:delete-study-category', safe((e, name) =>
+    org().deleteStudyCategory(baseDir, name)));
+  ipcMain.handle('organizer:update-study-subject', safe((e, name, patch) =>
+    org().updateStudySubject(baseDir, name, patch)));
   ipcMain.handle('organizer:notify', safe((e, title, body) => {
     if (Notification.isSupported()) {
       new Notification({ title: String(title || 'MacNotes'), body: String(body || '') }).show();

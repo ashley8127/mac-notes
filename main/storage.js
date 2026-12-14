@@ -1051,21 +1051,12 @@ function exportLibraryZip(baseDir, destPath) {
   return { path: destPath, bytes: fs.statSync(destPath).size };
 }
 
-/* Personal subject leaderboard: activity aggregates joined with the
-   notebooks that still exist (deleted ones drop off the board). */
+/* Subject leaderboard (1.1): ranked by hand-picked subject study
+   time only (main/organizer.js); legacy notebook-heartbeat time is
+   lumped into 'Uncategorized'. No notebook rows, no page points. */
 function getLeaderboard(baseDir, period) {
-  const catalog = {};
-  for (const bc of listBookcases(baseDir)) {
-    let notebooks;
-    try { notebooks = listNotebooks(baseDir, bc.id); } catch { continue; }
-    for (const nb of notebooks) {
-      catalog[bc.id + '/' + nb.id] = {
-        title: nb.title, bookcaseTitle: bc.title,
-        coverColor: nb.cover && nb.cover.color ? nb.cover.color : null,
-      };
-    }
-  }
-  return Activity.leaderboard(baseDir, period === 'all' ? 'all' : 'month', catalog);
+  return require('./organizer.js').subjectLeaderboard(
+    baseDir, period === 'all' ? 'all' : 'month');
 }
 
 module.exports = {
