@@ -167,18 +167,25 @@
     <h3 class="music-list-head">Your music</h3>
     <div id="music-empty" class="music-empty hidden">
       <b>Add a music link</b>
-      <p class="muted small">Paste a YouTube link or a direct audio URL below.
-        MacNotes downloads it once, then it plays offline.</p>
+      <p class="muted small">Paste a YouTube link or a direct audio URL below,
+        or import audio files you already have. Either way it then plays offline.</p>
     </div>
     <div id="music-list" class="music-list"></div>
+    <div id="music-drop" class="music-drop">
+      <b>Drag audio files here</b>
+      <p class="muted small">mp3, m4a, wav, ogg or flac — copied into MacNotes
+        for offline play. Your original files stay untouched.</p>
+      <button id="music-import-btn" class="pill-btn solid">Choose audio files</button>
+    </div>
     <div class="music-add">
       <input id="music-add-title" type="text" placeholder="Title (optional)" aria-label="Source title">
       <input id="music-add-url" type="url" placeholder="Paste a YouTube or direct audio link…" aria-label="Source URL">
       <button id="music-add-btn" class="pill-btn solid">＋ Add &amp; download</button>
     </div>
     <p class="muted small">Paste a YouTube link or a direct audio URL and MacNotes
-      downloads it to this Mac, so it plays fully offline after that. Removing a
-      track deletes its downloaded file. Music keeps playing while you write — use
+      downloads it to this Mac, or import audio files you already have — either
+      way it plays fully offline after that. Removing a track deletes only the
+      copy inside MacNotes, never your original file. Music keeps playing while you write — use
       the mini player at the bottom of the screen to pause or stop it.</p>
   </section>
 

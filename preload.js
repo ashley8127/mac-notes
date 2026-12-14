@@ -1,7 +1,7 @@
 // MacNotes — preload script.
 // Exposes a minimal, typed-safe API to the renderer via contextBridge.
 // No Node access leaks into the renderer (contextIsolation on, nodeIntegration off).
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 contextBridge.exposeInMainWorld('macNotes', {
   storage: {
@@ -154,6 +154,10 @@ contextBridge.exposeInMainWorld('macNotes', {
   music: {
     getState: () => ipcRenderer.invoke('music:get-state'),
     download: (track) => ipcRenderer.invoke('music:download', track),
+    importPick: () => ipcRenderer.invoke('music:import-pick'),
+    importPaths: (paths) => ipcRenderer.invoke('music:import-paths', paths),
+    // Drag-dropped File -> real path (Electron 33 webUtils).
+    getPathForFile: (file) => webUtils.getPathForFile(file),
     remove: (id) => ipcRenderer.invoke('music:remove', id),
     onProgress: (cb) => {
       const listener = (e, payload) => cb(payload);

@@ -8,6 +8,10 @@
    downloaded file. Other embed pages (Spotify, SoundCloud, …)
    and playlist files cannot be downloaded: they can still be
    saved, are badged "Unsupported", and clicking one explains why.
+   Audio files the owner already has can also be imported (drag-
+   drop or the file picker): they are copied into the same folder
+   and stored as sources with kind 'imported' and no URL; removing
+   one deletes only the app copy, never the original.
    Playback runs on one module-level HTMLAudio element, so it
    keeps going while navigating the app; a mini player bar (body
    level, outside every view) shows the current track with
@@ -79,7 +83,9 @@
     }
     return { kind: 'audio', message: '' };
   }
+  function isImported(source) { return !!(source && source.kind === 'imported'); }
   function isDownloadable(source) {
+    if (isImported(source)) return true;
     var kind = classifySource(source && source.url);
     return !kind.message && (kind.kind === 'youtube' || kind.kind === 'audio');
   }
@@ -94,8 +100,8 @@
     } catch (e) { return 'Music source'; }
   }
   function displayTitle(source) {
-    return (source && source.title && source.title.trim()) ||
-      titleFromUrl(source && source.url);
+    if (source && source.title && source.title.trim()) return source.title.trim();
+    return isImported(source) ? 'Imported track' : titleFromUrl(source && source.url);
   }
   function normalizeMusic(raw) {
     var music = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
@@ -103,14 +109,21 @@
     if (Array.isArray(music.sources)) {
       music.sources.slice(0, 100).forEach(function (s) {
         if (!s || typeof s !== 'object') return;
+        var duration = typeof s.duration === 'number' && isFinite(s.duration) && s.duration > 0
+          ? Math.round(s.duration) : null;
+        var title = typeof s.title === 'string' ? s.title.trim() : '';
+        if (s.kind === 'imported') {
+          if (typeof s.id !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(s.id)) return;
+          sources.push({ id: s.id, title: title, url: '', kind: 'imported', duration: duration });
+          return;
+        }
         var url = typeof s.url === 'string' ? s.url.trim() : '';
         if (!/^https?:\/\//i.test(url)) return;
         sources.push({
           id: typeof s.id === 'string' && s.id ? s.id : 'src-' + (sources.length + 1),
-          title: typeof s.title === 'string' ? s.title.trim() : '',
+          title: title,
           url: url,
-          duration: typeof s.duration === 'number' && isFinite(s.duration) && s.duration > 0
-            ? Math.round(s.duration) : null,
+          duration: duration,
         });
       });
     }
@@ -164,6 +177,7 @@
   function resolveUrl(track) {
     var file = downloadedFile(track);
     if (file && file.url) return file.url;
+    if (isImported(track)) return null;
     return classifySource(track.url).kind === 'audio' ? track.url : null;
   }
   async function loadDownloads() {
@@ -312,6 +326,19 @@
     var track = allTracks().find(function (s) { return s.id === id; });
     if (!track) return;
     currentId = track.id;
+    if (isImported(track)) {
+      var importedFile = downloadedFile(track);
+      if (importedFile && importedFile.url) { playUrl(track, importedFile.url); return; }
+      if (bridge() && !downloads) { // state not loaded yet: fetch, then retry once
+        persist(); render();
+        loadDownloads().then(function () { if (currentId === track.id) playTrack(track.id); });
+        return;
+      }
+      setStatus('The copy of "' + displayTitle(track) + '" inside MacNotes is ' +
+       'missing. Remove it and import the file again — your original is untouched.');
+      persist(); render();
+      return;
+    }
     var kind = classifySource(track.url);
     if (kind.message) {
       setStatus(kind.message);
@@ -338,7 +365,7 @@
     if (!track) {
       var list = playable();
       if (list.length) playTrack(list[0].id);
-      else setStatus('Add a music link first — paste a YouTube or direct audio link below.');
+      else setStatus('Add music first — paste a link below, or drag in audio files you already have.');
       return;
     }
     if (isPlaying()) { audio.pause(); render(); return; }
@@ -417,7 +444,8 @@
     els.list.innerHTML = '';
     els.empty.classList.toggle('hidden', allTracks().length > 0);
     allTracks().forEach(function (source) {
-      var kind = classifySource(source.url);
+      var imported = isImported(source);
+      var kind = imported ? { kind: 'imported', message: '' } : classifySource(source.url);
       var file = downloadedFile(source);
       var isDownloading = downloading[source.id] !== undefined;
       var row = document.createElement('div');
@@ -438,8 +466,11 @@
         var pct = downloading[source.id];
         sub.textContent = 'Downloading…' + (pct != null ? ' ' + pct + '%' : '');
       } else if (file) {
-        sub.textContent = 'Downloaded · offline · ' + formatBytes(file.size) +
+        sub.textContent = (imported ? 'Imported' : 'Downloaded') + ' · offline · ' +
+          formatBytes(file.size) +
           (source.duration ? ' · ' + formatTime(source.duration) : '');
+      } else if (imported) {
+        sub.textContent = 'Imported · copy missing — remove and import again';
       } else if (kind.kind === 'youtube') {
         sub.textContent = 'YouTube · tap to download';
       } else {
@@ -460,12 +491,14 @@
       } else if (!file) {
         var ndBadge = document.createElement('span');
         ndBadge.className = 'music-badge';
-        ndBadge.textContent = 'Not downloaded';
+        ndBadge.textContent = imported ? 'Missing' : 'Not downloaded';
         row.appendChild(ndBadge);
       }
       var remove = document.createElement('button');
       remove.className = 'icon-btn music-remove';
-      remove.title = 'Remove this track and its downloaded file';
+      remove.title = imported
+        ? 'Remove this track and the copy inside MacNotes (your original file is kept)'
+        : 'Remove this track and its downloaded file';
       remove.textContent = '×';
       remove.onclick = function (e) {
         e.stopPropagation();
@@ -529,6 +562,64 @@
     return true;
   }
 
+  /* ---------------- importing local files ---------------- */
+  var importing = false;
+  function handleImportResult(res) {
+    if (!res || res.canceled) return;
+    if (res.status === 'error') {
+      setStatus('Could not import: ' + (res.message || 'something went wrong.'));
+      return;
+    }
+    var added = 0, duplicates = 0;
+    (res.imported || []).forEach(function (track) {
+      if (!track || !track.id) return;
+      if (!downloads) downloads = { tracks: {}, downloading: {} };
+      if (track.url) {
+        downloads.tracks[track.id] = { file: track.file, size: track.size, url: track.url };
+      }
+      if (settings.sources.some(function (x) { return x.id === track.id; })) {
+        duplicates++;
+        return;
+      }
+      settings.sources.push({
+        id: track.id, title: track.title || '', url: '',
+        kind: 'imported', duration: null,
+      });
+      if (!currentId) currentId = track.id;
+      added++;
+    });
+    var parts = [];
+    if (added) parts.push('Imported ' + added + (added === 1 ? ' track' : ' tracks') +
+      ' — plays offline now.');
+    if (duplicates) parts.push(duplicates + (duplicates === 1 ? ' file was' : ' files were') +
+      ' already in your music.');
+    (res.errors || []).forEach(function (err) {
+      parts.push((err.name ? '"' + err.name + '": ' : '') + err.message);
+    });
+    setStatus(parts.join(' ') || 'Nothing was imported.');
+    if (added && deps && deps.toast) deps.toast('Imported — plays offline now');
+    persist(); render();
+  }
+  async function runImport(action) {
+    var b = bridge();
+    if (!b || typeof action !== 'function') {
+      setStatus('Importing audio files needs the MacNotes app.');
+      return;
+    }
+    if (importing) return;
+    importing = true;
+    if (els.importBtn) els.importBtn.disabled = true;
+    setStatus('Importing…');
+    try {
+      handleImportResult(await action(b));
+    } catch (e) {
+      setStatus('Could not import: ' + (e && e.message ? e.message : 'something went wrong.'));
+    } finally {
+      importing = false;
+      if (els.importBtn) els.importBtn.disabled = false;
+    }
+  }
+
   /* ---------------- wiring ---------------- */
   function init(injected) {
     deps = injected || {};
@@ -542,6 +633,7 @@
       timeCurrent: $('music-time-current'), timeTotal: $('music-time-total'),
       volume: $('music-volume'), volumeLabel: $('music-volume-label'),
       addTitle: $('music-add-title'), addUrl: $('music-add-url'), addBtn: $('music-add-btn'),
+      drop: $('music-drop'), importBtn: $('music-import-btn'),
       mini: $('music-mini'), miniTitle: $('music-mini-title'), miniSub: $('music-mini-sub'),
       miniPlay: $('music-mini-play'), miniNext: $('music-mini-next'),
       miniStop: $('music-mini-stop'), miniOpen: $('music-mini-open'),
@@ -599,6 +691,45 @@
         els.addUrl.value = '';
       }
     };
+    if (els.importBtn) els.importBtn.onclick = function () {
+      runImport(function (b) { return b.importPick(); });
+    };
+    if (els.drop) {
+      ['dragenter', 'dragover'].forEach(function (name) {
+        els.drop.addEventListener(name, function (e) {
+          e.preventDefault();
+          els.drop.classList.add('drag-over');
+        });
+      });
+      ['dragleave', 'drop'].forEach(function (name) {
+        els.drop.addEventListener(name, function () {
+          els.drop.classList.remove('drag-over');
+        });
+      });
+      els.drop.addEventListener('drop', function (e) {
+        e.preventDefault();
+        var b = bridge();
+        var files = e.dataTransfer ? Array.from(e.dataTransfer.files || []) : [];
+        if (!files.length) return;
+        if (!b || typeof b.getPathForFile !== 'function') {
+          setStatus('Importing audio files needs the MacNotes app.');
+          return;
+        }
+        var paths = [];
+        files.forEach(function (file) {
+          try {
+            var filePath = b.getPathForFile(file);
+            if (filePath) paths.push(filePath);
+          } catch (err) { /* not a real file: reported below */ }
+        });
+        if (!paths.length) {
+          setStatus('Those do not look like audio files on this Mac. ' +
+           'Drag mp3, m4a, wav, ogg or flac files from Finder.');
+          return;
+        }
+        runImport(function (bridgeApi) { return bridgeApi.importPaths(paths); });
+      });
+    }
     [els.addTitle, els.addUrl].forEach(function (input) {
       input.addEventListener('keydown', function (e) {
         if (e.key === 'Enter') els.addBtn.click();
@@ -626,6 +757,7 @@
     _classifySource: classifySource,
     _youtubeVideoId: youtubeVideoId,
     _normalizeMusic: normalizeMusic,
+    _isImported: isImported,
     _formatTime: formatTime,
     _titleFromUrl: titleFromUrl,
   };
