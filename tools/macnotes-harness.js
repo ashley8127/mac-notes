@@ -905,7 +905,8 @@ function a4Checks() {
     // not. Flag size names, page-size wording, and size-picker ids.
     // \b before page/paper so the PDF.getPageSize() API (reading a source
     // PDF's size to scale it onto the A4 page) is not flagged as a picker.
-    const banned = /\b(A3|A5|Letter|Legal|Tabloid)\b|\bpage[-_ ]?size|\bpaper[-_ ]?size|khổ giấy/i;
+    // "letter spacing" (text-box formatting) is not the Letter paper size.
+    const banned = /\b(A3|A5|Legal|Tabloid)\b|\bletter\b(?![-\s](spacing|range|label)\b)|\bpage[-_ ]?size|\bpaper[-_ ]?size|khổ giấy/i;
     const offenders = [];
     for (const [rel, src] of [['renderer/index.html', htmlSrc], ['renderer/app.js', appSrc]]) {
       src.split('\n').forEach((line, i) => {
@@ -6003,6 +6004,121 @@ function rankBackupQuoteChecks() {
   });
 }
 
+
+// ------------------------------------------------- text boxes (1.0)
+function textBoxChecks() {
+  const TB = require(path.join(repoRoot, 'renderer', 'text-box.js'));
+  check('text box: old boxes default gracefully, values clamp', () => {
+    const old = TB.normalize({ id: 'a', x: 80, y: 110, w: 560,
+      text: 'Sorting', fontSize: 30, color: '#C65D7B' });
+    assert(old.font === 'sans' && old.align === 'left' &&
+      old.lineSpacing === 1.45 && old.letterSpacing === 0 &&
+      old.fontSize === 30 && old.w === 560, 'old box defaults wrong');
+    const wild = TB.normalize({ font: 'nope', fontSize: 999, align: 'x',
+      lineSpacing: 9, letterSpacing: 99, w: 1 });
+    assert(wild.font === 'sans' && wild.fontSize === 72 &&
+      wild.align === 'left' && wild.lineSpacing === 2.2 &&
+      wild.letterSpacing === 8 && wild.w === TB.WIDTH_MIN, 'clamps wrong');
+    const d = TB.defaults(100, 120, '#1971C2');
+    assert(d.font === 'sans' && d.fontSize === 17 && d.color === '#1971C2' &&
+      d.w === 300 && d.text === '', 'new box defaults wrong');
+    // Round-trip through JSON (page persistence) keeps every field.
+    const saved = JSON.parse(JSON.stringify(TB.normalize({
+      id: 'b', x: 10, y: 20, w: 240, text: 'hi', fontSize: 26,
+      color: '#2F9E44', font: 'great-vibes', align: 'center',
+      lineSpacing: 1.75, letterSpacing: 1.8 })));
+    const back = TB.normalize(saved);
+    assert(back.font === 'great-vibes' && back.align === 'center' &&
+      back.lineSpacing === 1.75 && back.letterSpacing === 1.8 &&
+      back.w === 240 && back.fontSize === 26, 'persistence round-trip wrong');
+    return 'defaults, clamps and JSON round-trip keep font/size/align/spacing/width';
+  });
+  check('text box: wrapping honours width, newlines, letter-spacing', () => {
+    const m = (s) => s.length * 10;
+    assert(JSON.stringify(TB.wrapLines(m, 'hello world foo bar', 110, 0)) ===
+      JSON.stringify(['hello world', 'foo bar']), 'word wrap wrong');
+    assert(JSON.stringify(TB.wrapLines(m, 'abcdefghijklmnop', 50, 0)) ===
+      JSON.stringify(['abcde', 'fghij', 'klmno', 'p']), 'long-word break wrong');
+    assert(JSON.stringify(TB.wrapLines(m, 'a b\n\nc', 100, 0)) ===
+      JSON.stringify(['a b', '', 'c']), 'explicit newlines wrong');
+    // Letter-spacing widens lines, so fewer words fit.
+    assert(TB.wrapLines(m, 'aa bb', 50, 0).length === 1 &&
+      TB.wrapLines(m, 'aa bb', 50, 4).length === 2, 'letter-spacing wrap wrong');
+    return 'greedy wrap + anywhere-break + blank lines + spacing-aware width';
+  });
+  check('text box: canvas draw applies font/align/spacing (export path)', () => {
+    const calls = [];
+    const ctx = { save() {}, restore() {},
+      measureText: (s) => ({ width: s.length * 10 }),
+      fillText: (t, x, y) => calls.push([t, x, y]) };
+    // No ctx.letterSpacing here: manual per-char placement must
+    // still apply the spacing (never silently dropped).
+    TB.drawTextBox(ctx, { x: 100, y: 50, w: 114, text: 'hi there you',
+      fontSize: 20, align: 'center', lineSpacing: 1.5, letterSpacing: 2,
+      color: '#000', font: 'mali' });
+    assert(ctx.font.includes('Mali'), 'bundled font family not set: ' + ctx.font);
+    assert(calls.length === 11, 'expected per-char draw, got ' + calls.length);
+    assert(calls[0][1] === 110 && calls[1][1] === 122,
+      'centred start / letter-spacing advance wrong: ' + JSON.stringify(calls.slice(0, 2)));
+    assert(calls[8][2] - calls[0][2] === 30, 'line spacing not applied');
+    // Native letterSpacing path draws whole lines with it set.
+    const calls2 = [];
+    const ctx2 = { save() {}, restore() {}, letterSpacing: '0px',
+      measureText: (s) => ({ width: s.length * 10 }),
+      fillText(t, x, y) { calls2.push([t, x, y, this.letterSpacing]); } };
+    TB.drawTextBox(ctx2, { x: 0, y: 0, w: 300, text: 'abc', fontSize: 17,
+      align: 'right', lineSpacing: 1.45, letterSpacing: 1.8,
+      color: '#000', font: 'dancing-script' });
+    assert(calls2.length === 1 && calls2[0][3] === '1.8px',
+      'native letterSpacing not used: ' + JSON.stringify(calls2));
+    assert(ctx2.font.includes('Dancing Script'), 'script font not set');
+    return 'font family, centred/right alignment, line + letter spacing drawn';
+  });
+  check('text box: bundled OFL fonts present, wired, packaged', () => {
+    const dir = path.join(repoRoot, 'renderer', 'assets', 'fonts');
+    const files = ['PatrickHand-Regular.ttf', 'Mali-Regular.ttf', 'Mali-Bold.ttf',
+      'Itim-Regular.ttf', 'FuzzyBubbles-Regular.ttf', 'FuzzyBubbles-Bold.ttf',
+      'GreatVibes-Regular.ttf', 'DancingScript.ttf',
+      'PatrickHand-OFL.txt', 'Mali-OFL.txt', 'Itim-OFL.txt',
+      'FuzzyBubbles-OFL.txt', 'GreatVibes-OFL.txt', 'DancingScript-OFL.txt'];
+    for (const f of files) {
+      const full = path.join(dir, f);
+      assert(fs.existsSync(full) && fs.statSync(full).size > 1000,
+        'missing/small font file: ' + f);
+      if (f.endsWith('.ttf')) {
+        const head = fs.readFileSync(full).subarray(0, 4);
+        assert(head.readUInt32BE(0) === 0x00010000,
+          f + ' is not a TrueType font (HTML error page?)');
+      } else {
+        assert(fs.readFileSync(full, 'utf8').includes('SIL OPEN FONT LICENSE'),
+          f + ' is not the OFL licence text');
+      }
+    }
+    const css = fs.readFileSync(path.join(repoRoot, 'renderer', 'styles.css'), 'utf8');
+    for (const fam of ['Patrick Hand', 'Mali', 'Itim', 'Fuzzy Bubbles',
+      'Great Vibes', 'Dancing Script']) {
+      assert(css.includes("@font-face{font-family:'" + fam + "'"),
+        'styles.css missing @font-face for ' + fam);
+    }
+    const html = fs.readFileSync(path.join(repoRoot, 'renderer', 'index.html'), 'utf8');
+    assert(html.includes('text-box.js') && html.includes('id="text-format-group"') &&
+      html.includes('id="page-tools-group"') && html.includes('Spacing'),
+      'index.html text-format cluster missing');
+    assert(TB.FONTS.length === 10, 'expected 10 text fonts');
+    // electron-builder ships renderer/**/*, so the fonts (and the
+    // delta updater, which diffs the whole bundle) carry them.
+    const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8'));
+    assert(pkg.build.files.includes('renderer/**/*'),
+      'package.json build.files must include renderer/**/* for bundled fonts');
+    const app = fs.readFileSync(path.join(repoRoot, 'renderer', 'app.js'), 'utf8');
+    assert(app.includes('ensureFontsLoaded') && app.includes('drawTextBox'),
+      'export must load bundled fonts and draw text boxes via text-box.js');
+    assert(!app.includes("toast('Double-click the page to add a text box')"),
+      'double-click creation must be replaced by one click');
+    return '8 TTFs + 6 OFL licences, @font-face, cluster HTML, packaged via renderer/**/*';
+  });
+}
+
 // ------------------------------------------------------------------- main
 async function main() {
   console.log(`MacNotes QA harness — repo: ${repoRoot}`);
@@ -6033,6 +6149,7 @@ async function main() {
   cardsShareChecks();
   studyChecks();
   rankBackupQuoteChecks();
+  textBoxChecks();
 
   const passed = results.filter((r) => r.status === 'PASS').length;
   const skipped = results.filter((r) => r.status === 'SKIP').length;

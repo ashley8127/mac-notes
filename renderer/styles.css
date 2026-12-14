@@ -1,3 +1,12 @@
+/* Bundled text-box fonts (SIL OFL 1.1, licences in assets/fonts/) */
+@font-face{font-family:'Patrick Hand';src:url('assets/fonts/PatrickHand-Regular.ttf') format('truetype');font-weight:400;font-style:normal;font-display:swap}
+@font-face{font-family:'Mali';src:url('assets/fonts/Mali-Regular.ttf') format('truetype');font-weight:400;font-style:normal;font-display:swap}
+@font-face{font-family:'Mali';src:url('assets/fonts/Mali-Bold.ttf') format('truetype');font-weight:700;font-style:normal;font-display:swap}
+@font-face{font-family:'Itim';src:url('assets/fonts/Itim-Regular.ttf') format('truetype');font-weight:400;font-style:normal;font-display:swap}
+@font-face{font-family:'Fuzzy Bubbles';src:url('assets/fonts/FuzzyBubbles-Regular.ttf') format('truetype');font-weight:400;font-style:normal;font-display:swap}
+@font-face{font-family:'Fuzzy Bubbles';src:url('assets/fonts/FuzzyBubbles-Bold.ttf') format('truetype');font-weight:700;font-style:normal;font-display:swap}
+@font-face{font-family:'Great Vibes';src:url('assets/fonts/GreatVibes-Regular.ttf') format('truetype');font-weight:400;font-style:normal;font-display:swap}
+@font-face{font-family:'Dancing Script';src:url('assets/fonts/DancingScript.ttf') format('truetype');font-weight:400 700;font-style:normal;font-display:swap}
 /* MacNotes round 4 — pixel-art library room home (pixel-home.js) + pink bento panels/dialogs (unchanged).
    Light: pale pink room. Dark: cozy evening library (deep navy/plum + lamp glow).
    All layout shared via CSS variables; [data-theme] only swaps the palette. */
@@ -510,9 +519,43 @@ html[data-theme="dark"] .pill-btn.active{color:#2A1830}
   touch-action:none;cursor:crosshair;
   background-image:radial-gradient(rgba(198,93,123,.18) 1.4px,transparent 1.9px);
   background-size:24px 24px}
-.text-box{position:absolute;min-width:90px;cursor:move}
-.text-box .text-content{outline:none;padding:5px 7px;border-radius:8px;line-height:1.45;white-space:pre-wrap}
-.text-box:hover .text-content,.text-box:focus-within .text-content{background:rgba(243,198,211,.22);box-shadow:inset 0 0 0 1.5px var(--card-pink2)}
+.text-box{position:absolute;min-width:60px}
+.text-box .text-content{outline:none;padding:5px 7px;border-radius:10px;line-height:1.45;white-space:pre-wrap;min-height:1.45em;cursor:text}
+.text-box:hover .text-content{background:rgba(243,198,211,.16);box-shadow:inset 0 0 0 1.5px var(--card-pink2)}
+.text-box.selected .text-content{background:rgba(243,198,211,.20);box-shadow:inset 0 0 0 1.5px var(--accent)}
+.text-box .text-drag{position:absolute;top:-13px;left:50%;transform:translateX(-50%);z-index:6;
+  display:none;align-items:center;justify-content:center;min-width:42px;height:20px;padding:0 10px;
+  border:none;border-radius:999px;background:var(--accent);color:#fff;font-size:11px;line-height:1;
+  cursor:grab;user-select:none;touch-action:none;box-shadow:var(--shadow-sm)}
+.text-box .text-drag:active{cursor:grabbing}
+.text-box .text-resize{position:absolute;bottom:-10px;right:-10px;z-index:6;width:20px;height:20px;
+  display:none;align-items:center;justify-content:center;border-radius:50%;background:var(--card);
+  border:1.5px solid var(--accent);color:var(--accent-strong);font-size:11px;line-height:1;
+  cursor:nwse-resize;user-select:none;touch-action:none}
+.text-box.selected .text-drag,.text-box.selected .text-resize{display:inline-flex}
+.text-box.selected .box-del{display:inline-flex}
+/* Text formatting cluster: replaces the Sticker/Paper/Zoom box/
+   History/Scratch group on the zoom row while a text box is
+   selected (colour swatches stay left, page zoom stays right). */
+.text-format-group{position:relative;gap:6px;padding:6px 8px;flex-wrap:nowrap}
+.text-format-group select{height:36px;min-height:36px;border-radius:11px;padding:4px 8px;
+  font-size:13.5px;max-width:168px;background:var(--card)}
+.text-fmt-btn{height:36px;min-width:38px;padding:0 9px;border:1.5px solid var(--border);
+  border-radius:11px;background:var(--card);color:var(--text);font-size:13.5px;font-weight:600;
+  display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto}
+.text-fmt-btn:hover{border-color:var(--accent);background:var(--accent-soft)}
+.text-fmt-btn.active{background:linear-gradient(135deg,var(--card-pink2),var(--accent));
+  color:#fff;border-color:transparent}
+.text-size-label{min-width:26px;text-align:center;font-size:14px;font-weight:800;color:var(--text)}
+.text-format-group input[type=range]{width:92px;flex:0 1 92px}
+.text-spacing-btn{padding:0 15px}
+.text-spacing-popover{position:absolute;top:calc(100% + 8px);right:0;z-index:60;width:318px;
+  background:var(--card);border:1px solid var(--border);border-radius:16px;
+  box-shadow:var(--shadow);padding:14px 16px;display:flex;flex-direction:column;gap:12px}
+.text-spacing-row{display:flex;align-items:center;gap:12px;font-size:13px;font-weight:700;color:var(--text)}
+.text-spacing-row>span:first-child{width:104px;flex:0 0 auto}
+.text-spacing-row input[type=range]{flex:1;width:auto}
+.text-spacing-value{width:38px;text-align:right;color:var(--muted);font-weight:700}
 .img-box{position:absolute;cursor:move}
 .img-box img{border-radius:6px}
 .box-del{position:absolute;top:-11px;right:-11px;width:22px;height:22px;border:none;border-radius:50%;
