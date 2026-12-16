@@ -85,7 +85,10 @@
      under "Loose sets" so nothing ever disappears. Old stored sets
      (front/back cards only, no folderId/colour/source) normalize
      into that shape unchanged, and manual vocabulary cards keep a
-     derived front/back so older builds still read them. */
+     derived front/back so older builds still read them. A card the
+     owner marked "Know" while studying carries known:true in the
+     stored set (absent = still learning), keyed by the card's
+     position in the set, so marks survive shuffling and re-opening. */
   var FLASHCARD_STORAGE_KEY = 'macnotes-flashcard-sets';
   var FLASHCARD_FOLDER_STORAGE_KEY = 'macnotes-flashcard-folders';
   var FLASHCARD_SET_CAP = 200;
@@ -134,6 +137,9 @@
           card.back = [meaning, example].filter(Boolean).join('\n');
         }
       }
+      /* Known/unknown mark from studying; only a literal true is
+         kept, anything else reads as still learning. */
+      if (c && c.known === true) card.known = true;
       return card;
     }).filter(function (c) { return c.front || c.back; }).slice(0, FLASHCARD_CARD_CAP);
   }
@@ -286,6 +292,40 @@
     var ok = writeFlashcardSets(next);
     if (ok) notifyFlashcardSetsChanged(next.length);
     return ok;
+  }
+  /* ---------------- known / still-learning marks ----------------
+     Marks live on the stored cards themselves (known:true), so
+     they ride the existing set save path and every re-read of the
+     library sees them. The card is identified by its index within
+     the set — the order cards were saved in — never by its place
+     in a shuffled/filtered study session. */
+  function flashcardKnownCount(set) {
+    if (!set || !Array.isArray(set.cards)) return 0;
+    return set.cards.filter(function (c) { return c && c.known === true; }).length;
+  }
+  function updateStoredFlashcardSet(setId, mutate) {
+    var sets = listFlashcardSets();
+    var found = null;
+    sets.forEach(function (s) { if (s.id === setId) found = s; });
+    if (!found || !mutate(found)) return null;
+    if (!writeFlashcardSets(sets)) return null;
+    notifyFlashcardSetsChanged(sets.length);
+    return found;
+  }
+  function setFlashcardCardKnown(setId, cardIndex, known) {
+    var index = Math.floor(Number(cardIndex));
+    return updateStoredFlashcardSet(setId, function (set) {
+      if (!isFinite(index) || index < 0 || index >= set.cards.length) return false;
+      if (known) set.cards[index].known = true;
+      else delete set.cards[index].known;
+      return true;
+    });
+  }
+  function resetFlashcardKnown(setId) {
+    return updateStoredFlashcardSet(setId, function (set) {
+      set.cards.forEach(function (c) { delete c.known; });
+      return true;
+    });
   }
   function createFlashcardFolder(name) {
     var folders = listFlashcardFolders();
@@ -849,7 +889,12 @@
         title: notebookTitle(nb), scope: scope,
         cards: out.cards || [], quiz: out.quiz || [],
       });
-      renderStudy(result, out.cards || [], out.quiz || [], { saved: !!saved });
+      /* Study the stored copy when there is one, so card indexes
+         line up with the saved set and Know marks persist to it. */
+      renderStudy(result,
+        saved ? saved.cards.slice() : (out.cards || []),
+        saved ? saved.quiz.slice() : (out.quiz || []),
+        { saved: !!saved, setId: saved ? saved.id : null });
     } catch (err) {
       showError(result, err, function () { runFlashcards(result, actionBtns); });
     } finally {
@@ -862,6 +907,21 @@
     var mode = cards.length ? 'cards' : 'quiz';
     var cardIdx = 0, flipped = false;
     var quizIdx = 0, score = 0, answered = false;
+    /* Known/unknown study state. `order` holds indexes into the
+       set's saved card order (the stable identity marks persist
+       by); shuffling and the unknown-only filter only change which
+       of those indexes are shown, never the cards themselves. */
+    var order = cards.map(function (_, i) { return i; });
+    var unknownOnly = !!(opts.unknownOnly && cards.length);
+    function knownCount() {
+      return cards.filter(function (c) { return c && c.known === true; }).length;
+    }
+    function visibleOrder() {
+      return unknownOnly
+        ? order.filter(function (i) { return !(cards[i] && cards[i].known === true); })
+        : order.slice();
+    }
+    function firstLine(v) { return String(v || '').split('\n')[0].trim(); }
 
     result.innerHTML = '';
     if (opts.saved) {
@@ -936,8 +996,148 @@
     cardsTab.onclick = function () { mode = 'cards'; render(); };
     quizTab.onclick = function () { mode = 'quiz'; render(); };
 
+    function renderKnownBar() {
+      var known = knownCount();
+      var bar = el('div', 'row-gap ai-actions study-known-bar');
+      bar.appendChild(el('span', 'study-known-progress',
+        known + ' / ' + cards.length + ' known'));
+      var track = el('span', 'study-known-track');
+      var fill = el('span', 'study-known-fill');
+      fill.style.width = (cards.length
+        ? Math.round(known / cards.length * 100) : 0) + '%';
+      if (opts.color) fill.style.background = opts.color;
+      track.appendChild(fill);
+      bar.appendChild(track);
+      var toggle = el('button',
+        'pill-btn study-unknown-toggle' + (unknownOnly ? ' selected' : ''),
+        unknownOnly ? 'Show all cards'
+          : 'Study unknown (' + (cards.length - known) + ')');
+      toggle.type = 'button';
+      toggle.setAttribute('aria-pressed', unknownOnly ? 'true' : 'false');
+      toggle.title = unknownOnly
+        ? 'Back to every card in the set'
+        : 'Study only the cards you have not marked known yet';
+      toggle.onclick = function () {
+        var visible = visibleOrder();
+        var current = visible[cardIdx];
+        unknownOnly = !unknownOnly;
+        var nextVisible = visibleOrder();
+        var pos = nextVisible.indexOf(current);
+        cardIdx = pos >= 0 ? pos : 0;
+        flipped = false;
+        render();
+      };
+      bar.appendChild(toggle);
+      var reset = el('button', 'pill-btn study-reset-marks', 'Reset marks');
+      reset.type = 'button';
+      reset.disabled = !known;
+      reset.title = 'Clear every known mark in this set';
+      reset.onclick = function () {
+        if (!knownCount()) return;
+        if (typeof window !== 'undefined' && window.confirm &&
+            !window.confirm('Reset all known marks in this set? ' +
+              'Every card goes back to still learning.')) return;
+        cards.forEach(function (c) { delete c.known; });
+        if (opts.setId && !resetFlashcardKnown(opts.setId) && deps.toast) {
+          deps.toast('Could not save the reset');
+        } else if (deps.toast) {
+          deps.toast('Known marks reset');
+        }
+        flipped = false;
+        render();
+      };
+      bar.appendChild(reset);
+      return bar;
+    }
+
+    /* Every card in the set, in saved order, with a tick on the
+       known ones. Tapping a row jumps the study card to it. */
+    function renderCardList(currentOrig) {
+      var wrap = el('div', 'study-card-list-wrap');
+      wrap.appendChild(el('p', 'study-card-list-head',
+        'Cards in this set · ' + knownCount() + ' / ' + cards.length + ' known'));
+      var list = el('div', 'study-card-list');
+      cards.forEach(function (c, i) {
+        var known = c.known === true;
+        var row = el('button', 'study-card-row' + (known ? ' known' : '') +
+          (i === currentOrig ? ' current' : ''));
+        row.type = 'button';
+        row.title = (known ? 'Known' : 'Still learning') +
+          ' — tap to view this card';
+        var tick = el('span', 'study-known-tick', known ? '✓' : '○');
+        tick.setAttribute('aria-hidden', 'true');
+        var text = el('span', 'study-card-row-text');
+        text.appendChild(el('b', null,
+          firstLine(c.word || c.front) || 'Card ' + (i + 1)));
+        var backText = firstLine(c.meaning || c.back);
+        if (backText) text.appendChild(el('small', 'muted', backText));
+        row.append(tick, text,
+          el('span', 'study-card-state', known ? 'Known' : 'Still learning'));
+        row.onclick = function () {
+          if (unknownOnly && known) unknownOnly = false;
+          var pos = visibleOrder().indexOf(i);
+          cardIdx = pos >= 0 ? pos : 0;
+          flipped = false;
+          render();
+        };
+        list.appendChild(row);
+      });
+      wrap.appendChild(list);
+      return wrap;
+    }
+
+    function markCard(known) {
+      var visible = visibleOrder();
+      var orig = visible[cardIdx];
+      if (orig == null || !cards[orig]) return;
+      if (known) cards[orig].known = true;
+      else delete cards[orig].known;
+      if (opts.setId &&
+          !setFlashcardCardKnown(opts.setId, orig, known) && deps.toast) {
+        deps.toast('Could not save that mark');
+      }
+      flipped = false;
+      /* Move on to the next card. In unknown-only mode a card just
+         marked known drops out, so the next unknown slides into
+         this spot; marking still learning steps past it instead. */
+      var nextVisible = visibleOrder();
+      if (unknownOnly && known) {
+        if (cardIdx > nextVisible.length - 1) {
+          cardIdx = Math.max(0, nextVisible.length - 1);
+        }
+      } else if (cardIdx < nextVisible.length - 1) {
+        cardIdx++;
+      }
+      render();
+    }
+
     function renderCard() {
-      var card = cards[cardIdx];
+      var visible = visibleOrder();
+      if (cardIdx > visible.length - 1) {
+        cardIdx = Math.max(0, visible.length - 1);
+      }
+      stage.appendChild(renderKnownBar());
+      if (!visible.length) {
+        /* Unknown-only with nothing left: every card is known. */
+        var done = el('div', 'ai-quiz-done study-all-known');
+        done.appendChild(el('h4', 'ai-heading', '✓ You know every card!'));
+        done.appendChild(el('p', null,
+          'All ' + cards.length + (cards.length === 1 ? ' card' : ' cards') +
+          ' in this set ' + (cards.length === 1 ? 'is' : 'are') +
+          ' marked known. Nice work — show all cards to review them ' +
+          'again, or reset the marks to start over.'));
+        var showAll = el('button', 'pill-btn solid', 'Show all cards');
+        showAll.type = 'button';
+        showAll.onclick = function () {
+          unknownOnly = false; cardIdx = 0; flipped = false; render();
+        };
+        done.appendChild(showAll);
+        stage.appendChild(done);
+        stage.appendChild(renderCardList(-1));
+        return;
+      }
+      var origIdx = visible[cardIdx];
+      var card = cards[origIdx];
       var flip = el('button', 'ai-flip' + (flipped ? ' flipped' : ''));
       flip.title = 'Click to flip';
       var inner = el('div', 'ai-flip-inner');
@@ -951,6 +1151,10 @@
           'linear-gradient(150deg, ' + opts.color + '40, var(--card))';
         back.style.background =
           'linear-gradient(150deg, ' + opts.color + '59, var(--accent-soft))';
+      }
+      if (card.known === true) {
+        front.appendChild(el('span', 'study-known-badge', '✓ Known'));
+        back.appendChild(el('span', 'study-known-badge', '✓ Known'));
       }
       if (card.word || card.meaning) {
         /* Vocabulary card: front = word + pronunciation,
@@ -982,24 +1186,45 @@
       };
       stage.appendChild(flip);
 
+      var markRow = el('div', 'row-gap ai-actions study-mark-row');
+      var still = el('button', 'pill-btn study-mark-btn study-mark-still' +
+        (card.known === true ? '' : ' selected'), 'Still learning');
+      still.type = 'button';
+      still.setAttribute('aria-pressed',
+        card.known === true ? 'false' : 'true');
+      still.title = 'Keep this card in the unknown pile';
+      still.onclick = function () { markCard(false); };
+      var know = el('button', 'pill-btn study-mark-btn study-mark-know' +
+        (card.known === true ? ' selected' : ''), '✓ Know');
+      know.type = 'button';
+      know.setAttribute('aria-pressed',
+        card.known === true ? 'true' : 'false');
+      know.title = 'Mark this card known';
+      know.onclick = function () { markCard(true); };
+      markRow.append(still, know);
+      stage.appendChild(markRow);
+
       var nav = el('div', 'row-gap ai-actions ai-study-nav');
       var prev = el('button', 'pill-btn', '‹ Prev');
       prev.disabled = cardIdx === 0;
       prev.onclick = function () { cardIdx--; flipped = false; render(); };
-      var counter = el('span', 'muted', (cardIdx + 1) + ' / ' + cards.length);
+      var counter = el('span', 'muted',
+        (cardIdx + 1) + ' / ' + visible.length +
+        (unknownOnly ? ' unknown' : ''));
       var next = el('button', 'pill-btn', 'Next ›');
-      next.disabled = cardIdx >= cards.length - 1;
+      next.disabled = cardIdx >= visible.length - 1;
       next.onclick = function () { cardIdx++; flipped = false; render(); };
       var shuffle = el('button', 'pill-btn', ' Shuffle');
       shuffle.onclick = function () {
-        for (var i = cards.length - 1; i > 0; i--) {
+        for (var i = order.length - 1; i > 0; i--) {
           var j = Math.floor(Math.random() * (i + 1));
-          var tmp = cards[i]; cards[i] = cards[j]; cards[j] = tmp;
+          var tmp = order[i]; order[i] = order[j]; order[j] = tmp;
         }
         cardIdx = 0; flipped = false; render();
       };
       nav.append(prev, counter, next, shuffle);
       stage.appendChild(nav);
+      stage.appendChild(renderCardList(origIdx));
     }
 
     function renderQuiz() {
@@ -1064,7 +1289,10 @@
      Study re-opens the flip cards + quiz. */
   function flashcardSetMeta(set) {
     var parts = [];
-    if (set.cards.length) parts.push(set.cards.length + (set.cards.length === 1 ? ' card' : ' cards'));
+    if (set.cards.length) {
+      parts.push(set.cards.length + (set.cards.length === 1 ? ' card' : ' cards'));
+      parts.push(flashcardKnownCount(set) + '/' + set.cards.length + ' known');
+    }
     if (set.quiz.length) parts.push(set.quiz.length + (set.quiz.length === 1 ? ' quiz question' : ' quiz questions'));
     parts.push(set.source === 'manual' ? 'added by you' :
       (set.scope === 'page' ? 'AI · from one page' : 'AI · whole notebook'));
@@ -1319,8 +1547,32 @@
         if (isNew) titleRow.appendChild(el('span', 'study-new-badge', 'NEW'));
         grow.appendChild(titleRow);
         grow.appendChild(el('small', 'muted', flashcardSetMeta(set)));
+        if (set.cards.length) {
+          var known = flashcardKnownCount(set);
+          var prog = el('span', 'study-set-progress');
+          prog.title = known + ' of ' + set.cards.length + ' cards known';
+          var track = el('span', 'study-known-track');
+          var fill = el('span', 'study-known-fill');
+          fill.style.width =
+            Math.round(known / set.cards.length * 100) + '%';
+          fill.style.background = set.color;
+          track.appendChild(fill);
+          prog.appendChild(track);
+          grow.appendChild(prog);
+        }
         var study = el('button', 'pill-btn solid', 'Study');
         study.onclick = function () { renderSet(set, folderId); };
+        row.append(spine, grow, study);
+        if (set.cards.length &&
+            flashcardKnownCount(set) < set.cards.length) {
+          var studyUnknown = el('button', 'pill-btn', 'Study unknown');
+          studyUnknown.title =
+            'Study only the cards not marked known yet';
+          studyUnknown.onclick = function () {
+            renderSet(set, folderId, true);
+          };
+          row.appendChild(studyUnknown);
+        }
         var del = el('button', 'pill-btn danger', 'Delete');
         del.onclick = function () {
           if (typeof window !== 'undefined' && window.confirm &&
@@ -1329,7 +1581,7 @@
           deps.toast('Flashcard set deleted');
           renderFolder(folderId);
         };
-        row.append(spine, grow, study, del);
+        row.appendChild(del);
         list.appendChild(row);
       });
       modal.body.appendChild(list);
@@ -1594,7 +1846,7 @@
       titleInput.focus();
     }
 
-    function renderSet(set, folderId) {
+    function renderSet(set, folderId, unknownOnly) {
       highlightSetId = null;
       modal.body.innerHTML = '';
       var folder = folderId ? folderById(folderId) : null;
@@ -1604,7 +1856,8 @@
         set.title, flashcardSetMeta(set), set.color));
       var stage = el('div');
       modal.body.appendChild(stage);
-      renderStudy(stage, set.cards.slice(), set.quiz.slice(), { color: set.color });
+      renderStudy(stage, set.cards.slice(), set.quiz.slice(),
+        { color: set.color, setId: set.id, unknownOnly: !!unknownOnly });
     }
     renderFolders();
     return modal;
@@ -2727,6 +2980,9 @@
     listFlashcardSets: listFlashcardSets,
     saveFlashcardSet: saveFlashcardSet,
     deleteFlashcardSet: deleteFlashcardSet,
+    flashcardKnownCount: flashcardKnownCount,
+    setFlashcardCardKnown: setFlashcardCardKnown,
+    resetFlashcardKnown: resetFlashcardKnown,
     listFlashcardFolders: listFlashcardFolders,
     createFlashcardFolder: createFlashcardFolder,
     renameFlashcardFolder: renameFlashcardFolder,
@@ -2746,6 +3002,7 @@
       normalizeFlashcardFolder: normalizeFlashcardFolder,
       parseFlashcardFolders: parseFlashcardFolders,
       normalizeFlashcardColor: normalizeFlashcardColor,
+      flashcardSetMeta: flashcardSetMeta,
       FLASHCARD_STORAGE_KEY: FLASHCARD_STORAGE_KEY,
       layoutMindMap: layoutMindMap,
       renderMindMap: renderMindMap,
