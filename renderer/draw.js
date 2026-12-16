@@ -80,10 +80,21 @@
  * ('text' / 'image' are overlay tools owned by app.js, not this engine;
  *  app.js maps them to 'pen' + pointer-events:none, as in v1.)
  *
- * Pen settings (pen cup on the desk; renderer/pen-settings.js persists
- * them, engine.setPenSettings applies them): smoothness 0..100
- * (stabilization of incoming points), pressure 0..200 (% sensitivity
- * around the 0.5 midpoint, so a mouse is unaffected), minWidth /
+ * Pen input (XP-Pen Deco 640): a hovering pen (pointerType 'pen',
+ * no tip button, pressure 0) only moves the cursor — it never starts
+ * or continues a stroke, erases, or extends a shape/lasso/ruler drag.
+ * Contact is the tip button (buttons & 1) OR any pressure > 0, so a
+ * light touch whose pressure still reads 0 still draws, with a
+ * pressure floor once in contact. Moves consume getCoalescedEvents()
+ * (fallback [event]) and fast movement is interpolated so no samples
+ * are missed between frames. Mouse/trackpad behaviour is unchanged.
+ *
+ * Pen settings (pen cup on the desk, and Pen sensitivity in Settings;
+ * renderer/pen-settings.js persists them, engine.setPenSettings
+ * applies them): smoothness 0..100 (stabilization of incoming points,
+ * low default so ink keeps up with the hand), pressure 0..200
+ * (% pen sensitivity: higher makes a lighter touch lay a fuller line;
+ * the 0.5 midpoint is anchored, so a mouse is unaffected), minWidth /
  * maxWidth as % of the tool size. Defaults reproduce the original
  * widths exactly (pen 0.4..1.0 x size). Pressure is adjusted at
  * capture time and the min/max snapshot is stored on the stroke as
@@ -585,7 +596,7 @@
 
   // ------------------------------------------------------- pen settings
   var DEFAULT_PEN_SETTINGS = {
-    smoothness: 30,   // 0..100 stabilization strength
+    smoothness: 12,   // 0..100 stabilization strength (low = low lag)
     pressure: 100,    // 0..200 % pressure sensitivity
     minWidth: 40,     // % of tool size at zero pressure
     maxWidth: 100     // % of tool size at full pressure
@@ -607,28 +618,115 @@
     if (out.maxWidth <= out.minWidth) out.minWidth = out.maxWidth - 10;
     return out;
   }
-  /* Pressure sensitivity around the 0.5 midpoint: 100% is identity,
-     0% pins every point to 0.5 (uniform width), 200% doubles the
-     swing. A mouse (p = 0.5) is unaffected at any setting. */
+  /* ---- pen contact vs hover -------------------------------------
+     Hover: pointerType 'pen' with no tip button pressed and no
+     pressure — the pen is above the tablet, moving only the cursor.
+     Contact: tip button (buttons & 1) OR pressure > 0. Either signal
+     alone counts, so a light touch that registers the button before
+     any pressure (or pressure before the button bit) still draws.
+     Barrel/eraser buttons alone (buttons 2/32, pressure 0) are hover.
+     Non-pen pointers are never "hover" here: mouse/trackpad/touch
+     handling is unchanged. */
+  var PEN_PRESSURE_FLOOR = 0.12; // lightest contact still lays ink
+  function isPenHover(e) {
+    return !!e && e.pointerType === 'pen' &&
+      !((e.buttons || 0) & 1) &&
+      !(typeof e.pressure === 'number' && e.pressure > 0);
+  }
+  /* A pointerdown is itself a contact signal, so only reject it as
+     hover when it explicitly reports no buttons and no pressure
+     (a spurious hover down); synthetic/legacy downs without a
+     buttons field still start a stroke. */
+  function isPenHoverDown(e) {
+    return !!e && e.pointerType === 'pen' && e.buttons === 0 &&
+      !(typeof e.pressure === 'number' && e.pressure > 0);
+  }
+  /* Raw pressure for a contact event. Pen: floored once in contact,
+     so the lightest touch draws instead of vanishing. Mouse/touch:
+     unchanged (no pressure reads as the 0.5 midpoint). */
+  function contactPressure(e) {
+    var p = e && e.pressure;
+    if (e && e.pointerType === 'pen') {
+      if (typeof p !== 'number' || !(p > 0)) return PEN_PRESSURE_FLOOR;
+      return clamp(Math.max(p, PEN_PRESSURE_FLOOR), 0, 1);
+    }
+    if (typeof p !== 'number' || p <= 0) return 0.5;
+    return clamp(p, 0, 1);
+  }
+  /* Full-rate samples for a move: the tablet reports far faster than
+     animation frames, and the browser coalesces them. Fallback is
+     the event itself. */
+  function coalescedEvents(e) {
+    if (e && typeof e.getCoalescedEvents === 'function') {
+      try {
+        var list = e.getCoalescedEvents();
+        if (list && list.length) return list;
+      } catch (err) { /* fall through to [e] */ }
+    }
+    return [e];
+  }
+  /* Points between prev and point (prev excluded, point included),
+     spaced at most maxStep apart, pressure/time lerped. Fast strokes
+     get real intermediate samples instead of one long jump, so width,
+     grain and beautify see the path the hand actually took. */
+  function interpolatePoints(prev, point, maxStep) {
+    if (!prev) return [point];
+    var dist = Math.hypot(point.x - prev.x, point.y - prev.y);
+    var step = maxStep > 0 ? maxStep : 8;
+    var steps = Math.min(64, Math.max(1, Math.ceil(dist / step)));
+    if (steps === 1) return [point];
+    var out = [];
+    for (var i = 1; i <= steps; i++) {
+      var t = i / steps;
+      var q = {
+        x: prev.x + (point.x - prev.x) * t,
+        y: prev.y + (point.y - prev.y) * t
+      };
+      if (point.p != null) {
+        q.p = prev.p != null ? prev.p + (point.p - prev.p) * t : point.p;
+      }
+      if (point.t != null) {
+        q.t = prev.t != null ? prev.t + (point.t - prev.t) * t : point.t;
+      }
+      out.push(q);
+    }
+    return out;
+  }
+  /* Pen sensitivity curve, anchored at 0 / 0.5 / 1 so a mouse (0.5)
+     is unaffected at any setting. 100% already lifts light pressure
+     (raw 0.12 -> ~0.20); higher sensitivity lifts an even lighter
+     touch further and steepens heavy pressure too, lower
+     sensitivity approaches the raw pressure. 0% pins every point to
+     0.5 (uniform width). */
   function adjustPressure(p, settings) {
     var sens = normalizePenSettings(settings).pressure / 100;
-    return clamp(0.5 + (clamp(p, 0, 1) - 0.5) * sens, 0, 1);
+    if (sens <= 0) return 0.5;
+    p = clamp(p, 0, 1);
+    // Asymmetric: below the midpoint a lower gamma lifts light
+    // pressure; above it a higher gamma steepens heavy pressure.
+    // Raising sensitivity therefore helps both ends.
+    if (p < 0.5) {
+      return 0.5 * Math.pow(p / 0.5, clamp(1.15 - 0.5 * sens, 0.3, 1.15));
+    }
+    return 1 - 0.5 * Math.pow((1 - p) / 0.5, clamp(0.65 + 0.5 * sens, 0.65, 1.65));
   }
   /* Stabilization: exponential smoothing of an incoming point toward
      the previous stored point. Strong for tiny jittery moves, weaker
      as the hand actually travels (distance-aware), so fast strokes
-     still keep up. smoothness 0 returns the raw point unchanged. */
+     still keep up. smoothness 0 returns the raw point unchanged. The
+     default is low (12) and the pull is gentler than before, so ink
+     no longer trails visibly behind the pen tip. */
   function stabilizePoint(prev, raw, settings) {
     var smooth = normalizePenSettings(settings).smoothness / 100;
     if (!prev || smooth <= 0) return { x: raw.x, y: raw.y, p: raw.p };
     var dist = Math.hypot(raw.x - prev.x, raw.y - prev.y);
-    var alpha = clamp(1 - smooth * 0.85 * Math.exp(-dist / 36), 0.12, 1);
+    var alpha = clamp(1 - smooth * 0.7 * Math.exp(-dist / 24), 0.3, 1);
     var out = {
       x: prev.x + (raw.x - prev.x) * alpha,
       y: prev.y + (raw.y - prev.y) * alpha
     };
     if (raw.p != null && prev.p != null) {
-      var pAlpha = clamp(1 - smooth * 0.5, 0.5, 1);
+      var pAlpha = clamp(1 - smooth * 0.35, 0.65, 1);
       out.p = prev.p + (raw.p - prev.p) * pAlpha;
     } else if (raw.p != null) out.p = raw.p;
     return out;
@@ -1910,9 +2008,7 @@
   };
 
   DrawEngine.prototype._pressure = function (e) {
-    var p = e.pressure;
-    if (typeof p !== 'number' || p <= 0) return 0.5;
-    return Math.max(0, Math.min(1, p));
+    return contactPressure(e);
   };
 
   DrawEngine.prototype._maybeProject = function (pos) {
@@ -1924,6 +2020,14 @@
 
   DrawEngine.prototype._onPointerDown = function (e) {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
+    // Hovering pen: cursor only, never starts ink/erase/shape/lasso.
+    if (isPenHoverDown(e)) return;
+    // A fresh contact while a stroke is still open (its pointerup was
+    // lost, e.g. the pen lifted out of range) finishes that stroke
+    // first instead of discarding it or joining across the gap.
+    if (this._drawing && this._current) {
+      this._onPointerUp({ pointerType: e.pointerType, buttons: 0, pressure: 0 });
+    }
     if (typeof e.preventDefault === 'function') e.preventDefault();
     if (!e._fromZoomBox) {
       try { this.canvas.setPointerCapture(e.pointerId); } catch (err) { /* noop */ }
@@ -2018,6 +2122,9 @@
   };
 
   DrawEngine.prototype._appendDrawPoint = function (e) {
+    // Hover never continues a stroke (callers filter too; belt and
+    // braces so no path can append a hover sample).
+    if (isPenHover(e)) return;
     var pts = this._current.points;
     var isPenTool = !!PEN_TOOLS[this._current.tool];
     var raw = this._toPageCoords(e);
@@ -2027,10 +2134,19 @@
     var smoothed = isPenTool
       ? stabilizePoint(pts[pts.length - 1], raw, this.penSettings) : raw;
     var pos = this._maybeProject(smoothed);
-    var point = { x: pos.x, y: pos.y, p: smoothed.p != null ? smoothed.p : raw.p };
+    var target = { x: pos.x, y: pos.y, p: smoothed.p != null ? smoothed.p : raw.p,
+      t: e.timeStamp || Date.now() };
+    // Fast movement: fill the gap with interpolated samples (~8 page
+    // px apart) instead of one long jump, so no ink is missed.
+    var samples = interpolatePoints(pts[pts.length - 1], target, 8);
+    for (var si = 0; si < samples.length; si++) this._pushDrawPoint(samples[si]);
+  };
+
+  DrawEngine.prototype._pushDrawPoint = function (point) {
+    var pts = this._current.points;
     if (this._current.tool === 'inkpen') {
       var prev = pts[pts.length - 1];
-      point.t = e.timeStamp || Date.now();
+      point.t = point.t || Date.now();
       var dist = Math.hypot(point.x - prev.x, point.y - prev.y);
       var dt = Math.max(1, point.t - (prev.t || point.t));
       var target = inkTargetWidth(this._current.size, point.p, dist / dt,
@@ -2039,7 +2155,7 @@
     }
     if (this._current.tool === 'calligraphy') {
       var cPrev = pts[pts.length - 1];
-      point.t = e.timeStamp || Date.now();
+      point.t = point.t || Date.now();
       var cDist = Math.hypot(point.x - cPrev.x, point.y - cPrev.y);
       var cDt = Math.max(1, point.t - (cPrev.t || point.t));
       var cVel = cDist / cDt;
@@ -2053,6 +2169,9 @@
       point.w = Math.max(0.3, (cPrev.w || cTarget) * 0.5 + cTarget * 0.5);
       point.c = calligraphyInkColor(this._current.color,
         this._current._smoothVel, point.p, this._current.nib);
+    }
+    if (this._current.tool !== 'inkpen' && this._current.tool !== 'calligraphy') {
+      delete point.t; // saved pen/pencil/highlighter points stay {x,y,p}
     }
     pts.push(point);
 
@@ -2087,20 +2206,24 @@
   DrawEngine.prototype._onPointerMove = function (e) {
     var pos = this._toPageCoords(e);
 
+    // Hovering pen: cursor only. It never continues ink/erase/shape/
+    // lasso/selection/ruler gestures, and the gesture is left open so
+    // a momentary pressure/button dropout mid-touch does not kill the
+    // stroke — the next contact sample simply resumes it, and a fresh
+    // pointerdown (or pointerup/leave) finishes it cleanly.
+    if (isPenHover(e)) {
+      if (this.tool === 'eraser') this._updateEraserCursor(pos.x, pos.y);
+      return;
+    }
+
     if (this._erasing) {
       // Coalesced samples + capsule sweep between them: a fast drag
       // leaves no unerased gaps.
-      var evts = null;
-      if (typeof e.getCoalescedEvents === 'function') {
-        try { evts = e.getCoalescedEvents(); } catch (err) { evts = null; }
-      }
-      if (evts && evts.length > 1) {
-        for (var ei = 0; ei < evts.length; ei++) {
-          var ep = this._toPageCoords(evts[ei]);
-          this.eraseGestureTo(ep.x, ep.y);
-        }
-      } else {
-        this.eraseGestureTo(pos.x, pos.y);
+      var evts = coalescedEvents(e);
+      for (var ei = 0; ei < evts.length; ei++) {
+        if (isPenHover(evts[ei])) continue;
+        var ep = this._toPageCoords(evts[ei]);
+        this.eraseGestureTo(ep.x, ep.y);
       }
       this._updateEraserCursor(pos.x, pos.y);
       return;
@@ -2112,10 +2235,14 @@
 
     if (this._shapeDrag) {
       var drag = this._shapeDrag;
-      var lastPt = drag.points[drag.points.length - 1];
-      if (Math.hypot(pos.x - lastPt.x, pos.y - lastPt.y) > 1.5) {
-        drag.points.push({ x: pos.x, y: pos.y });
-      }
+      coalescedEvents(e).forEach(function (ce) {
+        if (isPenHover(ce)) return;
+        var cp = this._toPageCoords(ce);
+        var lastPt = drag.points[drag.points.length - 1];
+        if (Math.hypot(cp.x - lastPt.x, cp.y - lastPt.y) > 1.5) {
+          drag.points.push({ x: cp.x, y: cp.y });
+        }
+      }, this);
       if (Math.hypot(pos.x - drag.anchorX, pos.y - drag.anchorY) > SHAPE_HOLD_SLOP) {
         drag.anchorX = pos.x;
         drag.anchorY = pos.y;
@@ -2127,11 +2254,17 @@
     }
 
     if (this._lassoLoop) {
-      var lastLoop = this._lassoLoop[this._lassoLoop.length - 1];
-      if (Math.hypot(pos.x - lastLoop.x, pos.y - lastLoop.y) > 2) {
-        this._lassoLoop.push({ x: pos.x, y: pos.y });
-        this._drawLassoPreview();
-      }
+      var lassoMoved = false;
+      coalescedEvents(e).forEach(function (ce) {
+        if (isPenHover(ce)) return;
+        var cp = this._toPageCoords(ce);
+        var lastLoop = this._lassoLoop[this._lassoLoop.length - 1];
+        if (Math.hypot(cp.x - lastLoop.x, cp.y - lastLoop.y) > 2) {
+          this._lassoLoop.push({ x: cp.x, y: cp.y });
+          lassoMoved = true;
+        }
+      }, this);
+      if (lassoMoved) this._drawLassoPreview();
       return;
     }
 
@@ -2148,16 +2281,11 @@
     }
 
     if (!this._drawing || !this._current) return;
-    // Coalesced events give the tablet's full sample rate for smooth ink.
-    var events = null;
-    if (typeof e.getCoalescedEvents === 'function') {
-      try { events = e.getCoalescedEvents(); } catch (err) { events = null; }
-    }
-    if (events && events.length > 1) {
-      for (var i = 0; i < events.length; i++) this._appendDrawPoint(events[i]);
-    } else {
-      this._appendDrawPoint(e);
-    }
+    // Coalesced events give the tablet's full sample rate for smooth
+    // ink (fallback [event]); hover samples inside the batch are
+    // dropped by _appendDrawPoint.
+    var events = coalescedEvents(e);
+    for (var i = 0; i < events.length; i++) this._appendDrawPoint(events[i]);
   };
 
   DrawEngine.prototype._onPointerUp = function (e) {
@@ -2234,7 +2362,8 @@
     this._current = null;
     // Stabilization lags behind the hand; land the stroke exactly
     // where the pen lifted (raw final point, inside the page only).
-    if (PEN_TOOLS[stroke.tool] && e && typeof e.clientX === 'number') {
+    if (PEN_TOOLS[stroke.tool] && e && typeof e.clientX === 'number' &&
+        !isPenHover(e)) {
       var endPos = this._maybeProject(this._toPageCoords(e));
       var lastPt = stroke.points[stroke.points.length - 1];
       if (lastPt && endPos.x >= -20 && endPos.y >= -20 &&
@@ -2688,6 +2817,7 @@
       var fy = r.height > 0 ? (e.clientY - r.top) / r.height : 0;
       var synth = {
         pointerId: e.pointerId, pointerType: e.pointerType, button: e.button,
+        buttons: e.buttons,
         pressure: e.pressure, timeStamp: e.timeStamp,
         clientX: e.clientX, clientY: e.clientY,
         _fromZoomBox: true,
@@ -2899,6 +3029,12 @@
   };
   DrawEngine.normalizePenSettings = normalizePenSettings;
   DrawEngine.adjustPressure = adjustPressure;
+  DrawEngine.isPenHover = isPenHover;
+  DrawEngine.isPenHoverDown = isPenHoverDown;
+  DrawEngine.contactPressure = contactPressure;
+  DrawEngine.coalescedEvents = coalescedEvents;
+  DrawEngine.interpolatePoints = interpolatePoints;
+  DrawEngine.PEN_PRESSURE_FLOOR = PEN_PRESSURE_FLOOR;
   DrawEngine.stabilizePoint = stabilizePoint;
   DrawEngine.penWidth = penWidth;
   DrawEngine.pencilWidth = pencilWidth;
@@ -2934,6 +3070,12 @@
       penWidth: penWidth,
       normalizePenSettings: normalizePenSettings,
       adjustPressure: adjustPressure,
+      isPenHover: isPenHover,
+      isPenHoverDown: isPenHoverDown,
+      contactPressure: contactPressure,
+      coalescedEvents: coalescedEvents,
+      interpolatePoints: interpolatePoints,
+      PEN_PRESSURE_FLOOR: PEN_PRESSURE_FLOOR,
       stabilizePoint: stabilizePoint,
       DEFAULT_PEN_SETTINGS: DEFAULT_PEN_SETTINGS,
       pencilAlpha: pencilAlpha,
