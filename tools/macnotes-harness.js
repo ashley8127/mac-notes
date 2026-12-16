@@ -2134,9 +2134,20 @@ function roomZonesChecks() {
   });
 
   check('pen settings: pressure curve, min/max width, normalization', () => {
-    assert(draw.adjustPressure(0.25, { pressure: 100 }) === 0.25, '100% must be identity');
+    // Sensitive curve: light pressure is lifted, midpoint anchored.
+    assert(draw.adjustPressure(0.25, { pressure: 100 }) > 0.25,
+      '100% must lift light pressure, got ' + draw.adjustPressure(0.25, { pressure: 100 }));
+    assert(draw.adjustPressure(0.12, { pressure: 100 }) > 0.18,
+      'lightest contact must lay a visible line');
+    assert(draw.adjustPressure(0.12, { pressure: 200 }) >
+           draw.adjustPressure(0.12, { pressure: 100 }),
+      'higher pen sensitivity must lift a light touch further');
+    assert(draw.adjustPressure(0.75, { pressure: 200 }) >
+           draw.adjustPressure(0.75, { pressure: 100 }),
+      'higher pen sensitivity must steepen heavy pressure too');
     assert(draw.adjustPressure(0.5, { pressure: 200 }) === 0.5, 'mouse midpoint must not move');
-    assert(draw.adjustPressure(0.75, { pressure: 200 }) === 1, '200% should saturate at 0.75');
+    assert(draw.adjustPressure(0, { pressure: 200 }) === 0, 'zero pressure stays zero');
+    assert(draw.adjustPressure(1, { pressure: 200 }) === 1, 'full pressure stays full');
     assert(draw.adjustPressure(0.9, { pressure: 0 }) === 0.5, '0% must pin pressure to 0.5');
     assert(draw.penWidth(10, 0, { minWidth: 10, maxWidth: 200 }) === 1, 'min width ignored');
     assert(draw.penWidth(10, 1, { minWidth: 10, maxWidth: 200 }) === 20, 'max width ignored');
@@ -2191,7 +2202,7 @@ function roomZonesChecks() {
     const st = strokes[0];
     assert(st.pen && st.pen.minWidth === 10 && st.pen.maxWidth === 200,
       'min/max snapshot missing on stroke: ' + JSON.stringify(st.pen));
-    assert(st.points[0].p === 1, 'pressure 200% not applied at capture: p=' + st.points[0].p);
+    assert(st.points[0].p > 0.8, 'pressure 200% not applied at capture: p=' + st.points[0].p);
     const mid = st.points[1];
     assert(Math.abs(mid.y - 100) < 2,
       'stabilization did not damp jitter at capture: y=' + mid.y);
@@ -2201,6 +2212,139 @@ function roomZonesChecks() {
     assert(engine._strokeWidth(st, 1) === widthBefore && widthBefore === 6,
       'old stroke width changed with settings: ' + widthBefore);
     return 'capture smoothed + pressure-shaped; snapshot immune to later changes';
+  });
+
+  check('pen input: hover never inks, light contact draws (Deco 640)', () => {
+    // Hover definition: pen, no tip button, no pressure.
+    assert(draw.isPenHover({ pointerType: 'pen', buttons: 0, pressure: 0 }), 'hover not detected');
+    assert(!draw.isPenHover({ pointerType: 'pen', buttons: 1, pressure: 0 }), 'tip button = contact');
+    assert(!draw.isPenHover({ pointerType: 'pen', buttons: 0, pressure: 0.02 }), 'any pressure = contact');
+    assert(draw.isPenHover({ pointerType: 'pen', buttons: 2, pressure: 0 }), 'barrel button alone = hover');
+    assert(!draw.isPenHover({ pointerType: 'mouse', buttons: 0, pressure: 0 }), 'mouse must be unchanged');
+    assert(draw.contactPressure({ pointerType: 'pen', buttons: 1, pressure: 0 }) ===
+      draw.PEN_PRESSURE_FLOOR, 'light contact must get the pressure floor');
+    assert(draw.contactPressure({ pointerType: 'mouse', buttons: 1, pressure: 0 }) === 0.5,
+      'mouse pressure fallback must stay 0.5');
+
+    const ctx = { beginPath() {}, moveTo() {}, lineTo() {}, quadraticCurveTo() {},
+      stroke() {}, clearRect() {}, setTransform() {}, save() {}, restore() {},
+      closePath() {}, ellipse() {}, arc() {}, fill() {}, fillRect() {} };
+    const handlers = {};
+    const canvas = { style: {}, width: 0, height: 0, getContext: () => ctx,
+      addEventListener(name, fn) { handlers[name] = fn; },
+      setPointerCapture() {},
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: 794, height: 1123 }) };
+    const engine = new draw.DrawEngine(canvas, {});
+    engine.setBeautify(false);
+    const hover = (x, y) => ({ clientX: x, clientY: y, pointerType: 'pen',
+      button: -1, buttons: 0, pressure: 0, pointerId: 1, preventDefault() {} });
+    const touch = (x, y, p) => ({ clientX: x, clientY: y, pointerType: 'pen',
+      button: 0, buttons: 1, pressure: p, pointerId: 1, preventDefault() {} });
+    // Hover down + hover moves: no stroke at all.
+    handlers.pointerdown(hover(100, 100));
+    handlers.pointermove(hover(160, 100));
+    handlers.pointermove(hover(220, 100));
+    assert(engine.getStrokes().length === 0 && !engine._current,
+      'hovering pen started ink');
+    // Light touch: button down, pressure still 0 -> draws, floored.
+    handlers.pointerdown(touch(100, 200, 0));
+    handlers.pointermove(touch(140, 200, 0.01));
+    const during = engine._current.points.length;
+    // Hover mid-stroke adds nothing and does not join across the gap.
+    handlers.pointermove(hover(300, 200));
+    handlers.pointermove(hover(400, 200));
+    assert(engine._current.points.length === during,
+      'hover move continued the stroke');
+    assert(engine._current.points.every((q) => q.x < 200),
+      'hover position leaked into the stroke');
+    handlers.pointermove(touch(180, 200, 0.3));
+    handlers.pointerup({ clientX: 180, clientY: 200, pointerType: 'pen',
+      button: 0, buttons: 0, pressure: 0, pointerId: 1, preventDefault() {} });
+    const strokes = engine.getStrokes();
+    assert(strokes.length === 1, 'expected 1 stroke, got ' + strokes.length);
+    assert(strokes[0].points[0].p > 0.15,
+      'light-touch first point too faint: p=' + strokes[0].points[0].p);
+    assert(strokes[0].points.every((q) => q.p > 0.1),
+      'a contact point fell below the visible floor');
+    // Mouse stroke still works exactly as before.
+    const mouse = (x, y) => ({ clientX: x, clientY: y, pointerType: 'mouse',
+      button: 0, buttons: 1, pressure: 0.5, pointerId: 2, preventDefault() {} });
+    handlers.pointerdown(mouse(100, 300));
+    handlers.pointermove(mouse(160, 300));
+    handlers.pointerup(mouse(160, 300));
+    assert(engine.getStrokes().length === 2, 'mouse stroke broke');
+    assert(engine.getStrokes()[1].points.every((q) => q.p === 0.5),
+      'mouse pressure must stay at the 0.5 midpoint');
+    return 'hover=no ink, light touch floored+visible, mouse unchanged';
+  });
+
+  check('pen input: coalesced samples + fast-stroke interpolation', () => {
+    assert(draw.coalescedEvents({}).length === 1, 'coalesced fallback must be [event]');
+    assert(draw.coalescedEvents({ getCoalescedEvents: () => [] }).length === 1,
+      'empty coalesced list must fall back to [event]');
+    const filled = draw.interpolatePoints({ x: 0, y: 0, p: 0.2 },
+      { x: 80, y: 0, p: 0.6 }, 8);
+    assert(filled.length === 10 && filled[9].x === 80,
+      'fast gap not interpolated: ' + filled.length + ' samples');
+
+    const ctx = { beginPath() {}, moveTo() {}, lineTo() {}, quadraticCurveTo() {},
+      stroke() {}, clearRect() {}, setTransform() {}, save() {}, restore() {},
+      closePath() {}, ellipse() {}, arc() {}, fill() {}, fillRect() {} };
+    const handlers = {};
+    const canvas = { style: {}, width: 0, height: 0, getContext: () => ctx,
+      addEventListener(name, fn) { handlers[name] = fn; },
+      setPointerCapture() {},
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: 794, height: 1123 }) };
+    const engine = new draw.DrawEngine(canvas, { penSettings: { smoothness: 0 } });
+    engine.setBeautify(false);
+    const touch = (x, y) => ({ clientX: x, clientY: y, pointerType: 'pen',
+      button: 0, buttons: 1, pressure: 0.4, pointerId: 1, preventDefault() {} });
+    handlers.pointerdown(touch(100, 100));
+    // One frame carrying 4 contact samples + 1 hover sample, ending in
+    // a fast 160px jump: every contact sample lands, hover is dropped,
+    // and the jump is interpolated (no gap wider than ~9px).
+    const batch = [touch(120, 100), touch(140, 100),
+      { clientX: 500, clientY: 500, pointerType: 'pen', button: -1,
+        buttons: 0, pressure: 0, pointerId: 1, preventDefault() {} },
+      touch(300, 100)];
+    const frame = touch(300, 100);
+    frame.getCoalescedEvents = () => batch;
+    handlers.pointermove(frame);
+    handlers.pointerup(touch(300, 100));
+    const pts = engine.getStrokes()[0].points;
+    assert(pts.some((q) => Math.abs(q.x - 120) < 1) &&
+           pts.some((q) => Math.abs(q.x - 140) < 1),
+      'coalesced samples were missed');
+    assert(pts.every((q) => q.x <= 301 && q.y < 200),
+      'hover sample inside coalesced batch inked');
+    let maxGap = 0;
+    for (let i = 1; i < pts.length; i++) {
+      maxGap = Math.max(maxGap, Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y));
+    }
+    assert(maxGap <= 9.5, 'fast stroke left a ' + maxGap.toFixed(1) + 'px gap');
+    return pts.length + ' points, max gap ' + maxGap.toFixed(1) + 'px, hover sample dropped';
+  });
+
+  check('pen input: every ink surface guards hover + Settings slider persists', () => {
+    const appJs = readRepo('renderer/app.js');
+    const drawJs = readRepo('renderer/draw.js');
+    // Notebook + pinboard draw modal share DrawEngine; whiteboard,
+    // scratch and zoom box have their own handlers in app.js.
+    for (const needle of ['penHoverDown(e)', 'penHover(e)', 'coalesced(e)',
+        'contactPressure(', 'pushInkPoint(']) {
+      assert(appJs.includes(needle), 'app.js ink surface missing ' + needle);
+    }
+    assert((appJs.match(/penHover\(e\)/g) || []).length >= 3,
+      'whiteboard/scratch/zoombox must each guard hover moves');
+    assert(drawJs.includes('isPenHover') && drawJs.includes('getCoalescedEvents'),
+      'DrawEngine hover/coalesced handling missing');
+    assert(appJs.includes("penSlider.id = 'settings-pen-sensitivity'") &&
+           appJs.includes('PenSettings.save(next)'),
+      'Settings Pen sensitivity slider must persist via PenSettings');
+    const penSettings = readRepo('renderer/pen-settings.js');
+    assert(penSettings.includes("label: 'Pen sensitivity'"),
+      'pen settings dialog must label the slider Pen sensitivity');
+    return 'notebook/pinboard/whiteboard/scratch/zoom guarded; slider persisted';
   });
 
   check('flashcard sets: save/list/delete persist, corrupt data tolerated', () => {
@@ -2643,7 +2787,7 @@ function roomZonesChecks() {
     vm.runInContext(readRepo('renderer/pen-settings.js'), sandbox,
       { filename: 'renderer/pen-settings.js' });
     const PS = sandbox.window.PenSettings;
-    assert(PS.load().smoothness === 30, 'defaults expected before first save');
+    assert(PS.load().smoothness === 12, 'low-lag smoothness default expected before first save');
     PS.save({ smoothness: 80, pressure: 150, minWidth: 20, maxWidth: 160 });
     const back = PS.load();
     assert(back.smoothness === 80 && back.pressure === 150 &&

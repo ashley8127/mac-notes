@@ -12,7 +12,7 @@
  'use strict';
 
   var STORAGE_KEY = 'macnotes-pen-settings';
-  var FALLBACK_DEFAULTS = { smoothness: 30, pressure: 100, minWidth: 40, maxWidth: 100 };
+  var FALLBACK_DEFAULTS = { smoothness: 12, pressure: 100, minWidth: 40, maxWidth: 100 };
 
   function defaults() {
     var d = (typeof window !== 'undefined' && window.DrawEngine &&
@@ -78,14 +78,14 @@
     {
       key: 'smoothness', label: 'Smoothness (stabilization)',
       min: 0, max: 100, step: 1, unit: '',
-      hint: 'Higher irons out shaky lines; lower follows your hand exactly.',
+      hint: 'Higher irons out shaky lines but trails behind the tip; lower follows your hand exactly with less lag.',
       ends: ['Raw', 'Very smooth'],
     },
     {
-      key: 'pressure', label: 'Pressure sensitivity',
+      key: 'pressure', label: 'Pen sensitivity',
       min: 0, max: 200, step: 5, unit: '%',
-      hint: 'How strongly pressing harder widens the line. 0% = even width; a mouse is unaffected.',
-      ends: ['Even', 'Very sensitive'],
+      hint: 'Higher makes a lighter touch lay a fuller line, so faint strokes are not missed. 0% = even width; a mouse is unaffected. Hovering never draws — only touching the tablet does.',
+      ends: ['Less sensitive', 'Very sensitive'],
     },
     {
       key: 'minWidth', label: 'Minimum width',

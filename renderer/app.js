@@ -112,9 +112,38 @@
   function currentPenSettings() {
     if (!state.penSettings) {
       state.penSettings = window.PenSettings ? window.PenSettings.load()
-        : { smoothness: 30, pressure: 100, minWidth: 40, maxWidth: 100 };
+        : { smoothness: 12, pressure: 100, minWidth: 40, maxWidth: 100 };
     }
     return state.penSettings;
+  }
+  /* Pen contact vs hover, shared by every ink surface that does not go
+     through DrawEngine (whiteboard, scratch, zoom box, pin drag).
+     Hover (pen above the tablet: no tip button, no pressure) only
+     moves the cursor and never starts or continues ink. The maths
+     lives in draw.js; these wrappers keep a safe fallback. */
+  function penHover(e) {
+    return window.DrawEngine ? window.DrawEngine.isPenHover(e)
+      : !!(e && e.pointerType === 'pen' && !(e.buttons & 1) && !(e.pressure > 0));
+  }
+  function penHoverDown(e) {
+    return window.DrawEngine ? window.DrawEngine.isPenHoverDown(e)
+      : !!(e && e.pointerType === 'pen' && e.buttons === 0 && !(e.pressure > 0));
+  }
+  function coalesced(e) {
+    return window.DrawEngine ? window.DrawEngine.coalescedEvents(e) : [e];
+  }
+  function contactPressure(e) {
+    return window.DrawEngine ? window.DrawEngine.contactPressure(e)
+      : (e && e.pressure > 0 ? e.pressure : 0.5);
+  }
+  /* Append a point, interpolating fast movement so no samples are
+     missed between frames. */
+  function pushInkPoint(points, point, maxStep) {
+    const prev = points[points.length - 1];
+    const samples = window.DrawEngine
+      ? window.DrawEngine.interpolatePoints(prev, point, maxStep || 8)
+      : [point];
+    samples.forEach((q) => points.push(q));
   }
   function flashcardSetCount() {
     try {
@@ -1938,6 +1967,7 @@
   }
   function makePinDraggable(node, note, onMoved) {
     node.addEventListener('pointerdown', (e) => {
+      if (penHoverDown(e)) return; // hovering pen only moves the cursor
       if (e.target.closest('.pin-actions') || e.target.closest('button')) return;
       const board = $('pinboard').getBoundingClientRect();
       const startX = e.clientX, startY = e.clientY, ox = note.x || 0, oy = note.y || 0;
@@ -1945,6 +1975,7 @@
       node.classList.add('is-dragging');
       node.style.zIndex = String(++pinZTop);
       const move = (ev) => {
+        if (penHover(ev)) return;
         moved = true;
         note.x = Math.max(0, Math.min(Math.max(0, board.width - node.offsetWidth), ox + ev.clientX - startX));
         note.y = Math.max(0, Math.min(Math.max(0, board.height - node.offsetHeight), oy + ev.clientY - startY));
@@ -2780,6 +2811,8 @@
       drawWhiteboard(); wbMarkDirty();
     }, { passive: false });
     cv.addEventListener('pointerdown', (e) => {
+      if (penHoverDown(e)) return; // hovering pen: cursor only, no ink/pan/text
+      if (wb.drawing) finish(); // lost pointerup: close the old stroke first
       cv.setPointerCapture(e.pointerId);
       const pos = wbToWorld(e);
       if (wb.tool === 'pan' || spaceDown || e.button === 1) {
@@ -2804,31 +2837,43 @@
       wb.drawing = { tool: wb.tool, color: wb.color, size: wb.size,
         points: [{ x: pos.x, y: pos.y,
           p: wb.tool === 'pen' && window.DrawEngine
-            ? window.DrawEngine.adjustPressure(e.pressure > 0 ? e.pressure : 0.5, pen)
-            : (e.pressure > 0 ? e.pressure : 0.5) }] };
+            ? window.DrawEngine.adjustPressure(contactPressure(e), pen)
+            : contactPressure(e) }] };
       if (wb.tool === 'pen') {
         wb.drawing.pen = { minWidth: pen.minWidth, maxWidth: pen.maxWidth };
       }
       drawWhiteboard();
     });
     cv.addEventListener('pointermove', (e) => {
+      if (penHover(e)) return; // hover never pans, erases or continues ink
       if (wb.panning) {
         wb.data.camera.x = wb.panning.camX + e.clientX - wb.panning.startX;
         wb.data.camera.y = wb.panning.camY + e.clientY - wb.panning.startY;
         drawWhiteboard(); return;
       }
-      const pos = wbToWorld(e);
-      if (wb.erasing) { wbEraseAt(pos); return; }
-      if (!wb.drawing) return;
-      if (wb.drawing.tool === 'pen' && window.DrawEngine) {
-        const pen = currentPenSettings();
-        const raw = { x: pos.x, y: pos.y,
-          p: window.DrawEngine.adjustPressure(e.pressure > 0 ? e.pressure : 0.5, pen) };
-        const prev = wb.drawing.points[wb.drawing.points.length - 1];
-        wb.drawing.points.push(window.DrawEngine.stabilizePoint(prev, raw, pen));
-      } else {
-        wb.drawing.points.push({ x: pos.x, y: pos.y, p: e.pressure > 0 ? e.pressure : 0.5 });
+      if (wb.erasing) {
+        coalesced(e).forEach((ce) => { if (!penHover(ce)) wbEraseAt(wbToWorld(ce)); });
+        return;
       }
+      if (!wb.drawing) return;
+      // Full-rate coalesced samples + interpolation: fast strokes and
+      // light touches are not missed.
+      coalesced(e).forEach((ce) => {
+        if (penHover(ce)) return;
+        const pos = wbToWorld(ce);
+        const step = 8 / Math.max(0.15, wb.data.camera.zoom);
+        if (wb.drawing.tool === 'pen' && window.DrawEngine) {
+          const pen = currentPenSettings();
+          const raw = { x: pos.x, y: pos.y,
+            p: window.DrawEngine.adjustPressure(contactPressure(ce), pen) };
+          const prev = wb.drawing.points[wb.drawing.points.length - 1];
+          pushInkPoint(wb.drawing.points,
+            window.DrawEngine.stabilizePoint(prev, raw, pen), step);
+        } else {
+          pushInkPoint(wb.drawing.points,
+            { x: pos.x, y: pos.y, p: contactPressure(ce) }, step);
+        }
+      });
       drawWhiteboard();
     });
     const finish = () => {
@@ -3464,7 +3509,8 @@
     $('btn-toggle-sidebar').onclick = () => setSidebar(!state.sidebar);
     // Clicking/drawing on a sheet makes it the active page.
     ['l', 'r'].forEach((slot) => {
-      slotEls(slot).wrap.addEventListener('pointerdown', () => {
+      slotEls(slot).wrap.addEventListener('pointerdown', (e) => {
+        if (penHoverDown(e)) return;
         if (state.spread) setActivePage(slotIdx(slot));
       }, true);
     });
@@ -3506,10 +3552,12 @@
       return {
         x: (e.clientX - r.left - borderX) / cv.clientWidth * cv.width,
         y: (e.clientY - r.top - borderY) / cv.clientHeight * cv.height,
-        p: e.pressure > 0 ? e.pressure : 0.5,
+        p: contactPressure(e),
       };
     };
     cv.addEventListener('pointerdown', (e) => {
+      if (penHoverDown(e)) return;
+      if (state.scratch.drawing) finish(); // lost pointerup: close old stroke
       cv.setPointerCapture(e.pointerId);
       const at = pos(e);
       if (state.tool === 'eraser') {
@@ -3526,21 +3574,29 @@
       drawScratch();
     });
     cv.addEventListener('pointermove', (e) => {
-      const at = pos(e);
+      if (penHover(e)) return; // hover never erases or continues ink
       if (state.scratch.erasing) {
-        eraseScratchSegment(state.scratch.erasing, at);
-        state.scratch.erasing = at;
+        coalesced(e).forEach((ce) => {
+          if (penHover(ce)) return;
+          const at = pos(ce);
+          eraseScratchSegment(state.scratch.erasing, at);
+          state.scratch.erasing = at;
+        });
         return;
       }
       if (!state.scratch.drawing) return;
-      if (state.scratch.drawing.tool === 'pen' && window.DrawEngine) {
-        const pen = currentPenSettings();
-        at.p = window.DrawEngine.adjustPressure(at.p, pen);
-        const pts = state.scratch.drawing.points;
-        state.scratch.drawing.points.push(window.DrawEngine.stabilizePoint(pts[pts.length - 1], at, pen));
-      } else {
-        state.scratch.drawing.points.push(at);
-      }
+      coalesced(e).forEach((ce) => {
+        if (penHover(ce)) return;
+        const at = pos(ce);
+        if (state.scratch.drawing.tool === 'pen' && window.DrawEngine) {
+          const pen = currentPenSettings();
+          at.p = window.DrawEngine.adjustPressure(at.p, pen);
+          const pts = state.scratch.drawing.points;
+          pushInkPoint(pts, window.DrawEngine.stabilizePoint(pts[pts.length - 1], at, pen), 8);
+        } else {
+          pushInkPoint(state.scratch.drawing.points, at, 8);
+        }
+      });
       drawScratch();
     });
     const finish = () => {
@@ -4827,6 +4883,8 @@
     };
     cv.addEventListener('pointerdown', (e) => {
       const eng = activeEngine(); if (!eng) return;
+      if (penHoverDown(e)) return;
+      if (state.zoombox.drawing) finish(); // lost pointerup: close old stroke
       cv.setPointerCapture(e.pointerId);
       const pos = toPage(e);
       if (state.tool === 'eraser') {
@@ -4838,7 +4896,7 @@
       }
       const tool = ['pen', 'pencil', 'inkpen', 'calligraphy', 'highlighter'].includes(state.tool) ? state.tool : 'pen';
       const pen = currentPenSettings();
-      const p0 = e.pressure > 0 ? e.pressure : 0.5;
+      const p0 = contactPressure(e);
       state.zoombox.drawing = { tool, color: state.color, size: state.size,
         points: [{ x: pos.x, y: pos.y, t: e.timeStamp || Date.now(),
           p: tool === 'pen' && window.DrawEngine ? window.DrawEngine.adjustPressure(p0, pen) : p0 }] };
@@ -4847,22 +4905,34 @@
       drawZoombox();
     });
     cv.addEventListener('pointermove', (e) => {
+      if (penHover(e)) return; // hover never erases or continues ink
       if (state.zoombox.erasing && activeEngine()) {
-        const pos = toPage(e);
-        activeEngine().eraseGestureTo(pos.x, pos.y);
+        coalesced(e).forEach((ce) => {
+          if (penHover(ce)) return;
+          const pos = toPage(ce);
+          activeEngine().eraseGestureTo(pos.x, pos.y);
+        });
         drawZoombox(); return;
       }
       if (!state.zoombox.drawing) return;
-      const pos = toPage(e);
-      const raw = { x: pos.x, y: pos.y, p: e.pressure > 0 ? e.pressure : 0.5 };
-      if (state.zoombox.drawing.tool === 'pen' && window.DrawEngine) {
-        const pen = currentPenSettings();
-        raw.p = window.DrawEngine.adjustPressure(raw.p, pen);
-        const pts = state.zoombox.drawing.points;
-        state.zoombox.drawing.points.push(window.DrawEngine.stabilizePoint(pts[pts.length - 1], raw, pen));
-      } else {
-        state.zoombox.drawing.points.push(raw);
-      }
+      coalesced(e).forEach((ce) => {
+        if (penHover(ce)) return;
+        const pos = toPage(ce);
+        const raw = { x: pos.x, y: pos.y, p: contactPressure(ce) };
+        if (['inkpen', 'calligraphy'].includes(state.zoombox.drawing.tool)) {
+          raw.t = ce.timeStamp || Date.now();
+        }
+        if (state.zoombox.drawing.tool === 'pen' && window.DrawEngine) {
+          const pen = currentPenSettings();
+          raw.p = window.DrawEngine.adjustPressure(raw.p, pen);
+          const pts = state.zoombox.drawing.points;
+          const smoothed = window.DrawEngine.stabilizePoint(pts[pts.length - 1], raw, pen);
+          if (raw.t != null) smoothed.t = raw.t;
+          pushInkPoint(pts, smoothed, 6);
+        } else {
+          pushInkPoint(state.zoombox.drawing.points, raw, 6);
+        }
+      });
       drawZoombox();
     });
     const finish = () => {
@@ -6860,6 +6930,32 @@
     if (window.MacNotesAI) window.MacNotesAI.renderSettingsSection(modal.body);
     if (window.MacNotesStudy) window.MacNotesStudy.renderSettingsSection(modal.body);
     if (window.MacNotesShare) window.MacNotesShare.renderSettingsSection(modal.body);
+
+    // Pen sensitivity: same persisted pen settings as the pen cup
+    // dialog; saves immediately and applies to the notebook engines
+    // (whiteboard/scratch/zoom box read it on every stroke).
+    const penRow = el('div', 'settings-row');
+    const penText = el('div', 'grow');
+    penText.appendChild(el('b', null, 'Pen sensitivity'));
+    penText.appendChild(el('div', 'muted small',
+      'For the Deco 640 pen: higher makes a lighter touch lay a fuller line, so faint strokes are not missed. Hovering the pen never draws — only touching the tablet does. More pen options are in the pen cup on the desk.'));
+    const penSlider = el('input');
+    penSlider.type = 'range';
+    penSlider.id = 'settings-pen-sensitivity';
+    penSlider.min = '0'; penSlider.max = '200'; penSlider.step = '5';
+    penSlider.value = String(currentPenSettings().pressure);
+    penSlider.setAttribute('aria-label', 'Pen sensitivity');
+    penSlider.style.cssText = 'flex:0 0 180px;accent-color:var(--accent)';
+    const penValue = el('span', 'muted small', Math.round(currentPenSettings().pressure) + '%');
+    penSlider.addEventListener('input', () => {
+      const next = { ...currentPenSettings(), pressure: Number(penSlider.value) };
+      state.penSettings = window.PenSettings ? window.PenSettings.save(next) : next;
+      penValue.textContent = Math.round(state.penSettings.pressure) + '%';
+      if (state.engine) state.engine.setPenSettings(state.penSettings);
+      if (state.engineR) state.engineR.setPenSettings(state.penSettings);
+    });
+    penRow.append(penText, penSlider, penValue);
+    modal.body.appendChild(penRow);
 
     const shortcutsHead = field('Deco 640 shortcuts (8 hardware keys) — click a key box, then press a key combo',
       el('div', 'muted small', 'Choose an action for each key; combos apply right away while you draw.'));
