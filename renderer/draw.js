@@ -48,8 +48,10 @@
  *   'shape-arrow'    drag = arrow (tail -> tip, head at the tip)
  *   'shape-star'     drag = five-point star outline in the drag box
  *   'shape-heart'    drag = heart outline in the drag box
- * Freehand shape beautify (opts.beautify / setBeautify(bool), default
- * ON): a pen/pencil/inkpen stroke that recognisably traces a circle,
+ * Shape recognition (opts.beautify / setBeautify(bool), default
+ * OFF so handwriting like "o" and "i" is never auto-corrected): when
+ * the user turns it on, a pen/pencil/inkpen stroke that recognisably
+ * traces a circle,
  * rectangle, triangle, line, arrow, star or heart snaps to the clean
  * shape on release (template matching, see recognizeFreehandShape).
  * Undo once restores the rough freehand stroke, undo again removes it;
@@ -1244,7 +1246,7 @@
     this._rulerDrag = null;
     this._prevPenTool = 'pen';
     this._zoomBox = null; // {rect, scale, el, detach}
-    this._beautify = this.opts.beautify !== false; // freehand -> clean shape
+    this._beautify = this.opts.beautify === true; // shape recognition: opt-in only
 
     this._changeTimer = null;
     this._paintPending = false;
@@ -1314,9 +1316,9 @@
       maxWidth: this.penSettings.maxWidth
     };
   };
-  // Freehand shape beautify toggle (pen/pencil/inkpen strokes that
-  // trace a recognisable shape snap clean on release). Default on;
-  // hosts persist the user's choice and call this on startup/change.
+  // Shape recognition toggle (pen/pencil/inkpen strokes that trace a
+  // recognisable shape snap clean on release). Default OFF; hosts
+  // persist the user's choice and call this on startup/change.
   DrawEngine.prototype.setBeautify = function (on) { this._beautify = !!on; };
   DrawEngine.prototype.isBeautify = function () { return !!this._beautify; };
 
