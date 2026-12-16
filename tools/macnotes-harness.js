@@ -2340,6 +2340,77 @@ function roomZonesChecks() {
     return 'hover=no ink, light touch floored+visible, mouse unchanged';
   });
 
+  check('pen input: barrel/eraser-end down while hovering inks nothing', () => {
+    // Hover-down = pen with buttons reported, no tip bit, no pressure.
+    // Barrel (button 2/buttons 2) and eraser-end (button 5/buttons 32)
+    // pressed above the tablet must not start a stroke (no saved dot).
+    assert(draw.isPenHoverDown({ pointerType: 'pen', button: 2, buttons: 2, pressure: 0 }),
+      'barrel-button down must be hover');
+    assert(draw.isPenHoverDown({ pointerType: 'pen', button: 5, buttons: 32, pressure: 0 }),
+      'eraser-end down must be hover');
+    assert(draw.isPenHoverDown({ pointerType: 'pen', button: -1, buttons: 0, pressure: 0 }),
+      'plain hover down must stay hover');
+    assert(!draw.isPenHoverDown({ pointerType: 'pen', button: 0, buttons: 1, pressure: 0 }),
+      'tip down is contact');
+    assert(!draw.isPenHoverDown({ pointerType: 'pen', button: 2, buttons: 3, pressure: 0 }),
+      'tip+barrel down is contact');
+    assert(!draw.isPenHoverDown({ pointerType: 'pen', button: 2, buttons: 2, pressure: 0.02 }),
+      'any pressure is contact');
+    assert(!draw.isPenHoverDown({ pointerType: 'pen', button: 0, pressure: 0 }),
+      'legacy down without buttons still starts a stroke');
+    assert(!draw.isPenHoverDown({ pointerType: 'mouse', button: 2, buttons: 2, pressure: 0 }),
+      'mouse right-click must be unchanged (not pen hover)');
+
+    const ctx = { beginPath() {}, moveTo() {}, lineTo() {}, quadraticCurveTo() {},
+      stroke() {}, clearRect() {}, setTransform() {}, save() {}, restore() {},
+      closePath() {}, ellipse() {}, arc() {}, fill() {}, fillRect() {} };
+    const handlers = {};
+    const canvas = { style: {}, width: 0, height: 0, getContext: () => ctx,
+      addEventListener(name, fn) { handlers[name] = fn; },
+      setPointerCapture() {},
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: 794, height: 1123 }) };
+    const engine = new draw.DrawEngine(canvas, {});
+    engine.setBeautify(false);
+    const down = (x, y, button, buttons) => ({ clientX: x, clientY: y,
+      pointerType: 'pen', button, buttons, pressure: 0, pointerId: 1,
+      preventDefault() {} });
+    const up = (x, y, button) => ({ clientX: x, clientY: y, pointerType: 'pen',
+      button, buttons: 0, pressure: 0, pointerId: 1, preventDefault() {} });
+    // Barrel down + hover move + release: 0 strokes, no open stroke.
+    handlers.pointerdown(down(100, 100, 2, 2));
+    handlers.pointermove(down(160, 100, -1, 2));
+    handlers.pointerup(up(160, 100, 2));
+    assert(engine.getStrokes().length === 0 && !engine._current,
+      'barrel-button hover down inked a dot');
+    // Eraser-end down + hover move + release: still 0 strokes.
+    handlers.pointerdown(down(100, 200, 5, 32));
+    handlers.pointermove(down(160, 200, -1, 32));
+    handlers.pointerup(up(160, 200, 5));
+    assert(engine.getStrokes().length === 0 && !engine._current,
+      'eraser-end hover down inked a dot');
+    // Mouse right-click: unchanged, still no stroke.
+    handlers.pointerdown({ clientX: 100, clientY: 300, pointerType: 'mouse',
+      button: 2, buttons: 2, pressure: 0.5, pointerId: 2, preventDefault() {} });
+    handlers.pointerup({ clientX: 100, clientY: 300, pointerType: 'mouse',
+      button: 2, buttons: 0, pressure: 0, pointerId: 2, preventDefault() {} });
+    assert(engine.getStrokes().length === 0, 'mouse right-click inked');
+    // Engine not wedged: a real tip touch afterwards draws normally.
+    handlers.pointerdown(down(100, 400, 0, 1));
+    handlers.pointermove({ clientX: 160, clientY: 400, pointerType: 'pen',
+      button: -1, buttons: 1, pressure: 0.3, pointerId: 1, preventDefault() {} });
+    handlers.pointerup(up(160, 400, 0));
+    assert(engine.getStrokes().length === 1, 'tip touch after hover downs broke');
+    // Pin resize handle guards hover on both down and move (app.js).
+    const appJs = readRepo('renderer/app.js');
+    const resizeSrc = appJs.slice(appJs.indexOf('function makePinResizable'),
+      appJs.indexOf('function isPinPicture'));
+    assert(resizeSrc.includes('penHoverDown(e)'),
+      'pin resize pointerdown must guard hover');
+    assert(resizeSrc.includes('penHover(ev)'),
+      'pin resize pointermove must guard hover');
+    return 'barrel+eraser-end hover down = 0 strokes; mouse/tip unchanged; pin resize guarded';
+  });
+
   check('pen input: coalesced samples + fast-stroke interpolation', () => {
     assert(draw.coalescedEvents({}).length === 1, 'coalesced fallback must be [event]');
     assert(draw.coalescedEvents({ getCoalescedEvents: () => [] }).length === 1,

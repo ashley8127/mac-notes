@@ -127,7 +127,8 @@
   }
   function penHoverDown(e) {
     return window.DrawEngine ? window.DrawEngine.isPenHoverDown(e)
-      : !!(e && e.pointerType === 'pen' && e.buttons === 0 && !(e.pressure > 0));
+      : !!(e && e.pointerType === 'pen' && e.buttons != null &&
+          !(e.buttons & 1) && !(e.pressure > 0));
   }
   function coalesced(e) {
     return window.DrawEngine ? window.DrawEngine.coalescedEvents(e) : [e];
@@ -1866,6 +1867,7 @@
       catch (err) { toast('Could not save the note size'); }
     };
     handle.addEventListener('pointerdown', (e) => {
+      if (penHoverDown(e)) return; // hovering pen (barrel/eraser-end) never resizes
       e.stopPropagation();
       e.preventDefault();
       const board = $('pinboard').getBoundingClientRect();
@@ -1878,6 +1880,7 @@
       node.classList.add('is-resizing');
       node.style.zIndex = String(++pinZTop);
       const move = (ev) => {
+        if (penHover(ev)) return; // hover moves never resize
         resized = true;
         note.w = clampPinSize(ow + ev.clientX - startX, PIN_NOTE_MIN_W, maxW);
         note.h = clampPinSize(oh + ev.clientY - startY, PIN_NOTE_MIN_H, maxH);

@@ -636,11 +636,15 @@
       !(typeof e.pressure === 'number' && e.pressure > 0);
   }
   /* A pointerdown is itself a contact signal, so only reject it as
-     hover when it explicitly reports no buttons and no pressure
-     (a spurious hover down); synthetic/legacy downs without a
-     buttons field still start a stroke. */
+     hover when it explicitly reports its buttons and none of them is
+     the tip, with no pressure: barrel-button (buttons 2) or
+     eraser-end (buttons 32) pressed while hovering is still hover,
+     never a dot. Synthetic/legacy downs without a buttons field
+     still start a stroke. Non-pen downs (mouse right-click) are
+     untouched here and handled by their own button checks. */
   function isPenHoverDown(e) {
-    return !!e && e.pointerType === 'pen' && e.buttons === 0 &&
+    return !!e && e.pointerType === 'pen' && e.buttons != null &&
+      !(e.buttons & 1) &&
       !(typeof e.pressure === 'number' && e.pressure > 0);
   }
   /* Raw pressure for a contact event. Pen: floored once in contact,
