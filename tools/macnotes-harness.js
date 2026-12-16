@@ -2626,6 +2626,127 @@ function roomZonesChecks() {
     return '10 sets fit, 11th refused and not stored';
   });
 
+  check('flashcard known marks: persist by card index, reset, old sets', () => {
+    const store = new Map();
+    const sandbox = {
+      console, setTimeout, clearTimeout,
+      localStorage: {
+        getItem: (k) => (store.has(k) ? store.get(k) : null),
+        setItem: (k, v) => store.set(k, String(v)),
+        removeItem: (k) => store.delete(k),
+      },
+    };
+    sandbox.window = sandbox;
+    vm.createContext(sandbox);
+    // A pre-marks set plus junk known values: only literal true counts.
+    store.set('macnotes-flashcard-sets', JSON.stringify([
+      { id: 'old1', title: 'Old', scope: 'notebook', createdAt: 1000,
+        cards: [{ front: 'a', back: '1' },
+                { front: 'b', back: '2', known: 'yes' },
+                { front: 'c', back: '3', known: 1 },
+                { front: 'd', back: '4', known: true }],
+        quiz: [] },
+    ]));
+    vm.runInContext(readRepo('renderer/ai.js'), sandbox, { filename: 'renderer/ai.js' });
+    const ai = sandbox.window.MacNotesAI;
+    const old = ai.listFlashcardSets()[0];
+    assert(ai.flashcardKnownCount(old) === 1 &&
+           old.cards[3].known === true && !('known' in old.cards[1]) &&
+           !('known' in old.cards[2]),
+      'only literal known:true must survive normalization: ' +
+        JSON.stringify(old.cards));
+    assert(ai._internals.flashcardSetMeta(old).includes('1/4 known'),
+      'set meta must show x/y known: ' + ai._internals.flashcardSetMeta(old));
+
+    const saved = ai.saveFlashcardSet({
+      title: 'DSA', scope: 'notebook',
+      cards: [{ front: 'Big-O?', back: 'Growth' },
+              { front: 'Stack?', back: 'LIFO' },
+              { front: 'Queue?', back: 'FIFO' }],
+      quiz: [],
+    });
+    assert(saved && ai.flashcardKnownCount(saved) === 0,
+      'a new set starts with nothing known');
+    const marked = ai.setFlashcardCardKnown(saved.id, 1, true);
+    assert(marked && ai.flashcardKnownCount(marked) === 1,
+      'marking card 1 known failed: ' + JSON.stringify(marked));
+    const reread = ai.listFlashcardSets()
+      .find((s) => s.id === saved.id);
+    assert(reread.cards[1].known === true &&
+           !reread.cards[0].known && !reread.cards[2].known &&
+           store.get('macnotes-flashcard-sets').includes('"known":true'),
+      'mark must persist on the stored card at its index: ' +
+        JSON.stringify(reread.cards));
+    // Re-saving through the existing save path keeps the marks.
+    ai.saveFlashcardSet(reread);
+    assert(ai.flashcardKnownCount(
+      ai.listFlashcardSets().find((s) => s.id === saved.id)) === 1,
+      'saveFlashcardSet must not drop known marks');
+    // Still learning clears just that card.
+    ai.setFlashcardCardKnown(saved.id, 0, true);
+    ai.setFlashcardCardKnown(saved.id, 1, false);
+    const after = ai.listFlashcardSets().find((s) => s.id === saved.id);
+    assert(after.cards[0].known === true && !after.cards[1].known &&
+           ai.flashcardKnownCount(after) === 1,
+      'still-learning must clear only its own card: ' +
+        JSON.stringify(after.cards));
+    // Bad targets refuse instead of writing.
+    assert(ai.setFlashcardCardKnown('no-such-set', 0, true) === null &&
+           ai.setFlashcardCardKnown(saved.id, 99, true) === null &&
+           ai.setFlashcardCardKnown(saved.id, -1, true) === null &&
+           ai.resetFlashcardKnown('no-such-set') === null,
+      'unknown set / out-of-range index must return null');
+    // Marks survive their folder being deleted (sets go loose).
+    const folder = ai.createFlashcardFolder('English');
+    const manual = ai.addManualFlashcardSet({
+      title: 'Topic 1', folderId: folder.id,
+      text: 'apple : fruit\ncat : animal',
+    });
+    assert(manual.set && ai.flashcardKnownCount(manual.set) === 0,
+      'manual set starts unmarked');
+    ai.setFlashcardCardKnown(manual.set.id, 0, true);
+    ai.deleteFlashcardFolder(folder.id);
+    const loose = ai.listFlashcardSets().find((s) => s.id === manual.set.id);
+    assert(loose && loose.folderId === null && loose.cards[0].known === true,
+      'folder delete must keep sets and their marks: ' +
+        JSON.stringify(loose));
+    // Reset clears every mark in the set, and only that set.
+    ai.setFlashcardCardKnown(saved.id, 2, true);
+    const reset = ai.resetFlashcardKnown(saved.id);
+    assert(reset && ai.flashcardKnownCount(reset) === 0 &&
+           ai.listFlashcardSets().find((s) => s.id === saved.id)
+             .cards.every((c) => !c.known) &&
+           ai.flashcardKnownCount(
+             ai.listFlashcardSets().find((s) => s.id === manual.set.id)) === 1,
+      'reset must clear this set only');
+    return 'marks persist by index, junk ignored, folder move + reset safe';
+  });
+
+  check('flashcard known marks: study UI wiring (buttons, filter, list)', () => {
+    const aiJs = readRepo('renderer/ai.js');
+    const css = readRepo('renderer/styles.css');
+    for (const label of ['✓ Know', 'Still learning', 'Study unknown',
+        'Show all cards', 'Reset marks', 'You know every card',
+        'Cards in this set', 'known']) {
+      assert(aiJs.includes(label), 'study UI missing "' + label + '"');
+    }
+    assert(aiJs.includes('setFlashcardCardKnown(opts.setId, orig, known)') &&
+           aiJs.includes('resetFlashcardKnown(opts.setId)') &&
+           aiJs.includes('unknownOnly'),
+      'study view must persist marks and support unknown-only mode');
+    // Shuffle moves saved-order indexes, never the cards, so a mark
+    // can never land on the wrong card after shuffling.
+    assert(aiJs.includes('var tmp = order[i]; order[i] = order[j]') &&
+           !aiJs.includes('var tmp = cards[i]; cards[i] = cards[j]'),
+      'shuffle must reorder indexes, not cards');
+    for (const cls of ['.study-known-bar', '.study-mark-know',
+        '.study-known-tick', '.study-card-row.known',
+        '.study-set-progress']) {
+      assert(css.includes(cls), 'styles missing ' + cls);
+    }
+    return 'Know/Still learning, unknown filter, reset, tick list wired';
+  });
+
   check('pen settings: persistence round-trip via localStorage', () => {
     const store = new Map();
     const sandbox = {
