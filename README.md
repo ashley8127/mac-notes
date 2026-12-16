@@ -83,9 +83,10 @@ folder.
     stay as they were, shown under **Uncategorized**. Subjects can be
     renamed (past sessions follow the new name) or deleted (recorded
     time stays in the stats) right in the timer panel, each with its
-    own colour and an optional weekly goal with a progress bar;
-    tapping a subject starts the timer with it. The subject
-    leaderboard ranks study time by subject only — older per-notebook
+    own colour and a weekly goal you tick as achieved or not achieved
+    (the tick resets each new week; the week's study hours still show
+    beside the subject); tapping a subject starts the timer with it.
+    The subject leaderboard ranks study time by subject only — older per-notebook
     heartbeat time is lumped into **Uncategorized**. Sessions feed
     the stats, completion sends a gentle notification, and the mug
     steams harder while it runs.
@@ -135,7 +136,9 @@ folder.
     overdue highlighting.
   - **Pinboard**: stepped wood-frame pegboard-cork board inside
     the rounded panel (washi corners on text stickies, glossy pins, pretty empty state),
-    draggable sticky papernotes, pin a picture on white polaroid paper
+    draggable sticky papernotes (drag a note's corner to resize it —
+    the text scales with the note and the size is remembered), pin a
+    picture on white polaroid paper
     (pin only, no washi tape on the photo)
     (older yellow picture notes display white too; text stickies keep their
     colours), draw on a papernote (editor overlay reusing the draw engine).

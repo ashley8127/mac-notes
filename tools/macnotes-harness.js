@@ -21,7 +21,8 @@
  *       dimensions (794x1123 CSS px = A4 at 96dpi; printToPDF 'A4')
  *   (i) area eraser: partial erase splits ink/highlighter/shape strokes
  *       (middle gone, ends remain), undo/redo + JSON persistence
- *   (j) pinboard: pinned pictures have no washi tape (pin only), text
+ *   (j) pinboard: corner-drag resize (w/h persist + clamp, text scales),
+ *       pinned pictures have no washi tape (pin only), text
  *       stickies keep theirs (styles.css); no window.prompt anywhere in
  *       the renderer (Electron throws "prompt() is not supported." —
  *       that silently broke "+ Sticky note"), sticky add/edit and
@@ -368,6 +369,46 @@ function organizerChecks() {
         'savePinboard changed text sticky colour');
       return 'picture #ffd43b -> #FFFFFF on read/save; text sticky untouched';
     });
+    check('organizer: pinboard note resize persists + clamps, legacy has no size', () => {
+      const n = org.addPinNote(baseDir, 'resize me', '#ffd166', 10, 20);
+      assert(!('w' in n) && !('h' in n),
+        'new note should start at default size (no w/h): ' + JSON.stringify(n));
+      const big = org.updatePinNote(baseDir, n.id, { w: 300, h: 240 });
+      assert(big.w === 300 && big.h === 240, 'resize not stored: ' + JSON.stringify(big));
+      const stored = org.getPinboard(baseDir).notes.find((x) => x.id === n.id);
+      assert(stored.w === 300 && stored.h === 240,
+        'resized dims did not persist: ' + JSON.stringify(stored));
+      const clamped = org.updatePinNote(baseDir, n.id, { w: 9999, h: 1 });
+      assert(clamped.w === org.PIN_NOTE_MAX_W && clamped.h === org.PIN_NOTE_MIN_H,
+        'dims not clamped: ' + JSON.stringify(clamped));
+      const clamped2 = org.updatePinNote(baseDir, n.id, { w: 1, h: 9999 });
+      assert(clamped2.w === org.PIN_NOTE_MIN_W && clamped2.h === org.PIN_NOTE_MAX_H,
+        'dims not clamped (other way): ' + JSON.stringify(clamped2));
+      // Move/edit still work on a resized note and keep its size.
+      const moved = org.updatePinNote(baseDir, n.id, { x: 50, y: 60, text: 'still here' });
+      assert(moved.x === 50 && moved.text === 'still here' &&
+        moved.w === org.PIN_NOTE_MIN_W && moved.h === org.PIN_NOTE_MAX_H,
+        'move/edit lost size: ' + JSON.stringify(moved));
+      // Whole-board save round-trips dims and clamps corrupt ones.
+      const saved = org.savePinboard(baseDir, { notes: [
+        { id: 'sized', text: 'a', color: '#fff', x: 0, y: 0, w: 250, h: 200,
+          createdAt: '2026-12-12T00:00:00.000Z' },
+        { id: 'corrupt', text: 'b', color: '#fff', x: 0, y: 0, w: null, h: -5,
+          createdAt: '2026-12-12T00:00:00.000Z' },
+        { id: 'legacy', text: 'c', color: '#fff', x: 0, y: 0,
+          createdAt: '2026-12-12T00:00:00.000Z' },
+      ] });
+      const sized = saved.notes.find((x) => x.id === 'sized');
+      const corrupt = saved.notes.find((x) => x.id === 'corrupt');
+      const legacy = saved.notes.find((x) => x.id === 'legacy');
+      assert(sized.w === 250 && sized.h === 200, 'savePinboard lost dims');
+      assert(!('w' in corrupt) && corrupt.h === org.PIN_NOTE_MIN_H,
+        'corrupt dims not cleaned: ' + JSON.stringify(corrupt));
+      assert(!('w' in legacy) && !('h' in legacy),
+        'legacy note gained dims: ' + JSON.stringify(legacy));
+      return 'w/h persist, clamp ' + org.PIN_NOTE_MIN_W + '-' + org.PIN_NOTE_MAX_W +
+        ' x ' + org.PIN_NOTE_MIN_H + '-' + org.PIN_NOTE_MAX_H + ', legacy untouched';
+    });
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -603,6 +644,27 @@ function pinboardChecks() {
     const addPin = /\$\('btn-add-pin'\)\.onclick[\s\S]{0,400}?textPromptModal/.test(app);
     assert(addPin, '"+ Sticky note" handler does not open textPromptModal');
     return calls + ' textPromptModal call sites; + Sticky note opens the modal';
+  });
+  check('pinboard: corner-drag resize handle, text scales with note', () => {
+    const app = fs.readFileSync(path.join(repoRoot, 'renderer', 'app.js'), 'utf8');
+    for (const needle of ['makePinResizable', 'pin-resize-handle', 'applyPinNoteSize',
+      'PIN_NOTE_MIN_W', 'PIN_NOTE_MAX_W', 'PIN_NOTE_MIN_H', 'PIN_NOTE_MAX_H',
+      'Drag to resize this note']) {
+      assert(app.includes(needle), 'resize wiring missing: ' + needle);
+    }
+    // Font size derives from note width (text scales with the note).
+    assert(/node\.style\.fontSize[\s\S]{0,160}PIN_NOTE_DEFAULT_W/.test(app),
+      'pin text does not scale with note width');
+    // Resize persists through updatePinNote and drag-move ignores the handle.
+    assert(app.includes('Organizer.updatePinNote(note.id, { w: note.w, h: note.h })'),
+      'resize does not persist w/h');
+    assert(app.includes("closest('.pin-resize-handle')"),
+      'drag-move does not ignore the resize handle');
+    assert(/\.pin-resize-handle\{[^}]*cursor:nwse-resize/.test(css),
+      'resize handle CSS missing');
+    assert(/\.pin-note \.pin-text\{[^}]*max-height:100%/.test(css),
+      'pin text must fill the resized note (max-height:100%)');
+    return 'handle + scaled text + persisted w/h wired';
   });
   check('pinboard: text sticky has NO washi tape, pin only (owner 0.6.1)', () => {
     assert(/\.pin-note::after\{content:none/.test(css),
@@ -2867,7 +2929,8 @@ function coffeeChecks() {
         const migrated = org.getStudyPrefs(tmp3);
         assert(migrated.subjects.length === 2 &&
           migrated.subjects.every((x) => /^#[0-9A-F]{6}$/.test(x.color) &&
-            x.weeklyGoalHours === 0),
+            x.weeklyGoalAchieved === false && x.weeklyGoalWeekKey === '' &&
+            !('weeklyGoalHours' in x)),
           'categories did not migrate to subjects: ' + JSON.stringify(migrated));
         const renamed = org.renameStudyCategory(tmp3, 'DSA', 'Algorithms');
         assert(renamed.renamedSessions === 2 &&
@@ -2878,15 +2941,19 @@ function coffeeChecks() {
         let threw = false;
         try { org.renameStudyCategory(tmp3, 'OOP', 'algorithms'); } catch { threw = true; }
         assert(threw, 'case-insensitive duplicate rename must be blocked');
+        const thisWeek = org.studyWeekKey(new Date());
         const updated = org.updateStudySubject(tmp3, 'Algorithms',
-          { color: '#112233', weeklyGoalHours: 5 });
+          { color: '#112233', weeklyGoalAchieved: true,
+            weeklyGoalWeekKey: thisWeek });
         const algo = updated.prefs.subjects.find((x) => x.name === 'Algorithms');
-        assert(algo.color === '#112233' && algo.weeklyGoalHours === 5,
-          'colour/goal not persisted: ' + JSON.stringify(algo));
+        assert(algo.color === '#112233' && algo.weeklyGoalAchieved === true &&
+          algo.weeklyGoalWeekKey === thisWeek,
+          'colour/goal tick not persisted: ' + JSON.stringify(algo));
         const stats = org.getStudyStats(tmp3, new Date(2026, 11, 14, 12, 0));
         const row = stats.byCategory.find((r) => r.category === 'Algorithms');
         assert(row && row.studySeconds === 2400 && row.weekSeconds === 2400 &&
-          row.color === '#112233' && row.weeklyGoalHours === 5,
+          row.color === '#112233' && row.weeklyGoalAchieved === true &&
+          row.weeklyGoalWeekKey === thisWeek,
           'stats row colour/goal/week wrong: ' + JSON.stringify(row));
         // Delete the selected subject: picker drops it, selection falls
         // back to Uncategorized, recorded time stays in stats.
@@ -2902,9 +2969,76 @@ function coffeeChecks() {
           after.studySecondsTotal === 2400,
           'deleted subject time must stay in stats, out of picker: ' +
             JSON.stringify(after.byCategory));
-        return 'migrate ok; rename 2 sessions; dup blocked; colour+goal; delete keeps 40m';
+        return 'migrate ok; rename 2 sessions; dup blocked; colour+goal tick; delete keeps 40m';
       } finally {
         fs.rmSync(tmp3, { recursive: true, force: true });
+      }
+    });
+    check('subjects: weekly goal tick auto-resets, legacy target hours dropped', () => {
+      const tmp4 = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-weekgoal-'));
+      try {
+        const thisWeek = org.studyWeekKey(new Date());
+        const lastWeekDate = new Date();
+        lastWeekDate.setDate(lastWeekDate.getDate() - 7);
+        const lastWeek = org.studyWeekKey(lastWeekDate);
+        assert(lastWeek !== thisWeek, 'week keys must differ a week apart');
+        // Monday boundary: Sunday belongs to the week that started the
+        // Monday before; the next day starts a new week.
+        const monday = new Date(thisWeek + 'T12:00:00');
+        assert(monday.getDay() === 1, 'week key is not a Monday: ' + thisWeek);
+        const sunday = new Date(monday); sunday.setDate(sunday.getDate() + 6);
+        assert(org.studyWeekKey(sunday) === thisWeek,
+          'Sunday must share the Monday week key');
+        const nextMonday = new Date(monday); nextMonday.setDate(nextMonday.getDate() + 7);
+        assert(org.studyWeekKey(nextMonday) !== thisWeek,
+          'next Monday must start a new week');
+        // Pre-1.2 data: numeric target + a tick from last week.
+        fs.writeFileSync(path.join(tmp4, 'study.json'), JSON.stringify({
+          sessions: [],
+          prefs: { category: 'DSA', categories: ['DSA', 'OOP'], subjects: [
+            { name: 'DSA', color: '#F4A7C3', weeklyGoalHours: 5,
+              weeklyGoalAchieved: true, weeklyGoalWeekKey: lastWeek },
+            { name: 'OOP', color: '#A8D8C8', weeklyGoalHours: 3 },
+          ] },
+        }));
+        const migrated = org.getStudyPrefs(tmp4);
+        const dsa = migrated.subjects.find((x) => x.name === 'DSA');
+        assert(dsa.weeklyGoalAchieved === false && dsa.weeklyGoalWeekKey === '' &&
+          !('weeklyGoalHours' in dsa),
+          'last-week tick must auto-reset, target dropped: ' + JSON.stringify(dsa));
+        // Tick this week (no week key sent: backend stamps current Monday).
+        const ticked = org.updateStudySubject(tmp4, 'DSA',
+          { weeklyGoalAchieved: true });
+        const dsa2 = ticked.prefs.subjects.find((x) => x.name === 'DSA');
+        assert(dsa2.weeklyGoalAchieved === true &&
+          dsa2.weeklyGoalWeekKey === thisWeek,
+          'tick not stamped with current week: ' + JSON.stringify(dsa2));
+        // It survives a prefs round-trip within the same week...
+        const saved = org.saveStudyPrefs(tmp4, ticked.prefs);
+        assert(saved.subjects.find((x) => x.name === 'DSA').weeklyGoalAchieved === true,
+          'tick lost on prefs save within the week');
+        // ...rename keeps it, untick clears it.
+        const renamed = org.renameStudyCategory(tmp4, 'DSA', 'Algorithms');
+        assert(renamed.prefs.subjects.find((x) => x.name === 'Algorithms')
+          .weeklyGoalAchieved === true, 'rename lost the goal tick');
+        const unticked = org.updateStudySubject(tmp4, 'Algorithms',
+          { weeklyGoalAchieved: false, weeklyGoalWeekKey: thisWeek });
+        assert(unticked.prefs.subjects.find((x) => x.name === 'Algorithms')
+          .weeklyGoalAchieved === false, 'untick did not clear the goal');
+        // A tick stamped with a stale week is dropped, never stored.
+        const stale = org.updateStudySubject(tmp4, 'OOP',
+          { weeklyGoalAchieved: true, weeklyGoalWeekKey: lastWeek });
+        assert(stale.prefs.subjects.find((x) => x.name === 'OOP')
+          .weeklyGoalAchieved === false, 'stale-week tick was stored');
+        // Old clients sending the numeric target: ignored, harmless.
+        const legacy = org.updateStudySubject(tmp4, 'OOP',
+          { weeklyGoalHours: 9 });
+        const oop = legacy.prefs.subjects.find((x) => x.name === 'OOP');
+        assert(!('weeklyGoalHours' in oop) && oop.weeklyGoalAchieved === false,
+          'legacy target not dropped: ' + JSON.stringify(oop));
+        return 'tick stamps Monday ' + thisWeek + ', resets next week, target dropped';
+      } finally {
+        fs.rmSync(tmp4, { recursive: true, force: true });
       }
     });
     check('readme: no CollaNote mention, no public music playlist', () => {
@@ -2963,10 +3097,14 @@ function coffeeChecks() {
         'hand-picked category wiring missing');
       for (const needle of ['renderSubjectList', 'startTimerForSubject',
         'renameStudyCategory', 'deleteStudyCategory', 'updateStudySubject',
-        'subject-goal-bar']) {
+        'subject-goal-tick', 'subject-week', 'currentWeekKey',
+        'Goal achieved', 'Goal not achieved', 'this week']) {
         assert(appJs.includes(needle) || css.includes(needle),
           'subject management wiring missing: ' + needle);
       }
+      assert(!appJs.includes('weeklyGoalHours') && !appJs.includes('Goal h') &&
+        !css.includes('subject-goal-bar') && !css.includes('subject-goal-input'),
+        'numeric weekly target UI must be gone');
       assert(css.includes('.subject-name{font-weight:400}'),
         'subject names must be regular weight (400)');
       assert(css.includes('.timer-category select{') &&

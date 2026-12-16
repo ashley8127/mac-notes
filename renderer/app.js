@@ -1130,9 +1130,13 @@
     renderSubjectList();
   }
 
-  /* Subjects (1.1): per-subject colour + weekly goal, rename/delete
+  /* Subjects: per-subject colour + weekly goal tick, rename/delete
      right in the timer panel. Tapping a subject starts the timer
-     with it immediately. Names render at regular weight. */
+     with it immediately. Names render at regular weight. The weekly
+     goal (1.2) is a manual achieved / not-achieved tick stamped with
+     the Monday of its week (Mon-Sun, same week as the stats); a tick
+     from an earlier week reads as not achieved, so it auto-resets
+     each new week. Weekly study hours still show beside the subject. */
   const SUBJECT_COLORS = [
     '#F4A7C3', '#A8D8C8', '#B7C9F2', '#F7D6A0',
     '#D3B8E8', '#F2B8A0', '#9FD8D2', '#F6E3A1',
@@ -1153,7 +1157,8 @@
     if (Array.isArray(p.subjects) && p.subjects.length) return p.subjects.map((x) =>
       ({ ...x, color: migrateSubjectColor(x.color) }));
     return (Array.isArray(p.categories) ? p.categories : []).map((name, i) => ({
-      name, color: SUBJECT_COLORS[i % SUBJECT_COLORS.length], weeklyGoalHours: 0,
+      name, color: SUBJECT_COLORS[i % SUBJECT_COLORS.length],
+      weeklyGoalAchieved: false, weeklyGoalWeekKey: '',
     }));
   }
   function subjectColor(name) {
@@ -1170,22 +1175,25 @@
       String(name || '').toLowerCase());
     return row ? (Number(row.weekSeconds) || 0) : 0;
   }
-  function goalProgressEl(subj) {
-    const wrap = el('span', 'subject-goal');
-    const goalSec = (Number(subj.weeklyGoalHours) || 0) * 3600;
-    if (!goalSec) {
-      wrap.appendChild(el('span', 'muted small', 'No weekly goal'));
-      return wrap;
-    }
-    const weekSec = subjectWeekSeconds(subj.name);
-    const pct = Math.min(100, Math.round((weekSec / goalSec) * 100));
-    const bar = el('span', 'subject-goal-bar');
-    const fill = el('span', 'subject-goal-fill');
-    fill.style.width = pct + '%';
-    fill.style.background = subj.color || 'var(--accent)';
-    bar.appendChild(fill);
-    wrap.append(bar, el('span', 'muted small',
-      fmtDuration(weekSec) + ' / ' + subj.weeklyGoalHours + ' h'));
+  /* Local Monday (YYYY-MM-DD) of the current Mon-Sun week — the same
+     week boundary getStudyStats uses for weekSeconds. */
+  function currentWeekKey(now) {
+    const at = now instanceof Date ? now : new Date();
+    const monday = new Date(at.getFullYear(), at.getMonth(),
+      at.getDate() - ((at.getDay() + 6) % 7));
+    return monday.getFullYear() + '-' + pad(monday.getMonth() + 1) +
+      '-' + pad(monday.getDate());
+  }
+  function subjectGoalAchieved(subj) {
+    return !!(subj && subj.weeklyGoalAchieved &&
+      subj.weeklyGoalWeekKey === currentWeekKey());
+  }
+  /* Weekly study hours beside the subject (reference only — the goal
+     itself is the manual tick, not an hours target). */
+  function subjectWeekEl(subj) {
+    const wrap = el('span', 'subject-week');
+    wrap.appendChild(el('span', 'muted small',
+      fmtDuration(subjectWeekSeconds(subj.name)) + ' this week'));
     return wrap;
   }
   async function startTimerForSubject(name) {
@@ -1259,21 +1267,30 @@
       const main = el('button', 'subject-main');
       main.type = 'button';
       main.title = 'Start timer — ' + subj.name;
-      main.append(el('span', 'subject-name', subj.name), goalProgressEl(subj));
+      main.append(el('span', 'subject-name', subj.name), subjectWeekEl(subj));
       main.onclick = () => startTimerForSubject(subj.name);
-      const goalInput = el('input', 'subject-goal-input');
-      goalInput.type = 'number'; goalInput.min = '0'; goalInput.max = '168';
-      goalInput.step = '0.5';
-      goalInput.value = subj.weeklyGoalHours || '';
-      goalInput.placeholder = 'Goal h';
-      goalInput.title = 'Weekly goal (hours) for ' + subj.name;
-      goalInput.setAttribute('aria-label', 'Weekly goal hours for ' + subj.name);
-      goalInput.onchange = async () => {
+      /* Weekly goal tick: tick when achieved, untick for not achieved.
+         Stamped with this week's Monday; next week it starts unticked. */
+      const goalTick = el('label', 'subject-goal-tick' +
+        (subjectGoalAchieved(subj) ? ' achieved' : ''));
+      const goalBox = el('input');
+      goalBox.type = 'checkbox';
+      goalBox.checked = subjectGoalAchieved(subj);
+      goalBox.title = 'Weekly goal for ' + subj.name +
+        ' — tick when achieved; it resets next week';
+      goalBox.setAttribute('aria-label',
+        'Weekly goal achieved for ' + subj.name);
+      goalTick.append(goalBox, el('span', null,
+        goalBox.checked ? 'Achieved' : 'Not achieved'));
+      goalBox.onchange = async () => {
+        const achieved = goalBox.checked;
         try {
           const res = await Organizer.updateStudySubject(subj.name,
-            { weeklyGoalHours: Number(goalInput.value) || 0 });
+            { weeklyGoalAchieved: achieved,
+              weeklyGoalWeekKey: currentWeekKey() });
           if (res && res.prefs) state.studyPrefs = res.prefs;
-          toast('Weekly goal saved — ' + subj.name);
+          toast(achieved ? 'Weekly goal achieved — ' + subj.name
+            : 'Weekly goal not achieved — ' + subj.name);
         } catch (e) { toast(e.message); }
         renderCategoryOptions();
         if (!$('zone-coffee').classList.contains('hidden')) refreshCoffeeStats();
@@ -1327,7 +1344,7 @@
         renderCategoryOptions();
         if (!$('zone-coffee').classList.contains('hidden')) refreshCoffeeStats();
       };
-      li.append(dotBtn, main, goalInput, renameBtn, deleteBtn);
+      li.append(dotBtn, main, goalTick, renameBtn, deleteBtn);
       list.appendChild(li);
     });
   }
@@ -1389,7 +1406,7 @@
       const subjects = studySubjects().slice();
       subjects.push({ name,
         color: SUBJECT_COLORS[subjects.length % SUBJECT_COLORS.length],
-        weeklyGoalHours: 0 });
+        weeklyGoalAchieved: false, weeklyGoalWeekKey: '' });
       state.studyPrefs.subjects = subjects;
       state.studyPrefs.category = name;
       $('timer-category-new').value = '';
@@ -1704,9 +1721,10 @@
         li.appendChild(dot);
         li.appendChild(el('span', 'subject-name', row.category || 'Uncategorized'));
         li.appendChild(el('span', null, fmtDuration(row.studySeconds)));
-        if (row.weeklyGoalHours) {
-          li.appendChild(goalProgressEl({ name: row.category,
-            color: row.color, weeklyGoalHours: row.weeklyGoalHours }));
+        if (row.weeklyGoalAchieved != null) {
+          li.appendChild(el('span', 'muted small subject-goal-state',
+            subjectGoalAchieved(row) ? '✓ Goal achieved'
+              : '○ Goal not achieved'));
         }
         li.appendChild(el('span', 's-when',
           row.sessions + (row.sessions === 1 ? ' session' : ' sessions')));
@@ -1772,6 +1790,85 @@
 
   /* ---------------- pinboard ---------------- */
   let pinZTop = 2;
+  /* Resizable notes (1.2): drag the bottom-right corner handle.
+     w/h persist on the note (pinboard.json); notes never resized have
+     no w/h and keep the default CSS size. Text scales with the width.
+     Keep the clamps in sync with main/organizer.js. */
+  const PIN_NOTE_MIN_W = 110, PIN_NOTE_MAX_W = 420;
+  const PIN_NOTE_MIN_H = 90, PIN_NOTE_MAX_H = 380;
+  const PIN_NOTE_DEFAULT_W = 176;
+  function clampPinSize(value, min, max) {
+    return Math.max(min, Math.min(Math.max(min, max), Math.round(value)));
+  }
+  function applyPinNoteSize(node, note) {
+    const w = Number(note && note.w), h = Number(note && note.h);
+    if (isFinite(w) && w > 0) {
+      node.style.width = clampPinSize(w, PIN_NOTE_MIN_W, PIN_NOTE_MAX_W) + 'px';
+      /* Text scales with the note: 13.5px at the default 176px wide. */
+      node.style.fontSize =
+        (13.5 * clampPinSize(w, PIN_NOTE_MIN_W, PIN_NOTE_MAX_W) /
+          PIN_NOTE_DEFAULT_W).toFixed(1) + 'px';
+    }
+    if (isFinite(h) && h > 0) {
+      node.style.height = clampPinSize(h, PIN_NOTE_MIN_H, PIN_NOTE_MAX_H) + 'px';
+    }
+  }
+  function makePinResizable(node, note) {
+    const handle = el('div', 'pin-resize-handle');
+    handle.title = 'Drag to resize this note';
+    handle.setAttribute('aria-label', 'Resize note — drag the corner, or focus and use arrow keys');
+    handle.tabIndex = 0;
+    handle.addEventListener('dblclick', (e) => e.stopPropagation());
+    const persist = async () => {
+      try { await Organizer.updatePinNote(note.id, { w: note.w, h: note.h }); }
+      catch (err) { toast('Could not save the note size'); }
+    };
+    handle.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      e.preventDefault();
+      const board = $('pinboard').getBoundingClientRect();
+      const startX = e.clientX, startY = e.clientY;
+      const ow = node.offsetWidth, oh = node.offsetHeight;
+      /* Never grow past the board edge or the sane max. */
+      const maxW = Math.min(PIN_NOTE_MAX_W, board.width - (note.x || 0) - 4);
+      const maxH = Math.min(PIN_NOTE_MAX_H, board.height - (note.y || 0) - 4);
+      let resized = false;
+      node.classList.add('is-resizing');
+      node.style.zIndex = String(++pinZTop);
+      const move = (ev) => {
+        resized = true;
+        note.w = clampPinSize(ow + ev.clientX - startX, PIN_NOTE_MIN_W, maxW);
+        note.h = clampPinSize(oh + ev.clientY - startY, PIN_NOTE_MIN_H, maxH);
+        applyPinNoteSize(node, note);
+      };
+      const up = async () => {
+        node.classList.remove('is-resizing');
+        window.removeEventListener('pointermove', move);
+        window.removeEventListener('pointerup', up);
+        if (resized) await persist();
+      };
+      window.addEventListener('pointermove', move);
+      window.addEventListener('pointerup', up);
+    });
+    handle.addEventListener('keydown', async (e) => {
+      const step = e.shiftKey ? 24 : 10;
+      let dw = 0, dh = 0;
+      if (e.key === 'ArrowRight') dw = step;
+      else if (e.key === 'ArrowLeft') dw = -step;
+      else if (e.key === 'ArrowDown') dh = step;
+      else if (e.key === 'ArrowUp') dh = -step;
+      else return;
+      e.preventDefault();
+      e.stopPropagation();
+      note.w = clampPinSize((Number(note.w) || node.offsetWidth) + dw,
+        PIN_NOTE_MIN_W, PIN_NOTE_MAX_W);
+      note.h = clampPinSize((Number(note.h) || node.offsetHeight) + dh,
+        PIN_NOTE_MIN_H, PIN_NOTE_MAX_H);
+      applyPinNoteSize(node, note);
+      await persist();
+    });
+    node.appendChild(handle);
+  }
   function isPinPicture(note) { return !!(note && note.image && note.image.dataUrl); }
   function pinPaperColor(note, idx) {
     if (isPinPicture(note)) return PIN_PICTURE_COLOR;
@@ -1895,13 +1992,14 @@
       var pinIc = el('div', 'pin-empty-pin'); pinIc.innerHTML = window.MNIcon('pin'); empty.appendChild(pinIc);
       empty.appendChild(el('div', 'pin-empty-title', 'Pin something lovely'));
       empty.appendChild(el('div', 'pin-empty-sub',
-       'Add a sticky note or pin a picture — drag notes around the board,  to draw on one.'));
+       'Add a sticky note or pin a picture — drag notes around the board, drag a corner to resize, double-click to edit.'));
       board.appendChild(empty);
     }
     state.pinNotes.forEach((note, idx) => {
       const picture = isPinPicture(note);
       const n = el('div', 'pin-note ' + (picture ? 'pin-note-picture' : 'pin-note-text'));
       n.style.left = (note.x || 0) + 'px'; n.style.top = (note.y || 0) + 'px';
+      applyPinNoteSize(n, note);
       n.style.backgroundColor = pinPaperColor(note, idx);
       n.style.setProperty('--pin-rot', (((idx * 37) % 5) - 2) + 'deg');
       if (picture) {
@@ -1932,13 +2030,15 @@
         await Organizer.updatePinNote(note.id, { text: text.trim() }); await refreshPinboard();
       });
       makePinDraggable(n, note);
+      makePinResizable(n, note);
       board.appendChild(n);
     });
     (state.goals || []).forEach((goal, idx) => board.appendChild(goalCard(goal, idx)));
   }
   function makePinDraggable(node, note, onMoved) {
     node.addEventListener('pointerdown', (e) => {
-      if (e.target.closest('.pin-actions') || e.target.closest('button')) return;
+      if (e.target.closest('.pin-actions') || e.target.closest('button') ||
+          e.target.closest('.pin-resize-handle')) return;
       const board = $('pinboard').getBoundingClientRect();
       const startX = e.clientX, startY = e.clientY, ox = note.x || 0, oy = note.y || 0;
       let moved = false;
@@ -2029,7 +2129,7 @@
       const text = await textPromptModal({
         title: 'New sticky note', label: 'Note text', multiline: true,
         okLabel: 'Pin it ', placeholder: 'Write on the sticky note…',
-        sub: 'It lands on the corkboard — drag it anywhere,  to draw on it.',
+        sub: 'It lands on the corkboard — drag it anywhere, drag a corner to resize it.',
       });
       if (text == null || !text.trim()) return;
       const i = state.pinNotes.length;

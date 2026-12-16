@@ -5,7 +5,8 @@
      calendar/events.json        [{id, title, date, start, end, createdAt}]
      whiteboard.json             {strokes, texts, images, camera:{x,y,zoom}, updatedAt}
      reminders.json              {reminders: [{id, text, due, done, createdAt, notifiedAt}]}
-     pinboard.json               {notes: [{id, text, color, x, y, strokes, image, createdAt}], updatedAt}
+     pinboard.json               {notes: [{id, text, color, x, y, w, h, strokes, image, createdAt}], updatedAt}
+     study.json prefs.subjects   [{name, color, weeklyGoalAchieved, weeklyGoalWeekKey}]
      exams.json                  {exams: [{id, name, date, createdAt}]}  (desk-calendar countdown)
      study.json                  {sessions, flashcardSets, prefs}        (coffee-cup stats + timer)
      goals.json                  {goals: [{id, title, target, progress, unit, color, x, y, createdAt, achievedAt}]}
@@ -278,12 +279,34 @@ function pinNoteColor(note) {
   return String((note && note.color) || '#ffd43b');
 }
 
+/* Resizable notes (1.2): w/h are optional — notes saved before resizing
+   have neither and keep the default CSS size (176x150, height free to
+   grow with content). Once resized, w/h persist, clamped to a sane
+   range so a corrupt payload cannot make a note unusable. */
+const PIN_NOTE_MIN_W = 110, PIN_NOTE_MAX_W = 420;
+const PIN_NOTE_MIN_H = 90, PIN_NOTE_MAX_H = 380;
+function cleanPinNoteSize(value, min, max) {
+  if (value == null || value === '' || typeof value === 'boolean') return null;
+  const n = Math.round(Number(value));
+  if (!isFinite(n)) return null;
+  return Math.max(min, Math.min(max, n));
+}
+function cleanPinNoteDims(note) {
+  const out = { ...note };
+  const w = cleanPinNoteSize(note && note.w, PIN_NOTE_MIN_W, PIN_NOTE_MAX_W);
+  const h = cleanPinNoteSize(note && note.h, PIN_NOTE_MIN_H, PIN_NOTE_MAX_H);
+  if (w == null) delete out.w; else out.w = w;
+  if (h == null) delete out.h; else out.h = h;
+  return out;
+}
+
 function getPinboard(baseDir) {
   const data = readJson(pinboardFile(baseDir), null);
   if (!data) return { notes: [], updatedAt: null };
   return {
     notes: (Array.isArray(data.notes) ? data.notes : []).map((n) =>
-      (n && typeof n === 'object' ? { ...n, color: pinNoteColor(n) } : n)),
+      (n && typeof n === 'object'
+        ? cleanPinNoteDims({ ...n, color: pinNoteColor(n) }) : n)),
     updatedAt: data.updatedAt || null,
   };
 }
@@ -312,6 +335,9 @@ function savePinboard(baseDir, data) {
       x: Number(n.x) || 0,
       y: Number(n.y) || 0,
     };
+    const dims = cleanPinNoteDims(note);
+    if ('w' in dims) note.w = dims.w; else delete note.w;
+    if ('h' in dims) note.h = dims.h; else delete note.h;
     if ('strokes' in n) note.strokes = Array.isArray(n.strokes) ? n.strokes : [];
     if ('image' in n) note.image = checkPinImage(n.image);
     note.createdAt = n.createdAt || nowIso();
@@ -356,6 +382,14 @@ function updatePinNote(baseDir, id, patch) {
   if (patch.color != null) note.color = String(patch.color);
   if (patch.x != null && isFinite(Number(patch.x))) note.x = Number(patch.x);
   if (patch.y != null && isFinite(Number(patch.y))) note.y = Number(patch.y);
+  if (patch.w != null) {
+    const w = cleanPinNoteSize(patch.w, PIN_NOTE_MIN_W, PIN_NOTE_MAX_W);
+    if (w != null) note.w = w;
+  }
+  if (patch.h != null) {
+    const h = cleanPinNoteSize(patch.h, PIN_NOTE_MIN_H, PIN_NOTE_MAX_H);
+    if (h != null) note.h = h;
+  }
   if ('strokes' in patch) {
     if (!Array.isArray(patch.strokes)) throw new Error('Invalid strokes (needs an array)');
     note.strokes = patch.strokes;
@@ -449,7 +483,7 @@ const DEFAULT_STUDY_PREFS = {
   focusMin: 25, breakMin: 5, countdownMin: 30,
   category: '',           // manually picked study category ('' = none)
   categories: [],         // user-made category names, pickable by hand
-  subjects: [],           // [{name, color, weeklyGoalHours}] per subject
+  subjects: [],           // [{name, color, weeklyGoalAchieved, weeklyGoalWeekKey}]
 };
 
 /* Default subject colours, assigned in order when a subject has none
@@ -473,25 +507,44 @@ function cleanSubjectColor(value, idx) {
   const legacy = LEGACY_SUBJECT_COLORS.indexOf(v);
   return legacy >= 0 ? SUBJECT_COLORS[legacy] : v;
 }
-function cleanWeeklyGoalHours(value) {
-  const n = Number(value);
-  if (!isFinite(n) || n <= 0) return 0;
-  return Math.min(168, Math.round(n * 10) / 10);
+/* Weekly goal (1.2): a manual achieved / not-achieved tick per subject,
+   no numeric target. weeklyGoalWeekKey is the local Monday (YYYY-MM-DD)
+   of the week the tick belongs to — the same Monday..Sunday week the
+   study stats use. A tick from any other week reads as not achieved,
+   so goals auto-reset when a new week starts; the stale fields are
+   dropped on the next save. The pre-1.2 weeklyGoalHours target is
+   ignored and dropped by normalization. */
+function studyWeekKey(date) {
+  const at = date instanceof Date ? date : new Date(date || Date.now());
+  const monday = new Date(at.getFullYear(), at.getMonth(),
+    at.getDate() - ((at.getDay() + 6) % 7));
+  return monday.getFullYear() + '-' +
+    String(monday.getMonth() + 1).padStart(2, '0') + '-' +
+    String(monday.getDate()).padStart(2, '0');
+}
+function cleanWeeklyGoal(achieved, weekKey, now) {
+  const current = studyWeekKey(now);
+  const key = String(weekKey == null ? '' : weekKey).trim();
+  // Only a tick stamped with the current Monday counts; anything else
+  // (old week, future, malformed, legacy data) is not achieved.
+  if (key !== current) return { weeklyGoalAchieved: false, weeklyGoalWeekKey: '' };
+  return { weeklyGoalAchieved: !!achieved, weeklyGoalWeekKey: current };
 }
 /* Merge the pickable names (categories, the pre-1.1 shape) with the
    richer subject rows: every category becomes a subject (default
    colour, no goal) and every subject name stays pickable. */
-function cleanStudySubjects(subjects, categories) {
+function cleanStudySubjects(subjects, categories, now) {
   const out = [];
-  const add = (name, color, goal) => {
+  const add = (name, color, achieved, weekKey) => {
     const clean = cleanStudyCategory(name);
     if (!clean || out.some((x) => x.name.toLowerCase() === clean.toLowerCase())) return;
     out.push({ name: clean, color: cleanSubjectColor(color, out.length),
-      weeklyGoalHours: cleanWeeklyGoalHours(goal) });
+      ...cleanWeeklyGoal(achieved, weekKey, now) });
   };
   for (const item of Array.isArray(subjects) ? subjects : []) {
-    if (item && typeof item === 'object') add(item.name, item.color, item.weeklyGoalHours);
-    else add(item);
+    if (item && typeof item === 'object') {
+      add(item.name, item.color, item.weeklyGoalAchieved, item.weeklyGoalWeekKey);
+    } else add(item);
     if (out.length >= 50) break;
   }
   for (const name of categories || []) { add(name); if (out.length >= 50) break; }
@@ -516,7 +569,7 @@ function cleanStudyCategories(list) {
   return out;
 }
 
-function normalizeStudyPrefs(prefs) {
+function normalizeStudyPrefs(prefs, now) {
   const p = prefs && typeof prefs === 'object' ? prefs : {};
   const mins = (v, fallback, max) => {
     const n = Math.round(Number(v));
@@ -524,7 +577,7 @@ function normalizeStudyPrefs(prefs) {
   };
   const category = cleanStudyCategory(p.category);
   const subjects = cleanStudySubjects(p.subjects,
-    [...cleanStudyCategories(p.categories), category]);
+    [...cleanStudyCategories(p.categories), category], now);
   const categories = subjects.map((x) => x.name);
   return {
     pomodoro: !!p.pomodoro,
@@ -589,7 +642,7 @@ function renameStudyCategory(baseDir, oldName, newName) {
     x.name.toLowerCase() === from.toLowerCase() ? { ...x, name: to } : x);
   if (!subjects.some((x) => x.name.toLowerCase() === to.toLowerCase())) {
     subjects.push({ name: to, color: cleanSubjectColor(null, subjects.length),
-      weeklyGoalHours: 0 });
+      weeklyGoalAchieved: false, weeklyGoalWeekKey: '' });
   }
   study.prefs = normalizeStudyPrefs({
     ...study.prefs, subjects,
@@ -622,10 +675,17 @@ function updateStudySubject(baseDir, name, patch) {
   const subjects = study.prefs.subjects.map((x) => {
     if (x.name.toLowerCase() !== target) return x;
     found = true;
-    return { ...x,
-      color: patch.color != null ? cleanSubjectColor(patch.color, 0) : x.color,
-      weeklyGoalHours: patch.weeklyGoalHours != null
-        ? cleanWeeklyGoalHours(patch.weeklyGoalHours) : x.weeklyGoalHours };
+    const next = { ...x,
+      color: patch.color != null ? cleanSubjectColor(patch.color, 0) : x.color };
+    if (patch.weeklyGoalAchieved != null || patch.weeklyGoalWeekKey != null) {
+      /* Stamp the tick with the week it was made in (the renderer sends
+         its Monday; default to the current one). Normalization below
+         drops a tick whose week is not the current week. */
+      Object.assign(next, cleanWeeklyGoal(
+        patch.weeklyGoalAchieved != null ? patch.weeklyGoalAchieved : x.weeklyGoalAchieved,
+        patch.weeklyGoalWeekKey != null ? patch.weeklyGoalWeekKey : studyWeekKey()));
+    }
+    return next;
   });
   if (!found) throw new Error('Subject not found: ' + cleanStudyCategory(name));
   study.prefs = normalizeStudyPrefs({ ...study.prefs, subjects,
@@ -746,8 +806,8 @@ function getStudyStats(baseDir, now) {
     (x) => [x.name.toLowerCase(), x]));
   /* Breakdown by the hand-picked category. Pre-category sessions
      (no category field) land in 'Uncategorized' exactly as logged.
-     Every pickable subject appears (even at 0) so its colour + weekly
-     goal progress always show; deleted subjects keep their recorded
+     Every pickable subject appears (even at 0) so its colour, weekly
+     hours and goal tick always show; deleted subjects keep their recorded
      row under the old name but leave the picker (categories). */
   const byCategoryMap = new Map();
   const catRow = (name) => {
@@ -757,7 +817,8 @@ function getStudyStats(baseDir, now) {
       const subj = subjectByName.get(key);
       row = { category: name, studySeconds: 0, sessions: 0, weekSeconds: 0,
         color: subj ? subj.color : (name === 'Uncategorized' ? '#B9A8B8' : null),
-        weeklyGoalHours: subj ? subj.weeklyGoalHours : 0 };
+        weeklyGoalAchieved: subj ? subj.weeklyGoalAchieved : null,
+        weeklyGoalWeekKey: subj ? subj.weeklyGoalWeekKey : '' };
       byCategoryMap.set(key, row);
     }
     return row;
@@ -869,7 +930,8 @@ function subjectLeaderboard(baseDir, period, now) {
       const subj = subjectByName.get(key);
       row = { category: name, title: name, studySeconds: 0, sessions: 0,
         color: subj ? subj.color : (name === 'Uncategorized' ? '#B9A8B8' : null),
-        weeklyGoalHours: subj ? subj.weeklyGoalHours : 0 };
+        weeklyGoalAchieved: subj ? subj.weeklyGoalAchieved : null,
+        weeklyGoalWeekKey: subj ? subj.weeklyGoalWeekKey : '' };
       bySubject.set(key, row);
     }
     return row;
@@ -1182,7 +1244,8 @@ module.exports = {
   listExams, addExam, deleteExam, daysUntil, nearestExam,
   getStudyPrefs, saveStudyPrefs, logStudySession, recordFlashcardSet, getStudyStats,
   renameStudyCategory, deleteStudyCategory, updateStudySubject, subjectLeaderboard,
-  cleanStudyCategory,
+  cleanStudyCategory, studyWeekKey,
+  PIN_NOTE_MIN_W, PIN_NOTE_MAX_W, PIN_NOTE_MIN_H, PIN_NOTE_MAX_H,
   listGoals, addGoal, updateGoal, deleteGoal,
   getTimetable, addTimetableBlock, updateTimetableBlock, deleteTimetableBlock, nextTimetableDue,
   listQuizSets, saveQuizSet, deleteQuizSet, listExamAttempts, saveExamAttempt,
