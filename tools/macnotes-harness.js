@@ -5825,7 +5825,7 @@ function seasonChecks() {
     }
     return '6 negative traces rejected';
   });
-  check('beautify: engine snaps on pen-up, undo=rough, undo=gone, toggle off', () => {
+  check('shape recognition: default OFF (o stays handwriting), on snaps, undo=rough, undo=gone, toggle off', () => {
     const handlers = {};
     const ctx = { beginPath() {}, moveTo() {}, lineTo() {}, quadraticCurveTo() {},
       stroke() {}, clearRect() {}, setTransform() {}, save() {}, restore() {},
@@ -5842,7 +5842,17 @@ function seasonChecks() {
       pts.slice(1).forEach((q) => handlers.pointermove(ev(q)));
       handlers.pointerup(ev(pts[pts.length - 1]));
     };
-    assert(engine.isBeautify() === true, 'beautify should default on');
+    assert(engine.isBeautify() === false,
+      'shape recognition must default OFF so handwriting is never auto-corrected');
+    // Default off: an o-like closed trace stays exactly the pen stroke drawn.
+    drawTrace(traces.circle);
+    let offStrokes = engine.getStrokes();
+    assert(offStrokes.length === 1 && offStrokes[0].tool === 'pen' &&
+      offStrokes[0].points.length > 20,
+      'default-off o-like stroke was snapped: ' + JSON.stringify(offStrokes[0]));
+    engine.loadStrokes([]);
+    engine.setBeautify(true);
+    assert(engine.isBeautify() === true, 'toggle on failed');
     drawTrace(traces.circle);
     let strokes = engine.getStrokes();
     assert(strokes.length === 1 && strokes[0].tool === 'shape' &&
@@ -5863,7 +5873,13 @@ function seasonChecks() {
     strokes = engine.getStrokes();
     assert(strokes.length === 1 && strokes[0].tool === 'pen',
       'beautify off still snapped the stroke');
-    return 'snap + two-step undo/redo + toggle verified via pointer events';
+    // Off: an i-like straight trace is not straightened into a line shape.
+    engine.loadStrokes([]);
+    drawTrace(traces.line);
+    strokes = engine.getStrokes();
+    assert(strokes.length === 1 && strokes[0].tool === 'pen',
+      'shape recognition off straightened an i-like stroke');
+    return 'default-off o/i unsnapped + on snaps + two-step undo/redo + toggle off verified via pointer events';
   });
   check('beautify: arrow/star/heart shapes render, erase and persist as JSON', () => {
     for (const kind of ['arrow', 'star', 'heart']) {
@@ -5961,7 +5977,7 @@ function seasonChecks() {
     }
     return 'tet/christmas/halloween decor drawn; no cat zone; shading helpers present';
   });
-  check('season: app wiring (picker, beautify toggles, persistence)', () => {
+  check('season: app wiring (picker, shape-recognition toggles, persistence, default off)', () => {
     const html = readRepo('renderer/index.html');
     const app = readRepo('renderer/app.js');
     for (const id of ['season-select', 'btn-beautify', 'btn-wb-beautify']) {
@@ -5970,10 +5986,20 @@ function seasonChecks() {
     assert(html.includes('room-life.js'), 'room-life.js not loaded by index.html');
     for (const needle of ['RoomLife.normalize', 'RoomLife.isSeason',
       'recognizeFreehandShape', "s.tool === 'shape'",
-      'macnotes-room-life-v1', 'macnotes-beautify']) {
+      'macnotes-room-life-v1', 'macnotes-beautify',
+      // default off: only an explicit saved 'on' enables it
+      "localStorage.getItem(BEAUTIFY_KEY) === 'on'",
+      // Settings toggle + both notebook engines (incl. spread page)
+      'settings-shape-recognition', 'Shape recognition',
+      '[state.engine, state.engineR]']) {
       assert(app.includes(needle), 'app.js wiring missing: ' + needle);
     }
-    return 'picker + toggles + persistence wired';
+    assert((html.match(/<span>Shape recognition<\/span>/g) || []).length === 2,
+      'notebook + whiteboard quick toggles must be labelled Shape recognition');
+    assert(!html.includes('id="btn-beautify" class="tool-btn active"') &&
+      !html.includes('id="btn-wb-beautify" class="tool-btn active"'),
+      'quick toggles must not render active by default');
+    return 'picker + Shape recognition toggles (Settings + toolbars) + persistence + default off wired';
   });
 }
 

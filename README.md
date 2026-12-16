@@ -194,11 +194,13 @@ folder.
   (erases where it passes, splitting strokes; Size sets its disc), text, image,
   line/rect/circle/triangle/arrow/star/heart shapes, lasso, ruler — all via
   draw.js `setTool`;
-  **✨ Shape beautify** (toggle in the notebook + whiteboard toolbars,
-  persisted): a rough circle / rectangle / triangle / line / arrow / star /
-  heart drawn freehand with the pen snaps to the clean shape on release
-  (template matching in `renderer/draw.js`; scribbles and handwriting stay
-  freehand). Undo once restores the rough stroke, undo again removes it.
+  **✨ Shape recognition** (toggle in Settings and the notebook +
+  whiteboard toolbars, persisted, **off by default** so handwriting like
+  "o" and "i" stays exactly as drawn): when on, a rough circle /
+  rectangle / triangle / line / arrow / star / heart drawn freehand with
+  the pen snaps to the clean shape on release (template matching in
+  `renderer/draw.js`). Undo once restores the rough stroke, undo again
+  removes it.
   Screenshot: `docs/shots/shape-beautify.png`.
   colors + custom color, sizes, undo/redo, zoom. Zoom box: draggable page
   region with a magnified writing panel. Stickers + washi tape: place, drag,

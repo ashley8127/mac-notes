@@ -269,8 +269,12 @@
   const ROOM_LIFE_KEY = 'macnotes-room-life-v1';
   const BEAUTIFY_KEY = 'macnotes-beautify';
   let roomLife = null;
-  let beautifyOn = true;
-  try { beautifyOn = localStorage.getItem(BEAUTIFY_KEY) !== 'off'; } catch (e) { /* noop */ }
+  /* Shape recognition is OFF by default so handwriting ("o", "i", ...)
+     is never auto-corrected into a circle/straight line. Only an
+     explicit saved 'on' (the user turned it on) enables it; the
+     choice is then remembered. */
+  let beautifyOn = false;
+  try { beautifyOn = localStorage.getItem(BEAUTIFY_KEY) === 'on'; } catch (e) { /* noop */ }
   function loadRoomLife() {
     let raw = null;
     try { raw = JSON.parse(localStorage.getItem(ROOM_LIFE_KEY) || 'null'); } catch (e) { /* noop */ }
@@ -299,7 +303,9 @@
     };
     syncRoomLife();
   }
-  /* Shape beautify toggle, shared by notebook + whiteboard. */
+  /* Shape recognition toggle, shared by notebook + whiteboard +
+     Settings. One setter so every surface stays in sync and the
+     choice persists. */
   function syncBeautifyButtons() {
     ['btn-beautify', 'btn-wb-beautify'].forEach((id) => {
       const b = $(id);
@@ -307,17 +313,24 @@
       b.classList.toggle('active', beautifyOn);
       b.setAttribute('aria-pressed', beautifyOn ? 'true' : 'false');
     });
-    if (state.engine) state.engine.setBeautify(beautifyOn);
+    const check = $('settings-shape-recognition');
+    if (check) check.checked = beautifyOn;
+    [state.engine, state.engineR].forEach((eng) => {
+      if (eng) eng.setBeautify(beautifyOn);
+    });
+  }
+  function setBeautify(on, announce) {
+    beautifyOn = !!on;
+    try { localStorage.setItem(BEAUTIFY_KEY, beautifyOn ? 'on' : 'off'); } catch (e) { /* noop */ }
+    syncBeautifyButtons();
+    if (announce) {
+      toast(beautifyOn
+        ? 'Shape recognition on — rough shapes snap clean (undo restores the rough stroke)'
+        : 'Shape recognition off — handwriting stays exactly as drawn');
+    }
   }
   function wireBeautify() {
-    const toggle = () => {
-      beautifyOn = !beautifyOn;
-      try { localStorage.setItem(BEAUTIFY_KEY, beautifyOn ? 'on' : 'off'); } catch (e) { /* noop */ }
-      syncBeautifyButtons();
-      toast(beautifyOn
- ?'Shape beautify on rough shapes snap clean (undo restores the rough stroke)'
-        : 'Shape beautify off — freehand stays freehand');
-    };
+    const toggle = () => setBeautify(!beautifyOn, true);
     $('btn-beautify').onclick = toggle;
     $('btn-wb-beautify').onclick = toggle;
     syncBeautifyButtons();
@@ -3255,6 +3268,7 @@
   function ensureEngine() {
     if (!state.engine) {
       state.engine = new DrawEngine($('draw-canvas'), {
+        beautify: beautifyOn,
         onChange: () => { markDirty(); drawZoombox(); },
         penSettings: currentPenSettings(),
       });
@@ -3262,6 +3276,7 @@
     }
     if (!state.engineR) {
       state.engineR = new DrawEngine($('draw-canvas-r'), {
+        beautify: beautifyOn,
         onChange: () => { markDirty(); drawZoombox(); },
         penSettings: currentPenSettings(),
       });
@@ -3270,12 +3285,8 @@
     [state.engine, state.engineR].forEach((eng) => {
       eng.setColor(state.color); eng.setSize(state.size); eng.setZoom(state.zoom);
       eng.setPenSettings(currentPenSettings());
+      eng.setBeautify(beautifyOn);
     });
-    if (state.engine) return;
-    state.engine = new DrawEngine($('draw-canvas'), { beautify: beautifyOn, onChange: () => { markDirty(); drawZoombox(); } });
-    state.engine.resize(PAGE_W, PAGE_H);
-    state.engine.setColor(state.color); state.engine.setSize(state.size);
-    if (state.engine.setCalligraphyNib) state.nib = state.engine.setCalligraphyNib(state.nib);
   }
   async function selectPage(idx, skipSave) {
     if (state.selectedText) deselectTextBox();
@@ -7025,6 +7036,19 @@
     quoteCheck.style.cssText = 'width:20px;height:20px;accent-color:var(--accent)';
     quoteRow.append(quoteText, quoteCheck);
     modal.body.appendChild(quoteRow);
+
+    const shapeRow = el('div', 'settings-row');
+    const shapeText = el('div', 'grow');
+    shapeText.appendChild(el('b', null, 'Shape recognition'));
+    shapeText.appendChild(el('div', 'muted small',
+      'When on, a rough circle, line, rectangle, triangle, arrow, star or heart drawn with the pen snaps to a clean shape. Off by default so handwriting like “o” and “i” stays exactly as drawn. Applies right away; also in the notebook and whiteboard toolbars.'));
+    const shapeCheck = el('input'); shapeCheck.type = 'checkbox';
+    shapeCheck.id = 'settings-shape-recognition';
+    shapeCheck.checked = beautifyOn;
+    shapeCheck.style.cssText = 'width:20px;height:20px;accent-color:var(--accent)';
+    shapeCheck.onchange = () => setBeautify(shapeCheck.checked, true);
+    shapeRow.append(shapeText, shapeCheck);
+    modal.body.appendChild(shapeRow);
 
     // AI status (zero setup for the owner; Mie provisions the key file)
     if (window.MacNotesAI) window.MacNotesAI.renderSettingsSection(modal.body);
