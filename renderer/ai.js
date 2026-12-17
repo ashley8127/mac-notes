@@ -327,6 +327,141 @@
       return true;
     });
   }
+
+  /* ---------------- editing cards in a saved set ----------------
+     Add / edit / delete one card at a time; every change writes
+     straight back to storage (no separate save step), so counts
+     and known progress re-read correctly everywhere. Only the
+     touched card changes: the set's title, colour, folder, quiz
+     and every other card — including its Know / Still learning
+     mark — are left exactly as stored, and an edited card keeps
+     its own mark too. A newly added card starts still learning.
+
+     Fields stay in the shape already stored. A vocabulary card
+     (word / pronunciation / meaning / example) edits those four
+     fields and its front/back are re-derived (word + pronunciation,
+     meaning + example) so they can never go stale. A plain card
+     edits front / back; giving it a pronunciation or an example
+     turns it into a vocabulary card (front becomes the word, back
+     the meaning) so the new fields actually show while studying.
+     New cards in a manual / vocabulary set are vocabulary cards;
+     in a plain (AI) set they stay plain unless a pronunciation or
+     example is typed. Returns {set} or {error} like
+     addManualFlashcardSet, so the UI can show the reason as-is. */
+  function isVocabFlashcard(card) {
+    return !!(card && (card.word || card.pronunciation ||
+      card.meaning || card.example));
+  }
+  /* The four editable fields of a stored card, ready for a form:
+     front is the word on a vocabulary card, back its meaning. */
+  function flashcardCardFields(card) {
+    card = card || {};
+    var vocab = isVocabFlashcard(card);
+    var front = vocab ? (card.word || card.front || '') : (card.front || '');
+    var back = vocab ? (card.meaning || card.back || '') : (card.back || '');
+    /* A vocabulary card with no word/meaning of its own derived its
+       front/back from the pronunciation/example alone — do not
+       offer that text back as the word/meaning as well. */
+    if (vocab && !card.word && front === card.pronunciation) front = '';
+    if (vocab && !card.meaning && back === card.example) back = '';
+    return {
+      front: front, back: back,
+      pronunciation: card.pronunciation || '',
+      example: card.example || '',
+      vocab: vocab,
+    };
+  }
+  function buildFlashcardCard(fields, existing, forceVocab) {
+    fields = fields || {};
+    var pronunciation = cleanText(fields.pronunciation, 500);
+    var example = cleanText(fields.example);
+    var vocab = !!forceVocab || isVocabFlashcard(existing) ||
+      !!pronunciation || !!example;
+    var front = cleanText(
+      fields.front != null ? fields.front : fields.word, vocab ? 500 : 2000);
+    var back = cleanText(
+      fields.back != null ? fields.back : fields.meaning);
+    if (!front) {
+      return { error: 'The front of the card is empty — type the ' +
+        (vocab ? 'word' : 'question') + ' first.' };
+    }
+    if (!back) {
+      return { error: 'The back of the card is empty — type the ' +
+        (vocab ? 'meaning' : 'answer') + ' first.' };
+    }
+    var card = vocab ? {
+      word: front,
+      pronunciation: pronunciation,
+      meaning: back,
+      example: example,
+      front: pronunciation ? front + '\n' + pronunciation : front,
+      back: example ? back + '\n' + example : back,
+    } : { front: front, back: back };
+    if (existing && existing.known === true) card.known = true;
+    return { card: card };
+  }
+  function storedFlashcardSet(setId) {
+    var found = null;
+    listFlashcardSets().forEach(function (s) {
+      if (s.id === setId) found = s;
+    });
+    return found;
+  }
+  function addFlashcardCard(setId, fields) {
+    var set = storedFlashcardSet(setId);
+    if (!set) return { error: 'That set no longer exists — go back and pick it again.' };
+    if (set.cards.length >= FLASHCARD_CARD_CAP) {
+      return { error: 'This set already holds ' + FLASHCARD_CARD_CAP +
+        ' cards — split the rest into another set.' };
+    }
+    var vocab = set.source === 'manual' || set.cards.some(isVocabFlashcard);
+    var built = buildFlashcardCard(fields, null, vocab);
+    if (!built.card) return built;
+    var updated = updateStoredFlashcardSet(setId, function (stored) {
+      stored.cards.push(built.card);
+      return true;
+    });
+    if (!updated) return { error: 'Could not save the card on this Mac — storage may be full.' };
+    return { set: updated, index: updated.cards.length - 1 };
+  }
+  function updateFlashcardCard(setId, cardIndex, fields) {
+    var set = storedFlashcardSet(setId);
+    if (!set) return { error: 'That set no longer exists — go back and pick it again.' };
+    var index = Math.floor(Number(cardIndex));
+    if (!isFinite(index) || index < 0 || index >= set.cards.length) {
+      return { error: 'That card no longer exists — the list has been refreshed.' };
+    }
+    var built = buildFlashcardCard(fields, set.cards[index], false);
+    if (!built.card) return built;
+    var updated = updateStoredFlashcardSet(setId, function (stored) {
+      if (index >= stored.cards.length) return false;
+      stored.cards[index] = built.card;
+      return true;
+    });
+    if (!updated) return { error: 'Could not save the card on this Mac — storage may be full.' };
+    return { set: updated, index: index };
+  }
+  function deleteFlashcardCard(setId, cardIndex) {
+    var set = storedFlashcardSet(setId);
+    if (!set) return { error: 'That set no longer exists — go back and pick it again.' };
+    var index = Math.floor(Number(cardIndex));
+    if (!isFinite(index) || index < 0 || index >= set.cards.length) {
+      return { error: 'That card no longer exists — the list has been refreshed.' };
+    }
+    /* An empty set would vanish from the library on the next read,
+       so the last card stays — deleting the whole set is the way
+       to remove it. */
+    if (set.cards.length <= 1) {
+      return { error: 'A set needs at least one card — delete the whole set instead.' };
+    }
+    var updated = updateStoredFlashcardSet(setId, function (stored) {
+      if (stored.cards.length <= 1 || index >= stored.cards.length) return false;
+      stored.cards.splice(index, 1);
+      return true;
+    });
+    if (!updated) return { error: 'Could not delete the card on this Mac — storage may be full.' };
+    return { set: updated, index: index };
+  }
   function createFlashcardFolder(name) {
     var folders = listFlashcardFolders();
     if (folders.length >= FLASHCARD_FOLDER_CAP) return null;
@@ -1573,6 +1708,10 @@
           };
           row.appendChild(studyUnknown);
         }
+        var editCards = el('button', 'pill-btn', 'Edit cards');
+        editCards.title = 'Add, edit or delete cards in this set';
+        editCards.onclick = function () { renderEditSet(set.id, folderId); };
+        row.appendChild(editCards);
         var del = el('button', 'pill-btn danger', 'Delete');
         del.onclick = function () {
           if (typeof window !== 'undefined' && window.confirm &&
@@ -1848,16 +1987,244 @@
 
     function renderSet(set, folderId, unknownOnly) {
       highlightSetId = null;
+      /* Always study the stored copy, so cards edited a moment ago
+         (and their counts / known progress) are what shows here. */
+      set = storedFlashcardSet(set.id) || set;
       modal.body.innerHTML = '';
       var folder = folderId ? folderById(folderId) : null;
       modal.body.appendChild(headRow(
         folder ? '‹ ' + shortLabel(folder.name) : '‹ Loose sets',
         function () { renderFolder(folderId); },
         set.title, flashcardSetMeta(set), set.color));
+      var actions = el('div', 'row-gap ai-actions study-edit-actions');
+      var editCards = el('button', 'pill-btn', 'Edit cards');
+      editCards.type = 'button';
+      editCards.title = 'Add, edit or delete cards in this set';
+      editCards.onclick = function () {
+        renderEditSet(set.id, folderId,
+          { fromStudy: true, unknownOnly: !!unknownOnly });
+      };
+      actions.appendChild(editCards);
+      modal.body.appendChild(actions);
       var stage = el('div');
       modal.body.appendChild(stage);
       renderStudy(stage, set.cards.slice(), set.quiz.slice(),
         { color: set.color, setId: set.id, unknownOnly: !!unknownOnly });
+    }
+
+    /* ----- edit the cards in one saved set -----
+       One card at a time, saved straight away: Add / Save card /
+       Delete write to storage immediately and this screen (and
+       the folder and study views behind it) re-reads the set, so
+       card counts and known progress are never stale. Know /
+       Still learning marks are shown on each row and are kept —
+       including on the card being edited. */
+    function renderEditSet(setId, folderId, opts) {
+      opts = opts || {};
+      highlightSetId = null;
+      var set = storedFlashcardSet(setId);
+      if (!set) { renderFolder(folderId); return; }
+      var folder = folderId ? folderById(folderId) : null;
+      modal.body.innerHTML = '';
+      modal.body.appendChild(headRow(
+        opts.fromStudy ? '‹ Back to study'
+          : (folder ? '‹ ' + shortLabel(folder.name) : '‹ Loose sets'),
+        function () {
+          if (opts.fromStudy) renderSet(set, folderId, opts.unknownOnly);
+          else renderFolder(folderId);
+        },
+        set.title, 'Edit cards · ' + flashcardSetMeta(set), set.color));
+
+      var actions = el('div', 'row-gap ai-actions study-edit-actions');
+      var addCard = el('button', 'pill-btn solid', '+ Add card');
+      addCard.type = 'button';
+      addCard.disabled = set.cards.length >= FLASHCARD_CARD_CAP;
+      addCard.onclick = function () { showCardForm(null); };
+      actions.appendChild(addCard);
+      actions.appendChild(el('span', 'muted small',
+        addCard.disabled
+          ? 'This set is full (' + FLASHCARD_CARD_CAP + ' cards).'
+          : 'Changes save straight away. Known marks stay as they are.'));
+      if (set.cards.length) {
+        var known = flashcardKnownCount(set);
+        var prog = el('span', 'study-set-progress study-edit-progress');
+        prog.title = known + ' of ' + set.cards.length + ' cards known';
+        var track = el('span', 'study-known-track');
+        var fill = el('span', 'study-known-fill');
+        fill.style.width = Math.round(known / set.cards.length * 100) + '%';
+        fill.style.background = set.color;
+        track.appendChild(fill);
+        prog.appendChild(track);
+        actions.appendChild(prog);
+      }
+      modal.body.appendChild(actions);
+
+      var formSlot = el('div');
+      modal.body.appendChild(formSlot);
+
+      function firstLine(v) { return String(v || '').split('\n')[0].trim(); }
+      function refresh(highlightIndex) {
+        renderEditSet(setId, folderId, {
+          fromStudy: opts.fromStudy,
+          unknownOnly: opts.unknownOnly,
+          highlightIndex: highlightIndex,
+          scrollTop: modal.body.scrollTop,
+        });
+      }
+      function showCardForm(index) {
+        var existing = index == null ? null : set.cards[index];
+        var fields = existing ? flashcardCardFields(existing)
+          : { front: '', back: '', pronunciation: '', example: '',
+              vocab: set.source === 'manual' ||
+                set.cards.some(isVocabFlashcard) };
+        formSlot.innerHTML = '';
+        var form = el('div', 'study-edit-form');
+        form.style.borderLeftColor = set.color;
+        form.appendChild(el('b', 'study-edit-form-title',
+          existing ? 'Edit card ' + (index + 1) + ' of ' + set.cards.length
+                   : 'New card'));
+        if (existing) {
+          form.appendChild(el('span', 'muted small',
+            existing.known === true
+              ? 'Marked known — editing keeps that mark.'
+              : 'Still learning — editing keeps that mark.'));
+        }
+        var grid = el('div', 'study-edit-grid');
+        function field(label, value, multiline, placeholder) {
+          var wrap = el('div', 'study-edit-field');
+          wrap.appendChild(el('label', 'ai-setting-label', label));
+          var input = el(multiline ? 'textarea' : 'input',
+            'study-edit-input');
+          if (multiline) input.rows = 2;
+          else input.type = 'text';
+          input.value = value;
+          input.placeholder = placeholder || '';
+          input.setAttribute('aria-label', label);
+          wrap.appendChild(input);
+          grid.appendChild(wrap);
+          return input;
+        }
+        var frontInput = field(fields.vocab ? 'Word' : 'Front',
+          fields.front, true,
+          fields.vocab ? 'e.g. laptop' : 'Question on the front of the card');
+        var pronInput = field('Pronunciation (optional)',
+          fields.pronunciation, false, 'e.g. /LAP-top/');
+        var backInput = field(fields.vocab ? 'Meaning' : 'Back',
+          fields.back, true,
+          fields.vocab ? 'What the word means'
+                       : 'Answer on the back of the card');
+        var exampleInput = field('Example (optional)',
+          fields.example, true, 'A sentence using it');
+        form.appendChild(grid);
+        if (!fields.vocab) {
+          form.appendChild(el('p', 'muted small',
+            'Add a pronunciation or an example and this becomes a word ' +
+            'card: word + pronunciation on the front, meaning + example ' +
+            'on the back.'));
+        }
+        var error = el('p', 'study-form-error hidden');
+        error.setAttribute('role', 'alert');
+        form.appendChild(error);
+        var row = el('div', 'row-gap ai-actions');
+        var save = el('button', 'pill-btn solid',
+          existing ? 'Save card' : 'Add card');
+        save.type = 'button';
+        var cancel = el('button', 'pill-btn', 'Cancel');
+        cancel.type = 'button';
+        cancel.onclick = function () { formSlot.innerHTML = ''; };
+        save.onclick = function () {
+          var input = {
+            front: frontInput.value, back: backInput.value,
+            pronunciation: pronInput.value, example: exampleInput.value,
+          };
+          var out = existing
+            ? updateFlashcardCard(setId, index, input)
+            : addFlashcardCard(setId, input);
+          if (!out.set) {
+            error.textContent = out.error || 'Could not save the card.';
+            error.classList.remove('hidden');
+            (frontInput.value.trim() ? backInput : frontInput).focus();
+            return;
+          }
+          deps.toast(existing ? 'Card saved' : 'Card added to “' +
+            set.title + '”');
+          refresh(out.index);
+        };
+        row.append(save, cancel);
+        form.appendChild(row);
+        formSlot.appendChild(form);
+        form.scrollIntoView({ block: 'nearest' });
+        frontInput.focus();
+      }
+
+      if (!set.cards.length) {
+        var empty = el('div', 'ai-empty study-empty');
+        empty.appendChild(el('p', null,
+          'No cards in this set yet. Tap “+ Add card” to add the first one.'));
+        modal.body.appendChild(empty);
+      } else {
+        var list = el('div', 'study-edit-list');
+        set.cards.forEach(function (card, i) {
+          var knownCard = card.known === true;
+          var row = el('div', 'study-edit-row' +
+            (i === opts.highlightIndex ? ' study-edit-row-highlight' : ''));
+          row.style.borderLeftColor = set.color;
+          var tick = el('span', 'study-known-tick', knownCard ? '✓' : '○');
+          tick.setAttribute('aria-hidden', 'true');
+          var text = el('span', 'study-edit-row-text');
+          var frontText = el('b', null,
+            firstLine(card.word || card.front) || 'Card ' + (i + 1));
+          text.appendChild(frontText);
+          if (card.pronunciation) {
+            text.appendChild(el('small', 'muted', card.pronunciation));
+          }
+          var backText = firstLine(card.meaning || card.back);
+          if (backText) text.appendChild(el('small', 'muted', backText));
+          if (card.example) {
+            text.appendChild(el('small',
+              'muted study-edit-example', card.example));
+          }
+          var edit = el('button', 'pill-btn', 'Edit');
+          edit.type = 'button';
+          edit.title = 'Edit this card';
+          edit.onclick = function () { showCardForm(i); };
+          var del = el('button', 'pill-btn danger', 'Delete');
+          del.type = 'button';
+          del.title = 'Delete this card';
+          del.onclick = function () {
+            if (set.cards.length <= 1) {
+              deps.toast('A set needs at least one card — ' +
+                'delete the whole set instead.');
+              return;
+            }
+            var label = firstLine(card.word || card.front) ||
+              'card ' + (i + 1);
+            if (typeof window !== 'undefined' && window.confirm &&
+                !window.confirm('Delete the card “' + label +
+                  '” from this set?')) return;
+            var out = deleteFlashcardCard(setId, i);
+            if (!out.set) {
+              deps.toast(out.error || 'Could not delete the card');
+              refresh(-1);
+              return;
+            }
+            deps.toast('Card deleted');
+            refresh(-1);
+          };
+          row.append(tick, text,
+            el('span', 'study-card-state',
+              knownCard ? 'Known' : 'Still learning'),
+            edit, del);
+          list.appendChild(row);
+        });
+        modal.body.appendChild(list);
+        if (set.cards.length === 1) {
+          modal.body.appendChild(el('p', 'muted small',
+            'This is the only card in the set, so it cannot be deleted ' +
+            'on its own — delete the whole set from the folder instead.'));
+        }
+      }
+      if (opts.scrollTop) modal.body.scrollTop = opts.scrollTop;
     }
     renderFolders();
     return modal;
@@ -2983,6 +3350,9 @@
     flashcardKnownCount: flashcardKnownCount,
     setFlashcardCardKnown: setFlashcardCardKnown,
     resetFlashcardKnown: resetFlashcardKnown,
+    addFlashcardCard: addFlashcardCard,
+    updateFlashcardCard: updateFlashcardCard,
+    deleteFlashcardCard: deleteFlashcardCard,
     listFlashcardFolders: listFlashcardFolders,
     createFlashcardFolder: createFlashcardFolder,
     renameFlashcardFolder: renameFlashcardFolder,
@@ -3003,6 +3373,8 @@
       parseFlashcardFolders: parseFlashcardFolders,
       normalizeFlashcardColor: normalizeFlashcardColor,
       flashcardSetMeta: flashcardSetMeta,
+      flashcardCardFields: flashcardCardFields,
+      FLASHCARD_CARD_CAP: FLASHCARD_CARD_CAP,
       FLASHCARD_STORAGE_KEY: FLASHCARD_STORAGE_KEY,
       layoutMindMap: layoutMindMap,
       renderMindMap: renderMindMap,
