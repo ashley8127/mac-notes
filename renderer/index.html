@@ -387,7 +387,8 @@
     </div>
     <div class="tool-group">
       <label class="size-label" for="size-range">Size <span id="size-label">3</span></label>
-      <input id="size-range" type="range" min="1" max="40" value="3" step="1">
+      <input id="size-range" type="range" min="1" max="40" value="3" step="1" title="Size for the current tool — each tool remembers its own">
+      <span class="size-preview-wrap" aria-hidden="true"><span id="size-preview" class="size-preview"></span></span>
     </div>
     <div class="tool-group" id="color-swatches"></div>
     <div class="tool-group text-format-group hidden" id="text-format-group" aria-label="Text box formatting">
@@ -581,6 +582,7 @@
 <script src="weather.js"></script>
 <script src="music.js"></script>
 <script src="pen-settings.js"></script>
+<script src="tool-sizes.js"></script>
 <script src="room-life.js"></script>
 <script src="study-helpers.js"></script>
 <script src="text-box.js"></script>

@@ -192,6 +192,10 @@ folder.
   `docs/shots/custom-paper-picker.png`.
 - Drawing toolbar: pen, pencil, ink pen, highlighter, area eraser
   (erases where it passes, splitting strokes; Size sets its disc), text, image,
+  **per-tool size memory**: pen / pencil / ink pen / highlighter / eraser each
+  remember their own Size (slider + preview dot follow the current tool on
+  switch; persisted in `localStorage['macnotes-tool-sizes']`, so e.g. a 10 pen
+  and a 20 eraser stay 10 and 20 across restarts),
   line/rect/circle/triangle/arrow/star/heart shapes, lasso, ruler — all via
   draw.js `setTool`;
   **✨ Shape recognition** (toggle in Settings and the notebook +

@@ -44,7 +44,14 @@
   const state = {
     view: 'home', bookcases: [], notebooksByBc: {},
     currentBc: null, currentNb: null, currentNbListItem: null, currentPageIdx: 0,
-    tool: 'pen', color: INK_COLORS[0], size: 3, zoom: 0.82,
+    tool: 'pen', color: INK_COLORS[0],
+    /* Per-tool size memory (tool-sizes.js): pen/pencil/ink pen/
+       highlighter/eraser each keep their own size, persisted across
+       restarts; state.size is the current tool's size. */
+    toolSizes: (typeof window !== 'undefined' && window.ToolSizes)
+      ? window.ToolSizes.load()
+      : { pen: 3, pencil: 3, inkpen: 3, highlighter: 3, eraser: 3 },
+    size: 3, zoom: 0.82,
     engine: null, engineR: null, pdfDoc: null, pdfDocR: null,
     saveTimer: null, flipping: false,
     spread: false, sidebar: true,
@@ -335,6 +342,47 @@
     $('btn-beautify').onclick = toggle;
     $('btn-wb-beautify').onclick = toggle;
     syncBeautifyButtons();
+  }
+
+  /* ---------------- per-tool size memory ----------------
+     Pen/pencil/ink pen/highlighter/eraser each remember their own
+     Size (tool-sizes.js, persisted in localStorage). Switching tools
+     restores that tool's size into the slider, the preview dot and
+     both page engines (spread included); moving the slider updates
+     only the current tool's memory. Other tools (calligraphy,
+     shapes, lasso, ...) keep the current size as before and never
+     overwrite a remembered one. Scratch paper and the zoom box read
+     state.size, so they follow the current tool automatically. */
+  const TOOL_SIZE_LABELS = { pen: 'Pen', pencil: 'Pencil', inkpen: 'Ink pen',
+    highlighter: 'Highlighter', eraser: 'Eraser' };
+  function syncSizeControls() {
+    const range = $('size-range'), label = $('size-label'), preview = $('size-preview');
+    if (range) range.value = state.size;
+    if (label) label.textContent = state.size;
+    if (preview) {
+      preview.style.width = state.size + 'px';
+      preview.style.height = state.size + 'px';
+      preview.classList.toggle('eraser', state.tool === 'eraser');
+      const name = TOOL_SIZE_LABELS[state.tool];
+      preview.title = (name ? name + ' size ' : 'Size ') + state.size;
+    }
+    [state.engine, state.engineR].forEach((eng) => { if (eng) eng.setSize(state.size); });
+  }
+  function applyToolSize(tool) {
+    if (window.ToolSizes) {
+      state.size = window.ToolSizes.sizeFor(state.toolSizes, tool, state.size);
+    }
+    syncSizeControls();
+  }
+  function setCurrentSize(value) {
+    const n = parseInt(value, 10);
+    if (!isFinite(n)) return;
+    state.size = Math.max(1, Math.min(40, n));
+    if (window.ToolSizes && window.ToolSizes.isSizedTool(state.tool)) {
+      state.toolSizes = window.ToolSizes.save(
+        window.ToolSizes.withSize(state.toolSizes, state.tool, state.size));
+    }
+    syncSizeControls();
   }
 
   /* ---------------- views ---------------- */
@@ -5077,6 +5125,7 @@
     if (tool !== 'text' && state.selectedText) deselectTextBox();
     if (tool !== 'code' && state.selectedCode) deselectCodeBox();
     state.tool = tool;
+    applyToolSize(tool); // restore this tool's remembered size (slider + preview + engines)
     const nibGroup = $('nib-group');
     if (nibGroup) nibGroup.classList.toggle('hidden', tool !== 'calligraphy');
     document.querySelectorAll('#tool-buttons [data-tool]').forEach((b) =>
@@ -5250,11 +5299,8 @@
 
     $('btn-undo').onclick = () => { if (state.engine) { state.engine.undo(); markDirty(); } };
     $('btn-redo').onclick = () => { if (state.engine) { state.engine.redo(); markDirty(); } };
-    $('size-range').oninput = (e) => {
-      state.size = parseInt(e.target.value, 10);
-      $('size-label').textContent = state.size;
-      [state.engine, state.engineR].forEach((eng) => { if (eng) eng.setSize(state.size); });
-    };
+    $('size-range').oninput = (e) => setCurrentSize(e.target.value);
+    syncSizeControls(); // show the restored pen size on startup
     $('tool-zoom-in').onclick = () => { state.zoom = Math.min(2.2, state.zoom + 0.15); applyZoom(); };
     $('tool-zoom-out').onclick = () => { state.zoom = Math.max(0.35, state.zoom - 0.15); applyZoom(); };
     $('stage').addEventListener('wheel', (e) => {
