@@ -2903,9 +2903,13 @@
       const res = await window.macNotes.dialog.openImage();
       if (!res || res.canceled) return;
       const cam = wb.data.camera;
+      const dataUrl = 'data:' + mimeFromName(res.name) + ';base64,' + res.dataBase64;
+      // Same rule as page insert/paste: original aspect + natural
+      // size, fitted inside an A4 box — never squeezed.
+      const size = await insertedSizeFor(dataUrl, PAGE_W, PAGE_H);
       wb.data.images.push({
         id: crypto.randomUUID(), x: (120 - cam.x) / cam.zoom, y: (100 - cam.y) / cam.zoom,
-        w: 340, h: 240, dataUrl: 'data:' + mimeFromName(res.name) + ';base64,' + res.dataBase64,
+        w: size.w, h: size.h, dataUrl,
       });
       wbSnapshot(); drawWhiteboard(); wbMarkDirty();
     };
@@ -4586,6 +4590,23 @@
     box.dataset.id = img.id;
     const tag = document.createElement('img');
     tag.style.width = '100%'; tag.style.height = '100%'; tag.draggable = false;
+    /* Self-heal boxes saved by the old fixed-size insert (320x220
+       whatever the picture): once the real picture loads, restore
+       its aspect ratio at the current width. Corner resize has
+       always preserved aspect, so a mismatched box can only be a
+       squeezed insert — there is no deliberate stretch to undo. */
+    tag.onload = () => {
+      if (!tag.naturalWidth || !tag.naturalHeight || !(img.w > 0)) return;
+      let h = img.w * tag.naturalHeight / tag.naturalWidth;
+      if (Math.abs(h - img.h) <= 1) return;
+      // A tall picture squeezed into 220px would heal taller than
+      // the page: scale the whole box down to fit instead.
+      const availH = slotPageH(slot) - img.y;
+      if (h > availH && availH > 40) { img.w *= availH / h; h = availH; }
+      img.h = h;
+      box.style.width = img.w + 'px'; box.style.height = h + 'px';
+      markDirty();
+    };
     if (img.dataUrl) tag.src = img.dataUrl;
     else if (img.src) {
       Store.readAsset(state.currentBc, state.currentNb.meta.id, img.src)
@@ -4607,8 +4628,14 @@
       e.preventDefault(); e.stopPropagation();
       const startX = e.clientX, ow = img.w, oh = img.h;
       const move = (ev) => {
-        img.w = Math.max(40, Math.min(PAGE_W - img.x, ow + (ev.clientX - startX) / state.zoom));
-        img.h = Math.max(24, oh * img.w / ow);
+        // Aspect ratio locked: h always follows w at ow:oh (the old
+        // independent 24px height floor stretched very wide images).
+        const targetW = ow + (ev.clientX - startX) / state.zoom;
+        const size = window.InkReading
+          ? InkReading.resizedImageSize(ow, oh, targetW,
+            PAGE_W - img.x, slotPageH(slot) - img.y)
+          : { w: Math.max(40, targetW), h: oh * Math.max(40, targetW) / ow };
+        img.w = size.w; img.h = size.h;
         box.style.width = img.w + 'px'; box.style.height = img.h + 'px';
       };
       const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); markDirty(); };
@@ -5105,6 +5132,28 @@
       img.src = url;
     });
   }
+  function loadImageSrc(src) {
+    return new Promise((res, rej) => {
+      const img = new Image();
+      img.onload = () => res(img);
+      img.onerror = rej;
+      img.src = src;
+    });
+  }
+  /* Display size for an image being inserted from a file: decode it
+     first so the box keeps the original aspect ratio and natural
+     size (fitted inside the page when huge), exactly like a
+     clipboard paste — never squeezed into one fixed box. Only an
+     undecodable file falls back to the old fixed size. */
+  async function insertedSizeFor(dataUrl, pageW, pageH) {
+    try {
+      const img = await loadImageSrc(dataUrl);
+      if (img.naturalWidth && img.naturalHeight && window.InkReading) {
+        return InkReading.insertedImageSize(img.naturalWidth, img.naturalHeight, pageW, pageH);
+      }
+    } catch (e) { /* undecodable: fall through */ }
+    return { w: 320, h: 220 };
+  }
   // Decode + (optionally) trim borders + cap resolution.
   // -> { dataUrl, srcW, srcH, trimmed }
   async function processImageBlob(blob, opts) {
@@ -5140,12 +5189,13 @@
     const page = currentPage(); if (!page) return;
     try {
       const processed = await processImageBlob(blob, { trim: true });
-      const fit = window.InkReading
-        ? InkReading.fitWithin(processed.srcW, processed.srcH, PAGE_W - 140, Math.max(200, pageHOf(page) - 280), { upscale: true })
+      // Natural size + original aspect, fitted to the page; small
+      // pastes (icons, snippets) do not blow up to full width.
+      // Insert-from-file uses this exact helper, so both agree.
+      const size = window.InkReading
+        ? InkReading.insertedImageSize(processed.srcW, processed.srcH, PAGE_W, pageHOf(page))
         : { w: 420, h: 300 };
-      // Small pastes (icons, snippets) should not blow up to full width.
-      const w = Math.min(fit.w, Math.max(processed.srcW, 180));
-      const h = Math.round(fit.h * w / fit.w);
+      const w = size.w, h = size.h;
       const place = window.InkReading
         ? InkReading.centeredPlacement(w, h, PAGE_W, pageHOf(page)) : { x: 90, y: 160 };
       page.images = page.images || [];
@@ -5183,12 +5233,14 @@
   async function insertImageOnPage(name, dataBase64) {
     const page = currentPage(); if (!page) return;
     page.images = page.images || [];
+    const dataUrl = 'data:' + mimeFromName(name) + ';base64,' + dataBase64;
+    const size = await insertedSizeFor(dataUrl, PAGE_W, pageHOf(page));
     try {
       const rel = await Store.saveAsset(state.currentBc, state.currentNb.meta.id, name, dataBase64);
-      page.images.push({ id: crypto.randomUUID(), x: 80, y: 80, w: 320, h: 220, src: rel });
+      page.images.push({ id: crypto.randomUUID(), x: 80, y: 80, w: size.w, h: size.h, src: rel });
     } catch (e) {
-      page.images.push({ id: crypto.randomUUID(), x: 80, y: 80, w: 320, h: 220,
-        dataUrl: 'data:' + mimeFromName(name) + ';base64,' + dataBase64 });
+      page.images.push({ id: crypto.randomUUID(), x: 80, y: 80, w: size.w, h: size.h,
+        dataUrl });
     }
     renderOverlay(page); markDirty();
   }

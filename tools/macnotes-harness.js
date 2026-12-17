@@ -6366,6 +6366,50 @@ function inkReadingChecks() {
     return 'border trimmed to content+pad; fitted + centred on A4 page';
   });
 
+  check('insert image: aspect + natural size kept (wide/tall/square), fitted if huge', () => {
+    // Page is 794x1123; insert must behave like paste, never the old
+    // fixed 320x220 squeeze.
+    const wide = ink.insertedImageSize(1600, 400, 794, 1123);
+    assert(wide.w === 654 && wide.h === 164, 'wide insert wrong: ' + JSON.stringify(wide));
+    const tall = ink.insertedImageSize(400, 1600, 794, 1123);
+    assert(tall.h === 843 && tall.w === 211, 'tall insert wrong: ' + JSON.stringify(tall));
+    const square = ink.insertedImageSize(500, 500, 794, 1123);
+    assert(square.w === 500 && square.h === 500, 'square insert should stay natural: ' + JSON.stringify(square));
+    const natural = ink.insertedImageSize(320, 200, 794, 1123);
+    assert(natural.w === 320 && natural.h === 200, 'natural size not kept: ' + JSON.stringify(natural));
+    const small = ink.insertedImageSize(60, 30, 794, 1123);
+    assert(small.w === 180 && small.h === 90, 'small insert should lift to 180 wide, same ratio: ' + JSON.stringify(small));
+    const huge = ink.insertedImageSize(8000, 6000, 794, 1123);
+    assert(huge.w <= 654 && huge.h <= 843, 'huge insert overflows page: ' + JSON.stringify(huge));
+    for (const [sw, sh, s] of [[1600, 400, wide], [400, 1600, tall], [500, 500, square],
+      [320, 200, natural], [60, 30, small], [8000, 6000, huge]]) {
+      assert(Math.abs(s.w / s.h - sw / sh) < 0.02,
+        `aspect changed ${sw}x${sh} -> ${s.w}x${s.h}`);
+      assert(!(s.w === 320 && s.h === 220), 'old fixed squeeze size returned');
+    }
+    // Corner resize keeps the ratio exactly, even shrinking a very
+    // wide image (old 24px height floor stretched it) or growing a
+    // tall one past the page bottom.
+    const shrunk = ink.resizedImageSize(654, 65.4, 40, 714, 1043);
+    assert(shrunk.w === 40 && Math.abs(shrunk.h - 4) < 0.01,
+      'wide shrink stretched: ' + JSON.stringify(shrunk));
+    const grown = ink.resizedImageSize(211, 843, 900, 714, 1043);
+    assert(grown.h <= 1043 && Math.abs(grown.w / grown.h - 211 / 843) < 0.001,
+      'tall grow stretched/overflowed: ' + JSON.stringify(grown));
+    const mid = ink.resizedImageSize(320, 200, 480, 714, 1043);
+    assert(mid.w === 480 && mid.h === 300, 'plain resize wrong: ' + JSON.stringify(mid));
+    // Wiring: insert-from-file (page + whiteboard) sizes from the
+    // decoded picture, and no fixed squeeze size remains in app.js.
+    const appJs = fs.readFileSync(path.join(repoRoot, 'renderer', 'app.js'), 'utf8');
+    for (const needle of ['insertedSizeFor', 'InkReading.insertedImageSize',
+      'InkReading.resizedImageSize', 'naturalWidth']) {
+      assert(appJs.includes(needle), 'app.js missing ' + needle);
+    }
+    assert(!/x: 80, y: 80, w: 320/.test(appJs) && !/w: 340, h: 240/.test(appJs),
+      'fixed insert size still in app.js');
+    return 'wide 654x164, tall 211x843, square/natural untouched, huge fitted; resize ratio locked';
+  });
+
   check('stickers: background removal clears edges, keeps interior', () => {
     const W = 40, H = 40;
     const data = new Uint8ClampedArray(W * H * 4);

@@ -15,6 +15,10 @@
  *     edge). Mutates and returns the RGBA buffer; interior regions
  *     that merely share the background colour are kept.
  *   fitWithin(srcW, srcH, maxW, maxH)   aspect-preserving fit size.
+ *   insertedImageSize(srcW, srcH, pageW, pageH)  on-page size for an
+ *     inserted/pasted image: natural size, fitted inside the page.
+ *   resizedImageSize(ow, oh, targetW, maxW, maxH)  corner-drag size
+ *     that keeps the ow:oh aspect ratio exactly.
  *   cropRectFromFractions(w, h, crop)   {left,top,right,bottom} 0..1
  *     fractions -> pixel rect (always at least 1x1, inside the image).
  *   normalizeCustomStickers(list)       validate/cap a saved sticker
@@ -157,6 +161,36 @@
     };
   }
 
+  // On-page size for an inserted (or pasted) image, from its natural
+  // pixel size: keep the original aspect ratio and natural size,
+  // fitted inside the page margins when the image is huge. Small
+  // images (icons, snippets) are lifted to a usable 180px wide —
+  // the same rule clipboard paste has always used — but never
+  // stretched: h always follows w at the source ratio.
+  function insertedImageSize(srcW, srcH, pageW, pageH) {
+    srcW = Math.max(1, srcW || 1); srcH = Math.max(1, srcH || 1);
+    var fit = fitWithin(srcW, srcH,
+      Math.max(80, (pageW || 794) - 140),
+      Math.max(200, (pageH || 1123) - 280), { upscale: true });
+    var w = Math.min(fit.w, Math.max(srcW, 180));
+    return { w: Math.max(1, Math.round(w)), h: Math.max(1, Math.round(fit.h * w / fit.w)) };
+  }
+
+  // Corner-drag resize: the new width is clamped to the page (and so
+  // the derived height fits too), and h is always ow:oh at that
+  // width — no independent height clamp that could stretch the
+  // image. The 40px floor is on width only; a very wide image may
+  // end up shorter than 40px tall, which is fine (its resize handle
+  // sits outside the box).
+  function resizedImageSize(ow, oh, targetW, maxW, maxH) {
+    ow = Math.max(1, ow || 1); oh = Math.max(1, oh || 1);
+    var hi = Math.max(40, maxW || Infinity);
+    if (maxH > 0) hi = Math.min(hi, Math.max(40, maxH * ow / oh));
+    var w = clamp(targetW || ow, Math.min(40, hi), hi);
+    // Round to 2dp so float dust cannot push h a hair past maxH.
+    return { w: Math.round(w * 100) / 100, h: Math.round(oh * w / ow * 100) / 100 };
+  }
+
   // Centre a w x h box on a pageW x pageH page (paste placement),
   // nudged down a little so it does not sit under the page title.
   function centeredPlacement(w, h, pageW, pageH) {
@@ -257,6 +291,8 @@
     findTrimBounds: findTrimBounds,
     removeBackgroundEdges: removeBackgroundEdges,
     fitWithin: fitWithin,
+    insertedImageSize: insertedImageSize,
+    resizedImageSize: resizedImageSize,
     centeredPlacement: centeredPlacement,
     cropRectFromFractions: cropRectFromFractions,
     isImageDataUrl: isImageDataUrl,
