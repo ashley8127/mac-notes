@@ -1980,6 +1980,8 @@ html[data-theme="dark"] .nb-cluster .pill-btn.active{color:#2A1830}
 /* corner folds: drag to turn the page */
 .page-corner{position:absolute;bottom:0;width:46px;height:46px;z-index:6;cursor:grab;touch-action:none;opacity:.5;transition:opacity .15s}
 .page-corner:hover{opacity:1}
+/* drawing tool active: folds are visual only, ink reaches the corner */
+#stage.ink-tool .page-corner{pointer-events:none}
 .page-corner:active{cursor:grabbing}
 .corner-next{right:0;background:linear-gradient(to top left,var(--card-pink2) 0 49%,rgba(90,50,70,.18) 50%,transparent 52%)}
 .corner-prev{left:0;background:linear-gradient(to top right,var(--card-pink2) 0 49%,rgba(90,50,70,.18) 50%,transparent 52%)}

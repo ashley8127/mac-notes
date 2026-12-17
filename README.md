@@ -173,7 +173,10 @@ folder.
   later; password lock UI (privacy lock, unlock prompt, re-lock button).
 - Pages (A4): thumbnail strip (hide/show with the **☰ Pages** button or
   ⌘\; remembered for the session), insert page between pages, page-flip
-  animation (CSS 3D, prev/next + Alt+click page edge), page overview grid
+  animation (CSS 3D, prev/next + Alt+click page edge + scroll over the
+  page — a zoomed page pans first, then turns at the edge; scrolling
+  past the last page adds a fresh page and turns to it; the corner
+  folds never block ink while a drawing tool is active), page overview grid
   (drag reorder, bookmark tab colors, insert), delete, per-page template.
   **📖 Spread** shows two facing pages like an open book — pairs (1,2),
   (3,4), …, an odd last page sits alone — and both sheets stay fully
@@ -269,7 +272,7 @@ folder.
 - **Reading mode** (📖 Read): fullscreen-ish book view of the notebook with
   a 3D leaf page-turn and a synthesized paper sound (WebAudio noise, no
   audio asset; 🔊/🔇 toggle, remembered). Turn with ←/→/Space, swipe, the
-  ‹ › buttons, or clicking a page edge; Esc exits back to the page you
+  ‹ › buttons, scrolling, or clicking a page edge; Esc exits back to the page you
   stopped on. Pages render through the same composite as PNG export.
   Screenshots: `docs/shots/calligraphy.png`, `sticker-library.png`,
   `reading-mode.png` (regenerate with `node tools/render-ink-reading-demo.js`).

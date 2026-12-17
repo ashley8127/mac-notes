@@ -3174,9 +3174,29 @@
     }
     return pdfDocCache.get(page.pdf.file);
   }
+  /* Drawing tools = every DrawEngine tool (pen/pencil/ink/
+     calligraphy/highlighter/eraser/shapes/lasso/ruler). The overlay
+     tools (text/code/image) are not drawing tools. */
+  function isInkTool(tool) {
+    const tools = window.DrawEngine && window.DrawEngine.TOOLS;
+    return tools ? tools.includes(tool)
+      : !['text', 'code', 'image'].includes(tool);
+  }
   /* Corner fold handles: drag to turn the page. Shown only where a
-     turn in that direction exists (spread: outer corners only). */
+     turn in that direction exists (spread: outer corners only).
+     While a drawing tool is active the folds are visual only
+     (#stage.ink-tool .page-corner{pointer-events:none}) so writing
+     into the bottom corner inks instead of grabbing the fold;
+     mouse/trackpad corner-drag still works with the text/code/
+     image tools, and scrolling turns the page either way. */
   function updateCornerHandles() {
+    const ink = isInkTool(state.tool);
+    [['corner-l-prev', -1], ['corner-l-next', 1],
+     ['corner-r-prev', -1], ['corner-r-next', 1]].forEach(([id, dir]) => {
+      const n = $(id);
+      if (n) n.title = ink ? 'Scroll to turn the page'
+        : (dir > 0 ? 'Drag to turn the page' : 'Drag to turn back');
+    });
     if (!state.currentNb) return;
     const count = state.currentNb.pages.length;
     const left = visibleLeftIdx();
@@ -3561,6 +3581,7 @@
       const handle = $(id);
       if (!handle) return;
       handle.addEventListener('pointerdown', async (e) => {
+        if (isInkTool(state.tool)) return; // ink wins the corner
         if (state.flipping || !state.currentNb || state.view !== 'notebook') return;
         e.preventDefault(); e.stopPropagation();
         const count = state.currentNb.pages.length;
@@ -3631,6 +3652,77 @@
       ? window.SpreadView.nextSpreadStart(state.currentPageIdx, count)
       : window.SpreadView.prevSpreadStart(state.currentPageIdx, count);
     if (target != null) flipTo(target);
+  }
+
+  /* Scroll to turn pages (1.3): plain wheel/trackpad over the stage.
+     Ctrl/Cmd+wheel still zooms. If the zoomed page can still pan in
+     the scroll direction, native scrolling wins; only at the top/
+     bottom edge (or when the page fits) do deltas accumulate in the
+     wheel pager — one deliberate gesture turns exactly one page or
+     spread, momentum tails are discarded, and scrolling past the
+     end of the last page adds a fresh page and turns to it. */
+  const wheelPager = window.PageGeometry
+    ? window.PageGeometry.createWheelPager() : null;
+  let wheelBusy = false;
+  async function addPageAndFlip() {
+    await saveCurrentPage();
+    const nbId = state.currentNb.meta.id;
+    const index = state.currentNb.pages.length;
+    let page = null;
+    try {
+      page = await Store.insertPage(state.currentBc, nbId, index, 'blank', null, newPageOpts());
+    } catch (e) {
+      page = await Store.addPage(state.currentBc, nbId, 'blank', null, newPageOpts());
+      if (page && page.id) await Store.movePage(state.currentBc, nbId, page.id, index);
+    }
+    state.currentNb = await Store.getNotebook(state.currentBc, nbId);
+    renderPageList();
+    const found = page && page.id
+      ? state.currentNb.pages.findIndex((pg) => pg.id === page.id) : -1;
+    const idx = found >= 0 ? found : index;
+    if (state.spread &&
+        window.SpreadView.spreadStart(idx, state.currentNb.pages.length) === visibleLeftIdx()) {
+      // Odd last spread: the new page fills the empty right slot of
+      // the spread already on screen — render it, no leaf to turn.
+      await selectPage(idx, true);
+    } else {
+      await flipTo(idx);
+    }
+    toast('New page added');
+  }
+  async function wheelTurn(dir) {
+    if (wheelBusy || !state.currentNb) return;
+    const count = state.currentNb.pages.length;
+    const atStart = dir < 0 && (state.spread
+      ? window.SpreadView.prevSpreadStart(state.currentPageIdx, count) == null
+      : state.currentPageIdx <= 0);
+    if (atStart) { if (wheelPager) wheelPager.reset(); return; }
+    const atEnd = dir > 0 && (state.spread
+      ? window.SpreadView.nextSpreadStart(state.currentPageIdx, count) == null
+      : state.currentPageIdx >= count - 1);
+    wheelBusy = true;
+    try {
+      if (atEnd) {
+        await addPageAndFlip();
+      } else {
+        const target = state.spread
+          ? (dir > 0
+            ? window.SpreadView.nextSpreadStart(state.currentPageIdx, count)
+            : window.SpreadView.prevSpreadStart(state.currentPageIdx, count))
+          : state.currentPageIdx + dir;
+        if (target != null) await flipTo(target);
+      }
+      // Land on the reading edge: top going forward, bottom going
+      // back, so the next scroll pans then turns seamlessly.
+      const stage = $('stage');
+      stage.scrollTop = dir > 0 ? 0 : stage.scrollHeight;
+    } catch (e) {
+      toast('Couldn’t turn the page: ' + e.message);
+    } finally {
+      wheelBusy = false;
+      // Discard the momentum tail of the gesture that just turned.
+      if (wheelPager) wheelPager.hold(performance.now(), 250);
+    }
   }
 
   /* ---------------- spread / sidebar toggles ---------------- */
@@ -5139,6 +5231,9 @@
       els.draw.style.pointerEvents = overlayTool ? 'none' : 'auto';
       els.overlay.style.pointerEvents = overlayTool ? 'auto' : 'none';
     });
+    // Corner folds must not block ink while a drawing tool is active.
+    $('stage').classList.toggle('ink-tool', isInkTool(tool));
+    updateCornerHandles();
   }
   /* ---------------- clipboard paste ----------------
      Cmd+V with an image on the clipboard drops it on the page:
@@ -5304,10 +5399,37 @@
     $('tool-zoom-in').onclick = () => { state.zoom = Math.min(2.2, state.zoom + 0.15); applyZoom(); };
     $('tool-zoom-out').onclick = () => { state.zoom = Math.max(0.35, state.zoom - 0.15); applyZoom(); };
     $('stage').addEventListener('wheel', (e) => {
-      if (!e.ctrlKey && !e.metaKey) return;
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        state.zoom = Math.max(0.35, Math.min(2.2, state.zoom + (e.deltaY < 0 ? 0.08 : -0.08)));
+        applyZoom();
+        return;
+      }
+      // Plain scroll turns pages — but never hijack scroll inside
+      // panels/modals/editors, and never while reading/presenting.
+      if (!wheelPager || state.view !== 'notebook' || !state.currentNb ||
+          state.reading.on || state.presenting) return;
+      if ($('modal-root').firstChild) return;
+      if (e.target.closest && e.target.closest(
+        '.zoombox-panel,.scratch-panel,.code-box,button,input,textarea,select,[contenteditable="true"]')) return;
+      if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) return; // horizontal pan stays native
+      const stage = $('stage');
+      const maxScroll = stage.scrollHeight - stage.clientHeight;
+      if (maxScroll > 2) {
+        // Zoomed/tall page: pan natively until the edge, then turn.
+        if (e.deltaY > 0 && stage.scrollTop < maxScroll - 2) return;
+        if (e.deltaY < 0 && stage.scrollTop > 2) return;
+      }
       e.preventDefault();
-      state.zoom = Math.max(0.35, Math.min(2.2, state.zoom + (e.deltaY < 0 ? 0.08 : -0.08)));
-      applyZoom();
+      if (wheelBusy || state.flipping) {
+        wheelPager.hold(performance.now(), 250);
+        return;
+      }
+      // Never turn mid-stroke (pen still down on either sheet).
+      if ([state.engine, state.engineR].some((eng) => eng &&
+          (eng._drawing || eng._erasing || eng._shapeDrag || eng._lassoLoop))) return;
+      const dir = wheelPager.feed(e.deltaY, e.deltaMode, performance.now());
+      if (dir) wheelTurn(dir);
     }, { passive: false });
     wireTextFormat();
     wireCodeFormat();
@@ -5922,6 +6044,19 @@
       }
     });
     const book = $('reading-book');
+    const readPager = window.PageGeometry
+      ? window.PageGeometry.createWheelPager() : null;
+    book.addEventListener('wheel', (e) => {
+      if (!state.reading.on || !readPager) return;
+      if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+      e.preventDefault();
+      if (state.reading.flipping) { readPager.hold(performance.now(), 250); return; }
+      const dir = readPager.feed(e.deltaY, e.deltaMode, performance.now());
+      if (dir) {
+        turnReading(dir); // clamps at both ends; reading never adds pages
+        readPager.hold(performance.now(), 900);
+      }
+    }, { passive: false });
     let down = null;
     book.addEventListener('pointerdown', (e) => { down = { x: e.clientX, y: e.clientY }; });
     book.addEventListener('pointerup', (e) => {

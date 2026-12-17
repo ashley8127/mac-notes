@@ -15,6 +15,9 @@
  * strength, and a slight paper curl. Dragging a page corner maps
  * the pointer position to the same progress.
  *
+ * Wheel helpers turn trackpad/mouse-wheel deltas over the page
+ * stage into one-page-at-a-time turns (see createWheelPager).
+ *
  * Exposes window.PageGeometry. (In Node, module.exports so the QA
  * harness can unit-test the geometry/flip rules.)
  */
@@ -134,6 +137,69 @@
     return progress > 0.18 && velocity > 1.6;
   }
 
+  /* ---- wheel / trackpad page turning ---- */
+
+  /* Accumulated wheel px needed to turn one page. One mouse notch
+   * reports ~100-120px, so a single notch turns exactly one page;
+   * a trackpad flick sums past this in a few events and the rest of
+   * its momentum tail is discarded by the cooldown below. */
+  var WHEEL_FLIP_THRESHOLD = 90;
+  /* After a turn triggers, wheel input is ignored for this long so
+   * momentum cannot skip pages. The host also holds the pager while
+   * the flip animation / page creation runs (see hold()). */
+  var WHEEL_COOLDOWN_MS = 650;
+  /* A pause longer than this between wheel events resets the
+   * accumulator, so slow incidental drift never adds up to a turn. */
+  var WHEEL_GAP_MS = 280;
+
+  /* WheelEvent deltaY in CSS px: deltaMode 1 = lines, 2 = pages.
+   * Clamped so one huge event cannot bank credit for later turns. */
+  function normalizeWheelDelta(deltaY, deltaMode) {
+    var d = Number(deltaY) || 0;
+    if (deltaMode === 1) d *= 33;
+    else if (deltaMode === 2) d *= 400;
+    return clamp(d, -240, 240);
+  }
+
+  /* Stateful accumulator: feed(deltaY, deltaMode, nowMs) returns
+   * +1 (turn forward), -1 (turn back) or 0 (keep accumulating /
+   * cooling down). Reversing direction resets the accumulator.
+   * hold(nowMs, ms) extends the ignore window (flip in progress);
+   * reset() clears everything (notebook/page context changed). */
+  function createWheelPager() {
+    var acc = 0;
+    var lastAt = null;
+    var cooldownUntil = 0;
+    return {
+      feed: function (deltaY, deltaMode, now) {
+        now = Number(now) || 0;
+        if (now < cooldownUntil) return 0;
+        var d = normalizeWheelDelta(deltaY, deltaMode);
+        if (!d) return 0;
+        if (lastAt == null || now - lastAt > WHEEL_GAP_MS) acc = 0;
+        if (acc && Math.sign(d) !== Math.sign(acc)) acc = 0;
+        lastAt = now;
+        acc += d;
+        if (Math.abs(acc) < WHEEL_FLIP_THRESHOLD) return 0;
+        var dir = acc > 0 ? 1 : -1;
+        acc = 0;
+        lastAt = null;
+        cooldownUntil = now + WHEEL_COOLDOWN_MS;
+        return dir;
+      },
+      hold: function (now, ms) {
+        cooldownUntil = Math.max(cooldownUntil, (Number(now) || 0) + (Number(ms) || 0));
+        acc = 0;
+        lastAt = null;
+      },
+      reset: function () {
+        acc = 0;
+        lastAt = null;
+        cooldownUntil = 0;
+      },
+    };
+  }
+
   var PageGeometry = {
     PAGE_W: PAGE_W,
     PAGE_H: PAGE_H,
@@ -151,6 +217,11 @@
     flipCurl: flipCurl,
     dragProgress: dragProgress,
     shouldComplete: shouldComplete,
+    WHEEL_FLIP_THRESHOLD: WHEEL_FLIP_THRESHOLD,
+    WHEEL_COOLDOWN_MS: WHEEL_COOLDOWN_MS,
+    WHEEL_GAP_MS: WHEEL_GAP_MS,
+    normalizeWheelDelta: normalizeWheelDelta,
+    createWheelPager: createWheelPager,
   };
 
   if (typeof window !== 'undefined') window.PageGeometry = PageGeometry;

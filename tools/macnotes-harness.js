@@ -4753,6 +4753,76 @@ function pagesChecks() {
     return 'angle 0->180 around spine, drag past half completes';
   });
 
+  check('scroll: wheel pager turns one page per gesture, no momentum skips', () => {
+    const PG = require(path.join(repoRoot, 'renderer', 'page-geometry.js'));
+    assert(PG.WHEEL_FLIP_THRESHOLD === 90 && PG.WHEEL_COOLDOWN_MS >= 500,
+      'threshold/cooldown constants');
+    // deltaMode normalisation: pixels, lines, pages; clamped.
+    assert(PG.normalizeWheelDelta(40, 0) === 40, 'pixel delta');
+    assert(PG.normalizeWheelDelta(3, 1) === 99, 'line delta x33');
+    assert(PG.normalizeWheelDelta(1, 2) === 240, 'page delta clamped');
+    assert(PG.normalizeWheelDelta(-9999, 0) === -240, 'huge delta clamped');
+    // One mouse notch (~100px) = exactly one turn.
+    let pager = PG.createWheelPager();
+    assert(pager.feed(100, 0, 0) === 1, 'one notch turns forward');
+    // Momentum tail during cooldown is discarded, not banked.
+    assert(pager.feed(120, 0, 100) === 0 && pager.feed(120, 0, 400) === 0,
+      'momentum tail cannot skip pages');
+    assert(pager.feed(100, 0, 700) === 1, 'deliberate scroll after cooldown turns again');
+    // Trackpad: small deltas accumulate within a gesture.
+    pager = PG.createWheelPager();
+    assert(pager.feed(30, 0, 0) === 0 && pager.feed(30, 0, 40) === 0 &&
+      pager.feed(30, 0, 80) === 1, 'trackpad deltas accumulate to threshold');
+    // Slow drift with pauses never adds up.
+    pager = PG.createWheelPager();
+    assert(pager.feed(60, 0, 0) === 0 && pager.feed(60, 0, 1000) === 0,
+      'gap resets accumulator');
+    // Reversing direction resets instead of netting out.
+    pager = PG.createWheelPager();
+    assert(pager.feed(80, 0, 0) === 0 && pager.feed(-80, 0, 50) === 0 &&
+      pager.feed(-20, 0, 90) === -1, 'direction change resets, then turns back');
+    // hold() (flip/page-creation in progress) discards the tail.
+    pager = PG.createWheelPager();
+    assert(pager.feed(100, 0, 0) === 1, 'turn triggers');
+    pager.hold(600, 250);
+    assert(pager.feed(100, 0, 800) === 0, 'held pager ignores tail');
+    assert(pager.feed(100, 0, 900) === 1, 'turns again after hold expires');
+    return 'notch/trackpad accumulate, cooldown+hold discard momentum, gaps reset';
+  });
+
+  check('scroll+corner: ink tool frees the corner, wheel wiring guarded', () => {
+    const appJs = readRepo('renderer/app.js');
+    const css = readRepo('renderer/styles.css');
+    // Corner folds pass ink through while a drawing tool is active;
+    // corner-drag flip stays for text/code/image tools.
+    assert(css.includes('#stage.ink-tool .page-corner{pointer-events:none}'),
+      'corner fold must not block ink with a drawing tool active');
+    assert(appJs.includes('function isInkTool') &&
+      appJs.includes('window.DrawEngine.TOOLS') &&
+      appJs.includes("classList.toggle('ink-tool', isInkTool(tool))") &&
+      appJs.includes('if (isInkTool(state.tool)) return; // ink wins the corner'),
+      'ink-tool detection + stage class + corner-drag guard wired');
+    assert(appJs.includes("'Scroll to turn the page'"), 'corner hint is English scroll hint');
+    // Wheel: zoom kept, native pan until the edge, panels/modals/
+    // reading/presenting/mid-stroke never hijacked.
+    for (const frag of ['createWheelPager()', 'function wheelTurn',
+      'function addPageAndFlip', "toast('New page added')",
+      "state.reading.on || state.presenting",
+      "$('modal-root').firstChild",
+      '.zoombox-panel,.scratch-panel,.code-box',
+      'stage.scrollTop < maxScroll - 2', 'stage.scrollTop > 2',
+      'eng._drawing || eng._erasing']) {
+      assert(appJs.includes(frag), `wheel wiring missing: ${frag}`);
+    }
+    // Past-the-end auto-add goes through the same store path as the
+    // Add-page button and lands via the book flip (or right slot).
+    assert(appJs.includes('Store.insertPage(state.currentBc, nbId, index') &&
+      appJs.includes('await flipTo(idx)') &&
+      appJs.includes('await selectPage(idx, true)'),
+      'auto-add inserts at end and turns to the new page');
+    return 'corner frees ink, scroll turns/adds, guards intact';
+  });
+
   check('spread: next/prev navigation stops at first/last spread', () => {
     assert(SpreadView.nextSpreadStart(0, 5) === 2, 'next from first');
     assert(SpreadView.nextSpreadStart(3, 5) === 4, 'next into odd last spread');
