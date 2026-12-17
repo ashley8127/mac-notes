@@ -4571,7 +4571,7 @@ async function updaterChecks() {
 
   check('music: bundled yt-dlp packaging wiring (0.9)', () => {
     const pkg = JSON.parse(readRepo('package.json'));
-    assert(pkg.version === '1.2.0', 'package.json version not 1.2.0: ' + pkg.version);
+    assert(pkg.version === '1.3.0', 'package.json version not 1.3.0: ' + pkg.version);
     const extra = (pkg.build && pkg.build.extraResources) || [];
     assert(extra.some((e) => e.from === 'build-resources/bin/yt-dlp' &&
       e.to === 'bin/yt-dlp'),
@@ -7603,7 +7603,7 @@ function toolSizeChecks() {
     store.set('macnotes-tool-sizes', JSON.stringify(
       { pen: 999, eraser: 0, pencil: 'x', inkpen: 6.6, highlighter: null, bogus: 5 }));
     const clean = loadToolSizes(store).load();
-    assert(clean.pen === 20 && clean.eraser === 1 && clean.pencil === 3 &&
+    assert(clean.pen === 40 && clean.eraser === 1 && clean.pencil === 3 &&
            clean.inkpen === 7 && clean.highlighter === 3 && !('bogus' in clean),
       'stored sizes not normalized: ' + JSON.stringify(clean));
     store.set('macnotes-tool-sizes', '{not json');
