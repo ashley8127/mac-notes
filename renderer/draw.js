@@ -1402,7 +1402,7 @@
 
   DrawEngine.prototype.setSize = function (px) {
     px = Number(px);
-    if (isFinite(px)) this.size = Math.max(1, Math.min(20, px));
+    if (isFinite(px)) this.size = Math.max(1, Math.min(40, px));
     this._updateEraserCursor();
   };
 
@@ -3027,6 +3027,7 @@
   };
 
   DrawEngine.TOOLS = TOOLS.slice();
+  DrawEngine.MAX_SIZE = 40; // pen size ceiling (slider max, setSize clamp)
   DrawEngine.DEFAULT_PEN_SETTINGS = {
     smoothness: DEFAULT_PEN_SETTINGS.smoothness,
     pressure: DEFAULT_PEN_SETTINGS.pressure,

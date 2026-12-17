@@ -477,6 +477,41 @@ function drawChecks() {
     engine.setSize(5);
     assert(engine.tool === 'pen' && engine.color === '#ff0000' && engine.size === 5, 'setter state wrong');
   });
+  check('pen size: max 40, exact at 9/10/11/40, clamped beyond', () => {
+    // 1.3 issue 1: max pen size 20 -> 40 (slider + engine clamp agree).
+    for (const n of [1, 9, 10, 11, 20, 40]) {
+      engine.setSize(n);
+      assert(engine.size === n, `setSize(${n}) gave ${engine.size}`);
+    }
+    engine.setSize(41);
+    assert(engine.size === 40, 'setSize(41) not clamped to 40: ' + engine.size);
+    engine.setSize(0);
+    assert(engine.size === 1, 'setSize(0) not clamped to 1: ' + engine.size);
+    engine.setSize(5);
+    const html = readRepo('renderer/index.html');
+    for (const id of ['size-range', 'wb-size']) {
+      const m = html.match(new RegExp(`<input id="${id}" type="range" min="1" max="(\\d+)"`));
+      assert(m && Number(m[1]) === 40, `#${id} max is not 40 in index.html`);
+    }
+    return 'engine + notebook/whiteboard sliders all cap at 40';
+  });
+  check('pen size: label reserves fixed width (no flicker at 9 -> 10)', () => {
+    // Root cause of the flicker/noise around 10: the number label had
+    // no reserved width, so 9 -> 10 widened it and shoved the slider
+    // right under the pointer mid-drag; the value fell back to 9 and
+    // oscillated. The label must reserve two tabular digits so label
+    // + slider geometry is identical at 9, 10, 11 and 40.
+    const css = readRepo('renderer/styles.css');
+    const rule = css.match(/#size-label\{([^}]*)\}/);
+    assert(rule, 'no #size-label rule in styles.css');
+    assert(/display:inline-block/.test(rule[1]), '#size-label not inline-block');
+    assert(/min-width:2ch/.test(rule[1]), '#size-label does not reserve 2ch');
+    assert(/font-variant-numeric:tabular-nums/.test(rule[1]),
+      '#size-label digits not tabular (10 vs 11 widths would shift)');
+    assert(/\.size-label\{[^}]*white-space:nowrap/.test(css),
+      '.size-label can wrap');
+    return '#size-label fixed 2ch tabular; slider cannot shift at 9/10/11/40';
+  });
   // (i) area eraser: erase the middle of a long stroke — the ends must
   // remain as separate pieces (the old stroke eraser deleted it whole).
   const longStroke = {
