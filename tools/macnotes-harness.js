@@ -110,6 +110,9 @@
  *       (direct audio vs YouTube/embed/playlist/invalid), and
  *       settings persistence (sources/volume/last track sanitized
  *       round-trip). No real audio or network.
+ *   (l) per-tool size memory (1.3): pen/pencil/ink pen/highlighter/
+ *       eraser each remember their own Size, persisted in
+ *       localStorage, slider + preview follow on switch.
  *   (l) extras: Google Drive backup (main/drive.js, mocked fetch —
  *       OAuth loopback+PKCE, token refresh, folder create, resumable
  *       upload, list/download/restore with safety copy + zip-slip
@@ -7198,6 +7201,96 @@ async function codeBoxChecks() {
   });
 }
 
+
+// ------------------------------------------- (l) per-tool size memory (1.3)
+function toolSizeChecks() {
+  function loadToolSizes(store) {
+    const sandbox = {
+      console, setTimeout, clearTimeout,
+      localStorage: {
+        getItem: (k) => (store.has(k) ? store.get(k) : null),
+        setItem: (k, v) => store.set(k, String(v)),
+        removeItem: (k) => store.delete(k),
+      },
+    };
+    sandbox.window = sandbox;
+    vm.createContext(sandbox);
+    vm.runInContext(readRepo('renderer/tool-sizes.js'), sandbox,
+      { filename: 'renderer/tool-sizes.js' });
+    return sandbox.window.ToolSizes;
+  }
+
+  check('tool sizes: each tool remembers its own size (pen 10 / eraser 20 / pen 10)', () => {
+    const TS = loadToolSizes(new Map());
+    let sizes = TS.defaults();
+    assert(TS.TOOLS.join(',') === 'pen,pencil,inkpen,highlighter,eraser',
+      'sized tools wrong: ' + TS.TOOLS);
+    sizes = TS.withSize(sizes, 'pen', 10);
+    sizes = TS.withSize(sizes, 'eraser', 20);
+    sizes = TS.withSize(sizes, 'pencil', 2);
+    sizes = TS.withSize(sizes, 'inkpen', 6);
+    sizes = TS.withSize(sizes, 'highlighter', 14);
+    assert(TS.sizeFor(sizes, 'pen', 99) === 10, 'pen must come back as 10');
+    assert(TS.sizeFor(sizes, 'eraser', 99) === 20, 'eraser must stay 20');
+    assert(TS.sizeFor(sizes, 'pencil', 99) === 2, 'pencil must stay 2');
+    assert(TS.sizeFor(sizes, 'inkpen', 99) === 6, 'ink pen must stay 6');
+    assert(TS.sizeFor(sizes, 'highlighter', 99) === 14, 'highlighter must stay 14');
+    // Non-sized tools keep the current size and never overwrite memory.
+    assert(TS.sizeFor(sizes, 'calligraphy', 7) === 7, 'calligraphy keeps current size');
+    assert(TS.sizeFor(sizes, 'shape-rect', 7) === 7, 'shapes keep current size');
+    const after = TS.withSize(sizes, 'calligraphy', 18);
+    assert(after.pen === 10 && after.eraser === 20,
+      'editing a non-sized tool overwrote a remembered size');
+    return 'pen/pencil/ink/highlighter/eraser independent, others untouched';
+  });
+
+  check('tool sizes: persist across restarts via localStorage + defensive load', () => {
+    const store = new Map();
+    const TS = loadToolSizes(store);
+    assert(TS.load().pen === 3 && TS.load().eraser === 3,
+      'defaults must reproduce the old shared size 3');
+    TS.save(TS.withSize(TS.withSize(TS.defaults(), 'pen', 10), 'eraser', 20));
+    assert(store.has('macnotes-tool-sizes'), 'sizes not persisted');
+    // Fresh module instance over the same store = app restart.
+    const back = loadToolSizes(store).load();
+    assert(back.pen === 10 && back.eraser === 20 && back.pencil === 3,
+      'sizes did not survive restart: ' + JSON.stringify(back));
+    // Corrupt / out-of-range stored values clamp to the slider range.
+    store.set('macnotes-tool-sizes', JSON.stringify(
+      { pen: 999, eraser: 0, pencil: 'x', inkpen: 6.6, highlighter: null, bogus: 5 }));
+    const clean = loadToolSizes(store).load();
+    assert(clean.pen === 20 && clean.eraser === 1 && clean.pencil === 3 &&
+           clean.inkpen === 7 && clean.highlighter === 3 && !('bogus' in clean),
+      'stored sizes not normalized: ' + JSON.stringify(clean));
+    store.set('macnotes-tool-sizes', '{not json');
+    assert(loadToolSizes(store).load().pen === 3, 'corrupt storage must fall back to defaults');
+    return 'save/load round-trip, restart restore, clamp + corrupt fallback';
+  });
+
+  check('tool sizes: slider + preview follow the current tool (wiring)', () => {
+    const html = readRepo('renderer/index.html');
+    const app = readRepo('renderer/app.js');
+    const css = readRepo('renderer/styles.css');
+    assert(html.includes('tool-sizes.js'), 'tool-sizes.js not loaded by index.html');
+    assert(html.indexOf('tool-sizes.js') < html.indexOf('app.js'),
+      'tool-sizes.js must load before app.js');
+    for (const needle of ['id="size-range"', 'id="size-label"', 'id="size-preview"',
+        'each tool remembers its own']) {
+      assert(html.includes(needle), 'index.html missing: ' + needle);
+    }
+    for (const needle of ['window.ToolSizes.load()', 'applyToolSize(tool)',
+        'setCurrentSize(e.target.value)', 'syncSizeControls()',
+        "preview.style.width = state.size + 'px'",
+        "preview.classList.toggle('eraser', state.tool === 'eraser')",
+        'window.ToolSizes.save(']) {
+      assert(app.includes(needle), 'app.js missing: ' + needle);
+    }
+    assert(css.includes('.size-preview') && css.includes('.size-preview.eraser'),
+      'styles.css size preview styles missing');
+    return 'switch restores size into slider/label/preview/engines, slider saves per tool';
+  });
+}
+
 // ------------------------------------------------------------------- main
 async function main() {
   console.log(`MacNotes QA harness — repo: ${repoRoot}`);
@@ -7230,6 +7323,7 @@ async function main() {
   rankBackupQuoteChecks();
   textBoxChecks();
   await codeBoxChecks();
+  toolSizeChecks();
 
   const passed = results.filter((r) => r.status === 'PASS').length;
   const skipped = results.filter((r) => r.status === 'SKIP').length;
