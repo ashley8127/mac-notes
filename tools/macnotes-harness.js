@@ -3062,6 +3062,201 @@ function roomZonesChecks() {
     return 'Know/Still learning, unknown filter, reset, tick list wired';
   });
 
+  check('flashcard edit: add/edit/delete cards, marks + fields preserved', () => {
+    const store = new Map();
+    const sandbox = {
+      console, setTimeout, clearTimeout,
+      localStorage: {
+        getItem: (k) => (store.has(k) ? store.get(k) : null),
+        setItem: (k, v) => store.set(k, String(v)),
+        removeItem: (k) => store.delete(k),
+      },
+    };
+    sandbox.window = sandbox;
+    vm.createContext(sandbox);
+    vm.runInContext(readRepo('renderer/ai.js'), sandbox, { filename: 'renderer/ai.js' });
+    const ai = sandbox.window.MacNotesAI;
+    const folder = ai.createFlashcardFolder('English');
+    const manual = ai.addManualFlashcardSet({
+      title: 'Topic 1', color: '#8FB8DD', folderId: folder.id,
+      text: 'apple\n/ˈæp.əl/\nquả táo\nShe eats an apple.\n\n' +
+            'cat : con mèo\n\ndog\n/dɒɡ/\ncon chó\nThe dog runs.',
+    }).set;
+    assert(manual && manual.cards.length === 3, 'manual set setup failed');
+    ai.setFlashcardCardKnown(manual.id, 0, true);
+    ai.setFlashcardCardKnown(manual.id, 2, true);
+    const reread = () => ai.listFlashcardSets().find((s) => s.id === manual.id);
+
+    // Edit the still-learning middle card: all four stored fields
+    // change, front/back re-derive, every mark stays put.
+    let out = ai.updateFlashcardCard(manual.id, 1, {
+      front: 'cat', pronunciation: '/kæt/', back: 'con mèo nhà',
+      example: 'The cat sleeps.',
+    });
+    assert(out.set && out.index === 1, 'edit failed: ' + JSON.stringify(out));
+    let set = reread();
+    assert(set.cards[1].word === 'cat' &&
+           set.cards[1].pronunciation === '/kæt/' &&
+           set.cards[1].meaning === 'con mèo nhà' &&
+           set.cards[1].example === 'The cat sleeps.' &&
+           set.cards[1].front === 'cat\n/kæt/' &&
+           set.cards[1].back === 'con mèo nhà\nThe cat sleeps.',
+      'vocabulary edit must store fields + derived front/back: ' +
+        JSON.stringify(set.cards[1]));
+    assert(set.cards[0].known === true && !set.cards[1].known &&
+           set.cards[2].known === true &&
+           ai.flashcardKnownCount(set) === 2 &&
+           ai._internals.flashcardSetMeta(set).includes('3 cards') &&
+           ai._internals.flashcardSetMeta(set).includes('2/3 known'),
+      'edit must preserve marks + counts: ' + JSON.stringify(set.cards));
+    assert(set.title === 'Topic 1' && set.color === '#8FB8DD' &&
+           set.folderId === folder.id && set.createdAt === manual.createdAt,
+      'edit must not touch set title/colour/folder/createdAt');
+
+    // Editing a known card keeps its own mark; clearing the
+    // pronunciation/example re-derives a plain-looking front/back.
+    out = ai.updateFlashcardCard(manual.id, 0, {
+      front: 'apple', pronunciation: '', back: 'quả táo', example: '',
+    });
+    set = reread();
+    assert(out.set && set.cards[0].known === true &&
+           set.cards[0].front === 'apple' && set.cards[0].back === 'quả táo' &&
+           ai.flashcardKnownCount(set) === 2,
+      'edited known card must keep its mark: ' + JSON.stringify(set.cards[0]));
+
+    // Add: a manual set gains a vocabulary card, still learning,
+    // appended without disturbing the others.
+    out = ai.addFlashcardCard(manual.id, {
+      front: 'bird', back: 'con chim', pronunciation: '', example: '',
+    });
+    set = reread();
+    assert(out.set && out.index === 3 && set.cards.length === 4 &&
+           set.cards[3].word === 'bird' && set.cards[3].meaning === 'con chim' &&
+           set.cards[3].front === 'bird' && !set.cards[3].known &&
+           ai.flashcardKnownCount(set) === 2 &&
+           ai._internals.flashcardSetMeta(set).includes('2/4 known'),
+      'add must append a still-learning vocabulary card: ' +
+        JSON.stringify(set.cards));
+
+    // Delete the known first card: marks travel with their cards.
+    out = ai.deleteFlashcardCard(manual.id, 0);
+    set = reread();
+    assert(out.set && set.cards.length === 3 &&
+           set.cards.map((c) => c.word).join(',') === 'cat,dog,bird' &&
+           !set.cards[0].known && set.cards[1].known === true &&
+           !set.cards[2].known && ai.flashcardKnownCount(set) === 1 &&
+           ai._internals.flashcardSetMeta(set).includes('1/3 known'),
+      'delete must keep the surviving cards and marks: ' +
+        JSON.stringify(set.cards));
+
+    // Plain (AI) cards stay plain; adding pronunciation/example
+    // converts to a word card; the quiz is untouched throughout.
+    const plain = ai.saveFlashcardSet({
+      title: 'DSA', scope: 'notebook',
+      cards: [{ front: 'Big-O?', back: 'Growth bound' },
+              { front: 'Stack?', back: 'LIFO' }],
+      quiz: [{ question: 'Q?', choices: ['a', 'b'], answerIndex: 0,
+               explanation: '' }],
+    });
+    ai.setFlashcardCardKnown(plain.id, 0, true);
+    out = ai.updateFlashcardCard(plain.id, 1, {
+      front: 'Stack?', back: 'Last in, first out',
+      pronunciation: '', example: '',
+    });
+    let plainSet = ai.listFlashcardSets().find((s) => s.id === plain.id);
+    assert(out.set && plainSet.cards[1].front === 'Stack?' &&
+           plainSet.cards[1].back === 'Last in, first out' &&
+           !('word' in plainSet.cards[1]) &&
+           plainSet.cards[0].known === true && plainSet.quiz.length === 1,
+      'plain edit must stay front/back and keep quiz: ' +
+        JSON.stringify(plainSet));
+    out = ai.addFlashcardCard(plain.id, { front: 'Queue?', back: 'FIFO' });
+    plainSet = ai.listFlashcardSets().find((s) => s.id === plain.id);
+    assert(out.set && plainSet.cards.length === 3 &&
+           plainSet.cards[2].front === 'Queue?' &&
+           !('word' in plainSet.cards[2]) && !plainSet.cards[2].known,
+      'a card added to a plain set without pron/example stays plain: ' +
+        JSON.stringify(plainSet.cards[2]));
+    out = ai.updateFlashcardCard(plain.id, 0, {
+      front: 'Big-O', back: 'Growth bound',
+      pronunciation: '/bɪɡ oʊ/', example: 'O(n) grows linearly.',
+    });
+    plainSet = ai.listFlashcardSets().find((s) => s.id === plain.id);
+    assert(out.set && plainSet.cards[0].word === 'Big-O' &&
+           plainSet.cards[0].front === 'Big-O\n/bɪɡ oʊ/' &&
+           plainSet.cards[0].back === 'Growth bound\nO(n) grows linearly.' &&
+           plainSet.cards[0].known === true,
+      'pronunciation/example must convert + keep the mark: ' +
+        JSON.stringify(plainSet.cards[0]));
+    const fields = ai._internals.flashcardCardFields(plainSet.cards[0]);
+    assert(fields.vocab && fields.front === 'Big-O' &&
+           fields.pronunciation === '/bɪɡ oʊ/' &&
+           fields.back === 'Growth bound' &&
+           fields.example === 'O(n) grows linearly.',
+      'form fields must read back as stored: ' + JSON.stringify(fields));
+
+    // Refusals write nothing: blank sides, bad set/index, last card.
+    const before = store.get('macnotes-flashcard-sets');
+    assert(/front of the card is empty/.test(
+             ai.addFlashcardCard(manual.id, { front: ' ', back: 'x' }).error) &&
+           /back of the card is empty/.test(
+             ai.updateFlashcardCard(manual.id, 0, { front: 'x', back: '' }).error) &&
+           ai.addFlashcardCard('no-such-set', { front: 'x', back: 'y' }).error &&
+           ai.updateFlashcardCard(manual.id, 99, { front: 'x', back: 'y' }).error &&
+           ai.deleteFlashcardCard(manual.id, -1).error &&
+           store.get('macnotes-flashcard-sets') === before,
+      'invalid edits must error without writing');
+    const single = ai.saveFlashcardSet({
+      title: 'One', cards: [{ front: 'a', back: '1' }], quiz: [],
+    });
+    assert(/at least one card/.test(
+             ai.deleteFlashcardCard(single.id, 0).error) &&
+           ai.listFlashcardSets().find((s) => s.id === single.id)
+             .cards.length === 1,
+      'deleting the last card must be refused, set kept');
+
+    // A full set refuses one more card.
+    const full = ai.saveFlashcardSet({
+      title: 'Full', quiz: [],
+      cards: Array.from({ length: ai._internals.FLASHCARD_CARD_CAP },
+        (_, i) => ({ front: 'w' + i, back: 'm' + i })),
+    });
+    assert(full && full.cards.length === ai._internals.FLASHCARD_CARD_CAP &&
+           /already holds/.test(
+             ai.addFlashcardCard(full.id, { front: 'x', back: 'y' }).error) &&
+           ai.listFlashcardSets().find((s) => s.id === full.id)
+             .cards.length === ai._internals.FLASHCARD_CARD_CAP,
+      'a full set must refuse another card');
+    return 'add/edit/delete immediate, marks + quiz + set fields preserved';
+  });
+
+  check('flashcard edit: library UI wiring (edit/add/delete, counts)', () => {
+    const aiJs = readRepo('renderer/ai.js');
+    const css = readRepo('renderer/styles.css');
+    for (const label of ['Edit cards', '+ Add card', 'Save card',
+        'New card', 'Pronunciation (optional)', 'Example (optional)',
+        'Changes save straight away', 'editing keeps that mark']) {
+      assert(aiJs.includes(label), 'edit UI missing "' + label + '"');
+    }
+    assert(aiJs.includes('renderEditSet(set.id, folderId)') &&
+           aiJs.includes('{ fromStudy: true, unknownOnly: !!unknownOnly }') &&
+           aiJs.includes('updateFlashcardCard(setId, index, input)') &&
+           aiJs.includes('addFlashcardCard(setId, input)') &&
+           aiJs.includes('deleteFlashcardCard(setId, i)'),
+      'edit screen must be reachable from folder + study and save via core');
+    // The edit screen and study view re-read the stored set, so
+    // counts/progress behind them can never show a stale snapshot.
+    assert(aiJs.includes('var set = storedFlashcardSet(setId)') &&
+           aiJs.includes('set = storedFlashcardSet(set.id) || set') &&
+           aiJs.includes("'Edit cards · ' + flashcardSetMeta(set)"),
+      'edit/study views must re-read the stored set for fresh counts');
+    for (const cls of ['.study-edit-list', '.study-edit-row',
+        '.study-edit-form', '.study-edit-grid', '.study-edit-input']) {
+      assert(css.includes(cls), 'styles missing ' + cls);
+    }
+    return 'Edit cards from folder + study, immediate save, fresh counts';
+  });
+
   check('pen settings: persistence round-trip via localStorage', () => {
     const store = new Map();
     const sandbox = {
