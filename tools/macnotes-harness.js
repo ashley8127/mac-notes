@@ -647,6 +647,35 @@ function drawChecks() {
       'untouched stroke changed');
     assert(engine.canUndo() === false, 'no-op erase pushed history');
   });
+  check('eraser: drag repaints coalesce to frames, result identical (1.3.1 lag)', () => {
+    // Dense page: 200 strokes. A 40-sample erase drag must not repaint
+    // the whole page per sample; model updates immediately, repaint
+    // batches to animation frames and flushes on gesture end.
+    const dense = [];
+    for (let i = 0; i < 200; i++) {
+      dense.push({ tool: 'pen', color: '#111111', size: 3,
+        points: Array.from({ length: 40 }, (_, k) =>
+          ({ x: 60 + k * 4, y: 40 + i * 5, p: 0.5 })) });
+    }
+    engine.loadStrokes(dense);
+    engine.setSize(20);
+    let paints = 0;
+    const origRedraw = engine.redraw.bind(engine);
+    engine.redraw = () => { paints++; origRedraw(); };
+    engine.beginEraseGesture(100, 100);
+    for (let m = 1; m <= 40; m++) engine.eraseGestureTo(100 + m * 3, 100 + m * 4);
+    const paintsDuringDrag = paints;
+    engine.endEraseGesture();
+    engine.redraw = origRedraw;
+    assert(paintsDuringDrag <= 1,
+      'erase drag repainted ' + paintsDuringDrag + ' times before gesture end');
+    assert(paints >= 1, 'final erase state was never painted');
+    const left = engine.getStrokes();
+    assert(left.length > 200, 'erase did not split crossed strokes: ' + left.length);
+    assert(left.every((st) => st.points.every((q) =>
+      Math.hypot(q.x - 160, q.y - 180) > 8)), 'ink remains on the erase path');
+    return '40 samples -> <=1 repaint during drag, flush on end, ink removed';
+  });
 }
 
 // ------------------------------------------------- (j) pinboard tape CSS
@@ -4571,7 +4600,7 @@ async function updaterChecks() {
 
   check('music: bundled yt-dlp packaging wiring (0.9)', () => {
     const pkg = JSON.parse(readRepo('package.json'));
-    assert(pkg.version === '1.3.0', 'package.json version not 1.3.0: ' + pkg.version);
+    assert(pkg.version === '1.3.1', 'package.json version not 1.3.1: ' + pkg.version);
     const extra = (pkg.build && pkg.build.extraResources) || [];
     assert(extra.some((e) => e.from === 'build-resources/bin/yt-dlp' &&
       e.to === 'bin/yt-dlp'),
@@ -4950,39 +4979,42 @@ function pagesChecks() {
 
   check('scroll: wheel pager turns one page per gesture, no momentum skips', () => {
     const PG = require(path.join(repoRoot, 'renderer', 'page-geometry.js'));
-    assert(PG.WHEEL_FLIP_THRESHOLD === 90 && PG.WHEEL_COOLDOWN_MS >= 500,
+    // 1.3.1: 90px/650ms felt too sensitive — deliberate scroll only.
+    assert(PG.WHEEL_FLIP_THRESHOLD === 200 && PG.WHEEL_COOLDOWN_MS === 900,
       'threshold/cooldown constants');
-    // deltaMode normalisation: pixels, lines, pages; clamped.
     assert(PG.normalizeWheelDelta(40, 0) === 40, 'pixel delta');
     assert(PG.normalizeWheelDelta(3, 1) === 99, 'line delta x33');
     assert(PG.normalizeWheelDelta(1, 2) === 240, 'page delta clamped');
     assert(PG.normalizeWheelDelta(-9999, 0) === -240, 'huge delta clamped');
-    // One mouse notch (~100px) = exactly one turn.
+    // Small scrolls / one mouse notch (~110px) do NOT turn a page.
     let pager = PG.createWheelPager();
-    assert(pager.feed(100, 0, 0) === 1, 'one notch turns forward');
-    // Momentum tail during cooldown is discarded, not banked.
-    assert(pager.feed(120, 0, 100) === 0 && pager.feed(120, 0, 400) === 0,
+    assert(pager.feed(110, 0, 0) === 0, 'single notch must not turn');
+    assert(pager.feed(60, 0, 40) === 0, 'small scroll must not turn');
+    // One deliberate scroll turns exactly one page.
+    assert(pager.feed(60, 0, 80) === 1, 'deliberate accumulated scroll turns');
+    // Momentum tail during cooldown is discarded and extends the
+    // ignore window: still no turn just after the base cooldown.
+    assert(pager.feed(150, 0, 300) === 0 && pager.feed(150, 0, 800) === 0,
       'momentum tail cannot skip pages');
-    assert(pager.feed(100, 0, 700) === 1, 'deliberate scroll after cooldown turns again');
-    // Trackpad: small deltas accumulate within a gesture.
-    pager = PG.createWheelPager();
-    assert(pager.feed(30, 0, 0) === 0 && pager.feed(30, 0, 40) === 0 &&
-      pager.feed(30, 0, 80) === 1, 'trackpad deltas accumulate to threshold');
+    assert(pager.feed(220, 0, 1000) === 0,
+      'tail-extended cooldown still ignores at 1000ms');
+    assert(pager.feed(110, 0, 1600) === 0 && pager.feed(110, 0, 1650) === 1,
+      'fresh deliberate gesture after tail turns again');
     // Slow drift with pauses never adds up.
     pager = PG.createWheelPager();
-    assert(pager.feed(60, 0, 0) === 0 && pager.feed(60, 0, 1000) === 0,
+    assert(pager.feed(150, 0, 0) === 0 && pager.feed(150, 0, 1000) === 0,
       'gap resets accumulator');
     // Reversing direction resets instead of netting out.
     pager = PG.createWheelPager();
-    assert(pager.feed(80, 0, 0) === 0 && pager.feed(-80, 0, 50) === 0 &&
-      pager.feed(-20, 0, 90) === -1, 'direction change resets, then turns back');
+    assert(pager.feed(180, 0, 0) === 0 && pager.feed(-180, 0, 50) === 0 &&
+      pager.feed(-30, 0, 90) === -1, 'direction change resets, then turns back');
     // hold() (flip/page-creation in progress) discards the tail.
     pager = PG.createWheelPager();
-    assert(pager.feed(100, 0, 0) === 1, 'turn triggers');
-    pager.hold(600, 250);
-    assert(pager.feed(100, 0, 800) === 0, 'held pager ignores tail');
-    assert(pager.feed(100, 0, 900) === 1, 'turns again after hold expires');
-    return 'notch/trackpad accumulate, cooldown+hold discard momentum, gaps reset';
+    assert(pager.feed(220, 0, 0) === 1, 'turn triggers');
+    pager.hold(800, 500);
+    assert(pager.feed(220, 0, 1200) === 0, 'held pager ignores tail');
+    assert(pager.feed(220, 0, 2000) === 1, 'turns again after hold expires');
+    return 'small scrolls ignored, deliberate turns once, tail discarded';
   });
 
   check('scroll+corner: ink tool frees the corner, wheel wiring guarded', () => {

@@ -331,9 +331,33 @@
     return inside * 2 >= pts.length;
   }
 
+  /* Bounds cache (1.3.1 eraser lag): the eraser hit-tests every
+   * stroke on every pointer sample, and rescanning all points of
+   * every stroke per sample made dense pages lag. Cache per stroke
+   * object, validated by a cheap fingerprint (point count + first/
+   * last point + size / shape box), so moved or extended strokes
+   * recompute. WeakMap: nothing is written onto the stroke, so the
+   * saved model is unchanged. */
+  var boundsCache = typeof WeakMap === 'function' ? new WeakMap() : null;
+  function boundsFingerprint(stroke, pts) {
+    var first = pts[0], last = pts[pts.length - 1];
+    return { n: pts.length, fx: first.x, fy: first.y, lx: last.x, ly: last.y,
+      size: stroke.size || 3, x1: stroke.x1, y1: stroke.y1,
+      x2: stroke.x2, y2: stroke.y2, rot: stroke.rot };
+  }
+  function fingerprintMatches(a, b) {
+    return a.n === b.n && a.fx === b.fx && a.fy === b.fy && a.lx === b.lx &&
+      a.ly === b.ly && a.size === b.size && a.x1 === b.x1 && a.y1 === b.y1 &&
+      a.x2 === b.x2 && a.y2 === b.y2 && a.rot === b.rot;
+  }
   function strokeBounds(stroke) {
     var pts = strokeSamplePoints(stroke);
     if (pts.length === 0) return null;
+    var fp = boundsCache ? boundsFingerprint(stroke, pts) : null;
+    if (boundsCache) {
+      var hit = boundsCache.get(stroke);
+      if (hit && fingerprintMatches(hit.fp, fp)) return hit.bounds;
+    }
     var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
     for (var i = 0; i < pts.length; i++) {
       if (pts[i].x < minX) minX = pts[i].x;
@@ -342,7 +366,9 @@
       if (pts[i].y > maxY) maxY = pts[i].y;
     }
     var pad = (stroke.size || 3) / 2;
-    return { x: minX - pad, y: minY - pad, w: (maxX - minX) + pad * 2, h: (maxY - minY) + pad * 2 };
+    var bounds = { x: minX - pad, y: minY - pad, w: (maxX - minX) + pad * 2, h: (maxY - minY) + pad * 2 };
+    if (boundsCache) boundsCache.set(stroke, { fp: fp, bounds: bounds });
+    return bounds;
   }
 
   function translateStroke(stroke, dx, dy) {
@@ -474,15 +500,35 @@
     }
     var src = stroke.tool === 'shape' ? shapeToPoints(stroke) : (stroke.points || []);
     if (src.length === 0) return null;
+    // Fast path: if no segment comes within reach of the capsule,
+    // nothing can be erased — return before cloning any points.
+    if (src.length > 1) {
+      var anyNear = false;
+      var preMinX = Math.min(x1, x2) - reach - 2, preMaxX = Math.max(x1, x2) + reach + 2;
+      var preMinY = Math.min(y1, y2) - reach - 2, preMaxY = Math.max(y1, y2) + reach + 2;
+      for (var qi = 1; qi < src.length; qi++) {
+        var qa = src[qi - 1], qc = src[qi];
+        if (Math.max(qa.x, qc.x) < preMinX || Math.min(qa.x, qc.x) > preMaxX ||
+            Math.max(qa.y, qc.y) < preMinY || Math.min(qa.y, qc.y) > preMaxY) continue;
+        if (distSegmentToSegment(qa.x, qa.y, qc.x, qc.y, x1, y1, x2, y2) <= reach + 2) {
+          anyNear = true; break;
+        }
+      }
+      if (!anyNear) return null;
+    }
     // Sample the polyline: original points far from the capsule, ~2px
     // interpolated samples near it.
     var samples = [clonePoint(src[0])];
     if (src.length === 1) {
       // single dot: handled by the classification below
     } else {
+      var capMinX = Math.min(x1, x2) - reach - 2, capMaxX = Math.max(x1, x2) + reach + 2;
+      var capMinY = Math.min(y1, y2) - reach - 2, capMaxY = Math.max(y1, y2) + reach + 2;
       for (var i = 1; i < src.length; i++) {
         var a = src[i - 1], c = src[i];
-        var near = distSegmentToSegment(a.x, a.y, c.x, c.y, x1, y1, x2, y2) <= reach + 2;
+        var near = !(Math.max(a.x, c.x) < capMinX || Math.min(a.x, c.x) > capMaxX ||
+            Math.max(a.y, c.y) < capMinY || Math.min(a.y, c.y) > capMaxY) &&
+          distSegmentToSegment(a.x, a.y, c.x, c.y, x1, y1, x2, y2) <= reach + 2;
         if (!near) {
           samples.push(clonePoint(c));
         } else {
@@ -520,6 +566,21 @@
       });
       if (stroke.tool === 'shape') piece.tool = 'pen';
       piece.points = pts;
+      if (boundsCache && pts.length) {
+        var mnx = Infinity, mny = Infinity, mxx = -Infinity, mxy = -Infinity;
+        for (var pi = 0; pi < pts.length; pi++) {
+          if (pts[pi].x < mnx) mnx = pts[pi].x;
+          if (pts[pi].y < mny) mny = pts[pi].y;
+          if (pts[pi].x > mxx) mxx = pts[pi].x;
+          if (pts[pi].y > mxy) mxy = pts[pi].y;
+        }
+        var ppad = (piece.size || 3) / 2;
+        boundsCache.set(piece, {
+          fp: boundsFingerprint(piece, pts),
+          bounds: { x: mnx - ppad, y: mny - ppad,
+            w: (mxx - mnx) + ppad * 2, h: (mxy - mny) + ppad * 2 }
+        });
+      }
       return piece;
     });
   }
@@ -2930,6 +2991,7 @@
     this._eraseRadius = null;
     var changed = this._eraseChanged;
     this._eraseChanged = false;
+    this._flushEraseRedraw();
     if (changed) {
       this._pushHistory();
       this._scheduleChange();
@@ -2949,9 +3011,33 @@
     if (result.changed) {
       this.strokes = result.strokes;
       this._eraseChanged = true;
-      this._setSelection([]);
-      this.redraw();
+      if (this._selection && this._selection.length) this._setSelection([]);
+      this._queueEraseRedraw();
     }
+  };
+
+  /* Eraser repaint coalescing (1.3.1 lag fix): a drag fires many
+   * coalesced samples per frame and each used to repaint the whole
+   * page. Paint at most once per animation frame instead; the model
+   * updates immediately, only the repaint is batched, and gesture
+   * end flushes synchronously so the final state is always shown. */
+  DrawEngine.prototype._queueEraseRedraw = function () {
+    if (this._eraseRedrawQueued) return;
+    this._eraseRedrawQueued = true;
+    var self = this;
+    var fire = function () {
+      if (!self._eraseRedrawQueued) return;
+      self._eraseRedrawQueued = false;
+      self.redraw();
+    };
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(fire);
+    else setTimeout(fire, 16);
+  };
+
+  DrawEngine.prototype._flushEraseRedraw = function () {
+    if (!this._eraseRedrawQueued) return;
+    this._eraseRedrawQueued = false;
+    this.redraw();
   };
 
   // Optional circle cursor feedback for the eraser: a plain div ring that

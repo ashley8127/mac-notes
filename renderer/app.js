@@ -3725,7 +3725,7 @@
     } finally {
       wheelBusy = false;
       // Discard the momentum tail of the gesture that just turned.
-      if (wheelPager) wheelPager.hold(performance.now(), 250);
+      if (wheelPager) wheelPager.hold(performance.now(), 500);
     }
   }
 

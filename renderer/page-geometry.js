@@ -139,15 +139,19 @@
 
   /* ---- wheel / trackpad page turning ---- */
 
-  /* Accumulated wheel px needed to turn one page. One mouse notch
-   * reports ~100-120px, so a single notch turns exactly one page;
-   * a trackpad flick sums past this in a few events and the rest of
-   * its momentum tail is discarded by the cooldown below. */
-  var WHEEL_FLIP_THRESHOLD = 90;
+  /* Accumulated wheel px needed to turn one page. Deliberately high
+   * (1.3.1: 90px felt too sensitive on a trackpad): one mouse notch
+   * (~100-120px) no longer turns a page by itself — it takes a
+   * deliberate scroll of about two notches / a firm trackpad swipe,
+   * and small incidental scrolls never add up to a turn. */
+  var WHEEL_FLIP_THRESHOLD = 200;
   /* After a turn triggers, wheel input is ignored for this long so
-   * momentum cannot skip pages. The host also holds the pager while
-   * the flip animation / page creation runs (see hold()). */
-  var WHEEL_COOLDOWN_MS = 650;
+   * momentum cannot skip pages. Momentum-tail events arriving during
+   * the cooldown extend the ignore window (capped, see feed), so the
+   * next turn needs a fresh deliberate gesture. The host also holds
+   * the pager while the flip animation / page creation runs. */
+  var WHEEL_COOLDOWN_MS = 900;
+  var WHEEL_TAIL_EXTEND_CAP_MS = 600;
   /* A pause longer than this between wheel events resets the
    * accumulator, so slow incidental drift never adds up to a turn. */
   var WHEEL_GAP_MS = 280;
@@ -170,10 +174,18 @@
     var acc = 0;
     var lastAt = null;
     var cooldownUntil = 0;
+    var cooldownCap = 0;
     return {
       feed: function (deltaY, deltaMode, now) {
         now = Number(now) || 0;
-        if (now < cooldownUntil) return 0;
+        if (now < cooldownUntil) {
+          // Momentum tail of the gesture that just turned: push the
+          // ignore window out a little (capped) and bank nothing.
+          cooldownUntil = Math.min(cooldownCap, Math.max(cooldownUntil, now + WHEEL_GAP_MS));
+          acc = 0;
+          lastAt = null;
+          return 0;
+        }
         var d = normalizeWheelDelta(deltaY, deltaMode);
         if (!d) return 0;
         if (lastAt == null || now - lastAt > WHEEL_GAP_MS) acc = 0;
@@ -185,10 +197,12 @@
         acc = 0;
         lastAt = null;
         cooldownUntil = now + WHEEL_COOLDOWN_MS;
+        cooldownCap = cooldownUntil + WHEEL_TAIL_EXTEND_CAP_MS;
         return dir;
       },
       hold: function (now, ms) {
         cooldownUntil = Math.max(cooldownUntil, (Number(now) || 0) + (Number(ms) || 0));
+        cooldownCap = Math.max(cooldownCap, cooldownUntil + WHEEL_TAIL_EXTEND_CAP_MS);
         acc = 0;
         lastAt = null;
       },
@@ -196,6 +210,7 @@
         acc = 0;
         lastAt = null;
         cooldownUntil = 0;
+        cooldownCap = 0;
       },
     };
   }
