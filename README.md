@@ -1,8 +1,8 @@
 # MacNotes
 
-## ⬇️ [Download MacNotes 1.3](https://github.com/ashley8127/mac-notes/releases/tag/v1.3.0)
+## ⬇️ [Download MacNotes 1.3](https://github.com/ashley8127/mac-notes/releases/tag/v1.3.1)
 
-Download `MacNotes-1.3.0-arm64-mac.zip` from the release page, unzip it,
+Download `MacNotes-1.3.1-arm64-mac.zip` from the release page, unzip it,
 then right-click `MacNotes.app` → **Open** on first launch (unsigned app).
 Apple Silicon (arm64) macOS. Existing installs update in-app with a
 per-file delta (only changed files, hash-verified — see Updating
@@ -659,6 +659,9 @@ network, no key).
   Inserted images keep their **original aspect ratio and size** like
   pasted ones. Saved flashcard sets can be edited card by card
   (**Edit cards**: add / edit / delete) without losing Know marks.
+  Page-turn scrolling needs a **deliberate scroll** (small scrolls and
+  trackpad momentum no longer flip pages), and erasing on dense pages
+  is **smoother** (repaints batch to animation frames).
 - **1.2 (2026-12-16):** weekly subject goals are now a simple
   **Achieved / Not achieved** tick you set yourself (no numeric target;
   it resets each new week, weekly study hours still shown). Pinboard
@@ -865,7 +868,7 @@ network, no key).
   ~260 MB with the bundled soundtrack).
 
 ## Install
-1. Download and unzip `MacNotes-1.3.0-arm64-mac.zip` → `MacNotes.app`.
+1. Download and unzip `MacNotes-1.3.1-arm64-mac.zip` → `MacNotes.app`.
 2. The app is unsigned, so on first launch **right-click the app → Open**
    (don't double-click), then confirm **Open** in the dialog. If macOS
    still blocks it: System Settings → Privacy & Security → **Open Anyway**.
