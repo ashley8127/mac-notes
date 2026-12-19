@@ -1,8 +1,8 @@
 # MacNotes
 
-## ⬇️ [Download MacNotes 1.3](https://github.com/ashley8127/mac-notes/releases/tag/v1.3.1)
+## ⬇️ [Download MacNotes 1.3](https://github.com/ashley8127/mac-notes/releases/tag/v1.3.2)
 
-Download `MacNotes-1.3.1-arm64-mac.zip` from the release page, unzip it,
+Download `MacNotes-1.3.2-arm64-mac.zip` from the release page, unzip it,
 then right-click `MacNotes.app` → **Open** on first launch (unsigned app).
 Apple Silicon (arm64) macOS. Existing installs update in-app with a
 per-file delta (only changed files, hash-verified — see Updating
@@ -868,7 +868,7 @@ network, no key).
   ~260 MB with the bundled soundtrack).
 
 ## Install
-1. Download and unzip `MacNotes-1.3.1-arm64-mac.zip` → `MacNotes.app`.
+1. Download and unzip `MacNotes-1.3.2-arm64-mac.zip` → `MacNotes.app`.
 2. The app is unsigned, so on first launch **right-click the app → Open**
    (don't double-click), then confirm **Open** in the dialog. If macOS
    still blocks it: System Settings → Privacy & Security → **Open Anyway**.
