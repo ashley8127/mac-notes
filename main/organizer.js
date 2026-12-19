@@ -1,4 +1,4 @@
-/* MacNotes organizer layer (main process, Node).
+/* CozyInk organizer layer (main process, Node).
    Home zones beyond bookcases, all local-first under baseDir
    (app.getPath('userData') = ~/Library/Application Support/mac-notes):
      calendar/<yyyy-mm-dd>.json  {date, text, updatedAt}

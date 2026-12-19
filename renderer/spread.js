@@ -1,4 +1,4 @@
-/* MacNotes two-page spread math — pure helpers, no DOM.
+/* CozyInk two-page spread math — pure helpers, no DOM.
  *
  * Pairing follows MS Word "Multiple pages" / an open book read left to
  * right: pages pair up as (1,2), (3,4), (5,6), … using 1-based page

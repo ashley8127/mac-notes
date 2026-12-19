@@ -1,4 +1,4 @@
-/* MacNotes — notebook text boxes (1.0): font catalogue, per-box
+/* CozyInk — notebook text boxes (1.0): font catalogue, per-box
    defaults/normalisation, line wrapping and canvas rendering shared
    by the page overlay (app.js) and PNG/PDF/presentation export, so
    what is typed on the page is what exports.

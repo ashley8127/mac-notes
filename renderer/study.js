@@ -1,4 +1,4 @@
-/* MacNotes flashcard study + spaced repetition (renderer).
+/* CozyInk flashcard study + spaced repetition (renderer).
    Decks are persistent (main/cards.js): cards saved from AI flashcards
    or typed by hand, graded again/hard/good/easy (Know = good,
    Don't know = again) and scheduled SM-2-lite. Study session: 3D flip
@@ -12,7 +12,7 @@
 
   function bridge() {
     if (!window.macNotes || !window.macNotes.cards) {
-      throw new Error('Flashcards need a newer version of MacNotes (cards bridge missing).');
+      throw new Error('Flashcards need a newer version of CozyInk (cards bridge missing).');
     }
     return window.macNotes.cards;
   }

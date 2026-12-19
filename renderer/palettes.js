@@ -1,4 +1,4 @@
-/* MacNotes — curated palettes (mostly 5 colors; Peony Garden keeps all 6 from the owner's reference) for bookcase theming.
+/* CozyInk — curated palettes (mostly 5 colors; Peony Garden keeps all 6 from the owner's reference) for bookcase theming.
    Each palette: {id, name, colors:[hex]}. The first color is the deep
    anchor (shelf header / spine), the rest run light→mid for covers.
    Cover titles render white, flipping to dark above luminance 0.72

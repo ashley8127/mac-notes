@@ -3961,6 +3961,35 @@ async function updaterChecks() {
     return 'blockmap/intel/source decoys skipped; arch honoured both ways';
   });
 
+  check('updater: CozyInk assets picked per platform (mac zip / win exe)', () => {
+    const assets = [
+      { name: 'CozyInk-1.4.0-arm64-mac.zip', size: 10, url: 'https://x/mac' },
+      { name: 'MacNotes-1.4.0-arm64-mac.zip', size: 10, url: 'https://x/legacy' },
+      { name: 'CozyInk-1.4.0-win-x64.exe', size: 20, url: 'https://x/win' },
+      { name: 'CozyInk-1.4.0-manifest.json', size: 1, url: 'https://x/m' },
+      { name: 'CozyInk-1.4.0-delta-from-1.3.2.zip', size: 1, url: 'https://x/d' },
+    ];
+    const rel = { tag_name: 'v1.4.0', name: 'CozyInk 1.4', assets };
+    const mac = Updater.interpretRelease(rel, '1.3.2', 'arm64', 'darwin');
+    assert(mac.asset.name === 'CozyInk-1.4.0-arm64-mac.zip', 'mac asset ' + mac.asset.name);
+    assert(mac.delta && mac.delta.delta.name.includes('delta-from-1.3.2'), 'mac delta missing');
+    const win = Updater.interpretRelease(rel, '1.3.2', 'x64', 'win32');
+    assert(win.asset.name === 'CozyInk-1.4.0-win-x64.exe', 'win asset ' + win.asset.name);
+    assert(win.delta === null, 'win delta must be null (full installer)');
+    const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8'));
+    assert(pkg.build.productName === 'CozyInk', 'productName');
+    assert(pkg.name === 'mac-notes', 'package name must stay mac-notes (userData)');
+    assert(pkg.build.appId === 'com.ashley8127.macnotes', 'appId must stay (update continuity)');
+    assert(pkg.build.win && pkg.build.nsis && pkg.build.nsis.deleteAppDataOnUninstall === false,
+      'win/nsis config');
+    for (const [file, globalName] of [['renderer/code-box.js','MacNotesCodeBox'],
+        ['renderer/text-box.js','MacNotesTextBox'], ['renderer/qr.js','MacNotesQR']]) {
+      assert(readRepo(file).includes('root.' + globalName),
+        file + ' must export window.' + globalName + ' (app.js callers)');
+    }
+    return 'mac zip+delta, win exe, data-continuity ids + renderer globals pinned';
+  });
+
   check('updater: asset selection with no usable zip returns null', () => {
     assert(Updater.selectAsset([], { version: '0.5.0', arch: 'arm64' }) === null, 'empty assets');
     assert(Updater.selectAsset(null, {}) === null, 'null assets');
@@ -3988,7 +4017,7 @@ async function updaterChecks() {
     assert(seen.length === 1 && seen[0].url ===
       'https://api.github.com/repos/ashley8127/mac-notes/releases/latest', 'url = ' + seen[0].url);
     assert(seen[0].headers.Authorization === 'Bearer github_pat_TESTTOKEN1234567890', 'auth header missing');
-    assert(/MacNotes\/0\.4\.5/.test(seen[0].headers['User-Agent']), 'user-agent missing version');
+    assert(/CozyInk\/0\.4\.5/.test(seen[0].headers['User-Agent']), 'user-agent missing version');
     return 'update-available 0.5.0, snippet cleaned, auth + UA sent';
   });
 
@@ -4633,7 +4662,7 @@ async function updaterChecks() {
     // Resolution: packaged path first, then dev build-resources,
     // then system locations, then PATH.
     const bundled = '/Apps/MacNotes.app/Contents/Resources/bin/yt-dlp';
-    const dev = path.join(repoRoot, 'build-resources', 'bin', 'yt-dlp');
+    const dev = path.join(repoRoot, 'build-resources', 'bin-mac', 'yt-dlp');
     const only = (set) => (f) => set.includes(f);
     assert(UserMusic.resolveYtDlpPath({
       ytDlpPath: bundled, existsImpl: only([bundled, dev]), pathEnv: '',
@@ -4690,7 +4719,7 @@ async function updaterChecks() {
     assert(/could not reach YouTube/.test(UserMusic.friendlyYtDlpError(
       'ERROR: <urlopen error [Errno 8] nodename nor servname provided>')),
       'network error wrong');
-    assert(/would not let MacNotes download/.test(
+    assert(/would not let CozyInk download/.test(
       UserMusic.friendlyYtDlpError('ERROR: something entirely new')),
       'generic error wrong');
     // A failing yt-dlp surfaces the friendly error, saves nothing.
@@ -4740,22 +4769,25 @@ async function updaterChecks() {
 
   check('music: bundled yt-dlp packaging wiring (0.9)', () => {
     const pkg = JSON.parse(readRepo('package.json'));
-    assert(pkg.version === '1.3.2', 'package.json version not 1.3.2: ' + pkg.version);
-    const extra = (pkg.build && pkg.build.extraResources) || [];
-    assert(extra.some((e) => e.from === 'build-resources/bin/yt-dlp' &&
-      e.to === 'bin/yt-dlp'),
-      'extraResources does not bundle yt-dlp to bin/yt-dlp');
+    assert(pkg.version === '1.4.0', 'package.json version not 1.4.0: ' + pkg.version);
+    const extraMac = (pkg.build && pkg.build.mac && pkg.build.mac.extraResources) || [];
+    const extraWin = (pkg.build && pkg.build.win && pkg.build.win.extraResources) || [];
+    assert(extraMac.some((e) => e.from === 'build-resources/bin-mac/yt-dlp' &&
+      e.to === 'bin/yt-dlp'), 'mac extraResources does not bundle yt-dlp');
+    assert(extraWin.some((e) => e.from === 'build-resources/bin-win/yt-dlp.exe' &&
+      e.to === 'bin/yt-dlp.exe'), 'win extraResources does not bundle yt-dlp.exe');
     const fetchSrc = readRepo('tools/fetch-ytdlp.js');
     assert(/const VERSION = '\d{4}\.\d{2}\.\d{2}'/.test(fetchSrc) &&
-      /const SHA256 = '[0-9a-f]{64}'/.test(fetchSrc) &&
-      fetchSrc.includes('yt-dlp_macos'),
-      'fetch-ytdlp pin (version + sha256 + macos asset) missing');
+      (fetchSrc.match(/sha256: '[0-9a-f]{64}'/g) || []).length >= 2 &&
+      fetchSrc.includes('yt-dlp_macos') && fetchSrc.includes('yt-dlp.exe'),
+      'fetch-ytdlp pins (version + sha256 x2 + mac/win assets) missing');
     assert(readRepo('.gitignore').includes('build-resources/'),
       'build-resources/ (yt-dlp binary) not gitignored');
     assert(readRepo('tools/build-release.js').includes('tools/fetch-ytdlp.js'),
       'build-release does not fetch yt-dlp before building');
     const mainSrc = readRepo('main.js');
-    assert(mainSrc.includes("path.join(process.resourcesPath, 'bin', 'yt-dlp')") &&
+    assert(mainSrc.includes("process.resourcesPath, 'bin'") &&
+      mainSrc.includes("'yt-dlp.exe'") &&
       mainSrc.includes('ytDlpPath: bundledYtDlpPath()'),
       'main.js does not pass the bundled yt-dlp path');
     const userMusicSrc = readRepo('main/user-music.js');

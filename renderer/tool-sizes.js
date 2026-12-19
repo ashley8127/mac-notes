@@ -1,4 +1,4 @@
-/* MacNotes per-tool size memory (1.3; line tool added in 1.3.2).
+/* CozyInk per-tool size memory (1.3; line tool added in 1.3.2).
    Pen, pencil, ink pen, highlighter, eraser and the line tool each
    remember their own Size-slider value: set the pen to 10, switch
    to a 20 line, switch back and the pen is 10 again. Sizes persist

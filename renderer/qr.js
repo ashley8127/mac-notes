@@ -1,4 +1,4 @@
-/* MacNotes QR encoder — dependency-free, offline.
+/* CozyInk QR encoder — dependency-free, offline.
    Byte mode, error-correction level M, versions 1-10 (up to 213 UTF-8
    bytes), mask chosen by the standard penalty rules. Written for the
    share-notebook QR (it encodes import info, not the notebook itself).

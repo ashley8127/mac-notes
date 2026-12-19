@@ -1,9 +1,10 @@
-// MacNotes — preload script.
+// CozyInk — preload script.
 // Exposes a minimal, typed-safe API to the renderer via contextBridge.
 // No Node access leaks into the renderer (contextIsolation on, nodeIntegration off).
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 contextBridge.exposeInMainWorld('macNotes', {
+  platform: process.platform,
   storage: {
     listBookcases: () => ipcRenderer.invoke('storage:list-bookcases'),
     createBookcase: (title, opts) => ipcRenderer.invoke('storage:create-bookcase', title, opts),

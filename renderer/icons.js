@@ -1,4 +1,4 @@
-/* MacNotes — hand-drawn icon set (owner 0.6.2: no stock/emoji icons,
+/* CozyInk — hand-drawn icon set (owner 0.6.2: no stock/emoji icons,
    everything drawn by us in one consistent line style).
    24x24 grid, 1.8 stroke, round caps/joins, currentColor.
    Usage: <span data-icon="note"></span> in HTML (auto-filled), or

@@ -1,24 +1,30 @@
-# MacNotes
+# CozyInk
 
-## ⬇️ [Download MacNotes 1.3](https://github.com/ashley8127/mac-notes/releases/tag/v1.3.2)
+## ⬇️ [Download CozyInk 1.4](https://github.com/ashley8127/mac-notes/releases/tag/v1.4.0)
 
-Download `MacNotes-1.3.2-arm64-mac.zip` from the release page, unzip it,
-then right-click `MacNotes.app` → **Open** on first launch (unsigned app).
-Apple Silicon (arm64) macOS. Existing installs update in-app with a
-per-file delta (only changed files, hash-verified — see Updating
-MacNotes). Focus music is link-based: paste a YouTube or direct audio
-link in the player and MacNotes downloads it once, then plays offline.
-YouTube links download audio-only with the yt-dlp bundled inside the
-app — nothing extra to install — and there is no bundled soundtrack.
+**macOS (Apple Silicon):** download `CozyInk-1.4.0-arm64-mac.zip`, unzip,
+then right-click `CozyInk.app` → **Open** on first launch (unsigned app).
+**Windows (x64):** download `CozyInk-1.4.0-win-x64.exe` and run it. The
+installer is unsigned, so Windows SmartScreen may warn on first run —
+click **More info → Run anyway**. It installs per-user (no admin needed)
+with Start-menu/desktop shortcuts.
+Existing MacNotes installs update in-app to CozyInk with a per-file delta
+(only changed files, hash-verified — see Updating CozyInk); your library,
+settings and downloaded music are kept exactly as they were. On Windows,
+in-app Update downloads the new installer and runs it for you.
+Focus music is link-based: paste a YouTube or direct audio link in the
+player and CozyInk downloads it once, then plays offline. YouTube links
+download audio-only with the yt-dlp bundled inside the app — nothing
+extra to install — and there is no bundled soundtrack.
 
-A local-first note-taking app for macOS. Notebooks, handwriting
-with pen-tablet pressure support, PDF annotation, autosave — no account
-required, no cloud sync of your notes. Three optional features reach the
-network, only as described below: the AI tools send note content to your
-chosen AI provider only when you press an AI button, the in-app updater
-contacts GitHub to check for / download new releases, and Google Drive
-backup (if you set it up) uploads your library zip to your own Drive
-folder.
+CozyInk (formerly MacNotes) is a local-first note-taking app for macOS
+and Windows. Notebooks, handwriting with pen-tablet pressure support,
+PDF annotation, autosave — no account required, no cloud sync of your
+notes. Three optional features reach the network, only as described
+below: the AI tools send note content to your chosen AI provider only
+when you press an AI button, the in-app updater contacts GitHub to check
+for / download new releases, and Google Drive backup (if you set it up)
+uploads your library zip to your own Drive folder.
 
 ## Features
 - **Home = pixel-art library room** (`renderer/pixel-home.js`): the room is
@@ -388,7 +394,7 @@ folder.
   setup for the owner (Mie provisions the key file; see "AI features"
   below). Screenshots: `docs/shots/ai-panel.png` / `ai-flashcards.png` /
   `ai-advisor.png`.
-- Settings: check for updates (see Updating MacNotes below; a quiet
+- Settings: check for updates (see Updating CozyInk below; a quiet
   launch check only dots the Settings button when an update is waiting),
   **Google Drive backup** (connect once, auto-upload after changes,
   Back up now, restore from a Drive list — see "Google Drive backup"
@@ -410,7 +416,7 @@ folder.
   with a shuffle button; can be turned off on the card or in Settings.
   The calendar also shows the quote of the selected day, with Copy.
   Screenshot: `docs/shots/morning-quote.png`.
-- Settings: check for updates (see Updating MacNotes below; a quiet
+- Settings: check for updates (see Updating CozyInk below; a quiet
   launch check only dots the Settings button when an update is waiting),
   export library zip, **scheduled versioned backups** (every 1/3/6/12/24h
   while the app is open; keeps the last 24 versions + one per day for
@@ -635,7 +641,7 @@ network, no key).
   that is removed after a successful launch (rollback on failure).
   (The repo was private then and needed a GitHub token; it is public
   now, so 0.6.0 checks/downloads unauthenticated with no token — see
-  "Updating MacNotes" below.) Screenshots
+  "Updating CozyInk" below.) Screenshots
   `docs/shots/updater-settings-light.png`,
   `docs/shots/updater-settings-dark.png`. Merged to `main` after
   verifier review.
@@ -650,6 +656,12 @@ network, no key).
   notebook header stays on one row down to 900px; before/after audit
   screenshots `docs/shots/buttons-{before,after}-*.png` (regenerate
   with `node tools/render-buttons-demo.js [prefix]`).
+- **1.4 (2026-12-19):** MacNotes is now **CozyInk**, and there is a
+  **Windows version** (NSIS installer, per-user, in-app Update downloads
+  and runs the new installer; Ctrl shortcuts; bundled Windows yt-dlp;
+  code boxes use Windows compilers from PATH/usual install folders).
+  Existing Mac installs update in-app as before (delta, hash-verified)
+  and keep all data — the internal data folder and app id are unchanged.
 - **1.3 (2026-12-17):** pen size goes up to **40** with a stable,
   flicker-free size label/preview, and every drawing tool (pen, pencil,
   ink pen, highlighter, eraser) **remembers its own size** across
@@ -868,15 +880,27 @@ network, no key).
   ~260 MB with the bundled soundtrack).
 
 ## Install
-1. Download and unzip `MacNotes-1.3.2-arm64-mac.zip` → `MacNotes.app`.
-2. The app is unsigned, so on first launch **right-click the app → Open**
-   (don't double-click), then confirm **Open** in the dialog. If macOS
-   still blocks it: System Settings → Privacy & Security → **Open Anyway**.
-3. Optionally drag `MacNotes.app` into `/Applications`.
-4. Pen input is built for a graphics tablet (tested design target:
-   XP-Pen Deco 640) — install the tablet driver, then draw with pressure.
+**macOS:** download and unzip `CozyInk-1.4.0-arm64-mac.zip` →
+`CozyInk.app`. The app is unsigned, so on first launch **right-click the
+app → Open** (don't double-click), then confirm **Open**. If macOS still
+blocks it: System Settings → Privacy & Security → **Open Anyway**.
+Optionally drag `CozyInk.app` into `/Applications`. Updating from
+MacNotes in-app keeps your data; the app folder may keep its old
+`MacNotes.app` name until you rename it — the app itself is CozyInk.
 
-## Updating MacNotes
+**Windows:** run `CozyInk-1.4.0-win-x64.exe`. It is unsigned, so
+SmartScreen may show "Windows protected your PC" — click **More info →
+Run anyway**. Per-user install, no admin rights needed; uninstalling
+keeps your library data.
+
+Pen input is built for a graphics tablet (design target: XP-Pen Deco
+640) — install the tablet driver, then draw with pressure. Shortcuts use
+Cmd on macOS and Ctrl on Windows. Code boxes run through compilers
+already on the computer (Python / C++ / Java / SQLite); on Windows that
+means e.g. Python from python.org, MinGW-w64/LLVM for C++, a JDK for
+Java — CozyInk looks on PATH and in the usual install folders.
+
+## Updating CozyInk
 MacNotes is unsigned, so it cannot use the usual Squirrel auto-updater.
 Instead it updates itself from GitHub Releases:
 
@@ -1165,7 +1189,8 @@ The .app is unsigned — on first launch, right-click it and choose Open.
 npm install
 npm start            # dev run
 npm run build        # macOS arm64 .zip with unsigned .app in dist/
-npm run build:release  # app zip + manifest + delta zip (see Updating)
+npm run build:win    # Windows x64 NSIS installer .exe in dist/
+npm run build:release  # mac zip + win exe + manifest + delta (see Updating)
 ```
 
 Both build commands first run `node tools/fetch-ytdlp.js`, which

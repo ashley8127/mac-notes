@@ -1,4 +1,4 @@
-/* MacNotes — Google Drive auto-backup (main process, Node).
+/* CozyInk — Google Drive auto-backup (main process, Node).
  *
  * The owner creates her own Google Cloud OAuth client (Desktop app
  * type; step-by-step in README "Google Drive backup") and pastes the
@@ -8,7 +8,7 @@
  * Flow: "Connect Google Drive" opens the system browser to Google's
  * consent screen (PKCE + state), Google redirects to a one-shot
  * loopback server on 127.0.0.1, and the code is exchanged for tokens.
- * Scope is drive.file only: MacNotes can see and touch just the
+ * Scope is drive.file only: CozyInk can see and touch just the
  * folder/files it creates itself, never the rest of her Drive.
  *
  * Files in userData, both chmod 0600 and excluded from library
@@ -22,7 +22,7 @@
  * status object only says whether they exist.
  *
  * Backups are the same whole-library zip as the manual export,
- * uploaded (resumable) into a Drive folder (default "MacNotes
+ * uploaded (resumable) into a Drive folder (default "CozyInk
  * Backups") as macnotes-backup-<yyyy-mm-dd>-<hhmmss>.zip. Restore
  * downloads a chosen zip, validates it, keeps a local safety copy of
  * the current library (before-restore-<timestamp>.zip, never itself
@@ -220,7 +220,7 @@ function storeTokens(baseDir, data, previous) {
 }
 
 const CALLBACK_PAGE = (title, body) => '<!doctype html><html><head><meta charset="utf-8">' +
-  '<title>MacNotes — Google Drive</title></head>' +
+  '<title>CozyInk — Google Drive</title></head>' +
   '<body style="font-family:-apple-system,sans-serif;text-align:center;padding:64px 24px;color:#4a2b3a">' +
   '<h1 style="font-size:24px">' + title + '</h1><p>' + body + '</p></body></html>';
 
@@ -242,7 +242,7 @@ async function connectDriveInner(baseDir, { openExternal, fetchImpl, timeoutMs }
       'Add your Google OAuth client ID and secret in Settings first (see the README setup steps).');
   }
   if (typeof openExternal !== 'function') {
-    throw new DriveError('no-browser', 'MacNotes could not open your browser for Google sign-in.');
+    throw new DriveError('no-browser', 'CozyInk could not open your browser for Google sign-in.');
   }
   const doFetch = fetchImpl || fetch;
   const state = base64url(crypto.randomBytes(24));
@@ -256,7 +256,7 @@ async function connectDriveInner(baseDir, { openExternal, fetchImpl, timeoutMs }
       const url = new URL(req.url, 'http://127.0.0.1');
       if (url.pathname !== '/oauth2callback') {
         res.writeHead(404, { 'Content-Type': 'text/html' });
-        res.end(CALLBACK_PAGE('Not found', 'This page is only for the MacNotes Google sign-in.'));
+        res.end(CALLBACK_PAGE('Not found', 'This page is only for the CozyInk Google sign-in.'));
         return;
       }
       const done = (fn, page) => {
@@ -272,24 +272,24 @@ async function connectDriveInner(baseDir, { openExternal, fetchImpl, timeoutMs }
       if (err) {
         done(() => reject(new DriveError('consent-denied',
           'Google sign-in was cancelled or denied (' + err + ').')),
-          CALLBACK_PAGE('Sign-in cancelled', 'You can close this tab and try again from MacNotes Settings.'));
+          CALLBACK_PAGE('Sign-in cancelled', 'You can close this tab and try again from CozyInk Settings.'));
         return;
       }
       if (url.searchParams.get('state') !== state) {
         done(() => reject(new DriveError('bad-state',
           'Google sign-in returned an unexpected response. Please try connecting again.')),
-          CALLBACK_PAGE('Something went wrong', 'Please close this tab and try again from MacNotes Settings.'));
+          CALLBACK_PAGE('Something went wrong', 'Please close this tab and try again from CozyInk Settings.'));
         return;
       }
       const authCode = url.searchParams.get('code');
       if (!authCode) {
         done(() => reject(new DriveError('no-code',
           'Google sign-in did not return a code. Please try connecting again.')),
-          CALLBACK_PAGE('Something went wrong', 'Please close this tab and try again from MacNotes Settings.'));
+          CALLBACK_PAGE('Something went wrong', 'Please close this tab and try again from CozyInk Settings.'));
         return;
       }
       done(() => resolve(authCode),
-        CALLBACK_PAGE('Connected 🌸', 'MacNotes is connected to Google Drive. You can close this tab.'));
+        CALLBACK_PAGE('Connected 🌸', 'CozyInk is connected to Google Drive. You can close this tab.'));
     });
     const timer = setTimeout(() => {
       if (settled) return;
@@ -304,7 +304,7 @@ async function connectDriveInner(baseDir, { openExternal, fetchImpl, timeoutMs }
       settled = true;
       clearTimeout(timer);
       reject(new DriveError('loopback-failed',
-        'MacNotes could not start its sign-in listener: ' + err.message));
+        'CozyInk could not start its sign-in listener: ' + err.message));
     });
     server.listen(0, '127.0.0.1', async () => {
       redirectUri = 'http://127.0.0.1:' + server.address().port + '/oauth2callback';
@@ -318,7 +318,7 @@ async function connectDriveInner(baseDir, { openExternal, fetchImpl, timeoutMs }
           clearTimeout(timer);
           server.close();
           reject(new DriveError('no-browser',
-            'MacNotes could not open your browser for Google sign-in: ' + err.message));
+            'CozyInk could not open your browser for Google sign-in: ' + err.message));
         }
       }
     });
@@ -411,7 +411,7 @@ async function driveFetch(fetchImpl, url, opts, what) {
     res = await (fetchImpl || fetch)(url, opts);
   } catch (err) {
     throw new DriveError('network',
-      'Could not reach Google Drive (' + what + '). Check your internet connection; MacNotes will try again.');
+      'Could not reach Google Drive (' + what + '). Check your internet connection; CozyInk will try again.');
   }
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
@@ -593,12 +593,12 @@ function assertSafeEntries(entries) {
     if (normalized.startsWith('/') || /^[A-Za-z]:/.test(normalized) ||
         normalized.split('/').includes('..')) {
       throw new DriveError('bad-zip',
-        'That backup contains an unsafe path (' + entry + '), so MacNotes will not restore it.');
+        'That backup contains an unsafe path (' + entry + '), so CozyInk will not restore it.');
     }
   }
   if (!entries.some((e) => e === 'bookcases/' || e.startsWith('bookcases/'))) {
     throw new DriveError('bad-zip',
-      'That file does not look like a MacNotes library backup (no bookcases/ inside).');
+      'That file does not look like a CozyInk library backup (no bookcases/ inside).');
   }
 }
 
@@ -606,7 +606,7 @@ function assertNoSymlinks(dir) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
     if (entry.isSymbolicLink()) {
-      throw new DriveError('bad-zip', 'That backup contains a symbolic link, so MacNotes will not restore it.');
+      throw new DriveError('bad-zip', 'That backup contains a symbolic link, so CozyInk will not restore it.');
     }
     if (entry.isDirectory()) assertNoSymlinks(full);
   }

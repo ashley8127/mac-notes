@@ -1,4 +1,4 @@
-/* MacNotes page geometry + book-flip math — pure helpers, no DOM.
+/* CozyInk page geometry + book-flip math — pure helpers, no DOM.
  *
  * Normal pages are A4 at 794x1123 CSS px. PDF pages keep their
  * original aspect ratio: width is normalised to 794 and the height

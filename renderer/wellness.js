@@ -1,4 +1,4 @@
-/* MacNotes Journey panel (renderer) — achievement badges + mood diary.
+/* CozyInk Journey panel (renderer) — achievement badges + mood diary.
  *
  * Badges unlock pixel-room decorations: this module asks the main
  * process (main/wellness.js) for the summary, hands the unlocked
@@ -9,7 +9,7 @@
  * Activity hooks (record) are called from app.js
  * (notebook opened / page saved) and ai.js (flashcard reviewed); the
  * focus timer below feeds timer minutes. A future timer module can
- * call MacNotesWellness.record('timer', minutes) the same way.
+ * call CozyInkWellness.record('timer', minutes) the same way.
  *
  * The mood diary is a daily smiley check-in with an optional note and
  * a month calendar. The home prompt is gentle and dismissible for the
@@ -30,7 +30,7 @@
 
   function bridge() {
     if (!window.macNotes || !window.macNotes.wellness) {
-      throw new Error('Journey needs a newer version of MacNotes (wellness bridge missing).');
+      throw new Error('Journey needs a newer version of CozyInk (wellness bridge missing).');
     }
     return window.macNotes.wellness;
   }

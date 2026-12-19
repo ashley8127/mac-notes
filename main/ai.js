@@ -1,4 +1,4 @@
-/* MacNotes AI layer (main process, Node) — Gemini, Claude
+/* CozyInk AI layer (main process, Node) — Gemini, Claude
  * (Anthropic) and OpenAI-compatible providers.
  *
  * Zero-setup path (the owner's normal case): Mie provisions the key
@@ -9,15 +9,15 @@
  * BUG FIXED HERE (0.5.0 "AI isn't set up yet" despite provisioning):
  * Electron derives app.getPath('userData') from the package.json
  * top-level "name"/"productName". This repo's package.json has
- * name "mac-notes" and only build.productName "MacNotes" (which
+ * name "mac-notes" and only build.productName "CozyInk" (which
  * electron-builder uses for the .app bundle, NOT for userData), so
  * the real userData dir is ~/Library/Application Support/mac-notes
- * — while the key was provisioned under .../MacNotes/, a different
+ * — while the key was provisioned under .../CozyInk/, a different
  * folder the app never looked in. Renaming the app now would move
  * userData and orphan the owner's library, so instead the config
  * lookup checks the real userData dir first and then the sibling
  * app-data folders a provisioner would plausibly write to
- * (MacNotes / mac-notes / ...). Saving AI settings migrates the
+ * (CozyInk / mac-notes / ...). Saving AI settings migrates the
  * merged config into the real userData dir.
  *
  * Settings (provider, endpoint, model, key) persist in that same
@@ -72,7 +72,7 @@ const REQUEST_TIMEOUT_MS = 60000;
    ai-config.json when the real userData dir has none (see header).
    Only consulted when userData's own folder name is one of these,
    so tests in arbitrary temp dirs stay hermetic. */
-const APP_DIR_NAMES = ['mac-notes', 'MacNotes', 'Mac Notes', 'macnotes', 'com.ashley8127.macnotes'];
+const APP_DIR_NAMES = ['mac-notes', 'CozyInk', 'MacNotes', 'Mac Notes', 'macnotes', 'com.ashley8127.macnotes'];
 
 function configFile(baseDir) { return path.join(baseDir, 'ai-config.json'); }
 
@@ -176,7 +176,7 @@ function isLocalEndpoint(endpoint) {
 
 /* Read + merge every candidate config file. The real userData file
    wins field-by-field; sibling (provisioned) files fill the gaps,
-   which is what makes the MacNotes-folder key work with zero setup.
+   which is what makes the CozyInk-folder key work with zero setup.
    Returns the raw merged object plus diagnostics for Settings. */
 function readMergedConfig(baseDir) {
   const merged = {};
@@ -634,7 +634,7 @@ async function generate(baseDir, opts) {
   if (!settings.configured) throw notSetUpError();
   const fetchImpl = opts.fetchImpl || globalThis.fetch;
   if (typeof fetchImpl !== 'function') {
-    throw new Error('This build of MacNotes has no network fetch available for AI.');
+    throw new Error('This build of CozyInk has no network fetch available for AI.');
   }
   if (settings.provider === 'claude') return generateClaude(settings, opts, fetchImpl);
   if (settings.provider === 'openai') return generateOpenAi(settings, opts, fetchImpl);

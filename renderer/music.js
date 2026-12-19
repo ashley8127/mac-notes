@@ -1,4 +1,4 @@
-/* MacNotes focus-music player (renderer).
+/* CozyInk focus-music player (renderer).
    Opened from the pixel room's vinyl record crate / gramophone.
    There is no bundled soundtrack: the owner pastes a link — a
    YouTube video or a direct audio URL (mp3/ogg/wav/m4a/aac/flac/
@@ -70,7 +70,7 @@
     }
     if (EMBED_HOSTS.some(function (h) { return host === h || host.endsWith('.' + h); })) {
       return { kind: 'embed', message: 'That site cannot be downloaded inside ' +
-       'MacNotes. Paste a YouTube link or a direct audio URL instead ' +
+       'CozyInk. Paste a YouTube link or a direct audio URL instead ' +
        '(mp3, ogg, m4a…).' };
     }
     var path = parsed.pathname.toLowerCase();
@@ -173,7 +173,7 @@
     return (downloads.tracks || {})[source.id] || null;
   }
   /* Playable URL for a track: the downloaded local file when it is
-     on this Mac, else a direct audio URL streams as a fallback.
+     on this computer, else a direct audio URL streams as a fallback.
      A YouTube link has no playable URL until it is downloaded. */
   function resolveUrl(track) {
     var file = downloadedFile(track);
@@ -336,7 +336,7 @@
         loadDownloads().then(function () { if (currentId === track.id) playTrack(track.id); });
         return;
       }
-      setStatus('The copy of "' + displayTitle(track) + '" inside MacNotes is ' +
+      setStatus('The copy of "' + displayTitle(track) + '" inside CozyInk is ' +
        'missing. Remove it and import the file again — your original is untouched.');
       persist(); render();
       return;
@@ -344,14 +344,14 @@
     var kind = classifySource(track.url);
     if (kind.message) {
       setStatus(kind.message);
-      if (deps && deps.toast) deps.toast('That source cannot play inside MacNotes');
+      if (deps && deps.toast) deps.toast('That source cannot play inside CozyInk');
       persist(); render();
       return;
     }
     var file = downloadedFile(track);
     if (file && file.url) { playUrl(track, file.url); return; }
     if (bridge()) {
-      /* Not on this Mac yet: download it first, then play the
+      /* Not on this computer yet: download it first, then play the
          local file — after that it works offline. */
       persist(); render();
       downloadSource(track, true);
@@ -359,7 +359,7 @@
     }
     var url = resolveUrl(track);
     if (url) { playUrl(track, url); return; }
-    setStatus('That track is not downloaded yet, and downloads need the MacNotes app.');
+    setStatus('That track is not downloaded yet, and downloads need the CozyInk app.');
     persist(); render();
   }
   function togglePlay() {
@@ -499,7 +499,7 @@
       var remove = document.createElement('button');
       remove.className = 'icon-btn music-remove';
       remove.title = imported
-        ? 'Remove this track and the copy inside MacNotes (your original file is kept)'
+        ? 'Remove this track and the copy inside CozyInk (your original file is kept)'
         : 'Remove this track and its downloaded file';
       remove.textContent = '×';
       remove.onclick = function (e) {
@@ -559,7 +559,7 @@
     } else if (bridge()) {
       downloadSource(source, false);
     } else {
-      setStatus('Saved. Downloads happen inside the MacNotes app.');
+      setStatus('Saved. Downloads happen inside the CozyInk app.');
     }
     return true;
   }
@@ -605,7 +605,7 @@
   async function runImport(action) {
     var b = bridge();
     if (!b || typeof action !== 'function') {
-      setStatus('Importing audio files needs the MacNotes app.');
+      setStatus('Importing audio files needs the CozyInk app.');
       return;
     }
     if (importing) return;
@@ -714,7 +714,7 @@
         var files = e.dataTransfer ? Array.from(e.dataTransfer.files || []) : [];
         if (!files.length) return;
         if (!b || typeof b.getPathForFile !== 'function') {
-          setStatus('Importing audio files needs the MacNotes app.');
+          setStatus('Importing audio files needs the CozyInk app.');
           return;
         }
         var paths = [];
@@ -725,7 +725,7 @@
           } catch (err) { /* not a real file: reported below */ }
         });
         if (!paths.length) {
-          setStatus('Those do not look like audio files on this Mac. ' +
+          setStatus('Those do not look like audio files on this computer. ' +
            'Drag mp3, m4a, wav, ogg or flac files from Finder.');
           return;
         }

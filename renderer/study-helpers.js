@@ -1,4 +1,4 @@
-/* MacNotes study helpers (renderer, pure logic — no DOM, no IPC).
+/* CozyInk study helpers (renderer, pure logic — no DOM, no IPC).
    Shared by app.js (goals / mock exam / auto TOC / timetable) and the
    QA harness, which loads this file in a vm and exercises it directly.
    Exposes window.MacNotesStudyHelpers. */

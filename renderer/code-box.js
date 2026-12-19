@@ -1,4 +1,4 @@
-/* MacNotes — notebook code boxes (1.1): language catalogue, per-box
+/* CozyInk — notebook code boxes (1.1): language catalogue, per-box
    defaults/normalisation, a lightweight own syntax tokenizer (no
    bundled highlighting library), editor key helpers (Tab indent,
    auto-close brackets, auto-indent), sandboxed JavaScript running

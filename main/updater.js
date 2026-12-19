@@ -1,4 +1,4 @@
-// MacNotes — in-app updater (main process).
+// CozyInk — in-app updater (main process).
 //
 // The app is unsigned, so Squirrel/electron-updater cannot be used.
 // Instead: check the GitHub Releases API for ashley8127/mac-notes,
@@ -135,10 +135,29 @@ function isAppZipName(name) {
     !n.includes('music-pack') && !n.includes('delta');
 }
 function selectAsset(assets, opts) {
-  const { version, arch } = opts || {};
+  const { version, arch, platform = process.platform } = opts || {};
   if (!Array.isArray(assets)) return null;
+  if (platform === 'win32') {
+    const exes = assets.filter((a) => a && typeof a.name === 'string' &&
+      /\.exe$/i.test(a.name) && !/yt-dlp/i.test(a.name) &&
+      typeof a.size === 'number' && a.size > 0 &&
+      /^https:\/\//.test(a.url || a.browser_download_url || ''));
+    if (!exes.length) return null;
+    const scoreW = (a) => {
+      const n = a.name.toLowerCase(); let s = 0;
+      if (n.startsWith('cozyink')) s += 8;
+      if (version && n.includes(String(version).toLowerCase())) s += 4;
+      if (n.includes('win')) s += 2;
+      if (arch && n.includes(String(arch).toLowerCase())) s += 2;
+      return s;
+    };
+    const bestW = exes.slice().sort((a,b)=>scoreW(b)-scoreW(a))[0];
+    return { id: bestW.id||null, name: bestW.name, size: bestW.size,
+      url: bestW.url||bestW.browser_download_url,
+      digest: typeof bestW.digest==='string'?bestW.digest:null, light:false, windows:true };
+  }
   const zips = assets.filter((a) => a && typeof a.name === 'string' &&
-    isAppZipName(a.name) &&
+    isAppZipName(a.name) && !/-win-/i.test(a.name) &&
     typeof a.size === 'number' && a.size > 0 &&
     /^https:\/\//.test(a.url || a.browser_download_url || ''));
   if (zips.length === 0) return null;
@@ -147,6 +166,7 @@ function selectAsset(assets, opts) {
     let s = 0;
     if (arch && name.includes(String(arch).toLowerCase())) s += 8;
     if (version && name.includes(String(version).toLowerCase())) s += 4;
+    if (name.startsWith('cozyink')) s += 4;
     if (name.startsWith('macnotes')) s += 2;
     if (name.includes('mac')) s += 1;
     // Legacy light zip (older releases) beats the full zip.
@@ -169,8 +189,8 @@ function selectAsset(assets, opts) {
 }
 
 // Delta assets for updating FROM a specific installed version:
-// MacNotes-<new>-manifest.json (every bundle file + sha256) and
-// MacNotes-<new>-delta-from-<current>.zip (only files that changed
+// CozyInk-<new>-manifest.json (every bundle file + sha256) and
+// CozyInk-<new>-delta-from-<current>.zip (only files that changed
 // since that version). Both must exist for a delta update.
 function selectDeltaAssets(assets, opts) {
   const { version, currentVersion } = opts || {};
@@ -179,8 +199,13 @@ function selectDeltaAssets(assets, opts) {
     typeof a.size === 'number' && a.size > 0 &&
     /^https:\/\//.test(a.url || a.browser_download_url || '');
   const manifest = assets.find((a) => usable(a) &&
+    a.name.toLowerCase() === ('cozyink-' + version + '-manifest.json').toLowerCase()) ||
+    assets.find((a) => usable(a) &&
     a.name.toLowerCase() === ('macnotes-' + version + '-manifest.json').toLowerCase());
   const delta = assets.find((a) => usable(a) &&
+    a.name.toLowerCase() ===
+      ('cozyink-' + version + '-delta-from-' + currentVersion + '.zip').toLowerCase()) ||
+    assets.find((a) => usable(a) &&
     a.name.toLowerCase() ===
       ('macnotes-' + version + '-delta-from-' + currentVersion + '.zip').toLowerCase());
   if (!manifest || !delta) return null;
@@ -192,7 +217,7 @@ function selectDeltaAssets(assets, opts) {
   return { manifest: shape(manifest), delta: shape(delta) };
 }
 
-function interpretRelease(release, currentVersion, arch) {
+function interpretRelease(release, currentVersion, arch, platform) {
   if (!release || typeof release !== 'object') {
     throw new UpdateError('bad-release', 'GitHub returned an unreadable release. Try again later.');
   }
@@ -200,13 +225,13 @@ function interpretRelease(release, currentVersion, arch) {
   if (!parsed) {
     throw new UpdateError('bad-release',
       'The latest release tag (“' + String(release.tag_name || '?') +
-      '”) is not a version MacNotes can compare.');
+      '”) is not a version CozyInk can compare.');
   }
   const latestVersion = parsed.normalized;
   const base = {
     currentVersion,
     latestVersion,
-    releaseName: typeof release.name === 'string' && release.name ? release.name : 'MacNotes ' + displayVersion(latestVersion),
+    releaseName: typeof release.name === 'string' && release.name ? release.name : 'CozyInk ' + displayVersion(latestVersion),
     notes: notesSnippet(release.body),
     publishedAt: release.published_at || null,
     checkedAt: new Date().toISOString(),
@@ -217,8 +242,9 @@ function interpretRelease(release, currentVersion, arch) {
   return {
     ...base,
     status: 'update-available',
-    asset: selectAsset(release.assets, { version: latestVersion, arch }),
-    delta: selectDeltaAssets(release.assets, { version: latestVersion, currentVersion }),
+    asset: selectAsset(release.assets, { version: latestVersion, arch, platform }),
+    delta: platform === 'win32' ? null :
+      selectDeltaAssets(release.assets, { version: latestVersion, currentVersion }),
   };
 }
 
@@ -238,7 +264,7 @@ function githubHeaders(token, accept, currentVersion) {
   const headers = {
     Accept: accept,
     'X-GitHub-Api-Version': '2022-11-28',
-    'User-Agent': 'MacNotes/' + (currentVersion || 'unknown') + ' updater',
+    'User-Agent': 'CozyInk/' + (currentVersion || 'unknown') + ' updater',
   };
   if (token) headers.Authorization = 'Bearer ' + token;
   return headers;
@@ -249,7 +275,7 @@ function githubHeaders(token, accept, currentVersion) {
 function classifyHttpError(status, headers, hasToken) {
   if (status === 404) {
     return new UpdateError('not-found',
-      'GitHub could not find the MacNotes releases (404). ' +
+      'GitHub could not find the CozyInk releases (404). ' +
       'Check your internet connection and try again later.');
   }
   if (status === 401) {
@@ -317,11 +343,12 @@ async function checkForUpdates(opts) {
     token = null,
     currentVersion,
     arch = process.arch,
+    platform = process.platform,
     repo = REPO,
     timeoutMs = 15000,
   } = opts || {};
   if (typeof fetchImpl !== 'function') {
-    throw new UpdateError('network', 'This build of MacNotes cannot make network requests.');
+    throw new UpdateError('network', 'This build of CozyInk cannot make network requests.');
   }
   const controller = typeof AbortController === 'function' ? new AbortController() : null;
   const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
@@ -341,7 +368,7 @@ async function checkForUpdates(opts) {
     } catch (e) {
       throw new UpdateError('bad-release', 'GitHub returned an unreadable release. Try again later.');
     }
-    return interpretRelease(release, currentVersion, arch);
+    return interpretRelease(release, currentVersion, arch, platform);
   } finally {
     if (timer) clearTimeout(timer);
   }
@@ -443,7 +470,7 @@ function readPlistValue(xml, key) {
 }
 
 // A downloaded bundle is only installed when its Info.plist version
-// is exactly the release version, the bundle id matches MacNotes,
+// is exactly the release version, the bundle id matches CozyInk,
 // and the executable it names really exists and is executable.
 async function verifyAppBundle(appPath, opts) {
   const { expectedVersion, expectedBundleId = EXPECTED_BUNDLE_ID, fsImpl = fsp } = opts || {};
@@ -453,7 +480,7 @@ async function verifyAppBundle(appPath, opts) {
     xml = await fsImpl.readFile(plistPath, 'utf8');
   } catch (e) {
     throw new UpdateError('bad-bundle',
-      'The downloaded update does not look like a MacNotes app (no Contents/Info.plist), so nothing was installed.');
+      'The downloaded update does not look like a CozyInk app (no Contents/Info.plist), so nothing was installed.');
   }
   const version = readPlistValue(xml, 'CFBundleShortVersionString');
   const bundleId = readPlistValue(xml, 'CFBundleIdentifier');
@@ -487,14 +514,14 @@ async function findAppBundle(dir, fsImpl) {
   const f = fsImpl || fsp;
   const entries = await f.readdir(dir, { withFileTypes: true });
   const apps = entries.filter((e) => e.isDirectory() && /\.app$/i.test(e.name));
-  const pick = apps.find((e) => e.name === 'MacNotes.app') || apps[0];
+  const pick = apps.find((e) => e.name === 'CozyInk.app') || apps.find((e) => e.name === 'MacNotes.app') || apps[0];
   if (pick) return path.join(dir, pick.name);
   for (const entry of entries) {
     if (!entry.isDirectory()) continue;
     const sub = await f.readdir(path.join(dir, entry.name), { withFileTypes: true })
       .catch(() => []);
     const subApps = sub.filter((e) => e.isDirectory() && /\.app$/i.test(e.name));
-    const subPick = subApps.find((e) => e.name === 'MacNotes.app') || subApps[0];
+    const subPick = subApps.find((e) => e.name === 'CozyInk.app') || subApps.find((e) => e.name === 'MacNotes.app') || subApps[0];
     if (subPick) return path.join(dir, entry.name, subPick.name);
   }
   return null;
@@ -601,16 +628,16 @@ async function stageAndSwap(opts) {
         ? 'Installing the update failed part-way, so the previous version was restored unchanged.' +
           (err && err.message ? ' (' + err.message + ')' : '')
         : 'Installing the update failed and the previous version could not be put back automatically. ' +
-          'It is preserved at ' + backupPath + ' — rename it back to MacNotes.app in Finder.');
+          'It is preserved at ' + backupPath + ' — rename it back to CozyInk.app in Finder.');
   }
   return { installedPath: currentAppPath, backupPath };
 }
 
 /* ---------------- delta updates (per-file, hash-verified) ----------------
-   Each release publishes MacNotes-<version>-manifest.json listing
-   every file in MacNotes.app (path, size, sha256, mode; symlinks
+   Each release publishes CozyInk-<version>-manifest.json listing
+   every file in CozyInk.app (path, size, sha256, mode; symlinks
    with their target) plus
-   MacNotes-<version>-delta-from-<previous>.zip holding only the
+   CozyInk-<version>-delta-from-<previous>.zip holding only the
    files whose hash changed since that previous release.
    The updater downloads the manifest, hashes the installed bundle,
    diffs, and — when the delta zip covers every differing file —
@@ -641,7 +668,7 @@ function parseManifest(raw, expectedVersion) {
   }
   if (!data || typeof data !== 'object' || data.format !== MANIFEST_FORMAT ||
       !Array.isArray(data.files) || data.files.length === 0) {
-    throw new UpdateError('bad-manifest', 'The update manifest is not in a format MacNotes understands, so the delta update was skipped.');
+    throw new UpdateError('bad-manifest', 'The update manifest is not in a format CozyInk understands, so the delta update was skipped.');
   }
   if (expectedVersion && compareVersions(data.version, expectedVersion) !== 0) {
     throw new UpdateError('bad-manifest',
@@ -796,7 +823,7 @@ async function applyDelta(opts) {
         (await sha256File(src)) !== f.sha256) {
       throw new UpdateError('delta-incomplete',
         'The delta package does not contain a verified copy of ' + f.path +
-        ', so MacNotes will use the regular update package instead.');
+        ', so CozyInk will use the regular update package instead.');
     }
   }
 
@@ -877,7 +904,7 @@ async function applyDelta(opts) {
     await rollback();
     throw new UpdateError('delta-failed',
       'The delta update failed part-way (' + (err.message || String(err)) +
-      '), so the previous files were restored and MacNotes will use the regular update package instead.');
+      '), so the previous files were restored and CozyInk will use the regular update package instead.');
   }
   return {
     changedFiles: diff.changed.length,
@@ -917,13 +944,13 @@ async function performDeltaUpdate(opts) {
     const diff = diffManifest(currentFiles, manifest);
     if (diff.changed.length === 0 && diff.deleted.length === 0) {
       throw new UpdateError('delta-incomplete',
-        'The installed files already match the new manifest, so MacNotes will use the regular update package instead.');
+        'The installed files already match the new manifest, so CozyInk will use the regular update package instead.');
     }
     // A delta bigger than the light zip is pointless (e.g. an
     // Electron upgrade changed the whole framework).
     if (check.asset && check.delta.delta.size >= check.asset.size) {
       throw new UpdateError('delta-incomplete',
-        'The delta package is not smaller than the regular update package, so MacNotes will use that instead.');
+        'The delta package is not smaller than the regular update package, so CozyInk will use that instead.');
     }
     progress({ stage: 'downloading', received: 0, total: check.delta.delta.size, percent: 0 });
     const zipPath = path.join(workDir, path.basename(check.delta.delta.name));
@@ -934,7 +961,7 @@ async function performDeltaUpdate(opts) {
     progress({ stage: 'extracting', message: 'Unpacking the changed files…' });
     const extractDir = path.join(workDir, 'extracted');
     await unzipArchive({ zipPath, destDir: extractDir, execFileImpl, platform });
-    progress({ stage: 'installing', message: 'Installing MacNotes ' + displayVersion(check.latestVersion) + ' (changed files only)…' });
+    progress({ stage: 'installing', message: 'Installing CozyInk ' + displayVersion(check.latestVersion) + ' (changed files only)…' });
     const backupDir = path.join(userDataDir,
       '.update-backup-' + timestampSuffix() + '-' + check.latestVersion);
     const result = await applyDelta({
@@ -947,10 +974,10 @@ async function performDeltaUpdate(opts) {
       await rollbackDelta({ currentAppPath, backupDir, fsImpl });
       throw new UpdateError('delta-failed',
         'The delta-updated app did not verify (' + (verifyErr.message || String(verifyErr)) +
-        '), so the previous files were restored and MacNotes will use the regular update package instead.');
+        '), so the previous files were restored and CozyInk will use the regular update package instead.');
     }
     if (platform === 'darwin') await removeQuarantine(currentAppPath, execFileImpl);
-    progress({ stage: 'restarting', message: 'Update installed. Restarting MacNotes…' });
+    progress({ stage: 'restarting', message: 'Update installed. Restarting CozyInk…' });
     return { version: check.latestVersion, installedPath: currentAppPath, delta: true, ...result };
   } finally {
     await fsImpl.rm(workDir, { recursive: true, force: true }).catch(() => {});
@@ -983,13 +1010,13 @@ async function performUpdate(opts) {
   }
   if (!check.asset) {
     throw new UpdateError('no-asset',
-      'MacNotes ' + displayVersion(check.latestVersion) + ' is available, but that release has no ' +
+      'CozyInk ' + displayVersion(check.latestVersion) + ' is available, but that release has no ' +
       'downloadable macOS zip, so it cannot be installed from inside the app.');
   }
   const progress = (p) => { if (onProgress) onProgress(p); };
   const workDir = await fsImpl.mkdtemp(path.join(tmpRoot, 'macnotes-update-'));
   try {
-    const zipPath = path.join(workDir, path.basename(check.asset.name || 'MacNotes-update.zip'));
+    const zipPath = path.join(workDir, path.basename(check.asset.name || 'CozyInk-update.zip'));
     progress({ stage: 'downloading', received: 0, total: check.asset.size, percent: 0 });
     await downloadAsset({
       fetchImpl, asset: check.asset, token, destPath: zipPath,
@@ -1001,14 +1028,14 @@ async function performUpdate(opts) {
     const newAppPath = await findAppBundle(extractDir, fsImpl);
     if (!newAppPath) {
       throw new UpdateError('bad-bundle',
-        'The downloaded update contains no MacNotes.app, so nothing was installed.');
+        'The downloaded update contains no CozyInk.app, so nothing was installed.');
     }
     progress({ stage: 'verifying', message: 'Verifying the new version…' });
     await verifyAppBundle(newAppPath, { expectedVersion: check.latestVersion, fsImpl });
 
     // Downloaded user music lives in userData, outside the bundle,
     // so the swap never touches it.
-    progress({ stage: 'installing', message: 'Installing MacNotes ' + displayVersion(check.latestVersion) + '…' });
+    progress({ stage: 'installing', message: 'Installing CozyInk ' + displayVersion(check.latestVersion) + '…' });
     const { installedPath, backupPath } = await stageAndSwap({
       currentAppPath, newAppPath, copyImpl,
     });
@@ -1023,16 +1050,64 @@ async function performUpdate(opts) {
         throw new UpdateError('install-failed',
           'The installed update did not verify and the previous version could not be ' +
           'put back automatically. It is preserved at ' + backupPath +
-          ' — rename it back to MacNotes.app in Finder.');
+          ' — rename it back to CozyInk.app in Finder.');
       }
       throw verifyErr;
     }
     if (platform === 'darwin') await removeQuarantine(installedPath, execFileImpl);
-    progress({ stage: 'restarting', message: 'Update installed. Restarting MacNotes…' });
+    progress({ stage: 'restarting', message: 'Update installed. Restarting CozyInk…' });
     return { version: check.latestVersion, installedPath, backupPath };
   } finally {
     await fsImpl.rm(workDir, { recursive: true, force: true }).catch(() => {});
   }
+}
+
+
+/* ---------------- Windows update ----------------
+   NSIS one-click per-user installer: download the .exe (size +
+   GitHub digest verified, progress reported), then hand off to it
+   silently; it replaces the install in place (same appId) and
+   relaunches. User data lives in %APPDATA%\mac-notes, outside the
+   install dir, and deleteAppDataOnUninstall is off, so the library
+   survives. Full installer each time (no delta on Windows yet). */
+async function performWindowsUpdate(opts) {
+  const { check, token = null, fetchImpl = globalThis.fetch, tmpRoot,
+    onProgress = null, fsImpl = fsp, spawnImpl = null } = opts || {};
+  if (!check || check.status !== 'update-available') {
+    throw new UpdateError('no-update', 'There is no newer version to install.');
+  }
+  if (!check.asset || !/\.exe$/i.test(check.asset.name || '')) {
+    throw new UpdateError('no-asset',
+      'CozyInk ' + displayVersion(check.latestVersion) + ' is available, but that release has no ' +
+      'downloadable Windows installer, so it cannot be installed from inside the app.');
+  }
+  const progress = (p) => { if (onProgress) onProgress(p); };
+  const workDir = await fsImpl.mkdtemp(path.join(tmpRoot, 'cozyink-update-'));
+  const exePath = path.join(workDir, path.basename(check.asset.name));
+  progress({ stage: 'downloading', received: 0, total: check.asset.size, percent: 0 });
+  await downloadAsset({ fetchImpl, asset: check.asset, token, destPath: exePath,
+    currentVersion: check.currentVersion, onProgress: progress, fsImpl });
+  progress({ stage: 'installing', message: 'Installing CozyInk ' + displayVersion(check.latestVersion) + '…' });
+  const spawn = spawnImpl || require('child_process').spawn;
+  const child = spawn(exePath, ['/S', '--updated', '--force-run'],
+    { detached: true, stdio: 'ignore', windowsHide: false });
+  await new Promise((resolve, reject) => {
+    let settled = false;
+    const ok = () => { if (!settled) { settled = true; resolve(); } };
+    if (child && typeof child.once === 'function') {
+      child.once('spawn', ok);
+      child.once('error', (err) => {
+        if (!settled) { settled = true;
+          reject(new UpdateError('install-failed',
+            'The Windows installer could not start (' + err.message +
+            '), so nothing was installed. Download the installer from GitHub Releases instead.')); }
+      });
+      setTimeout(ok, 1500); // spawn event unsupported in mocks/old Node
+    } else ok();
+  });
+  if (child && typeof child.unref === 'function') child.unref();
+  progress({ stage: 'restarting', message: 'Update installed. Restarting CozyInk…' });
+  return { version: check.latestVersion, installerPath: exePath, windows: true };
 }
 
 /* ---------------- token store ---------------- */
@@ -1133,7 +1208,7 @@ async function cleanupPendingUpdate(opts) {
     return { cleaned: false, reason: 'version-mismatch', pending };
   }
   const backupPath = typeof pending.backupPath === 'string' ? pending.backupPath : '';
-  const looksLikeBackup = /^\.MacNotes-backup-[\w-]+\.app$/.test(path.basename(backupPath));
+  const looksLikeBackup = /^\.(?:MacNotes|CozyInk)-backup-[\w-]+\.app$/.test(path.basename(backupPath));
   const siblingOfApp = currentAppPath &&
     path.dirname(path.resolve(backupPath)) === path.dirname(path.resolve(currentAppPath));
   if (looksLikeBackup && siblingOfApp) {
@@ -1159,7 +1234,7 @@ async function cleanupPendingUpdate(opts) {
 
 /* ---------------- app bundle location ---------------- */
 
-// .../MacNotes.app/Contents/MacOS/MacNotes -> .../MacNotes.app
+// .../CozyInk.app/Contents/MacOS/CozyInk -> .../CozyInk.app
 function currentAppBundlePath(exePath) {
   if (typeof exePath !== 'string') return null;
   const m = /^(.*\.app)\/Contents\/MacOS\/[^/]+$/.exec(exePath);
@@ -1191,6 +1266,7 @@ module.exports = {
   removeQuarantine,
   stageAndSwap,
   performUpdate,
+  performWindowsUpdate,
   MANIFEST_FORMAT,
   isSafeBundlePath,
   selectDeltaAssets,

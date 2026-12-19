@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/* MacNotes release builder — app zip + delta updates.
+/* CozyInk release builder — app zip + delta updates.
  *
  * Usage:
  *   node tools/build-release.js [--prev-bundle <MacNotes.app>]
@@ -7,7 +7,16 @@
  *                               [--skip-build]
  *
  * Produces in dist/:
- *   MacNotes-<v>-arm64-mac.zip          the app (no bundled music:
+ *   CozyInk-<v>-arm64-mac.zip           macOS app
+ *   CozyInk-<v>-win-x64.exe             Windows NSIS installer
+ *   MacNotes-<v>-arm64-mac.zip          legacy-named copy so the
+ *                                       pre-rename (<=1.3.2) updater
+ *                                       finds its fallback zip
+ *   CozyInk-<v>-manifest.json / -delta-from-<prev>.zip
+ *   MacNotes-<v>-manifest.json / -delta-... legacy copies (the old
+ *                                       updater only looks for those
+ *                                       exact names)
+ *   (no bundled music:
  *                                       the player downloads the
  *                                       owner's pasted links)
  *   MacNotes-<v>-manifest.json          every bundle file + sha256
@@ -53,8 +62,17 @@ async function buildBundles() {
   // Bundled yt-dlp (Contents/Resources/bin/yt-dlp via
   // extraResources): fetched pinned + SHA-256-verified, cached
   // in gitignored build-resources/ after the first download.
-  run('node', ['tools/fetch-ytdlp.js']);
+  run('node', ['tools/fetch-ytdlp.js', '--platform', 'all']);
   run('npx', ['electron-builder', '--mac', '--arm64', '--publish=never']);
+  // Windows: electron-builder only packs win-unpacked here (its NSIS
+  // target needs Wine on Linux); the installer itself is built with
+  // the Linux makensis from tools/cozyink-installer.nsi.
+  run('npx', ['electron-builder', '--win', '--x64', '--publish=never',
+    '-c.win.target=dir']);
+  run('makensis', ['-DVERSION=' + version,
+    '-DAPPDIR=' + path.join(dist, 'win-unpacked'),
+    '-DOUTFILE=' + path.join(dist, 'CozyInk-' + version + '-win-x64.exe'),
+    path.join(repo, 'tools', 'cozyink-installer.nsi')]);
 }
 
 async function buildManifest(fullApp) {
@@ -79,7 +97,7 @@ async function buildManifest(fullApp) {
     generatedAt: new Date().toISOString(),
     files: entries,
   };
-  const out = path.join(dist, 'MacNotes-' + version + '-manifest.json');
+  const out = path.join(dist, 'CozyInk-' + version + '-manifest.json');
   fs.writeFileSync(out, JSON.stringify(manifest, null, 1) + '\n');
   return { manifest, out };
 }
@@ -148,7 +166,7 @@ async function buildDelta(fullApp, manifest) {
   for (const f of diff.changed) console.log('  changed:', f.path);
   for (const p of diff.deleted) console.log('  deleted:', p);
   const out = path.join(dist,
-    'MacNotes-' + version + '-delta-from-' + prevVersion + '.zip');
+    'CozyInk-' + version + '-delta-from-' + prevVersion + '.zip');
   fs.rmSync(out, { force: true });
   const filePaths = diff.changed.filter((f) => f.type === 'file').map((f) => f.path);
   if (filePaths.length) {
@@ -163,12 +181,38 @@ async function buildDelta(fullApp, manifest) {
 async function main() {
   fs.mkdirSync(dist, { recursive: true });
   await buildBundles();
-  const fullApp = path.join(dist, 'mac-arm64', 'MacNotes.app');
+  // mac.executableName stays MacNotes for delta/relaunch continuity,
+  // which also names the bundle folder MacNotes.app. Rename the
+  // folder to CozyInk.app for fresh downloads and re-zip (bundle-
+  // relative manifest/delta paths are unaffected).
+  const builtApp = path.join(dist, 'mac-arm64', 'MacNotes.app');
+  const fullApp = path.join(dist, 'mac-arm64', 'CozyInk.app');
+  if (fs.existsSync(builtApp)) {
+    fs.rmSync(fullApp, { recursive: true, force: true });
+    fs.renameSync(builtApp, fullApp);
+    const zipOut = path.join(dist, 'CozyInk-' + version + '-arm64-mac.zip');
+    fs.rmSync(zipOut, { force: true });
+    run('zip', ['-r', '-q', '-y', '-X', zipOut, 'CozyInk.app'],
+      { cwd: path.join(dist, 'mac-arm64') });
+  }
   const { manifest, out: manifestPath } = await buildManifest(fullApp);
   const delta = await buildDelta(fullApp, manifest);
-  const fullZip = path.join(dist, 'MacNotes-' + version + '-arm64-mac.zip');
+  const fullZip = path.join(dist, 'CozyInk-' + version + '-arm64-mac.zip');
+  const winExe = path.join(dist, 'CozyInk-' + version + '-win-x64.exe');
+  // Legacy-named copies for the pre-rename updater (<= 1.3.2),
+  // which only recognises MacNotes-<v>-manifest/delta names and
+  // scores MacNotes-*.zip highest as its fallback.
+  const legacy = [];
+  const legacyCopy = (src, name) => {
+    if (!src || !fs.existsSync(src)) return;
+    const dest = path.join(dist, name);
+    fs.copyFileSync(src, dest); legacy.push(dest);
+  };
+  legacyCopy(fullZip, 'MacNotes-' + version + '-arm64-mac.zip');
+  legacyCopy(manifestPath, 'MacNotes-' + version + '-manifest.json');
+  if (delta) legacyCopy(delta.out, 'MacNotes-' + version + '-delta-from-' + prevVersion + '.zip');
   console.log('\nrelease assets for v' + version + ':');
-  for (const f of [fullZip, manifestPath, delta && delta.out]) {
+  for (const f of [fullZip, winExe, manifestPath, delta && delta.out, ...legacy]) {
     if (f && fs.existsSync(f)) {
       console.log('  ' + path.basename(f) + '  ' + sizeOf(f) + ' bytes (' + mb(sizeOf(f)) + ')');
     }

@@ -1,4 +1,4 @@
-/* MacNotes drawing engine — vanilla JS, no dependencies.
+/* CozyInk drawing engine — vanilla JS, no dependencies.
  *
  * Exposes window.DrawEngine. (In Node, module.exports = { DrawEngine, ...helpers }
  * so pure logic can be unit-tested; the browser path is unchanged.)

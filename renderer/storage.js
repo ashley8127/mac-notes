@@ -1,4 +1,4 @@
-/* MacNotes renderer-side storage client: thin wrappers over the preload bridge.
+/* CozyInk renderer-side storage client: thin wrappers over the preload bridge.
    Library hierarchy: Library > Bookcase > Notebook > Page.
    Round-2 methods (palettes, covers, paper, PDF books, search, calendar
    events, pin pictures) are forwarded when the bridge provides them; when a
