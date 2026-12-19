@@ -105,7 +105,6 @@
     pagesRef: null,
     scrollRaf: 0,
     endAddBusy: false,
-    endArmAt: 0, // first at-end wheel contact (deliberate-add guard)
     historyByPageId: new Map(), // undo stacks of unmounted pages
   };
   let zoomFinishGesture = () => {}; // wired in wireZoombox
@@ -3325,6 +3324,8 @@
   }
   function syncVisibleIntoPages() {
     visiblePages().forEach(({ idx, slot }) => {
+      const sheet = sheetBySlot[slot];
+      if (sheet && sheet.pending) return; // nothing loaded yet
       const page = state.currentNb.pages[idx]; if (!page) return;
       const eng = engineForSlot(slot);
       if (eng) page.strokes = eng.getStrokes();
@@ -3588,7 +3589,7 @@
     col.style.width = PAGE_W * state.zoom + 'px';
     col.style.height = column.layout.total + 'px';
     columnSheets.forEach((sh) => {
-      if (sh.idx < 0) { sh.scaler.classList.add('hidden'); return; }
+      if (sh.idx < 0 || sh.pending) { sh.scaler.classList.add('hidden'); return; }
       sh.scaler.classList.remove('hidden');
       sh.scaler.style.top = column.layout.offsets[sh.idx] + 'px';
       sh.scaler.style.width = PAGE_W * state.zoom + 'px';
@@ -3604,41 +3605,69 @@
     const page = state.currentNb.pages[idx]; if (!page) return;
     const token = ++sh.token;
     sh.idx = idx;
-    applySlotGeometry(sh.key, page);
-    configureEngine(sh.engine);
-    const overlayTool = state.tool === 'text' || state.tool === 'code' ||
-      state.tool === 'image';
-    sh.draw.style.pointerEvents = overlayTool ? 'none' : 'auto';
-    sh.overlay.style.pointerEvents = overlayTool ? 'auto' : 'none';
-    sh.engine.loadStrokes(page.strokes || []);
-    const hist = page.id && column.historyByPageId.get(page.id);
-    if (hist) sh.engine.importHistory(hist);
-    renderPaper(sh.key);
-    renderOverlay(page, sh.key);
-    if (column.layout) {
-      sh.scaler.style.top = column.layout.offsets[idx] + 'px';
-      sh.scaler.classList.remove('hidden');
-    }
-    // Legacy PDF geometry + PDF background resolve async; the
-    // token guards against the sheet being recycled meanwhile.
-    const hBefore = pageHOf(page);
-    ensurePdfGeometry(page).then(() => {
+    const finishMount = () => {
       if (sh.token !== token || sh.idx !== idx) return;
-      if (pageHOf(page) !== hBefore) {
+      sh.pending = false;
+      // Migration may have changed this page's height: re-lay out
+      // the column (scroll anchored) before showing the sheet.
+      if (column.layout &&
+          Math.abs(column.layout.heightsPx[idx] / state.zoom - pageHOf(page)) > 1) {
         layoutColumn(true);
-        applySlotGeometry(sh.key, page);
-        sh.engine.loadStrokes(page.strokes || []);
-        renderPaper(sh.key);
-        renderOverlay(page, sh.key);
       }
-      return renderPdfBackground(page, sh.key,
-        () => sh.token === token && sh.idx === idx);
-    }).catch(() => { /* renderPdfBackground reports */ });
+      applySlotGeometry(sh.key, page);
+      configureEngine(sh.engine);
+      const overlayTool = state.tool === 'text' || state.tool === 'code' ||
+        state.tool === 'image';
+      sh.draw.style.pointerEvents = overlayTool ? 'none' : 'auto';
+      sh.overlay.style.pointerEvents = overlayTool ? 'auto' : 'none';
+      sh.engine.loadStrokes(page.strokes || []);
+      const hist = page.id && column.historyByPageId.get(page.id);
+      if (hist) sh.engine.importHistory(hist);
+      renderPaper(sh.key);
+      renderOverlay(page, sh.key);
+      if (column.layout) {
+        sh.scaler.style.top = column.layout.offsets[idx] + 'px';
+        sh.scaler.classList.remove('hidden');
+      }
+      renderPdfBackground(page, sh.key,
+        () => sh.token === token && sh.idx === idx)
+        .catch(() => { /* renderPdfBackground reports */ });
+    };
+    if (window.PageGeometry && window.PageGeometry.isLegacyPdfPage(page)) {
+      // Legacy PDF page: its true height (and the one-time
+      // annotation rescale) resolves async. The sheet stays
+      // hidden and non-interactive until then — like spread view,
+      // which awaits geometry before loadStrokes — so no ink,
+      // erase or overlay edit can land on it and then be discarded
+      // by a late reload. The engine is cleared so undo/zoom-box
+      // cannot act on the previous page's strokes meanwhile.
+      sh.pending = true;
+      sh.scaler.classList.add('hidden');
+      sh.draw.style.pointerEvents = 'none';
+      sh.overlay.style.pointerEvents = 'none';
+      sh.overlay.innerHTML = '';
+      sh.engine.loadStrokes([]);
+      ensurePdfGeometry(page).then(finishMount, finishMount);
+      return;
+    }
+    sh.pending = false;
+    finishMount();
   }
   function unmountColumnSheet(sh, sync) {
     if (sh.idx < 0) return;
     const idx = sh.idx;
     const page = state.currentNb && state.currentNb.pages[idx];
+    if (sh.pending) {
+      // Geometry never resolved: nothing was loaded or editable,
+      // so there is nothing to sync (the engine is empty and must
+      // not overwrite the page). Token bump cancels finishMount.
+      sh.pending = false;
+      sh.token++;
+      sh.idx = -1;
+      sh.scaler.classList.add('hidden');
+      sh.overlay.innerHTML = '';
+      return;
+    }
     if (sync && page) {
       const hadSelection =
         (state.selectedText && state.selectedText.slot === sh.key) ||
@@ -3670,6 +3699,13 @@
   function mountColumnWindow() {
     if (state.spread || !state.currentNb || !column.layout) return;
     const stage = $('stage');
+    // Tell the end gate where the scroll rests: the quiet period
+    // before an auto-add must be spent at the column end.
+    if (columnEndGate) {
+      columnEndGate.notePosition(performance.now(),
+        window.PageGeometry.atColumnEnd(column.layout,
+          stage.scrollTop - columnTop(), stage.clientHeight, 2));
+    }
     const margin = Math.min(700, Math.max(300, stage.clientHeight * 0.75));
     let range = window.PageGeometry.visibleRange(column.layout,
       stage.scrollTop - columnTop(), stage.clientHeight, margin);
@@ -4078,13 +4114,17 @@
 
   /* Wheel over the stage. Ctrl/Cmd+wheel zooms. Single-page view
      scrolls the joined column natively (smooth, PDF-style); only
-     a deliberate extra scroll while already at the very end adds
-     a fresh page (wheel pager threshold, momentum discarded).
+     a deliberate push after resting at the very end adds a fresh
+     page (column end gate: 900ms with no wheel events before a
+     gesture may arm, so a momentum tail — however long-lived —
+     never adds one; spaced mouse notches still accumulate).
      Spread view keeps the 1.3 behaviour: native pan until the
      edge, then one deliberate gesture flips exactly one spread,
      and scrolling past the end adds a page and flips to it. */
   const wheelPager = window.PageGeometry
     ? window.PageGeometry.createWheelPager() : null;
+  const columnEndGate = window.PageGeometry
+    ? window.PageGeometry.createColumnEndGate() : null;
   let wheelBusy = false;
   async function addPageAndFlip() {
     await saveCurrentPage();
@@ -4127,7 +4167,8 @@
     } finally {
       column.endAddBusy = false;
       wheelBusy = false;
-      if (wheelPager) wheelPager.hold(performance.now(), 500);
+      // Gate already disarmed on trigger; its tail is discarded
+      // until the next quiet period.
     }
   }
   async function wheelTurn(dir) {
@@ -5669,6 +5710,8 @@
     };
     cv.addEventListener('pointerdown', (e) => {
       const eng = activeEngine(); if (!eng) return;
+      const activeSheet = sheetForIdx(state.currentPageIdx);
+      if (activeSheet && activeSheet.pending) return; // geometry loading
       if (penHoverDown(e)) return;
       // Lost pointerup: close the old stroke/erase first so each
       // is its own undo step on the engine it started on.
@@ -6050,23 +6093,21 @@
       const stage = $('stage');
       if (!state.spread) {
         // Single view: the joined column scrolls natively, smooth
-        // and unsnapped. Only a deliberate extra scroll while
-        // already resting at the very end adds a page: the first
-        // at-end contact arms a short delay so the momentum tail
-        // of the scroll that reached the end cannot add one.
-        const atEnd = column.layout && window.PageGeometry.atColumnEnd(
-          column.layout, stage.scrollTop - columnTop(), stage.clientHeight, 2);
-        if (!atEnd || e.deltaY <= 0) { column.endArmAt = 0; return; }
-        const now = performance.now();
-        if (!column.endArmAt) { column.endArmAt = now; return; }
-        if (now - column.endArmAt < 400) return;
-        if (wheelBusy || column.endAddBusy) {
-          wheelPager.hold(now, 250); return;
+        // and unsnapped. Every wheel event feeds the end gate
+        // (atEnd=false off the end / scrolling up / mid-stroke /
+        // while an add is in flight resets it), so a momentum
+        // tail at the end keeps extending the quiet period and
+        // can never arm; only a push after ~900ms of no wheel
+        // events accumulates toward adding exactly one page.
+        const atEnd = !!(column.layout && window.PageGeometry.atColumnEnd(
+          column.layout, stage.scrollTop - columnTop(), stage.clientHeight, 2));
+        const busy = wheelBusy || column.endAddBusy ||
+          allEngines().some((eng) =>
+            eng._drawing || eng._erasing || eng._shapeDrag || eng._lassoLoop);
+        if (columnEndGate && columnEndGate.feed(
+            e.deltaY, e.deltaMode, performance.now(), atEnd && !busy)) {
+          addPageAtColumnEnd();
         }
-        if (allEngines().some((eng) =>
-            eng._drawing || eng._erasing || eng._shapeDrag || eng._lassoLoop)) return;
-        const dir = wheelPager.feed(e.deltaY, e.deltaMode, now);
-        if (dir > 0) { column.endArmAt = 0; addPageAtColumnEnd(); }
         return;
       }
       const maxScroll = stage.scrollHeight - stage.clientHeight;

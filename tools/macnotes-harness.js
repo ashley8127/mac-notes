@@ -5266,7 +5266,7 @@ function pagesChecks() {
         'pageAtOffset(column.layout, centreY)',
         'visibleRange(column.layout', 'historyByPageId',
         'state.dirtyPages', 'function addPageAtColumnEnd',
-        'atColumnEnd(', 'column.endArmAt']) {
+        'atColumnEnd(', 'createColumnEndGate()', 'columnEndGate.feed(']) {
       assert(app.includes(frag), 'continuous wiring missing: ' + frag);
     }
     // Single view navigation scrolls, never flips; spread flips.
@@ -5290,6 +5290,109 @@ function pagesChecks() {
            !singleBranch.includes('preventDefault'),
       'single-view wheel must scroll natively, add only at the end');
     return 'column mounted/scrolled natively; spread flip + end-add intact';
+  });
+
+  check('continuous scroll: end gate — flick tail adds none, rested push adds one', () => {
+    const PG = require(path.join(repoRoot, 'renderer', 'page-geometry.js'));
+    assert(PG.END_ADD_QUIET_MS === 900 && PG.END_ADD_THRESHOLD === 200 &&
+           PG.END_ADD_ACCUM_GAP_MS >= 900, 'gate constants');
+    // Flick: approach events, then a long-lived momentum tail at
+    // the end (15-95px/frame for 3s, far over 200px total).
+    let gate = PG.createColumnEndGate();
+    let t = 0, adds = 0;
+    for (let i = 0; i < 20; i++) { if (gate.feed(60, 0, t, false)) adds++; t += 16; }
+    for (let i = 0; i < 188; i++) {
+      if (gate.feed(15 + (i * 37) % 81, 0, t, true)) adds++;
+      t += 16;
+    }
+    assert(adds === 0, 'momentum tail added ' + adds + ' page(s)');
+    // Tail dies, user rests past the quiet period, then pushes:
+    // exactly one add, and the push's own tail adds no second.
+    t += PG.END_ADD_QUIET_MS + 100;
+    for (let i = 0; i < 90; i++) {
+      if (gate.feed(50, 0, t, true)) adds++;
+      t += 16;
+    }
+    assert(adds === 1, 'rested deliberate push added ' + adds + ', want 1');
+    // Spaced mouse notches after rest: 120px, 550ms apart, count.
+    gate = PG.createColumnEndGate();
+    t = 10000;
+    gate.notePosition(t, true);
+    t += PG.END_ADD_QUIET_MS + 100;
+    assert(gate.feed(120, 0, t, true) === false, 'first notch alone must not add');
+    t += 550;
+    assert(gate.feed(120, 0, t, true) === true, 'second spaced notch must add');
+    // Notches without a preceding quiet period (arriving at the
+    // end) never arm, however many arrive.
+    gate = PG.createColumnEndGate();
+    t = 0; adds = 0;
+    if (gate.feed(120, 0, t, false)) adds++;
+    for (let i = 0; i < 6; i++) { t += 550; if (gate.feed(120, 0, t, true)) adds++; }
+    assert(adds === 0, 'unrested notches added ' + adds);
+    // Tail with no approach events (jumped to the end, tail
+    // frames start at once) still adds none.
+    gate = PG.createColumnEndGate();
+    t = 30000; adds = 0;
+    gate.notePosition(t, true);
+    for (let i = 0; i < 120; i++) {
+      if (gate.feed(15 + (i * 53) % 81, 0, t, true)) adds++;
+      t += 16;
+    }
+    assert(adds === 0, 'immediate tail added ' + adds);
+    // Scrolling up / leaving the end resets a partial gesture.
+    gate = PG.createColumnEndGate();
+    t = 50000;
+    gate.notePosition(t, true);
+    t += PG.END_ADD_QUIET_MS + 100;
+    gate.feed(150, 0, t, true); t += 100;
+    gate.feed(-40, 0, t, true); t += 100;
+    assert(gate.feed(150, 0, t, true) === false,
+      'partial gesture survived a scroll-up reset');
+    // Stale partial gesture expires instead of banking forever.
+    gate = PG.createColumnEndGate();
+    t = 90000;
+    gate.notePosition(t, true);
+    t += PG.END_ADD_QUIET_MS + 100;
+    gate.feed(150, 0, t, true);
+    t += PG.END_ADD_ACCUM_GAP_MS + 500;
+    assert(gate.feed(150, 0, t, true) === false,
+      'stale partial gesture banked across a long pause');
+    t += 300;
+    assert(gate.feed(80, 0, t, true) === true,
+      'fresh accumulation after expiry must still add');
+    return 'tail 0, rested push exactly 1, spaced notches count';
+  });
+
+  check('continuous scroll: legacy PDF sheet non-interactive until geometry resolves', () => {
+    const app = readRepo('renderer/app.js');
+    const mount = app.slice(app.indexOf('function mountColumnSheet'),
+      app.indexOf('function unmountColumnSheet'));
+    assert(mount.includes('isLegacyPdfPage(page)'), 'legacy branch missing');
+    assert(mount.indexOf('sh.pending = true') <
+           mount.indexOf('ensurePdfGeometry(page).then(finishMount'),
+      'sheet must be pending before geometry resolves');
+    assert(mount.includes("sh.scaler.classList.add('hidden')") &&
+           mount.includes("sh.draw.style.pointerEvents = 'none'"),
+      'pending sheet must be hidden and non-interactive');
+    // loadStrokes happens only inside finishMount (after geometry),
+    // never in a late callback that could discard interim edits.
+    assert((mount.match(/\.loadStrokes\(/g) || []).length === 2,
+      'expected loadStrokes in finishMount + pending engine clear only');
+    assert(mount.indexOf('const finishMount') < mount.indexOf('sh.engine.loadStrokes(page.strokes'),
+      'page strokes must load inside finishMount');
+    assert(!mount.includes('hBefore'), 'old late-reload path still present');
+    // Pending sheets: layout must not unhide them, sync/unmount
+    // must not write their cleared engine over the page.
+    assert(app.includes('if (sh.idx < 0 || sh.pending)'),
+      'layoutColumn must keep pending sheets hidden');
+    assert(app.includes('if (sheet && sheet.pending) return;'),
+      'syncVisibleIntoPages must skip pending sheets');
+    const unmount = app.slice(app.indexOf('function unmountColumnSheet'),
+      app.indexOf('function unmountAllColumn'));
+    assert(unmount.includes('if (sh.pending)') &&
+           unmount.indexOf('if (sh.pending)') < unmount.indexOf('page.strokes ='),
+      'unmount must not sync a pending sheet');
+    return 'legacy sheet hidden until migration, no edit-loss reload';
   });
 
   check('spread: next/prev navigation stops at first/last spread', () => {

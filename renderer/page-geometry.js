@@ -347,6 +347,76 @@
     return Math.max(0, centreY - Math.max(0, Number(viewportH) || 0) / 2);
   }
 
+  /* Deliberate scroll-past-the-end gate (single view auto-add).
+   * A flick's momentum tail can stay alive for well over a second
+   * at the column end, feeding 15-95px/frame — any fixed arm delay
+   * eventually lets it accumulate enough to add a page the user
+   * never asked for. So: a fresh gesture may only arm after a
+   * quiet period with NO wheel events at all (like the spread
+   * pager's cooldown + tail extension, every tail event pushes
+   * the quiet window out). Once armed by a post-rest push, deltas
+   * accumulate over a generous window so spaced mouse notches
+   * (~120px, ~550ms apart) still count. Triggering disarms, so
+   * one deliberate gesture adds exactly one page and its own tail
+   * is discarded until the next quiet period.
+   * feed(deltaY, deltaMode, nowMs, atEnd) -> true = add one page.
+   * The host feeds every wheel event (atEnd=false off the end /
+   * scrolling up resets), so the gate knows the true last-event
+   * time, and calls notePosition(nowMs, atEnd) on scroll so the
+   * quiet period must be spent AT the end: arriving there (flick
+   * or jump) starts the clock, resting there satisfies it. */
+  var END_ADD_QUIET_MS = 900;
+  var END_ADD_ACCUM_GAP_MS = 1000;
+  var END_ADD_THRESHOLD = 200;
+  function createColumnEndGate() {
+    var lastAt = null;
+    var armed = false;
+    var acc = 0;
+    var atEndSince = null;
+    return {
+      notePosition: function (now, atEnd) {
+        now = Number(now) || 0;
+        if (atEnd) {
+          if (atEndSince == null) atEndSince = now;
+        } else {
+          atEndSince = null;
+          armed = false;
+          acc = 0;
+        }
+      },
+      feed: function (deltaY, deltaMode, now, atEnd) {
+        now = Number(now) || 0;
+        var d = normalizeWheelDelta(deltaY, deltaMode);
+        var gap = lastAt == null ? Infinity : now - lastAt;
+        lastAt = now;
+        if (!atEnd) { armed = false; acc = 0; atEndSince = null; return false; }
+        if (atEndSince == null) atEndSince = now;
+        if (d <= 0) { armed = false; acc = 0; return false; }
+        if (!armed) {
+          // Momentum tail (events still arriving) or just arrived
+          // at the end: either way the quiet period is not met.
+          if (gap < END_ADD_QUIET_MS ||
+              now - atEndSince < END_ADD_QUIET_MS) return false;
+          armed = true;
+          acc = d;
+        } else if (gap > END_ADD_ACCUM_GAP_MS) {
+          acc = d; // stale partial gesture: start over
+        } else {
+          acc += d;
+        }
+        if (acc >= END_ADD_THRESHOLD) {
+          armed = false;
+          acc = 0;
+          return true;
+        }
+        return false;
+      },
+      reset: function () {
+        lastAt = null; armed = false; acc = 0; atEndSince = null;
+      },
+    };
+  }
+
   var PageGeometry = {
     PAGE_W: PAGE_W,
     PAGE_H: PAGE_H,
@@ -378,6 +448,10 @@
     atColumnEnd: atColumnEnd,
     columnAnchor: columnAnchor,
     scrollTopForAnchor: scrollTopForAnchor,
+    END_ADD_QUIET_MS: END_ADD_QUIET_MS,
+    END_ADD_ACCUM_GAP_MS: END_ADD_ACCUM_GAP_MS,
+    END_ADD_THRESHOLD: END_ADD_THRESHOLD,
+    createColumnEndGate: createColumnEndGate,
   };
 
   if (typeof window !== 'undefined') window.PageGeometry = PageGeometry;
