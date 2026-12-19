@@ -1,21 +1,24 @@
-/* MacNotes per-tool size memory (1.3).
-   Pen, pencil, ink pen, highlighter and eraser each remember their
-   own Size-slider value: set the pen to 10, switch to a 20 eraser,
-   switch back and the pen is 10 again. Sizes persist across restarts
-   in localStorage['macnotes-tool-sizes'] (same pattern as the theme
-   and pen settings). Pure logic only — app.js owns the slider,
-   preview dot and DrawEngine wiring — so this is unit-testable in
-   Node via the harness. Tools without their own memory (calligraphy,
-   shapes, lasso, ruler, text, ...) keep using whatever size is
-   current, exactly as before. */
+/* MacNotes per-tool size memory (1.3; line tool added in 1.3.2).
+   Pen, pencil, ink pen, highlighter, eraser and the line tool each
+   remember their own Size-slider value: set the pen to 10, switch
+   to a 20 line, switch back and the pen is 10 again. Sizes persist
+   across restarts in localStorage['macnotes-tool-sizes'] (same
+   pattern as the theme and pen settings). Pure logic only — app.js
+   owns the slider, preview dot and DrawEngine wiring — so this is
+   unit-testable in Node via the harness. Tools without their own
+   memory (calligraphy, other shapes, lasso, ruler, text, ...) keep
+   using whatever size is current, exactly as before. Stored maps
+   from before the line tool existed simply gain its default via
+   normalize(). */
 (function () {
  'use strict';
 
   var STORAGE_KEY = 'macnotes-tool-sizes';
-  var TOOLS = ['pen', 'pencil', 'inkpen', 'highlighter', 'eraser'];
+  var TOOLS = ['pen', 'pencil', 'inkpen', 'highlighter', 'eraser', 'shape-line'];
   /* All 3 = the old shared default, so first run after updating
      feels exactly like before until a tool's size is changed. */
-  var DEFAULTS = { pen: 3, pencil: 3, inkpen: 3, highlighter: 3, eraser: 3 };
+  var DEFAULTS = { pen: 3, pencil: 3, inkpen: 3, highlighter: 3, eraser: 3,
+    'shape-line': 3 };
   var MIN = 1, MAX = 40; // matches the notebook Size slider + DrawEngine.setSize clamp
 
   function isSizedTool(tool) { return TOOLS.indexOf(tool) !== -1; }

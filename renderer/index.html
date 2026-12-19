@@ -332,7 +332,7 @@
       <button id="btn-toc" class="pill-btn" title="Auto table of contents"><span class="mn-ic" data-icon="list"></span> Contents</button>
     </div>
     <div class="nb-cluster" role="group" aria-label="View">
-      <button id="btn-spread" class="pill-btn" title="Two-page spread view, like an open book" aria-pressed="false"><span class="mn-ic" data-icon="spread"></span> Spread</button>
+      <button id="btn-spread" class="pill-btn" title="Two-page spread view, like an open book (single view scrolls continuously)" aria-pressed="false"><span class="mn-ic" data-icon="spread"></span> Spread</button>
       <button id="btn-present" class="pill-btn" title="Present this notebook fullscreen, page by page"><span class="mn-ic" data-icon="present"></span> Present</button>
       <button id="btn-reading" class="pill-btn" title="Reading mode — flip through this notebook like a book"><span class="mn-ic" data-icon="book"></span> Read</button>
     </div>
@@ -452,6 +452,10 @@
         <canvas id="zoombox-canvas" width="640" height="190"></canvas>
       </div>
       <div id="page-row">
+        <!-- Single-page view: every page joined in one column,
+             scrolled smoothly like a PDF. Sheets are pooled and
+             mounted near the viewport. -->
+        <div id="page-column" class="page-column hidden" aria-label="Notebook pages, continuous scroll"></div>
         <div id="page-scaler">
           <div id="page-wrap">
             <canvas id="paper-canvas" width="794" height="1123"></canvas>
@@ -477,6 +481,8 @@
           <div class="scratch-head">
             <span><span class="mn-ic" data-icon="note2"></span> Scratch paper</span>
             <span class="scratch-note">rough work · not saved</span>
+            <button id="btn-scratch-undo" class="pill-btn" title="Undo scratch stroke or erase">↩ Undo</button>
+            <button id="btn-scratch-redo" class="pill-btn" title="Redo scratch stroke or erase">↪ Redo</button>
             <button id="btn-scratch-clear" class="pill-btn" title="Clear the scratch paper">Clear</button>
             <button id="btn-scratch-close" class="icon-btn" title="Close scratch paper">×</button>
           </div>

@@ -530,6 +530,20 @@ input[type=color].swatch-input{width:27px;height:27px;padding:1px;border-radius:
 #page-row{display:flex;align-items:flex-start;gap:18px;margin:0 auto;flex-shrink:0;position:relative;perspective:1900px}
 /* spread: the two sheets meet at a soft centre spine like an open book */
 #stage.spread #page-row{gap:0}
+/* continuous-scroll column (single-page view): joined pages, pooled
+   sheets positioned at their page offsets; only near-viewport pages
+   are mounted, the column height keeps the scrollbar truthful */
+.page-column{position:relative;flex-shrink:0}
+.column-sheet{position:absolute;left:0;top:0}
+.page-wrap{position:absolute;left:0;top:0;width:794px;height:1123px;background:#fffdfb;border-radius:5px;
+  box-shadow:0 18px 46px rgba(90,50,70,.3);transform-origin:top left;overflow:hidden}
+.sheet-paper,.sheet-pdf,.sheet-draw{position:absolute;inset:0;width:794px;height:1123px}
+.sheet-paper{z-index:0}.sheet-pdf{z-index:1}
+.sheet-draw{z-index:2;touch-action:none}
+.sheet-overlay{position:absolute;inset:0;z-index:3;pointer-events:none}
+.sheet-overlay>*{pointer-events:auto}
+/* scratch paper stays beside the column while scrolling */
+#stage.continuous .scratch-panel{position:sticky;top:8px;align-self:flex-start}
 #stage.spread #page-wrap{border-radius:5px 2px 2px 5px;
   box-shadow:-14px 18px 40px rgba(90,50,70,.28),inset -28px 0 34px -22px rgba(90,50,70,.45)}
 #stage.spread #page-wrap-r{border-radius:2px 5px 5px 2px;
