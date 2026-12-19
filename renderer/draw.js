@@ -1506,13 +1506,32 @@
 
   // loadStrokes(strokes[, stickers]) — second arg optional (v1 compatible).
   DrawEngine.prototype.loadStrokes = function (strokes, stickers) {
+    // A gesture left open by a lost pointerup must not leak into the
+    // freshly loaded page: an erase ending after the load would push
+    // a bogus history step, and a half-drawn stroke would land here.
+    if (this._shapeDrag && this._shapeDrag.holdTimer) {
+      clearTimeout(this._shapeDrag.holdTimer);
+    }
+    this._erasing = false;
+    this._eraseChanged = false;
+    this._eraseLast = null;
+    this._eraseRadius = null;
+    this._drawing = false;
+    this._current = null;
+    this._shapeDrag = null;
+    this._lassoLoop = null;
+    this._selectionMove = null;
+    this._rulerDrag = null;
     this.strokes = cloneStrokes(strokes);
     if (stickers !== undefined) this.stickers = cloneStrokes(stickers);
     this._history = [cloneStrokes(this.strokes)];
     this._historyIndex = 0;
     this._setSelection([]);
     this.redraw();
-    this._scheduleChange();
+    // Loading is not an edit: no onChange (hosts that pool sheets
+    // mount pages while scrolling and must not dirty/save them),
+    // and drop any pending change notice from the previous page.
+    if (this._changeTimer) { clearTimeout(this._changeTimer); this._changeTimer = null; }
   };
 
   DrawEngine.prototype.getStrokes = function () {
@@ -1528,7 +1547,22 @@
     return cloneStrokes(this.stickers);
   };
 
+  /* Append one finished stroke as its own undo step, keeping the
+     existing history (hosts that draw outside the engine's pointer
+     handling — the zoom box — must use this, not loadStrokes, which
+     resets history and would make earlier erases un-undoable). */
+  DrawEngine.prototype.addStroke = function (stroke) {
+    if (!stroke) return false;
+    if (this._erasing) this.endEraseGesture();
+    this.strokes.push(cloneStrokes([stroke])[0]);
+    this._pushHistory();
+    this.redraw();
+    this._scheduleChange();
+    return true;
+  };
+
   DrawEngine.prototype.clear = function () {
+    if (this._erasing) this.endEraseGesture();
     if (this.strokes.length === 0) return;
     this.strokes = [];
     this._setSelection([]);
@@ -1549,7 +1583,39 @@
     this._historyIndex = this._history.length - 1;
   };
 
+  /* History export/import so a host that unmounts a page (the
+     continuous-scroll column pools sheets) can restore its undo
+     stack when the page is mounted again. Import only applies when
+     the current strokes still match the snapshot at the index. */
+  DrawEngine.prototype.exportHistory = function () {
+    if (this._erasing) this.endEraseGesture();
+    return {
+      history: this._history.map(function (snap) { return cloneStrokes(snap); }),
+      index: this._historyIndex,
+    };
+  };
+
+  DrawEngine.prototype.importHistory = function (state) {
+    if (!state || !Array.isArray(state.history) || !state.history.length) {
+      return false;
+    }
+    var index = Math.max(0, Math.min(state.history.length - 1,
+      Number(state.index) || 0));
+    if (JSON.stringify(state.history[index]) !== JSON.stringify(this.strokes)) {
+      return false;
+    }
+    this._history = state.history.map(function (snap) {
+      return cloneStrokes(snap);
+    });
+    this._historyIndex = index;
+    return true;
+  };
+
   DrawEngine.prototype.undo = function () {
+    // Undo pressed mid-erase (Cmd+Z with the pen still down, or a
+    // gesture whose pointerup was lost): close the gesture first so
+    // it becomes a history step, then undo exactly that step.
+    if (this._erasing) this.endEraseGesture();
     if (!this.canUndo()) return;
     this._historyIndex--;
     this.strokes = cloneStrokes(this._history[this._historyIndex]);
@@ -1559,6 +1625,7 @@
   };
 
   DrawEngine.prototype.redo = function () {
+    if (this._erasing) this.endEraseGesture();
     if (!this.canRedo()) return;
     this._historyIndex++;
     this.strokes = cloneStrokes(this._history[this._historyIndex]);
@@ -2095,6 +2162,12 @@
     if (this._drawing && this._current) {
       this._onPointerUp({ pointerType: e.pointerType, buttons: 0, pressure: 0 });
     }
+    // Same for an erase gesture whose pointerup was lost: close it
+    // (pushing its undo step) before this contact starts anything.
+    // Without this, beginEraseGesture reset _eraseChanged and the
+    // first erase never reached history — Undo then did nothing
+    // for it (or undid an earlier stroke instead).
+    if (this._erasing) this.endEraseGesture();
     if (typeof e.preventDefault === 'function') e.preventDefault();
     if (!e._fromZoomBox) {
       try { this.canvas.setPointerCapture(e.pointerId); } catch (err) { /* noop */ }
@@ -2969,6 +3042,10 @@
   // onChange. Radius defaults to the cursor ring (size/2 + 4 page px, so
   // the Size control drives the eraser too); hosts may pass their own.
   DrawEngine.prototype.beginEraseGesture = function (x, y, radius) {
+    // Re-entrant begin (lost pointerup, host re-touch): finish the
+    // previous gesture first so each erase drag is exactly one
+    // undo step and no changed flag is silently reset.
+    if (this._erasing) this.endEraseGesture();
     this._erasing = true;
     this._eraseChanged = false;
     this._eraseRadius = (typeof radius === 'number' && radius > 0)

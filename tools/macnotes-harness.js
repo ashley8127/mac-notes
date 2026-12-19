@@ -676,6 +676,146 @@ function drawChecks() {
       Math.hypot(q.x - 160, q.y - 180) > 8)), 'ink remains on the erase path');
     return '40 samples -> <=1 repaint during drag, flush on end, ink removed';
   });
+  check('eraser undo: gesture is one step, exact restore + redo, no-op is none', () => {
+    engine.loadStrokes([longStroke]);
+    engine.setSize(10);
+    engine.beginEraseGesture(160, 100);
+    engine.eraseGestureTo(200, 100);
+    engine.eraseGestureTo(240, 100);
+    assert(engine.endEraseGesture() === true, 'changed gesture must report change');
+    assert(engine.endEraseGesture() === false, 'double end (leave+up) must be a no-op');
+    const erased = JSON.stringify(engine.getStrokes());
+    assert(engine.getStrokes().length === 2, 'gesture should split the stroke');
+    engine.undo();
+    assert(JSON.stringify(engine.getStrokes()) === JSON.stringify([longStroke]),
+      'one undo must restore the exact pre-erase strokes');
+    assert(engine.canUndo() === false, 'erase gesture pushed more than one step');
+    engine.redo();
+    assert(JSON.stringify(engine.getStrokes()) === erased, 'redo must reapply the erase');
+    // No-op erase drag over empty paper pushes nothing.
+    engine.loadStrokes([longStroke]);
+    engine.beginEraseGesture(200, 400);
+    engine.eraseGestureTo(300, 420);
+    assert(engine.endEraseGesture() === false, 'no-op gesture reported a change');
+    assert(engine.canUndo() === false, 'no-op erase pushed history');
+    assert(JSON.stringify(engine.getStrokes()) === JSON.stringify([longStroke]),
+      'no-op erase changed strokes');
+    return 'one gesture = one step; exact undo/redo; no-op pushes nothing';
+  });
+  check('eraser undo: lost pointerup / re-entrant begin keeps each step', () => {
+    // The real-world bug: erase, pointerup lost (pen out of range),
+    // next touch re-began the gesture and reset the changed flag,
+    // so the first erase never reached history and Undo did
+    // nothing for it.
+    engine.loadStrokes([longStroke]);
+    engine.setSize(10);
+    engine.beginEraseGesture(200, 100); // erases the middle...
+    // ...pointerup lost; next contact begins again over empty paper
+    engine.beginEraseGesture(200, 400);
+    assert(engine.endEraseGesture() === false, 'second touch erased nothing');
+    assert(engine.canUndo() === true, 'first erase never reached history');
+    engine.undo();
+    assert(JSON.stringify(engine.getStrokes()) === JSON.stringify([longStroke]),
+      'undo after lost pointerup must restore the erased ink');
+    engine.redo();
+    assert(engine.getStrokes().length === 2, 'redo must re-split after lost pointerup');
+    // Two changed gestures back to back (lost up between) = two steps.
+    engine.loadStrokes([longStroke]);
+    engine.beginEraseGesture(140, 100);
+    engine.beginEraseGesture(260, 100);
+    engine.endEraseGesture();
+    engine.undo();
+    const mid = engine.getStrokes();
+    assert(JSON.stringify(mid) !== JSON.stringify([longStroke]) &&
+           mid.flatMap((x) => x.points).some((q) => q.x === 300),
+      'first undo should restore only the second erase');
+    engine.undo();
+    assert(JSON.stringify(engine.getStrokes()) === JSON.stringify([longStroke]),
+      'second undo should restore the first erase');
+    return 're-entrant begin closes previous gesture as its own step';
+  });
+  check('eraser undo: tool switch and Cmd+Z mid-gesture', () => {
+    engine.loadStrokes([longStroke]);
+    engine.setSize(10);
+    engine.setTool('eraser');
+    engine.beginEraseGesture(200, 100);
+    engine.setTool('pen'); // switch mid-gesture closes the erase
+    assert(engine.canUndo() === true, 'tool switch lost the erase step');
+    engine.undo();
+    assert(JSON.stringify(engine.getStrokes()) === JSON.stringify([longStroke]),
+      'undo after tool switch must restore ink');
+    engine.redo();
+    assert(engine.getStrokes().length === 2, 'redo after tool switch must re-erase');
+    // Undo pressed while the gesture is still open.
+    engine.loadStrokes([longStroke]);
+    engine.beginEraseGesture(200, 100);
+    engine.undo();
+    assert(JSON.stringify(engine.getStrokes()) === JSON.stringify([longStroke]),
+      'mid-gesture undo must restore ink');
+    engine.redo();
+    assert(engine.getStrokes().length === 2, 'redo after mid-gesture undo must re-erase');
+    return 'tool switch + mid-gesture undo both keep the erase step';
+  });
+  check('eraser undo: addStroke (zoom box) and history export/import keep steps', () => {
+    engine.loadStrokes([longStroke]);
+    engine.setSize(10);
+    assert(engine.eraseAt(200, 100) === true, 'erase failed');
+    const extra = { tool: 'pen', color: '#111111', size: 3,
+      points: [{ x: 50, y: 300, p: 0.5 }, { x: 90, y: 300, p: 0.5 }] };
+    assert(engine.addStroke(extra) === true, 'addStroke failed');
+    engine.undo();
+    assert(engine.getStrokes().length === 2, 'undo should remove only the added stroke');
+    engine.undo();
+    assert(JSON.stringify(engine.getStrokes()) === JSON.stringify([longStroke]),
+      'erase before the zoom-box stroke must still be undoable');
+    engine.redo(); engine.redo();
+    assert(engine.getStrokes().length === 3, 'redo x2 must replay erase + stroke');
+    // Column unmount/remount: history survives via export/import.
+    engine.loadStrokes([longStroke]);
+    engine.eraseAt(200, 100);
+    const erased = engine.getStrokes();
+    const hist = engine.exportHistory();
+    engine.loadStrokes(erased); // remount resets history...
+    assert(engine.canUndo() === false, 'loadStrokes should reset history');
+    assert(engine.importHistory(hist) === true, 'importHistory refused matching state');
+    engine.undo();
+    assert(JSON.stringify(engine.getStrokes()) === JSON.stringify([longStroke]),
+      'undo after remount must restore erased ink');
+    return 'zoom-box stroke + remount both preserve erase undo';
+  });
+  check('eraser undo: every surface wired to its own history (static)', () => {
+    const app = readRepo('renderer/app.js');
+    const html = readRepo('renderer/index.html');
+    // Notebook undo/redo wired exactly once, on the active engine.
+    assert((app.match(/\$\('btn-undo'\)\.onclick/g) || []).length === 1,
+      'btn-undo wired more than once (duplicate wiring bug)');
+    assert((app.match(/\$\('btn-redo'\)\.onclick/g) || []).length === 1,
+      'btn-redo wired more than once');
+    assert(app.includes('const eng = activeEngine(); if (eng) { eng.undo()'),
+      'undo button must act on the active page engine');
+    assert(!app.includes('state.engine.undo()') && !app.includes('state.engine.redo()'),
+      'undo must never hard-code the left sheet engine');
+    // Zoom box: captured engine + addStroke, never loadStrokes.
+    const zoom = app.slice(app.indexOf('/* ---------------- zoom box'),
+      app.indexOf('/* ---------------- toolbar'));
+    assert(zoom.includes('state.zoombox.engine = eng') &&
+           zoom.includes('eng.addStroke(stroke)') &&
+           !zoom.includes('.loadStrokes('),
+      'zoom box must capture its engine and keep history');
+    // Whiteboard: snapshot only when ink changed.
+    assert(app.includes('if (wb.eraseChanged) wbSnapshot()'),
+      'whiteboard no-op erase must not push a duplicate snapshot');
+    // Scratch: own history + undo/redo buttons.
+    assert(app.includes('function scratchUndo') && app.includes('function scratchRedo') &&
+           app.includes('scratchSnapshot()'),
+      'scratch paper needs its own undo history');
+    assert(html.includes('id="btn-scratch-undo"') && html.includes('id="btn-scratch-redo"'),
+      'scratch undo/redo buttons missing');
+    // Pin modal: redo beside undo.
+    assert(app.includes('pin-draw-redo') && app.includes('engine.redo()'),
+      'pin draw modal needs redo');
+    return 'notebook/zoom/whiteboard/scratch/pin erase undo all wired';
+  });
 }
 
 // ------------------------------------------------- (j) pinboard tape CSS
@@ -4600,7 +4740,7 @@ async function updaterChecks() {
 
   check('music: bundled yt-dlp packaging wiring (0.9)', () => {
     const pkg = JSON.parse(readRepo('package.json'));
-    assert(pkg.version === '1.3.1', 'package.json version not 1.3.1: ' + pkg.version);
+    assert(pkg.version === '1.3.2', 'package.json version not 1.3.2: ' + pkg.version);
     const extra = (pkg.build && pkg.build.extraResources) || [];
     assert(extra.some((e) => e.from === 'build-resources/bin/yt-dlp' &&
       e.to === 'bin/yt-dlp'),
@@ -5050,6 +5190,108 @@ function pagesChecks() {
     return 'corner frees ink, scroll turns/adds, guards intact';
   });
 
+  check('continuous scroll: joined column layout across page boundaries', () => {
+    const PG = require(path.join(repoRoot, 'renderer', 'page-geometry.js'));
+    // A4, short landscape PDF, A4 at 82% zoom, 18px gap.
+    const layout = PG.columnLayout([1123, 562, 1123], 0.82);
+    assert(layout.offsets[0] === 0, 'first page at column top');
+    assert(Math.abs(layout.offsets[1] - (1123 * 0.82 + 18)) < 0.01,
+      'second page joins below first + gap: ' + layout.offsets[1]);
+    assert(Math.abs(layout.offsets[2] -
+      (1123 * 0.82 + 18 + 562 * 0.82 + 18)) < 0.01,
+      'PDF page height must join correctly: ' + layout.offsets[2]);
+    assert(Math.abs(layout.total - (layout.offsets[2] + 1123 * 0.82)) < 0.01,
+      'total is last page bottom, no trailing gap');
+    // Boundary: centre in page, gap midpoint flips the indicator.
+    const bottom0 = layout.heightsPx[0];
+    assert(PG.pageAtOffset(layout, bottom0 - 1) === 0, 'centre in page 1');
+    assert(PG.pageAtOffset(layout, bottom0 + 4) === 0, 'gap near page 1 stays page 1');
+    assert(PG.pageAtOffset(layout, bottom0 + 14) === 1, 'gap near page 2 flips to page 2');
+    assert(PG.pageAtOffset(layout, layout.offsets[1] + 10) === 1, 'centre in PDF page');
+    assert(PG.pageAtOffset(layout, -50) === 0, 'above column clamps to first');
+    assert(PG.pageAtOffset(layout, layout.total + 500) === 2, 'below clamps to last');
+    // Visible window straddling a boundary mounts both pages.
+    const range = PG.visibleRange(layout, bottom0 - 200, 800, 300);
+    assert(range.start === 0 && range.end === 2,
+      'window across boundary: ' + JSON.stringify(range));
+    const topRange = PG.visibleRange(layout, 0, 800, 0);
+    assert(topRange.start === 0 && topRange.end === 0, 'top window is page 1 only');
+    return 'mixed heights join, gap-midpoint indicator, straddling window';
+  });
+
+  check('continuous scroll: page under pen, indicator, zoom anchor, end rule', () => {
+    const PG = require(path.join(repoRoot, 'renderer', 'page-geometry.js'));
+    const layout = PG.columnLayout([1123, 562, 1123], 0.82);
+    // Pen 82 column-px into page 3 = 100 page-px down that page.
+    const under = PG.pageUnderPoint(layout, layout.offsets[2] + 82);
+    assert(under.idx === 2 && Math.abs(under.pageY - 100) < 0.01,
+      'pen mapping wrong: ' + JSON.stringify(under));
+    const underPdf = PG.pageUnderPoint(layout, layout.offsets[1] + 41);
+    assert(underPdf.idx === 1 && Math.abs(underPdf.pageY - 50) < 0.01,
+      'pen mapping on short PDF page wrong: ' + JSON.stringify(underPdf));
+    // Indicator follows scroll centre as it crosses the boundary.
+    const vh = 800;
+    const before = PG.pageAtOffset(layout, layout.offsets[1] - vh / 2 - 30 + vh / 2);
+    const after = PG.pageAtOffset(layout, layout.offsets[1] - vh / 2 + 30 + vh / 2);
+    assert(before === 0 && after === 1, 'centre crossing must flip indicator');
+    // Zoom anchor: centre page + fraction survive a zoom change.
+    const scrollTop = layout.offsets[1] + 100;
+    const anchor = PG.columnAnchor(layout, scrollTop, vh);
+    const zoomed = PG.columnLayout([1123, 562, 1123], 1.4);
+    const restored = PG.scrollTopForAnchor(zoomed, anchor, vh);
+    const anchor2 = PG.columnAnchor(zoomed, restored, vh);
+    assert(anchor2.idx === anchor.idx &&
+           Math.abs(anchor2.fraction - anchor.fraction) < 0.02,
+      'zoom anchor drifted: ' + JSON.stringify([anchor, anchor2]));
+    // End rule: only at the very bottom may scroll add a page.
+    assert(!PG.atColumnEnd(layout, 0, vh), 'top is not the end');
+    assert(!PG.atColumnEnd(layout, layout.total - vh - 50, vh),
+      '50px above the end is not the end');
+    assert(PG.atColumnEnd(layout, layout.total - vh, vh), 'bottom is the end');
+    assert(PG.scrollTopForPage(layout, 2, 8) === layout.offsets[2] - 8,
+      'jump scrolls to page top');
+    return 'pen maps per page, centre indicator, anchored zoom, end-only add';
+  });
+
+  check('continuous scroll: single scrolls, spread flips, end adds (wiring)', () => {
+    const app = readRepo('renderer/app.js');
+    const html = readRepo('renderer/index.html');
+    const css = readRepo('renderer/styles.css');
+    assert(html.includes('id="page-column"'), 'page column missing from stage');
+    assert(css.includes('.page-column{') && css.includes('.column-sheet{') &&
+           css.includes('#stage.continuous .scratch-panel'),
+      'column CSS missing');
+    for (const frag of ['function mountColumnWindow', 'function onStageScroll',
+        'function scrollColumnToPage', 'columnLayout(heights, state.zoom)',
+        'pageAtOffset(column.layout, centreY)',
+        'visibleRange(column.layout', 'historyByPageId',
+        'state.dirtyPages', 'function addPageAtColumnEnd',
+        'atColumnEnd(', 'column.endArmAt']) {
+      assert(app.includes(frag), 'continuous wiring missing: ' + frag);
+    }
+    // Single view navigation scrolls, never flips; spread flips.
+    assert(app.includes('if (!state.spread) { await selectPage(idx); return; }'),
+      'flipTo must scroll in single view');
+    assert(app.includes('buildFlipLeaf') && app.includes('animateFlip(built, plan, 0, 1'),
+      'spread flip animation must remain');
+    assert(app.includes('if (wheelBusy || !state.currentNb || !state.spread) return;'),
+      'wheelTurn must be spread-only');
+    // Corner folds hidden in single view, spread-only drag.
+    assert(app.includes('if (!state.currentNb || !state.spread)') &&
+           app.includes('if (!state.spread) return; // single view scrolls; no fold'),
+      'corner folds must be spread-only');
+    // Native scroll in single view: wheel handler returns without
+    // preventDefault on the column path (end-add aside).
+    const wheel = app.slice(app.indexOf("$('stage').addEventListener('wheel'"),
+      app.indexOf('wireTextFormat();'));
+    const singleBranch = wheel.slice(wheel.indexOf('if (!state.spread)'),
+      wheel.indexOf('const maxScroll'));
+    assert(singleBranch.includes('addPageAtColumnEnd()') &&
+           !singleBranch.includes('preventDefault'),
+      'single-view wheel must scroll natively, add only at the end');
+    return 'column mounted/scrolled natively; spread flip + end-add intact';
+  });
+
   check('spread: next/prev navigation stops at first/last spread', () => {
     assert(SpreadView.nextSpreadStart(0, 5) === 2, 'next from first');
     assert(SpreadView.nextSpreadStart(3, 5) === 4, 'next into odd last spread');
@@ -5180,8 +5422,8 @@ function integrationChecks() {
     const appJs = readRepo('renderer/app.js');
     assert((appJs.match(/penSettings: currentPenSettings\(\)/g) || []).length >= 2,
       'both spread engines must be created with pen settings');
-    assert(appJs.includes('state.engineR.setPenSettings(settings)'),
-      'pen-settings change must apply to the right spread engine too');
+    assert(appJs.includes('allEngines().forEach((eng) => eng.setPenSettings(settings))'),
+      'pen-settings change must apply to spread + column engines');
     const scratch = appJs.slice(appJs.indexOf('/* ---------------- scratch paper'),
       appJs.indexOf('/* ---------------- page strip'));
     assert(scratch.includes('adjustPressure') && scratch.includes('stabilizePoint'),
@@ -7599,7 +7841,7 @@ function toolSizeChecks() {
   check('tool sizes: each tool remembers its own size (pen 10 / eraser 20 / pen 10)', () => {
     const TS = loadToolSizes(new Map());
     let sizes = TS.defaults();
-    assert(TS.TOOLS.join(',') === 'pen,pencil,inkpen,highlighter,eraser',
+    assert(TS.TOOLS.join(',') === 'pen,pencil,inkpen,highlighter,eraser,shape-line',
       'sized tools wrong: ' + TS.TOOLS);
     sizes = TS.withSize(sizes, 'pen', 10);
     sizes = TS.withSize(sizes, 'eraser', 20);
@@ -7611,6 +7853,11 @@ function toolSizeChecks() {
     assert(TS.sizeFor(sizes, 'pencil', 99) === 2, 'pencil must stay 2');
     assert(TS.sizeFor(sizes, 'inkpen', 99) === 6, 'ink pen must stay 6');
     assert(TS.sizeFor(sizes, 'highlighter', 99) === 14, 'highlighter must stay 14');
+    // Line tool (1.3.2): pen 10 -> line 20 -> pen 10 -> line 20.
+    sizes = TS.withSize(sizes, 'shape-line', 20);
+    assert(TS.sizeFor(sizes, 'pen', 99) === 10, 'pen must come back as 10 after line');
+    assert(TS.sizeFor(sizes, 'shape-line', 99) === 20, 'line must come back as 20');
+    assert(TS.DEFAULTS['shape-line'] === 3, 'line default must be 3');
     // Non-sized tools keep the current size and never overwrite memory.
     assert(TS.sizeFor(sizes, 'calligraphy', 7) === 7, 'calligraphy keeps current size');
     assert(TS.sizeFor(sizes, 'shape-rect', 7) === 7, 'shapes keep current size');
@@ -7623,14 +7870,25 @@ function toolSizeChecks() {
   check('tool sizes: persist across restarts via localStorage + defensive load', () => {
     const store = new Map();
     const TS = loadToolSizes(store);
-    assert(TS.load().pen === 3 && TS.load().eraser === 3,
+    assert(TS.load().pen === 3 && TS.load().eraser === 3 &&
+           TS.load()['shape-line'] === 3,
       'defaults must reproduce the old shared size 3');
-    TS.save(TS.withSize(TS.withSize(TS.defaults(), 'pen', 10), 'eraser', 20));
+    TS.save(TS.withSize(TS.withSize(TS.withSize(TS.defaults(),
+      'pen', 10), 'eraser', 20), 'shape-line', 20));
     assert(store.has('macnotes-tool-sizes'), 'sizes not persisted');
     // Fresh module instance over the same store = app restart.
     const back = loadToolSizes(store).load();
-    assert(back.pen === 10 && back.eraser === 20 && back.pencil === 3,
+    assert(back.pen === 10 && back.eraser === 20 && back.pencil === 3 &&
+           back['shape-line'] === 20,
       'sizes did not survive restart: ' + JSON.stringify(back));
+    // Pre-1.3.2 stored map (no shape-line): migrates with default 3,
+    // every remembered size preserved.
+    store.set('macnotes-tool-sizes', JSON.stringify(
+      { pen: 10, pencil: 2, inkpen: 6, highlighter: 14, eraser: 20 }));
+    const migrated = loadToolSizes(store).load();
+    assert(migrated['shape-line'] === 3 && migrated.pen === 10 &&
+           migrated.eraser === 20 && migrated.highlighter === 14,
+      'old stored sizes did not migrate: ' + JSON.stringify(migrated));
     // Corrupt / out-of-range stored values clamp to the slider range.
     store.set('macnotes-tool-sizes', JSON.stringify(
       { pen: 999, eraser: 0, pencil: 'x', inkpen: 6.6, highlighter: null, bogus: 5 }));
@@ -7658,7 +7916,7 @@ function toolSizeChecks() {
         'setCurrentSize(e.target.value)', 'syncSizeControls()',
         "preview.style.width = state.size + 'px'",
         "preview.classList.toggle('eraser', state.tool === 'eraser')",
-        'window.ToolSizes.save(']) {
+        'window.ToolSizes.save(', "'shape-line': 'Line'"]) {
       assert(app.includes(needle), 'app.js missing: ' + needle);
     }
     assert(css.includes('.size-preview') && css.includes('.size-preview.eraser'),

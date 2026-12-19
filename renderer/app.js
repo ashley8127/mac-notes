@@ -46,16 +46,18 @@
     currentBc: null, currentNb: null, currentNbListItem: null, currentPageIdx: 0,
     tool: 'pen', color: INK_COLORS[0],
     /* Per-tool size memory (tool-sizes.js): pen/pencil/ink pen/
-       highlighter/eraser each keep their own size, persisted across
-       restarts; state.size is the current tool's size. */
+       highlighter/eraser/line each keep their own size, persisted
+       across restarts; state.size is the current tool's size. */
     toolSizes: (typeof window !== 'undefined' && window.ToolSizes)
       ? window.ToolSizes.load()
-      : { pen: 3, pencil: 3, inkpen: 3, highlighter: 3, eraser: 3 },
+      : { pen: 3, pencil: 3, inkpen: 3, highlighter: 3, eraser: 3,
+          'shape-line': 3 },
     size: 3, zoom: 0.82,
     engine: null, engineR: null, pdfDoc: null, pdfDocR: null,
     saveTimer: null, flipping: false,
     spread: false, sidebar: true,
-    scratch: { on: false, strokes: [], drawing: null, erasing: null },
+    scratch: { on: false, strokes: [], drawing: null, erasing: null,
+      eraseChanged: false, history: [[]], historyIdx: 0 },
     calCursor: null, calSelected: null, calNotes: {}, calEvents: [], exams: [],
     studyPrefs: { pomodoro: false, plainMode: 'countdown', focusMin: 25, breakMin: 5, countdownMin: 30, category: '', categories: [], subjects: [] },
     timer: { running: false, phase: 'focus', elapsedSec: 0, unloggedSec: 0,
@@ -79,11 +81,40 @@
       backupKeepRecent: 24, backupKeepDaily: 7, morningQuote: true, lastQuoteDate: null, shortcuts: [] },
     updater: { currentVersion: '', hasToken: false, lastCheck: null, busy: false, installing: false },
     modalLocked: false,
-    zoombox: { on: false, region: { x: 90, y: 320, w: 320, h: 95 }, drawing: null },
+    zoombox: { on: false, region: { x: 90, y: 320, w: 320, h: 95 }, drawing: null,
+      erasing: false, engine: null },
+    dirtyPages: new Set(), // page indexes edited since last save (column-safe)
+    lastInkSurface: 'page', // 'page' | 'scratch': Cmd+Z target
     selectedText: null, // {t, page, slot} while a text box is selected
     selectedCode: null, // {c, page, slot} while a code box is selected
     textClipboard: null, // copied text-box snapshot for Cmd+V paste
   };
+
+  /* Page sheets: 'l'/'r' are the fixed spread sheets; in single-page
+     view a pool of column sheets ('c0', 'c1', ...) is mounted into
+     the joined page column (continuous scroll). Every sheet is
+     {key, scaler, wrap, paper, pdf, draw, overlay, engine, idx};
+     slotEls/engineForSlot/slotIdx resolve through this registry so
+     overlay boxes, undo and saving work on whichever sheet shows a
+     page. Spread view uses only 'l'/'r', exactly as before. */
+  const sheetBySlot = {};
+  const columnSheets = []; // pooled single-view sheets
+  const column = {
+    layout: null, // PageGeometry.columnLayout for current notebook
+    nbKey: null, // notebook id + pages-array identity last laid out
+    pagesRef: null,
+    scrollRaf: 0,
+    endAddBusy: false,
+    endArmAt: 0, // first at-end wheel contact (deliberate-add guard)
+    historyByPageId: new Map(), // undo stacks of unmounted pages
+  };
+  let zoomFinishGesture = () => {}; // wired in wireZoombox
+  let scratchFinishGesture = () => {}; // wired in wireScratch
+  function allEngines() {
+    const out = [state.engine, state.engineR];
+    columnSheets.forEach((sh) => { if (sh.engine) out.push(sh.engine); });
+    return out.filter(Boolean);
+  }
 
   /* ---------------- helpers ---------------- */
   function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
@@ -323,9 +354,7 @@
     });
     const check = $('settings-shape-recognition');
     if (check) check.checked = beautifyOn;
-    [state.engine, state.engineR].forEach((eng) => {
-      if (eng) eng.setBeautify(beautifyOn);
-    });
+    allEngines().forEach((eng) => eng.setBeautify(beautifyOn));
   }
   function setBeautify(on, announce) {
     beautifyOn = !!on;
@@ -345,16 +374,17 @@
   }
 
   /* ---------------- per-tool size memory ----------------
-     Pen/pencil/ink pen/highlighter/eraser each remember their own
-     Size (tool-sizes.js, persisted in localStorage). Switching tools
-     restores that tool's size into the slider, the preview dot and
-     both page engines (spread included); moving the slider updates
-     only the current tool's memory. Other tools (calligraphy,
-     shapes, lasso, ...) keep the current size as before and never
-     overwrite a remembered one. Scratch paper and the zoom box read
-     state.size, so they follow the current tool automatically. */
+     Pen/pencil/ink pen/highlighter/eraser/line each remember their
+     own Size (tool-sizes.js, persisted in localStorage). Switching
+     tools restores that tool's size into the slider, the preview
+     dot and every page engine (spread + column sheets); moving the
+     slider updates only the current tool's memory. Other tools
+     (calligraphy, other shapes, lasso, ...) keep the current size
+     as before and never overwrite a remembered one. Scratch paper
+     and the zoom box read state.size, so they follow the current
+     tool automatically. */
   const TOOL_SIZE_LABELS = { pen: 'Pen', pencil: 'Pencil', inkpen: 'Ink pen',
-    highlighter: 'Highlighter', eraser: 'Eraser' };
+    highlighter: 'Highlighter', eraser: 'Eraser', 'shape-line': 'Line' };
   function syncSizeControls() {
     const range = $('size-range'), label = $('size-label'), preview = $('size-preview');
     if (range) range.value = state.size;
@@ -366,7 +396,7 @@
       const name = TOOL_SIZE_LABELS[state.tool];
       preview.title = (name ? name + ' size ' : 'Size ') + state.size;
     }
-    [state.engine, state.engineR].forEach((eng) => { if (eng) eng.setSize(state.size); });
+    allEngines().forEach((eng) => eng.setSize(state.size));
   }
   function applyToolSize(tool) {
     if (window.ToolSizes) {
@@ -2194,8 +2224,24 @@
       tools.appendChild(b);
     });
     const undo = el('button', 'pill-btn pin-draw-undo', '↩ Undo');
-    undo.type = 'button'; undo.title = 'Undo the last stroke';
+    undo.type = 'button'; undo.title = 'Undo the last stroke or erase';
     undo.onclick = () => engine.undo(); tools.appendChild(undo);
+    const redo = el('button', 'pill-btn pin-draw-redo', '↪ Redo');
+    redo.type = 'button'; redo.title = 'Redo the last undone stroke or erase';
+    redo.onclick = () => engine.redo(); tools.appendChild(redo);
+    // Cmd/Ctrl+Z inside the dialog undoes on this note's engine
+    // (the notebook shortcut must not fire behind the modal).
+    const pinKeys = (e) => {
+      if (!modal.box.isConnected) {
+        document.removeEventListener('keydown', pinKeys, true);
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault(); e.stopPropagation();
+        if (e.shiftKey) engine.redo(); else engine.undo();
+      }
+    };
+    document.addEventListener('keydown', pinKeys, true);
     root.appendChild(tools);
     const colors = el('div', 'pin-draw-colors');
     colors.appendChild(el('span', 'pin-draw-colors-label', 'Ink'));
@@ -2584,9 +2630,7 @@
     const [, bcId, nbId] = value.split(':');
     let nb;
     if (state.currentNb && state.currentBc === bcId && state.currentNb.meta.id === nbId) {
-      const page = currentPage();
-      if (page && state.engine) page.strokes = state.engine.getStrokes();
-      if (page) collectOverlayIntoPage(page);
+      syncVisibleIntoPages();
       nb = state.currentNb;
     } else {
       nb = await Store.getNotebook(bcId, nbId);
@@ -2831,6 +2875,7 @@
   const wb = {
     data: { strokes: [], texts: [], images: [], camera: { x: 0, y: 0, zoom: 1 } },
     tool: 'pen', color: INK_COLORS[0], size: 4, drawing: null, panning: null,
+    erasing: false, eraseLast: null, eraseChanged: false,
     history: [], historyIdx: -1, saveTimer: null, imgCache: {},
   };
   function wbSnapshot() {
@@ -2843,6 +2888,17 @@
     const d = JSON.parse(json);
     wb.data.strokes = d.strokes; wb.data.texts = d.texts; wb.data.images = d.images;
     drawWhiteboard(); wbMarkDirty();
+  }
+  let wbFinishGesture = () => {}; // wired in wireWhiteboard
+  function wbUndo() {
+    wbFinishGesture(); // close a lost-pointerup erase first
+    if (wb.historyIdx > 0) { wb.historyIdx--; wbRestore(wb.history[wb.historyIdx]); }
+  }
+  function wbRedo() {
+    wbFinishGesture();
+    if (wb.historyIdx < wb.history.length - 1) {
+      wb.historyIdx++; wbRestore(wb.history[wb.historyIdx]);
+    }
   }
   function wbMarkDirty() {
     $('wb-status').textContent = 'Saving…';
@@ -2913,12 +2969,14 @@
     wb.eraseLast = { x: pos.x, y: pos.y };
     if (result.changed) {
       wb.data.strokes = result.strokes;
+      wb.eraseChanged = true;
       drawWhiteboard(); wbMarkDirty();
     }
   }
   function wireWhiteboard() {
     document.querySelectorAll('[data-wb-tool]').forEach((b) => {
       b.onclick = () => {
+        wbFinishGesture(); // tool switch closes any open erase/stroke
         wb.tool = b.dataset.wbTool;
         document.querySelectorAll('[data-wb-tool]').forEach((x) => x.classList.toggle('active', x === b));
         $('wb-canvas').style.cursor = wb.tool === 'pan' ? 'grab' : 'crosshair';
@@ -2932,8 +2990,8 @@
       colors.appendChild(b);
     });
     $('wb-size').oninput = (e) => { wb.size = parseInt(e.target.value, 10); };
-    $('wb-undo').onclick = () => { if (wb.historyIdx > 0) { wb.historyIdx--; wbRestore(wb.history[wb.historyIdx]); } };
-    $('wb-redo').onclick = () => { if (wb.historyIdx < wb.history.length - 1) { wb.historyIdx++; wbRestore(wb.history[wb.historyIdx]); } };
+    $('wb-undo').onclick = wbUndo;
+    $('wb-redo').onclick = wbRedo;
     $('wb-clear').onclick = () => {
       if (!window.confirm('Clear the whole whiteboard?')) return;
       wb.data.strokes = []; wb.data.texts = []; wb.data.images = [];
@@ -2980,7 +3038,10 @@
     }, { passive: false });
     cv.addEventListener('pointerdown', (e) => {
       if (penHoverDown(e)) return; // hovering pen: cursor only, no ink/pan/text
-      if (wb.drawing) finish(); // lost pointerup: close the old stroke first
+      // Lost pointerup: close the old stroke/erase/pan first, so an
+      // erase is snapshotted as its own undo step instead of being
+      // merged into (or lost under) the next gesture.
+      if (wb.drawing || wb.erasing || wb.panning) finish();
       cv.setPointerCapture(e.pointerId);
       const pos = wbToWorld(e);
       if (wb.tool === 'pan' || spaceDown || e.button === 1) {
@@ -3000,7 +3061,7 @@
         });
         return;
       }
-      if (wb.tool === 'eraser') { wb.erasing = true; wb.eraseLast = null; wbEraseAt(pos); return; }
+      if (wb.tool === 'eraser') { wb.erasing = true; wb.eraseLast = null; wb.eraseChanged = false; wbEraseAt(pos); return; }
       const pen = currentPenSettings();
       wb.drawing = { tool: wb.tool, color: wb.color, size: wb.size,
         points: [{ x: pos.x, y: pos.y,
@@ -3046,7 +3107,14 @@
     });
     const finish = () => {
       if (wb.panning) { wb.panning = null; wbMarkDirty(); }
-      if (wb.erasing) { wb.erasing = false; wb.eraseLast = null; wbSnapshot(); }
+      if (wb.erasing) {
+        wb.erasing = false; wb.eraseLast = null;
+        // Only an erase that removed ink is an undo step; a no-op
+        // drag must not push a duplicate snapshot (Undo would then
+        // appear to do nothing).
+        if (wb.eraseChanged) wbSnapshot();
+        wb.eraseChanged = false;
+      }
       if (wb.drawing) {
         const rough = wb.drawing; wb.drawing = null;
         wb.data.strokes.push(rough);
@@ -3064,6 +3132,8 @@
     };
     cv.addEventListener('pointerup', finish);
     cv.addEventListener('pointercancel', finish);
+    cv.addEventListener('pointerleave', finish); // double-end is a no-op
+    wbFinishGesture = finish;
   }
 
   /* ---------------- notebook: open / pages ---------------- */
@@ -3093,39 +3163,79 @@
       ? { template: 'custom', custom: paper.custom }
       : { template: paper.template };
   }
-  function markDirty() {
+  function markDirty(pageIdx) {
     if (!state.currentNb) return;
+    // Remember which pages changed: in the column a page can be
+    // edited, scrolled away (unmounted) and still owe a save.
+    state.dirtyPages.add(
+      typeof pageIdx === 'number' ? pageIdx : state.currentPageIdx);
+    state.lastInkSurface = 'page';
     setStatus('Saving…');
     clearTimeout(state.saveTimer);
     state.saveTimer = setTimeout(saveCurrentPage, 800);
   }
-  /* ---- spread slots: 'l' is the classic single page, 'r' the facing
-     page shown only in spread view. state.currentPageIdx is always the
-     ACTIVE page (paper/sticker/history/export/AI act on it); clicking
-     or drawing on either sheet makes it active. ---- */
-  function slotEls(slot) {
-    return slot === 'r'
-      ? { scaler: $('page-scaler-r'), wrap: $('page-wrap-r'), paper: $('paper-canvas-r'),
-          pdf: $('pdf-canvas-r'), draw: $('draw-canvas-r'), overlay: $('overlay-r') }
-      : { scaler: $('page-scaler'), wrap: $('page-wrap'), paper: $('paper-canvas'),
-          pdf: $('pdf-canvas'), draw: $('draw-canvas'), overlay: $('overlay') };
+  /* ---- page sheets/slots: spread view uses the fixed 'l'/'r'
+     sheets; single-page view mounts pooled column sheets ('c0'...)
+     into the joined page column. state.currentPageIdx is always
+     the ACTIVE page (paper/sticker/history/export/AI/undo act on
+     it); clicking, drawing on, or scrolling a page to the centre
+     makes it active. ---- */
+  function fixedSheet(slot) {
+    if (!sheetBySlot[slot]) {
+      sheetBySlot[slot] = slot === 'r'
+        ? { key: 'r', scaler: $('page-scaler-r'), wrap: $('page-wrap-r'),
+            paper: $('paper-canvas-r'), pdf: $('pdf-canvas-r'),
+            draw: $('draw-canvas-r'), overlay: $('overlay-r'),
+            engine: null, idx: -1 }
+        : { key: 'l', scaler: $('page-scaler'), wrap: $('page-wrap'),
+            paper: $('paper-canvas'), pdf: $('pdf-canvas'),
+            draw: $('draw-canvas'), overlay: $('overlay'),
+            engine: null, idx: -1 };
+    }
+    sheetBySlot[slot].overlay.dataset.slot = slot;
+    return sheetBySlot[slot];
   }
-  function engineForSlot(slot) { return slot === 'r' ? state.engineR : state.engine; }
+  function slotEls(slot) {
+    return sheetBySlot[slot] || fixedSheet(slot === 'r' ? 'r' : 'l');
+  }
+  function engineForSlot(slot) {
+    const sh = sheetBySlot[slot];
+    if (sh && sh.engine) return sh.engine;
+    return slot === 'r' ? state.engineR : state.engine;
+  }
   function visibleLeftIdx() {
     if (!state.currentNb) return state.currentPageIdx;
     return state.spread
       ? window.SpreadView.spreadStart(state.currentPageIdx, state.currentNb.pages.length)
       : state.currentPageIdx;
   }
-  function slotIdx(slot) { return slot === 'r' ? visibleLeftIdx() + 1 : visibleLeftIdx(); }
+  function slotIdx(slot) {
+    const sh = sheetBySlot[slot];
+    if (sh && sh.idx >= 0 && (state.spread || slot[0] === 'c')) return sh.idx;
+    return slot === 'r' ? visibleLeftIdx() + 1 : visibleLeftIdx();
+  }
+  function sheetForIdx(idx) {
+    if (state.spread) return fixedSheet(slotOfIdx(idx));
+    return columnSheets.find((sh) => sh.idx === idx) || null;
+  }
   function slotOfIdx(idx) {
-    if (!state.spread || !state.currentNb) return 'l';
-    return idx === visibleLeftIdx() + 1 ? 'r' : 'l';
+    if (!state.currentNb) return 'l';
+    if (state.spread) return idx === visibleLeftIdx() + 1 ? 'r' : 'l';
+    const sh = sheetForIdx(idx);
+    if (sh) return sh.key;
+    const active = sheetForIdx(state.currentPageIdx);
+    return active ? active.key : 'l';
   }
   function visiblePages() {
     if (!state.currentNb) return [];
+    if (!state.spread) {
+      return columnSheets
+        .filter((sh) => sh.idx >= 0 && sh.idx < state.currentNb.pages.length)
+        .map((sh) => ({ idx: sh.idx, slot: sh.key }))
+        .sort((a, b) => a.idx - b.idx);
+    }
     const out = [{ idx: visibleLeftIdx(), slot: 'l' }];
-    if (state.spread && visibleLeftIdx() + 1 < state.currentNb.pages.length) {
+    if (visibleLeftIdx() + 1 < state.currentNb.pages.length) {
       out.push({ idx: visibleLeftIdx() + 1, slot: 'r' });
     }
     return out;
@@ -3186,13 +3296,14 @@
     return tools ? tools.includes(tool)
       : !['text', 'code', 'image'].includes(tool);
   }
-  /* Corner fold handles: drag to turn the page. Shown only where a
-     turn in that direction exists (spread: outer corners only).
-     While a drawing tool is active the folds are visual only
-     (#stage.ink-tool .page-corner{pointer-events:none}) so writing
-     into the bottom corner inks instead of grabbing the fold;
-     mouse/trackpad corner-drag still works with the text/code/
-     image tools, and scrolling turns the page either way. */
+  /* Corner fold handles: drag to turn the page — spread view only.
+     Single-page view is a joined column you scroll through, so the
+     folds are hidden there (column sheets have none) and ink owns
+     every corner. In spread, folds show only where a turn exists
+     (outer corners); while a drawing tool is active they are
+     visual only (#stage.ink-tool .page-corner{pointer-events:none})
+     so writing into the bottom corner inks instead of grabbing
+     the fold. */
   function updateCornerHandles() {
     const ink = isInkTool(state.tool);
     [['corner-l-prev', -1], ['corner-l-next', 1],
@@ -3201,18 +3312,16 @@
       if (n) n.title = ink ? 'Scroll to turn the page'
         : (dir > 0 ? 'Drag to turn the page' : 'Drag to turn back');
     });
-    if (!state.currentNb) return;
+    const set = (id, show) => { const n = $(id); if (n) n.classList.toggle('hidden', !show); };
+    if (!state.currentNb || !state.spread) {
+      ['corner-l-prev', 'corner-l-next', 'corner-r-prev', 'corner-r-next']
+        .forEach((id) => set(id, false));
+      return;
+    }
     const count = state.currentNb.pages.length;
     const left = visibleLeftIdx();
-    const set = (id, show) => { const n = $(id); if (n) n.classList.toggle('hidden', !show); };
-    if (state.spread) {
-      set('corner-l-prev', left > 0); set('corner-l-next', false);
-      set('corner-r-prev', false); set('corner-r-next', left + 2 < count);
-    } else {
-      set('corner-l-prev', state.currentPageIdx > 0);
-      set('corner-l-next', state.currentPageIdx < count - 1);
-      set('corner-r-prev', false); set('corner-r-next', false);
-    }
+    set('corner-l-prev', left > 0); set('corner-l-next', false);
+    set('corner-r-prev', false); set('corner-r-next', left + 2 < count);
   }
   function syncVisibleIntoPages() {
     visiblePages().forEach(({ idx, slot }) => {
@@ -3226,8 +3335,19 @@
     if (!state.currentNb || state.view !== 'notebook') return;
     if (!currentPage()) return;
     syncVisibleIntoPages();
+    // Save every mounted page plus any page edited earlier and
+    // since unmounted by scrolling (dirtyPages), so ink is never
+    // stranded in memory only.
+    const slotByIdx = {};
+    visiblePages().forEach(({ idx, slot }) => { slotByIdx[idx] = slot; });
+    const toSaveIdx = Array.from(new Set(
+      Object.keys(slotByIdx).map(Number).concat(Array.from(state.dirtyPages))))
+      .filter((idx) => state.currentNb.pages[idx])
+      .sort((a, b) => a - b);
+    const savedIdx = [];
     try {
-      for (const { idx, slot } of visiblePages()) {
+      for (const idx of toSaveIdx) {
+        const slot = slotByIdx[idx] || slotOfIdx(idx);
         const page = state.currentNb.pages[idx];
         const isSelected = (t) => state.selectedText && state.selectedText.t === t;
         const kept = (page.texts || []).filter((t) =>
@@ -3240,7 +3360,7 @@
             keptCode.length !== (page.codeBoxes || []).length) {
           page.texts = kept;
           page.codeBoxes = keptCode;
-          renderOverlay(page, slot);
+          if (slotByIdx[idx]) renderOverlay(page, slot);
         }
         // A selected-but-still-empty box is excluded from disk (so
         // closing the app now leaves no invisible box) but kept in
@@ -3250,7 +3370,9 @@
           codeBoxes: keptCode.filter((c) => String(c.code || '').trim()),
         });
         await Store.savePage(state.currentBc, state.currentNb.meta.id, toSave);
+        savedIdx.push(idx);
       }
+      savedIdx.forEach((idx) => state.dirtyPages.delete(idx));
       setStatus('Saved ' + new Date().toLocaleTimeString('en-US'));
       const cp = currentPage();
       if (window.MacNotesWellness && cp && cp.id) window.MacNotesWellness.record('page', cp.id);
@@ -3268,19 +3390,53 @@
     }
     return icon + (page.title || ('Page ' + (state.currentPageIdx + 1))) + ' / ' + total;
   }
+  /* Move the zoom-box region element onto the active sheet without
+     re-rendering overlays (which would replace the text/code box
+     being clicked or dragged). */
+  function moveZoomRegion() {
+    if (!state.zoombox.on) return;
+    const region = document.querySelector('.zoom-region');
+    const sh = sheetForIdx(state.currentPageIdx);
+    if (!sh) return;
+    if (region) {
+      if (region.parentNode !== sh.overlay) sh.overlay.appendChild(region);
+    } else {
+      sh.overlay.appendChild(makeZoomRegion());
+    }
+  }
   function setActivePage(idx) {
     if (!state.currentNb || idx === state.currentPageIdx) return;
     if (idx < 0 || idx >= state.currentNb.pages.length) return;
+    const prev = state.currentPageIdx;
     syncVisibleIntoPages();
     state.currentPageIdx = idx;
     $('page-title').textContent = pageTitleText();
-    renderPageList();
-    // Only the zoom-box region lives on the active sheet; re-rendering
-    // overlays otherwise would replace the element being clicked/dragged.
-    if (state.zoombox.on) {
-      visiblePages().forEach(({ idx: i, slot }) => renderOverlay(state.currentNb.pages[i], slot));
-    }
+    refreshThumb(prev);
+    refreshThumb(idx);
+    updateThumbActive();
+    moveZoomRegion();
     drawZoombox();
+  }
+  function updateThumbActive() {
+    const list = $('page-list'); if (!list) return;
+    list.querySelectorAll('.page-thumb').forEach((thumb, i) => {
+      thumb.classList.toggle('active', i === state.currentPageIdx);
+      const inSpread = state.spread && i !== state.currentPageIdx &&
+        visiblePages().some((v) => v.idx === i);
+      thumb.classList.toggle('in-spread', inSpread);
+    });
+    const active = list.querySelector('.page-thumb.active');
+    if (active) active.scrollIntoView({ block: 'nearest' });
+  }
+  function refreshThumb(idx) {
+    const list = $('page-list');
+    if (!list || !state.currentNb) return;
+    const page = state.currentNb.pages[idx]; if (!page) return;
+    const old = list.querySelectorAll('.page-thumb')[idx];
+    if (!old) return;
+    const thumb = pageThumb(page, idx, false);
+    wireThumb(thumb, idx);
+    old.replaceWith(thumb);
   }
   function unlockModal(bcId, nbId, title, onUnlocked) {
     const modal = openModal(' Notebook is locked', '“' + (title || 'Notebook') + '” needs a password to open. This is a private in-app lock.');
@@ -3340,11 +3496,19 @@
     renderPageList();
     await selectPage(state.currentPageIdx, true);
   }
+  function configureEngine(eng) {
+    eng.setColor(state.color); eng.setSize(state.size); eng.setZoom(state.zoom);
+    eng.setPenSettings(currentPenSettings());
+    eng.setBeautify(beautifyOn);
+    if (eng.setCalligraphyNib) eng.setCalligraphyNib(state.nib);
+    eng.setTool(state.tool === 'text' || state.tool === 'code' ||
+      state.tool === 'image' ? 'pen' : state.tool);
+  }
   function ensureEngine() {
     if (!state.engine) {
       state.engine = new DrawEngine($('draw-canvas'), {
         beautify: beautifyOn,
-        onChange: () => { markDirty(); drawZoombox(); },
+        onChange: () => { markDirty(slotIdx('l')); drawZoombox(); },
         penSettings: currentPenSettings(),
       });
       state.engine.resize(PAGE_W, PAGE_H);
@@ -3352,19 +3516,223 @@
     if (!state.engineR) {
       state.engineR = new DrawEngine($('draw-canvas-r'), {
         beautify: beautifyOn,
-        onChange: () => { markDirty(); drawZoombox(); },
+        onChange: () => { markDirty(slotIdx('r')); drawZoombox(); },
         penSettings: currentPenSettings(),
       });
       state.engineR.resize(PAGE_W, PAGE_H);
     }
-    [state.engine, state.engineR].forEach((eng) => {
-      eng.setColor(state.color); eng.setSize(state.size); eng.setZoom(state.zoom);
-      eng.setPenSettings(currentPenSettings());
-      eng.setBeautify(beautifyOn);
+    fixedSheet('l').engine = state.engine;
+    fixedSheet('r').engine = state.engineR;
+    [state.engine, state.engineR].forEach(configureEngine);
+  }
+
+  /* ---- continuous-scroll column (single-page view) ----
+     Every page is joined into one tall column inside the stage, so
+     plain scrolling moves smoothly through the notebook like a
+     PDF: no snap, no flip. Only pages near the viewport are
+     mounted, each on a pooled sheet with its own DrawEngine and
+     overlay, so ink/text/code/stickers land on the page under the
+     pen exactly as in spread view. The page at the viewport
+     centre is the active page (title, thumbnail, undo, zoom box
+     follow it). Spread view hides the column and keeps the book
+     flip on the fixed 'l'/'r' sheets, unchanged. */
+  function columnEl() { return $('page-column'); }
+  function columnTop() {
+    // Column top in stage scroll-content coordinates.
+    const col = columnEl(), row = $('page-row');
+    return (col ? col.offsetTop : 0) + (row ? row.offsetTop : 0);
+  }
+  function createColumnSheet() {
+    const key = 'c' + columnSheets.length;
+    const scaler = el('div', 'page-scaler column-sheet');
+    const wrap = el('div', 'page-wrap');
+    const paper = document.createElement('canvas');
+    paper.className = 'sheet-paper'; paper.width = PAGE_W; paper.height = PAGE_H;
+    const pdf = document.createElement('canvas'); pdf.className = 'sheet-pdf';
+    const draw = document.createElement('canvas'); draw.className = 'sheet-draw';
+    const overlay = el('div', 'sheet-overlay');
+    overlay.dataset.slot = key;
+    wrap.append(paper, pdf, draw, overlay);
+    scaler.appendChild(wrap);
+    columnEl().appendChild(scaler);
+    const sh = { key, scaler, wrap, paper, pdf, draw, overlay,
+      engine: null, idx: -1, token: 0 };
+    sh.engine = new DrawEngine(draw, {
+      beautify: beautifyOn,
+      onChange: () => { if (sh.idx >= 0) markDirty(sh.idx); drawZoombox(); },
+      penSettings: currentPenSettings(),
+    });
+    sh.engine.resize(PAGE_W, PAGE_H);
+    configureEngine(sh.engine);
+    sheetBySlot[key] = sh;
+    columnSheets.push(sh);
+    // Clicking/drawing on a sheet makes its page active (undo,
+    // zoom box and the indicator follow the pen).
+    wrap.addEventListener('pointerdown', (e) => {
+      if (penHoverDown(e)) return;
+      if (sh.idx >= 0) setActivePage(sh.idx);
+    }, true);
+    wrap.addEventListener('pointerdown', (e) => onSheetWrapPointerDown(key, e));
+    return sh;
+  }
+  function layoutColumn(preserveAnchor) {
+    if (!state.currentNb || !window.PageGeometry) return;
+    const stage = $('stage');
+    const anchor = preserveAnchor && column.layout
+      ? window.PageGeometry.columnAnchor(column.layout,
+          stage.scrollTop - columnTop(), stage.clientHeight)
+      : null;
+    const heights = state.currentNb.pages.map((pg) => pageHOf(pg));
+    column.layout = window.PageGeometry.columnLayout(heights, state.zoom);
+    const col = columnEl();
+    col.style.width = PAGE_W * state.zoom + 'px';
+    col.style.height = column.layout.total + 'px';
+    columnSheets.forEach((sh) => {
+      if (sh.idx < 0) { sh.scaler.classList.add('hidden'); return; }
+      sh.scaler.classList.remove('hidden');
+      sh.scaler.style.top = column.layout.offsets[sh.idx] + 'px';
+      sh.scaler.style.width = PAGE_W * state.zoom + 'px';
+      sh.scaler.style.height = column.layout.heightsPx[sh.idx] + 'px';
+      sh.wrap.style.transform = 'scale(' + state.zoom + ')';
+    });
+    if (anchor) {
+      stage.scrollTop = columnTop() + window.PageGeometry
+        .scrollTopForAnchor(column.layout, anchor, stage.clientHeight);
+    }
+  }
+  function mountColumnSheet(sh, idx) {
+    const page = state.currentNb.pages[idx]; if (!page) return;
+    const token = ++sh.token;
+    sh.idx = idx;
+    applySlotGeometry(sh.key, page);
+    configureEngine(sh.engine);
+    const overlayTool = state.tool === 'text' || state.tool === 'code' ||
+      state.tool === 'image';
+    sh.draw.style.pointerEvents = overlayTool ? 'none' : 'auto';
+    sh.overlay.style.pointerEvents = overlayTool ? 'auto' : 'none';
+    sh.engine.loadStrokes(page.strokes || []);
+    const hist = page.id && column.historyByPageId.get(page.id);
+    if (hist) sh.engine.importHistory(hist);
+    renderPaper(sh.key);
+    renderOverlay(page, sh.key);
+    if (column.layout) {
+      sh.scaler.style.top = column.layout.offsets[idx] + 'px';
+      sh.scaler.classList.remove('hidden');
+    }
+    // Legacy PDF geometry + PDF background resolve async; the
+    // token guards against the sheet being recycled meanwhile.
+    const hBefore = pageHOf(page);
+    ensurePdfGeometry(page).then(() => {
+      if (sh.token !== token || sh.idx !== idx) return;
+      if (pageHOf(page) !== hBefore) {
+        layoutColumn(true);
+        applySlotGeometry(sh.key, page);
+        sh.engine.loadStrokes(page.strokes || []);
+        renderPaper(sh.key);
+        renderOverlay(page, sh.key);
+      }
+      return renderPdfBackground(page, sh.key,
+        () => sh.token === token && sh.idx === idx);
+    }).catch(() => { /* renderPdfBackground reports */ });
+  }
+  function unmountColumnSheet(sh, sync) {
+    if (sh.idx < 0) return;
+    const idx = sh.idx;
+    const page = state.currentNb && state.currentNb.pages[idx];
+    if (sync && page) {
+      const hadSelection =
+        (state.selectedText && state.selectedText.slot === sh.key) ||
+        (state.selectedCode && state.selectedCode.slot === sh.key);
+      if (state.selectedText && state.selectedText.slot === sh.key) deselectTextBox();
+      if (state.selectedCode && state.selectedCode.slot === sh.key) deselectCodeBox();
+      if (hadSelection) state.dirtyPages.add(idx);
+      page.strokes = sh.engine.getStrokes();
+      collectOverlayIntoPage(page, sh.key);
+      if (page.id) {
+        column.historyByPageId.set(page.id, sh.engine.exportHistory());
+        while (column.historyByPageId.size > 24) {
+          column.historyByPageId.delete(
+            column.historyByPageId.keys().next().value);
+        }
+      }
+    }
+    sh.token++;
+    sh.idx = -1;
+    sh.scaler.classList.add('hidden');
+    sh.overlay.innerHTML = '';
+  }
+  function unmountAllColumn(sync) {
+    columnSheets.forEach((sh) => unmountColumnSheet(sh, sync));
+  }
+  /* Mount exactly the pages near the viewport (plus margin),
+     recycling pooled sheets; pages leaving the window sync their
+     ink/overlay back into the notebook first. */
+  function mountColumnWindow() {
+    if (state.spread || !state.currentNb || !column.layout) return;
+    const stage = $('stage');
+    const margin = Math.min(700, Math.max(300, stage.clientHeight * 0.75));
+    let range = window.PageGeometry.visibleRange(column.layout,
+      stage.scrollTop - columnTop(), stage.clientHeight, margin);
+    // Cap pooled sheets (tiny zoom / short PDF pages): shrink the
+    // window around the active page rather than mounting dozens.
+    while (range.end - range.start + 1 > 12) {
+      if (range.start < state.currentPageIdx) range.start++;
+      if (range.end - range.start + 1 > 12 &&
+          range.end > state.currentPageIdx) range.end--;
+      if (range.start >= state.currentPageIdx &&
+          range.end <= state.currentPageIdx) break;
+    }
+    const needed = new Set([state.currentPageIdx]);
+    for (let i = range.start; i <= range.end; i++) needed.add(i);
+    columnSheets.forEach((sh) => {
+      if (sh.idx < 0 || needed.has(sh.idx)) return;
+      // Never recycle a sheet mid-gesture: its ink is still landing.
+      const eng = sh.engine;
+      if (eng && (eng._drawing || eng._erasing || eng._shapeDrag ||
+          eng._lassoLoop || eng._selectionMove)) return;
+      unmountColumnSheet(sh, true);
+    });
+    needed.forEach((idx) => {
+      if (sheetForIdx(idx)) return;
+      const free = columnSheets.find((sh) => sh.idx < 0) ||
+        (columnSheets.length < 12 ? createColumnSheet() : null);
+      if (free) mountColumnSheet(free, idx);
+    });
+    layoutColumn(false);
+  }
+  function scrollColumnToPage(idx) {
+    if (!column.layout) return;
+    const stage = $('stage');
+    stage.scrollTop = columnTop() + window.PageGeometry
+      .scrollTopForPage(column.layout, idx, 8);
+    mountColumnWindow();
+  }
+  function onStageScroll() {
+    if (state.spread || state.view !== 'notebook' || !state.currentNb ||
+        !column.layout || column.scrollRaf) return;
+    column.scrollRaf = requestAnimationFrame(() => {
+      column.scrollRaf = 0;
+      if (state.spread || state.view !== 'notebook' || !state.currentNb ||
+          !column.layout) return;
+      mountColumnWindow();
+      // The indicator follows the page at the viewport centre.
+      const stage = $('stage');
+      const centreY = stage.scrollTop - columnTop() + stage.clientHeight / 2;
+      const idx = window.PageGeometry.pageAtOffset(column.layout, centreY);
+      if (idx >= 0 && idx !== state.currentPageIdx) setActivePage(idx);
+    });
+  }
+  function wireColumnScroll() {
+    $('stage').addEventListener('scroll', onStageScroll, { passive: true });
+    window.addEventListener('resize', () => {
+      if (!state.spread && state.view === 'notebook' && state.currentNb) {
+        mountColumnWindow();
+      }
     });
   }
   async function selectPage(idx, skipSave) {
     if (state.selectedText) deselectTextBox();
+    if (state.selectedCode) deselectCodeBox();
     if (!skipSave) await saveCurrentPage();
     if (!state.currentNb || !state.currentNb.pages.length) return;
     state.currentPageIdx = window.SpreadView.clampIdx(idx, state.currentNb.pages.length);
@@ -3372,8 +3740,43 @@
     renderPageList();
     if (!$('toc-panel').classList.contains('hidden')) renderToc();
     ensureEngine();
-    $('stage').classList.toggle('spread', state.spread);
-    $('page-scaler-r').classList.toggle('hidden', !state.spread);
+    const stage = $('stage');
+    stage.classList.toggle('spread', state.spread);
+    stage.classList.toggle('continuous', !state.spread);
+    // A replaced notebook/pages array (open, insert, delete,
+    // reload) invalidates mounted column sheets: drop them without
+    // syncing old ink into the new pages.
+    const nbKey = state.currentBc + '/' + state.currentNb.meta.id;
+    const pagesReplaced = column.nbKey !== nbKey ||
+      column.pagesRef !== state.currentNb.pages;
+    if (pagesReplaced) {
+      unmountAllColumn(false);
+      if (column.nbKey !== nbKey) column.historyByPageId.clear();
+      state.dirtyPages.clear();
+      column.nbKey = nbKey;
+      column.pagesRef = state.currentNb.pages;
+    }
+    if (!state.spread) {
+      // Single-page view: joined column, scroll to the page.
+      columnEl().classList.remove('hidden');
+      $('page-scaler').classList.add('hidden');
+      $('page-scaler-r').classList.add('hidden');
+      fixedSheet('l').idx = -1;
+      fixedSheet('r').idx = -1;
+      layoutColumn(false);
+      setTool(state.tool);
+      applyZoom();
+      scrollColumnToPage(state.currentPageIdx);
+      updateCornerHandles();
+      drawZoombox();
+      return;
+    }
+    // Spread view: book flip on the fixed sheets, as before.
+    if (!state.flipping) stage.scrollTop = 0;
+    unmountAllColumn(!pagesReplaced);
+    columnEl().classList.add('hidden');
+    $('page-scaler').classList.remove('hidden');
+    $('page-scaler-r').classList.remove('hidden');
     const vis = visiblePages();
     for (const slot of ['l', 'r']) {
       const hit = vis.find((v) => v.slot === slot);
@@ -3381,15 +3784,17 @@
       if (!hit) {
         // Empty right slot: odd page count, last spread. Show the
         // end-of-notebook sheet; nothing there is editable.
+        els.idx = -1;
         applySlotGeometry(slot, null);
         if (state.engineR) state.engineR.loadStrokes([]);
         els.paper.getContext('2d').clearRect(0, 0, PAGE_W, PAGE_H);
         els.pdf.style.display = 'none';
         els.overlay.innerHTML = '';
-        if (slot === 'r') $('spread-end').classList.toggle('hidden', !state.spread);
+        if (slot === 'r') $('spread-end').classList.remove('hidden');
         continue;
       }
       if (slot === 'r') $('spread-end').classList.add('hidden');
+      els.idx = hit.idx;
       const page = state.currentNb.pages[hit.idx];
       await ensurePdfGeometry(page);
       applySlotGeometry(slot, page);
@@ -3412,18 +3817,22 @@
     if (page.kind === 'pdf') { cv.getContext('2d').clearRect(0, 0, PAGE_W, h); return; }
     window.Paper.draw(cv.getContext('2d'), PAGE_W, h, pagePaper(page));
   }
-  async function renderPdfBackground(page, slot) {
+  async function renderPdfBackground(page, slot, stillCurrent) {
     slot = slot || slotOfIdx(state.currentPageIdx);
     const cv = slotEls(slot).pdf;
     const ctx = cv.getContext('2d');
     ctx.clearRect(0, 0, cv.width, cv.height);
     cv.style.display = page.kind === 'pdf' ? 'block' : 'none';
-    if (slot === 'r') state.pdfDocR = null; else state.pdfDoc = null;
+    if (slot === 'r') state.pdfDocR = null;
+    else if (slot === 'l') state.pdfDoc = null;
     if (page.kind !== 'pdf' || !page.pdf) return;
     try {
       const doc = await pdfDocByFile(page);
-      if (slot === 'r') state.pdfDocR = doc; else state.pdfDoc = doc;
+      if (stillCurrent && !stillCurrent()) return;
+      if (slot === 'r') state.pdfDocR = doc;
+      else if (slot === 'l') state.pdfDoc = doc;
       const size = await window.PDF.getPageSize(doc, page.pdf.pageIndex || 0);
+      if (stillCurrent && !stillCurrent()) return;
       await window.PDF.renderPage(doc, page.pdf.pageIndex || 0, cv, PAGE_W / size.width);
       // True aspect ratio: height follows the PDF page, not A4.
       cv.style.width = PAGE_W + 'px';
@@ -3439,7 +3848,13 @@
       els.wrap.style.transform = 'scale(' + z + ')';
     });
     $('zoom-label').textContent = Math.round(z * 100) + '%';
-    [state.engine, state.engineR].forEach((eng) => { if (eng) eng.setZoom(z); });
+    allEngines().forEach((eng) => eng.setZoom(z));
+    // Column: re-lay out at the new zoom, keeping the page at the
+    // viewport centre anchored, then mount whatever is now visible.
+    if (!state.spread && state.currentNb && column.layout) {
+      layoutColumn(true);
+      mountColumnWindow();
+    }
   }
   /* Shrink-only fit so spread / scratch opening never pushes the page
      off-screen; the user can zoom back in afterwards. */
@@ -3547,15 +3962,17 @@
       requestAnimationFrame(step);
     });
   }
+  /* Go to a page: single view scrolls the joined column to it
+     (no flip animation); spread view turns the leaf. Name kept
+     for every existing caller (thumbnails, TOC, shortcuts). */
   async function flipTo(idx) {
     if (state.flipping || !state.currentNb) return;
     const count = state.currentNb.pages.length;
     if (idx < 0 || idx >= count) return;
-    if (state.spread &&
-        window.SpreadView.spreadStart(idx, count) === visibleLeftIdx()) {
+    if (!state.spread) { await selectPage(idx); return; }
+    if (window.SpreadView.spreadStart(idx, count) === visibleLeftIdx()) {
       setActivePage(idx); return;
     }
-    if (idx === state.currentPageIdx && !state.spread) return;
     const plan = flipPlan(idx);
     state.flipping = true;
     $('stage').classList.add('flipping');
@@ -3586,14 +4003,14 @@
       if (!handle) return;
       handle.addEventListener('pointerdown', async (e) => {
         if (isInkTool(state.tool)) return; // ink wins the corner
+        if (!state.spread) return; // single view scrolls; no fold
         if (state.flipping || !state.currentNb || state.view !== 'notebook') return;
         e.preventDefault(); e.stopPropagation();
         const count = state.currentNb.pages.length;
         const fromIdx = state.currentPageIdx;
-        const target = state.spread
-          ? (dir > 0 ? window.SpreadView.nextSpreadStart(fromIdx, count)
-                     : window.SpreadView.prevSpreadStart(fromIdx, count))
-          : fromIdx + dir;
+        const target = dir > 0
+          ? window.SpreadView.nextSpreadStart(fromIdx, count)
+          : window.SpreadView.prevSpreadStart(fromIdx, count);
         if (target == null || target < 0 || target >= count) return;
         const plan = flipPlan(target);
         state.flipping = true;
@@ -3647,7 +4064,8 @@
       });
     });
   }
-  /* Prev/Next: one page in single view, one whole spread in spread. */
+  /* Prev/Next: scroll one page in single view, flip one whole
+     spread in spread view. */
   function navPage(dir) {
     if (!state.currentNb) return;
     if (!state.spread) { flipTo(state.currentPageIdx + dir); return; }
@@ -3658,13 +4076,13 @@
     if (target != null) flipTo(target);
   }
 
-  /* Scroll to turn pages (1.3): plain wheel/trackpad over the stage.
-     Ctrl/Cmd+wheel still zooms. If the zoomed page can still pan in
-     the scroll direction, native scrolling wins; only at the top/
-     bottom edge (or when the page fits) do deltas accumulate in the
-     wheel pager — one deliberate gesture turns exactly one page or
-     spread, momentum tails are discarded, and scrolling past the
-     end of the last page adds a fresh page and turns to it. */
+  /* Wheel over the stage. Ctrl/Cmd+wheel zooms. Single-page view
+     scrolls the joined column natively (smooth, PDF-style); only
+     a deliberate extra scroll while already at the very end adds
+     a fresh page (wheel pager threshold, momentum discarded).
+     Spread view keeps the 1.3 behaviour: native pan until the
+     edge, then one deliberate gesture flips exactly one spread,
+     and scrolling past the end adds a page and flips to it. */
   const wheelPager = window.PageGeometry
     ? window.PageGeometry.createWheelPager() : null;
   let wheelBusy = false;
@@ -3684,8 +4102,10 @@
     const found = page && page.id
       ? state.currentNb.pages.findIndex((pg) => pg.id === page.id) : -1;
     const idx = found >= 0 ? found : index;
-    if (state.spread &&
-        window.SpreadView.spreadStart(idx, state.currentNb.pages.length) === visibleLeftIdx()) {
+    if (!state.spread) {
+      // Column grows by one page; scroll to the fresh page.
+      await selectPage(idx, true);
+    } else if (window.SpreadView.spreadStart(idx, state.currentNb.pages.length) === visibleLeftIdx()) {
       // Odd last spread: the new page fills the empty right slot of
       // the spread already on screen — render it, no leaf to turn.
       await selectPage(idx, true);
@@ -3694,26 +4114,39 @@
     }
     toast('New page added');
   }
+  /* Deliberate scroll past the column end (single view): add one
+     page and scroll to it. Guarded so momentum cannot add several. */
+  async function addPageAtColumnEnd() {
+    if (column.endAddBusy || wheelBusy || !state.currentNb) return;
+    column.endAddBusy = true;
+    wheelBusy = true;
+    try {
+      await addPageAndFlip();
+    } catch (e) {
+      toast('Couldn’t add a page: ' + e.message);
+    } finally {
+      column.endAddBusy = false;
+      wheelBusy = false;
+      if (wheelPager) wheelPager.hold(performance.now(), 500);
+    }
+  }
   async function wheelTurn(dir) {
-    if (wheelBusy || !state.currentNb) return;
+    // Spread view only; single view scrolls natively.
+    if (wheelBusy || !state.currentNb || !state.spread) return;
     const count = state.currentNb.pages.length;
-    const atStart = dir < 0 && (state.spread
-      ? window.SpreadView.prevSpreadStart(state.currentPageIdx, count) == null
-      : state.currentPageIdx <= 0);
+    const atStart = dir < 0 &&
+      window.SpreadView.prevSpreadStart(state.currentPageIdx, count) == null;
     if (atStart) { if (wheelPager) wheelPager.reset(); return; }
-    const atEnd = dir > 0 && (state.spread
-      ? window.SpreadView.nextSpreadStart(state.currentPageIdx, count) == null
-      : state.currentPageIdx >= count - 1);
+    const atEnd = dir > 0 &&
+      window.SpreadView.nextSpreadStart(state.currentPageIdx, count) == null;
     wheelBusy = true;
     try {
       if (atEnd) {
         await addPageAndFlip();
       } else {
-        const target = state.spread
-          ? (dir > 0
-            ? window.SpreadView.nextSpreadStart(state.currentPageIdx, count)
-            : window.SpreadView.prevSpreadStart(state.currentPageIdx, count))
-          : state.currentPageIdx + dir;
+        const target = dir > 0
+          ? window.SpreadView.nextSpreadStart(state.currentPageIdx, count)
+          : window.SpreadView.prevSpreadStart(state.currentPageIdx, count);
         if (target != null) await flipTo(target);
       }
       // Land on the reading edge: top going forward, bottom going
@@ -3744,7 +4177,7 @@
     const btn = $('btn-spread');
     btn.classList.toggle('active', on);
     btn.setAttribute('aria-pressed', String(on));
-    btn.title = on ? 'Back to single-page view' : 'Two-page spread view, like an open book';
+    btn.title = on ? 'Back to single-page continuous scroll' : 'Two-page spread view, like an open book';
     if (on) fitZoomToRow();
     if (state.currentNb) await selectPage(state.currentPageIdx, true);
   }
@@ -3776,7 +4209,35 @@
 
   /* ---------------- scratch paper (session-only) ----------------
      Rough-work sheet right of the page. Strokes live only in
-     state.scratch: never written to the notebook, gone on reload. */
+     state.scratch: never written to the notebook, gone on reload.
+     It has its own undo history: each stroke, each erase drag that
+     removed ink, and Clear are one step; a no-op erase is none. */
+  function scratchSnapshot() {
+    const sc = state.scratch;
+    sc.history = sc.history.slice(0, sc.historyIdx + 1);
+    sc.history.push(JSON.parse(JSON.stringify(sc.strokes)));
+    if (sc.history.length > 60) sc.history.shift();
+    sc.historyIdx = sc.history.length - 1;
+    state.lastInkSurface = 'scratch';
+  }
+  function scratchUndo() {
+    scratchFinishGesture();
+    const sc = state.scratch;
+    if (sc.historyIdx <= 0) return;
+    sc.historyIdx--;
+    sc.strokes = JSON.parse(JSON.stringify(sc.history[sc.historyIdx]));
+    state.lastInkSurface = 'scratch';
+    drawScratch();
+  }
+  function scratchRedo() {
+    scratchFinishGesture();
+    const sc = state.scratch;
+    if (sc.historyIdx >= sc.history.length - 1) return;
+    sc.historyIdx++;
+    sc.strokes = JSON.parse(JSON.stringify(sc.history[sc.historyIdx]));
+    state.lastInkSurface = 'scratch';
+    drawScratch();
+  }
   function drawScratch() {
     const cv = $('scratch-canvas'); if (!cv) return;
     const ctx = cv.getContext('2d');
@@ -3798,8 +4259,13 @@
     $('btn-scratch').onclick = () => setScratch(!state.scratch.on);
     $('btn-scratch-close').onclick = () => setScratch(false);
     $('btn-scratch-clear').onclick = () => {
-      state.scratch.strokes = []; state.scratch.drawing = null; drawScratch();
+      scratchFinishGesture();
+      if (!state.scratch.strokes.length) return;
+      state.scratch.strokes = []; state.scratch.drawing = null;
+      scratchSnapshot(); drawScratch();
     };
+    $('btn-scratch-undo').onclick = scratchUndo;
+    $('btn-scratch-redo').onclick = scratchRedo;
     const cv = $('scratch-canvas');
     const pos = (e) => {
       // Map through the content box, not the border box, so the
@@ -3815,11 +4281,14 @@
     };
     cv.addEventListener('pointerdown', (e) => {
       if (penHoverDown(e)) return;
-      if (state.scratch.drawing) finish(); // lost pointerup: close old stroke
+      // Lost pointerup: close the old stroke/erase first so it is
+      // its own undo step, never merged into the next gesture.
+      if (state.scratch.drawing || state.scratch.erasing) finish();
       cv.setPointerCapture(e.pointerId);
       const at = pos(e);
       if (state.tool === 'eraser') {
         state.scratch.erasing = at;
+        state.scratch.eraseChanged = false;
         eraseScratchSegment(at, at);
         return;
       }
@@ -3858,24 +4327,38 @@
       drawScratch();
     });
     const finish = () => {
-      state.scratch.erasing = null;
+      if (state.scratch.erasing) {
+        state.scratch.erasing = null;
+        if (state.scratch.eraseChanged) scratchSnapshot();
+        state.scratch.eraseChanged = false;
+        drawScratch();
+      }
       if (state.scratch.drawing) {
         state.scratch.strokes.push(state.scratch.drawing);
         state.scratch.drawing = null;
+        scratchSnapshot();
         drawScratch();
       }
     };
     cv.addEventListener('pointerup', finish);
     cv.addEventListener('pointercancel', finish);
+    cv.addEventListener('pointerleave', finish); // double-end is a no-op
+    scratchFinishGesture = finish;
   }
   function eraseScratchSegment(a, b) {
     const radius = state.size / 2 + 4;
     if (window.DrawEngine && window.DrawEngine.eraseFromStrokes) {
-      state.scratch.strokes = window.DrawEngine
-        .eraseFromStrokes(state.scratch.strokes, a.x, a.y, b.x, b.y, radius).strokes;
+      const result = window.DrawEngine
+        .eraseFromStrokes(state.scratch.strokes, a.x, a.y, b.x, b.y, radius);
+      state.scratch.strokes = result.strokes;
+      if (result.changed) state.scratch.eraseChanged = true;
     } else {
+      const before = state.scratch.strokes.length;
       state.scratch.strokes = state.scratch.strokes.filter((s) =>
         !(s.points || []).some((pt) => Math.hypot(pt.x - b.x, pt.y - b.y) < radius));
+      if (state.scratch.strokes.length !== before) {
+        state.scratch.eraseChanged = true;
+      }
     }
     drawScratch();
   }
@@ -3923,6 +4406,22 @@
     await selectPage(idx >= 0 ? idx : index, true);
     toast('New page inserted');
   }
+  function wireThumb(thumb, i) {
+    thumb.draggable = true;
+    // Single view: scrolls the column to the page. Spread: flips.
+    thumb.onclick = () => flipTo(i);
+    thumb.ondragstart = (e) => e.dataTransfer.setData('text/plain', String(i));
+    thumb.ondragover = (e) => e.preventDefault();
+    thumb.ondrop = async (e) => {
+      e.preventDefault();
+      const from = parseInt(e.dataTransfer.getData('text/plain'), 10);
+      if (from !== i && !Number.isNaN(from)) {
+        await saveCurrentPage();
+        await Store.movePage(state.currentBc, state.currentNb.meta.id, state.currentNb.pages[from].id, i);
+        await reloadNotebookKeepPage(state.currentNb.pages[from].id);
+      }
+    };
+  }
   function renderPageList() {
     const list = $('page-list'); if (!list || !state.currentNb) return;
     list.innerHTML = '';
@@ -3935,19 +4434,7 @@
     list.appendChild(mkInsert(0));
     state.currentNb.pages.forEach((page, i) => {
       const thumb = pageThumb(page, i, false);
-      thumb.draggable = true;
-      thumb.onclick = () => flipTo(i);
-      thumb.ondragstart = (e) => e.dataTransfer.setData('text/plain', String(i));
-      thumb.ondragover = (e) => e.preventDefault();
-      thumb.ondrop = async (e) => {
-        e.preventDefault();
-        const from = parseInt(e.dataTransfer.getData('text/plain'), 10);
-        if (from !== i && !Number.isNaN(from)) {
-          await saveCurrentPage();
-          await Store.movePage(state.currentBc, state.currentNb.meta.id, state.currentNb.pages[from].id, i);
-          await reloadNotebookKeepPage(state.currentNb.pages[from].id);
-        }
-      };
+      wireThumb(thumb, i);
       list.appendChild(thumb);
       list.appendChild(mkInsert(i + 1));
     });
@@ -4056,18 +4543,30 @@
   /* ---------------- overlay: text / images / stickers ---------------- */
   function renderOverlay(page, slot) {
     if (!page) return;
-    slot = slot || slotOfIdx(state.currentNb ? state.currentNb.pages.indexOf(page) : 0);
+    const pageIdx = state.currentNb ? state.currentNb.pages.indexOf(page) : -1;
+    if (!slot) {
+      // In the column an unmounted page has no overlay yet; it is
+      // rendered when its sheet mounts. Never paint it onto the
+      // active page's sheet.
+      if (!state.spread && pageIdx >= 0 && !sheetForIdx(pageIdx)) return;
+      slot = slotOfIdx(pageIdx >= 0 ? pageIdx : state.currentPageIdx);
+    }
     const ov = slotEls(slot).overlay; ov.innerHTML = '';
     (page.texts || []).forEach((t) => ov.appendChild(makeTextBox(t, page, slot)));
     (page.codeBoxes || []).forEach((c) => ov.appendChild(makeCodeBox(c, page, slot)));
     (page.images || []).forEach((img) => ov.appendChild(makeImageBox(page, img, slot)));
     (page.stickers || []).forEach((st) => ov.appendChild(makeStickerBox(page, st, slot)));
     if (state.zoombox.on && slot === slotOfIdx(state.currentPageIdx)) {
-      ov.appendChild(makeZoomRegion());
+      const existing = document.querySelector('.zoom-region');
+      ov.appendChild(existing || makeZoomRegion());
     }
   }
   function collectOverlayIntoPage(page, slot) {
-    slot = slot || slotOfIdx(state.currentNb ? state.currentNb.pages.indexOf(page) : 0);
+    if (!slot) {
+      const pageIdx = state.currentNb ? state.currentNb.pages.indexOf(page) : -1;
+      if (!state.spread && pageIdx >= 0 && !sheetForIdx(pageIdx)) return;
+      slot = slotOfIdx(pageIdx >= 0 ? pageIdx : state.currentPageIdx);
+    }
     const ov = slotEls(slot).overlay;
     (page.texts || []).forEach((t) => {
       const box = ov.querySelector('[data-id="' + t.id + '"] .text-content');
@@ -4863,7 +5362,9 @@
       const startX = e.clientX, startY = e.clientY, ox = obj.x, oy = obj.y;
       const move = (ev) => {
         obj.x = Math.max(0, Math.min(PAGE_W - 30, ox + (ev.clientX - startX) / state.zoom));
-        obj.y = Math.max(0, Math.min(slotPageH(boxEl.closest('#overlay-r') ? 'r' : 'l') - 30, oy + (ev.clientY - startY) / state.zoom));
+        const ov = boxEl.closest('.sheet-overlay,#overlay,#overlay-r');
+        const dragSlot = (ov && ov.dataset.slot) || 'l';
+        obj.y = Math.max(0, Math.min(slotPageH(dragSlot) - 30, oy + (ev.clientY - startY) / state.zoom));
         if (onPlace) onPlace();
         else { boxEl.style.left = obj.x + 'px'; boxEl.style.top = obj.y + 'px'; }
       };
@@ -5144,11 +5645,15 @@
   }
   function wireZoombox() {
     const toggle = (on) => {
+      if (!on) zoomFinishGesture();
       state.zoombox.on = on;
       $('zoombox-panel').classList.toggle('hidden', !on);
       $('btn-zoombox').classList.toggle('active', on);
-      visiblePages().forEach(({ idx, slot }) =>
-        renderOverlay(state.currentNb.pages[idx], slot));
+      if (on) moveZoomRegion();
+      else {
+        const region = document.querySelector('.zoom-region');
+        if (region) region.remove();
+      }
       drawZoombox();
     };
     $('btn-zoombox').onclick = () => toggle(!state.zoombox.on);
@@ -5165,9 +5670,14 @@
     cv.addEventListener('pointerdown', (e) => {
       const eng = activeEngine(); if (!eng) return;
       if (penHoverDown(e)) return;
-      if (state.zoombox.drawing) finish(); // lost pointerup: close old stroke
+      // Lost pointerup: close the old stroke/erase first so each
+      // is its own undo step on the engine it started on.
+      if (state.zoombox.drawing || state.zoombox.erasing) finish();
       cv.setPointerCapture(e.pointerId);
       const pos = toPage(e);
+      // Capture the engine: scrolling the column mid-gesture must
+      // not move the erase/stroke onto another page.
+      state.zoombox.engine = eng;
       if (state.tool === 'eraser') {
         // Area eraser, same disc as the page (Size control + 8px ring);
         // the drag is one undo step, finished in finish() below.
@@ -5187,11 +5697,11 @@
     });
     cv.addEventListener('pointermove', (e) => {
       if (penHover(e)) return; // hover never erases or continues ink
-      if (state.zoombox.erasing && activeEngine()) {
+      if (state.zoombox.erasing && state.zoombox.engine) {
         coalesced(e).forEach((ce) => {
           if (penHover(ce)) return;
           const pos = toPage(ce);
-          activeEngine().eraseGestureTo(pos.x, pos.y);
+          state.zoombox.engine.eraseGestureTo(pos.x, pos.y);
         });
         drawZoombox(); return;
       }
@@ -5217,30 +5727,48 @@
       drawZoombox();
     });
     const finish = () => {
-      if (state.zoombox.erasing && activeEngine()) {
+      const eng = state.zoombox.engine || activeEngine();
+      let changed = false;
+      if (state.zoombox.erasing) {
         state.zoombox.erasing = false;
-        if (activeEngine().endEraseGesture()) markDirty();
-        drawZoombox(); return;
+        if (eng && eng.endEraseGesture()) changed = true;
       }
-      const eng2 = activeEngine();
-      if (!state.zoombox.drawing || !eng2) return;
-      const strokes = eng2.getStrokes();
-      if (state.zoombox.drawing.tool === 'calligraphy' && window.DrawEngine) {
-        const baked = DrawEngine.computeCalligraphyPoints(state.zoombox.drawing.points,
-          state.zoombox.drawing.size, state.zoombox.drawing.nib, state.zoombox.drawing.color);
-        state.zoombox.drawing.points.forEach((q, i) => { q.w = baked[i].w; q.c = baked[i].c; });
+      if (state.zoombox.drawing && eng) {
+        if (state.zoombox.drawing.tool === 'calligraphy' && window.DrawEngine) {
+          const baked = DrawEngine.computeCalligraphyPoints(state.zoombox.drawing.points,
+            state.zoombox.drawing.size, state.zoombox.drawing.nib, state.zoombox.drawing.color);
+          state.zoombox.drawing.points.forEach((q, i) => { q.w = baked[i].w; q.c = baked[i].c; });
+        }
+        const stroke = state.zoombox.drawing;
+        state.zoombox.drawing = null;
+        // addStroke keeps history: loadStrokes here used to wipe
+        // it, making every earlier erase un-undoable.
+        if (eng.addStroke(stroke)) changed = true;
+      } else {
+        state.zoombox.drawing = null;
       }
-      strokes.push(state.zoombox.drawing);
-      state.zoombox.drawing = null;
-      eng2.loadStrokes(strokes);
-      markDirty(); drawZoombox();
+      state.zoombox.engine = null;
+      if (changed) {
+        const sh = columnSheets.find((x) => x.engine === eng);
+        markDirty(sh ? sh.idx : state.currentPageIdx);
+      }
+      drawZoombox();
     };
     cv.addEventListener('pointerup', finish);
     cv.addEventListener('pointercancel', finish);
+    cv.addEventListener('pointerleave', finish); // double-end is a no-op
+    zoomFinishGesture = finish;
   }
 
   /* ---------------- toolbar ---------------- */
   function setTool(tool) {
+    if (tool !== state.tool) {
+      // Tool switch mid-gesture closes open zoom-box/scratch
+      // erases (page engines close theirs in engine.setTool), so
+      // each erase stays exactly one undo step.
+      zoomFinishGesture();
+      scratchFinishGesture();
+    }
     if (tool !== 'text' && state.selectedText) deselectTextBox();
     if (tool !== 'code' && state.selectedCode) deselectCodeBox();
     state.tool = tool;
@@ -5249,14 +5777,13 @@
     if (nibGroup) nibGroup.classList.toggle('hidden', tool !== 'calligraphy');
     document.querySelectorAll('#tool-buttons [data-tool]').forEach((b) =>
       b.classList.toggle('active', b.dataset.tool === tool));
-    [state.engine, state.engineR].forEach((eng) => {
-      if (eng) eng.setTool(tool === 'text' || tool === 'code' || tool === 'image' ? 'pen' : tool);
+    allEngines().forEach((eng) => {
+      eng.setTool(tool === 'text' || tool === 'code' || tool === 'image' ? 'pen' : tool);
     });
-    ['l', 'r'].forEach((slot) => {
-      const els = slotEls(slot);
-      const overlayTool = tool === 'text' || tool === 'code' || tool === 'image';
-      els.draw.style.pointerEvents = overlayTool ? 'none' : 'auto';
-      els.overlay.style.pointerEvents = overlayTool ? 'auto' : 'none';
+    const overlayTool = tool === 'text' || tool === 'code' || tool === 'image';
+    [fixedSheet('l'), fixedSheet('r')].concat(columnSheets).forEach((sh) => {
+      sh.draw.style.pointerEvents = overlayTool ? 'none' : 'auto';
+      sh.overlay.style.pointerEvents = overlayTool ? 'auto' : 'none';
     });
     // Corner folds must not block ink while a drawing tool is active.
     $('stage').classList.toggle('ink-tool', isInkTool(tool));
@@ -5388,6 +5915,61 @@
     }
     renderOverlay(page); markDirty();
   }
+  /* One click with the Text/Code tool places a box on the sheet
+     under the pointer and starts typing; clicking an existing box
+     edits it (handled there). Shared by spread + column sheets. */
+  function onSheetWrapPointerDown(slot, e) {
+    const els = slotEls(slot);
+    if (!state.currentNb) return;
+    if (e.target.closest('.text-box,.code-box')) return;
+    // Clicking the page outside a selected box deselects it
+    // (zoom row returns to normal); the next click places a
+    // new box.
+    if (state.selectedText) { deselectTextBox(); return; }
+    if (state.selectedCode) { deselectCodeBox(); return; }
+    if (state.tool !== 'text' && state.tool !== 'code') return;
+    if (e.target.closest('.img-box,.sticker-box,.zoom-region')) {
+      deselectTextBox(); deselectCodeBox(); return;
+    }
+    const idx = slotIdx(slot);
+    const page = state.currentNb.pages[idx]; if (!page) return;
+    e.preventDefault();
+    setActivePage(idx);
+    const r = els.wrap.getBoundingClientRect();
+    let x = (e.clientX - r.left) / state.zoom;
+    const y = Math.max(8, Math.min(slotPageH(slot) - 60, (e.clientY - r.top) / state.zoom));
+    x = Math.max(8, x);
+    if (state.tool === 'code') {
+      let cw = Math.min(440, PAGE_W - 8 - x);
+      if (cw < 220) { x = PAGE_W - 228; cw = 220; }
+      page.codeBoxes = page.codeBoxes || [];
+      const c = window.MacNotesCodeBox
+        ? window.MacNotesCodeBox.defaults(x, y, slotPageH(slot))
+        : { x, y, w: 440, code: '', language: 'cpp', fontSize: 13 };
+      c.id = crypto.randomUUID(); c.w = Math.round(cw);
+      page.codeBoxes.push(c);
+      renderOverlay(page, slot);
+      selectCodeBox(c, page, slot);
+      const input = els.overlay
+        .querySelector('.code-box[data-id="' + c.id + '"] .code-input');
+      if (input) input.focus();
+      markDirty();
+      return;
+    }
+    let w = Math.min(300, PAGE_W - 8 - x);
+    if (w < 140) { x = PAGE_W - 148; w = 140; }
+    page.texts = page.texts || [];
+    const t = window.MacNotesTextBox
+      ? window.MacNotesTextBox.defaults(x, y, state.color, slotPageH(slot))
+      : { x, y, w: 300, text: '', fontSize: 17, color: state.color };
+    t.id = crypto.randomUUID(); t.w = Math.round(w);
+    page.texts.push(t);
+    renderOverlay(page, slot);
+    selectTextBox(t, page, slot);
+    const box = els.overlay.querySelector('[data-id="' + t.id + '"] .text-content');
+    if (box) box.focus();
+    markDirty();
+  }
   function wireToolbar() {
     document.querySelectorAll('#tool-buttons [data-tool]').forEach((b) => {
       b.onclick = async () => {
@@ -5412,7 +5994,7 @@
         // text only — the pen colour/engines stay untouched.
         if (state.selectedText) { updateSelectedText((t) => { t.color = hex; }); return; }
         state.color = hex;
-        [state.engine, state.engineR].forEach((eng) => { if (eng) eng.setColor(hex); });
+        allEngines().forEach((eng) => eng.setColor(hex));
         colors.querySelectorAll('.swatch').forEach((x) => x.classList.toggle('active', x === b));
       };
       colors.appendChild(b);
@@ -5422,10 +6004,12 @@
     custom.oninput = () => {
       if (state.selectedText) { updateSelectedText((t) => { t.color = custom.value; }); return; }
       state.color = custom.value;
-      [state.engine, state.engineR].forEach((eng) => { if (eng) eng.setColor(custom.value); });
+      allEngines().forEach((eng) => eng.setColor(custom.value));
     };
     colors.appendChild(custom);
 
+    // Undo/redo act on the ACTIVE page's engine (spread right page
+    // and column pages included) — wired exactly once.
     $('btn-undo').onclick = () => { const eng = activeEngine(); if (eng) { eng.undo(); markDirty(); } };
     $('btn-redo').onclick = () => { const eng = activeEngine(); if (eng) { eng.redo(); markDirty(); } };
     const nibSelect = $('nib-select');
@@ -5439,13 +6023,11 @@
       nibSelect.onchange = () => {
         state.nib = nibSelect.value;
         try { localStorage.setItem('macnotes-nib', state.nib); } catch (e) { /* noop */ }
-        if (state.engine && state.engine.setCalligraphyNib) state.engine.setCalligraphyNib(state.nib);
+        allEngines().forEach((eng) => { if (eng.setCalligraphyNib) eng.setCalligraphyNib(state.nib); });
         toast('Nib: ' + DrawEngine.calligraphyNib(state.nib).label + ' — slow = deep ink, fast = light');
       };
     }
 
-    $('btn-undo').onclick = () => { if (state.engine) { state.engine.undo(); markDirty(); } };
-    $('btn-redo').onclick = () => { if (state.engine) { state.engine.redo(); markDirty(); } };
     $('size-range').oninput = (e) => setCurrentSize(e.target.value);
     syncSizeControls(); // show the restored pen size on startup
     $('tool-zoom-in').onclick = () => { state.zoom = Math.min(2.2, state.zoom + 0.15); applyZoom(); };
@@ -5457,8 +6039,8 @@
         applyZoom();
         return;
       }
-      // Plain scroll turns pages — but never hijack scroll inside
-      // panels/modals/editors, and never while reading/presenting.
+      // Never hijack scroll inside panels/modals/editors, and
+      // never while reading/presenting.
       if (!wheelPager || state.view !== 'notebook' || !state.currentNb ||
           state.reading.on || state.presenting) return;
       if ($('modal-root').firstChild) return;
@@ -5466,6 +6048,27 @@
         '.zoombox-panel,.scratch-panel,.code-box,button,input,textarea,select,[contenteditable="true"]')) return;
       if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) return; // horizontal pan stays native
       const stage = $('stage');
+      if (!state.spread) {
+        // Single view: the joined column scrolls natively, smooth
+        // and unsnapped. Only a deliberate extra scroll while
+        // already resting at the very end adds a page: the first
+        // at-end contact arms a short delay so the momentum tail
+        // of the scroll that reached the end cannot add one.
+        const atEnd = column.layout && window.PageGeometry.atColumnEnd(
+          column.layout, stage.scrollTop - columnTop(), stage.clientHeight, 2);
+        if (!atEnd || e.deltaY <= 0) { column.endArmAt = 0; return; }
+        const now = performance.now();
+        if (!column.endArmAt) { column.endArmAt = now; return; }
+        if (now - column.endArmAt < 400) return;
+        if (wheelBusy || column.endAddBusy) {
+          wheelPager.hold(now, 250); return;
+        }
+        if (allEngines().some((eng) =>
+            eng._drawing || eng._erasing || eng._shapeDrag || eng._lassoLoop)) return;
+        const dir = wheelPager.feed(e.deltaY, e.deltaMode, now);
+        if (dir > 0) { column.endArmAt = 0; addPageAtColumnEnd(); }
+        return;
+      }
       const maxScroll = stage.scrollHeight - stage.clientHeight;
       if (maxScroll > 2) {
         // Zoomed/tall page: pan natively until the edge, then turn.
@@ -5478,68 +6081,16 @@
         return;
       }
       // Never turn mid-stroke (pen still down on either sheet).
-      if ([state.engine, state.engineR].some((eng) => eng &&
-          (eng._drawing || eng._erasing || eng._shapeDrag || eng._lassoLoop))) return;
+      if (allEngines().some((eng) =>
+          eng._drawing || eng._erasing || eng._shapeDrag || eng._lassoLoop)) return;
       const dir = wheelPager.feed(e.deltaY, e.deltaMode, performance.now());
       if (dir) wheelTurn(dir);
     }, { passive: false });
     wireTextFormat();
     wireCodeFormat();
     ['l', 'r'].forEach((slot) => {
-      const els = slotEls(slot);
-      // One click with the Text tool places a text box and starts
-      // typing; clicking an existing box edits it (handled there).
-      els.wrap.addEventListener('pointerdown', (e) => {
-        if (!state.currentNb) return;
-        if (e.target.closest('.text-box,.code-box')) return;
-        // Clicking the page outside a selected box deselects it
-        // (zoom row returns to normal); the next click places a
-        // new box.
-        if (state.selectedText) { deselectTextBox(); return; }
-        if (state.selectedCode) { deselectCodeBox(); return; }
-        if (state.tool !== 'text' && state.tool !== 'code') return;
-        if (e.target.closest('.img-box,.sticker-box,.zoom-region')) {
-          deselectTextBox(); deselectCodeBox(); return;
-        }
-        const idx = slotIdx(slot);
-        const page = state.currentNb.pages[idx]; if (!page) return;
-        e.preventDefault();
-        setActivePage(idx);
-        const r = els.wrap.getBoundingClientRect();
-        let x = (e.clientX - r.left) / state.zoom;
-        const y = Math.max(8, Math.min(slotPageH(slot) - 60, (e.clientY - r.top) / state.zoom));
-        x = Math.max(8, x);
-        if (state.tool === 'code') {
-          let cw = Math.min(440, PAGE_W - 8 - x);
-          if (cw < 220) { x = PAGE_W - 228; cw = 220; }
-          page.codeBoxes = page.codeBoxes || [];
-          const c = window.MacNotesCodeBox
-            ? window.MacNotesCodeBox.defaults(x, y, slotPageH(slot))
-            : { x, y, w: 440, code: '', language: 'cpp', fontSize: 13 };
-          c.id = crypto.randomUUID(); c.w = Math.round(cw);
-          page.codeBoxes.push(c);
-          renderOverlay(page, slot);
-          selectCodeBox(c, page, slot);
-          const input = els.overlay
-            .querySelector('.code-box[data-id="' + c.id + '"] .code-input');
-          if (input) input.focus();
-          markDirty();
-          return;
-        }
-        let w = Math.min(300, PAGE_W - 8 - x);
-        if (w < 140) { x = PAGE_W - 148; w = 140; }
-        page.texts = page.texts || [];
-        const t = window.MacNotesTextBox
-          ? window.MacNotesTextBox.defaults(x, y, state.color, slotPageH(slot))
-          : { x, y, w: 300, text: '', fontSize: 17, color: state.color };
-        t.id = crypto.randomUUID(); t.w = Math.round(w);
-        page.texts.push(t);
-        renderOverlay(page, slot);
-        selectTextBox(t, page, slot);
-        const box = els.overlay.querySelector('[data-id="' + t.id + '"] .text-content');
-        if (box) box.focus();
-        markDirty();
-      });
+      slotEls(slot).wrap.addEventListener('pointerdown',
+        (e) => onSheetWrapPointerDown(slot, e));
     });
     $('stage').addEventListener('pointerdown', (e) => {
       if (e.target === $('stage') || e.target === $('page-row')) {
@@ -5589,6 +6140,7 @@
       await refreshLibrary();
     };
     $('btn-lock-notebook').onclick = async () => {
+      await saveCurrentPage();
       try { await Store.lockNotebook(state.currentBc, state.currentNb.meta.id); } catch (e) { /* noop */ }
       toast('Notebook locked ');
       showView('home'); await refreshLibrary();
@@ -6610,8 +7162,18 @@
   function runShortcutAction(action) {
     if (TOOLS.includes(action)) { if (state.view === 'notebook') setTool(action); return; }
     switch (action) {
-      case 'undo': if (state.view === 'notebook' && activeEngine()) { activeEngine().undo(); markDirty(); } break;
-      case 'redo': if (state.view === 'notebook' && activeEngine()) { activeEngine().redo(); markDirty(); } break;
+      case 'undo':
+        if (state.view === 'whiteboard') wbUndo();
+        else if (state.view === 'notebook' && state.scratch.on &&
+            state.lastInkSurface === 'scratch') scratchUndo();
+        else if (state.view === 'notebook' && activeEngine()) { activeEngine().undo(); markDirty(); }
+        break;
+      case 'redo':
+        if (state.view === 'whiteboard') wbRedo();
+        else if (state.view === 'notebook' && state.scratch.on &&
+            state.lastInkSurface === 'scratch') scratchRedo();
+        else if (state.view === 'notebook' && activeEngine()) { activeEngine().redo(); markDirty(); }
+        break;
       case 'new-page': if (state.view === 'notebook') insertPageAt(state.currentNb.pages.length); break;
       case 'prev-page': navPage(-1); break;
       case 'next-page': navPage(1); break;
@@ -6648,10 +7210,23 @@
           if (hit) { e.preventDefault(); runShortcutAction(hit.action); return; }
         }
       }
-      if (mod && e.key.toLowerCase() === 'z' && state.view === 'notebook' && activeEngine()) {
-        e.preventDefault();
-        if (e.shiftKey) activeEngine().redo(); else activeEngine().undo();
-        markDirty(); return;
+      if (mod && e.key.toLowerCase() === 'z' && !$('modal-root').firstChild) {
+        if (state.view === 'whiteboard') {
+          e.preventDefault();
+          if (e.shiftKey) wbRedo(); else wbUndo();
+          return;
+        }
+        if (state.view === 'notebook' && state.scratch.on &&
+            state.lastInkSurface === 'scratch') {
+          e.preventDefault();
+          if (e.shiftKey) scratchRedo(); else scratchUndo();
+          return;
+        }
+        if (state.view === 'notebook' && activeEngine()) {
+          e.preventDefault();
+          if (e.shiftKey) activeEngine().redo(); else activeEngine().undo();
+          markDirty(); return;
+        }
       }
       if (mod && e.key === '\\' && state.view === 'notebook') {
         e.preventDefault(); setSidebar(!state.sidebar); return;
@@ -7311,8 +7886,7 @@
       const next = { ...currentPenSettings(), pressure: Number(penSlider.value) };
       state.penSettings = window.PenSettings ? window.PenSettings.save(next) : next;
       penValue.textContent = Math.round(state.penSettings.pressure) + '%';
-      if (state.engine) state.engine.setPenSettings(state.penSettings);
-      if (state.engineR) state.engineR.setPenSettings(state.penSettings);
+      allEngines().forEach((eng) => eng.setPenSettings(state.penSettings));
     });
     penRow.append(penText, penSlider, penValue);
     modal.body.appendChild(penRow);
@@ -7464,8 +8038,7 @@
               el, openModal, closeModal, toast,
               onChange: (settings) => {
                 state.penSettings = settings;
-                if (state.engine) state.engine.setPenSettings(settings);
-                if (state.engineR) state.engineR.setPenSettings(settings);
+                allEngines().forEach((eng) => eng.setPenSettings(settings));
               },
             });
           }
@@ -7611,6 +8184,7 @@
     wirePaste();
     wireReading();
     wireZoombox();
+    wireColumnScroll();
     wireSpreadSidebar();
     wireCornerDrag();
     wireScratch();
