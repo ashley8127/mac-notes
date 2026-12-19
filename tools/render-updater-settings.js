@@ -44,16 +44,15 @@ const notebooks = {
   bc2: [{ id: 'n4', title: 'Sketches', pageCount: 9 }, { id: 'n5', title: 'Poems', pageCount: 5 }],
 };
 const updaterState = {
-  currentVersion: '0.7.5', packaged: true,
+  currentVersion: '1.3.2', packaged: true,
   platform: 'darwin', installing: false,
   lastCheck: {
-    status: 'update-available', currentVersion: '0.7.5', latestVersion: '0.7.6',
-    releaseName: 'MacNotes 0.7.6',
-    notes: 'Delta updates are live from 0.7.5: only changed files ' +
-      'download, music stays on your Mac.',
+    status: 'update-available', currentVersion: '1.3.2', latestVersion: '1.4.0',
+    releaseName: 'CozyInk 1.4',
+    notes: 'CozyInk is here, now on Windows too. Your library and music stay exactly as they were.',
     publishedAt: '2026-12-13T00:00:00Z', checkedAt: '2026-12-13T00:00:00Z',
-    asset: { name: 'MacNotes-0.7.6-arm64-mac-light.zip', size: 105802366, light: true },
-    delta: { size: 85909, manifestSize: 97076 },
+    asset: { name: 'CozyInk-1.4.0-arm64-mac.zip', size: 148094402, light: false },
+    delta: { size: 556759, manifestSize: 99559 },
   },
 };
 contextBridge.exposeInMainWorld('macNotes', {
@@ -107,8 +106,8 @@ app.whenReady().then(async () => {
       "document.getElementById('updater-status').textContent");
     const dot = await win.webContents.executeJavaScript(
       "!document.getElementById('settings-update-dot').classList.contains('hidden')");
-    if (!/0\\.7\\.6 is available/.test(status) ||
-        !/falls back to the light package/.test(status)) {
+    if (!/1\\.4 is available/.test(status) ||
+        !/verified by hash/.test(status)) {
       throw new Error(theme + ': updater section did not render update state: ' + status);
     }
     if (!dot) throw new Error(theme + ': settings badge dot not shown');

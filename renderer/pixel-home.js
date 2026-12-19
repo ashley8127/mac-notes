@@ -1,4 +1,4 @@
-/* MacNotes — PIXEL ART library room home.
+/* CozyInk — PIXEL ART library room home.
    The scene is laid out in 480x300 logical units but rendered onto a
    1920x1200 backing canvas (SS=4): every pixel-art rect is drawn SSxSS,
    so the art stays chunky, while text is real semibold (600) sans-serif

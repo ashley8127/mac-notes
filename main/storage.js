@@ -1,4 +1,4 @@
-/* MacNotes storage layer (main process, Node).
+/* CozyInk storage layer (main process, Node).
    Home = library. Layout under baseDir (app.getPath('userData'),
    i.e. ~/Library/Application Support/mac-notes on macOS —
    Electron userData follows the package.json name):

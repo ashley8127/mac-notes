@@ -1,5 +1,5 @@
-/* MacNotes share-notebook + story export (renderer).
-   Share: MacNotes is local-first, so there is no hosted link. Sharing
+/* CozyInk share-notebook + story export (renderer).
+   Share: CozyInk is local-first, so there is no hosted link. Sharing
    produces one .macnotes file (notebook + assets + its flashcard deck)
    to send any way the owner likes, plus a QR code encoding the import
    info (title, pages, file name, checksum) so a scan says exactly what
@@ -13,7 +13,7 @@
 
   function bridge() {
     if (!window.macNotes || !window.macNotes.share) {
-      throw new Error('Sharing needs a newer version of MacNotes (share bridge missing).');
+      throw new Error('Sharing needs a newer version of CozyInk (share bridge missing).');
     }
     return window.macNotes.share;
   }
@@ -35,7 +35,7 @@
     var ctx = deps.getContext();
     if (!ctx) { deps.toast('Open a notebook first, then tap Share'); return; }
  var modal = deps.openModal('Share “'+ ctx.title +'”',
-      'MacNotes keeps everything on your Mac, so sharing is a file, not a link: ' +
+      'CozyInk keeps everything on your Mac, so sharing is a file, not a link: ' +
       'save the .macnotes file and send it however you like (AirDrop, Messenger, email). ' +
       'The QR code carries the import info for the file.', true);
     var body = modal.body;
@@ -82,13 +82,13 @@
     ].forEach(function (fact) { facts.appendChild(el('li', null, fact)); });
     side.appendChild(facts);
     side.appendChild(el('p', 'muted small',
-      'Whoever receives it opens MacNotes → Share → Import and picks the file. ' +
+      'Whoever receives it opens CozyInk → Share → Import and picks the file. ' +
       'It arrives as a new notebook; nothing of theirs is overwritten.'));
 
     var savedPath = null;
     var row = el('div', 'row-gap ai-actions');
  var saveBtn = el('button','pill-btn solid','Save .macnotes file');
-    var revealBtn = el('button', 'pill-btn', 'Show in Finder');
+    var revealBtn = el('button', 'pill-btn', 'Show in folder');
     revealBtn.disabled = true;
  var copyBtn = el('button','pill-btn','Copy import info');
     saveBtn.onclick = async function () {
@@ -284,7 +284,7 @@
     // profile footer pill
     var footerY = cardY + cardH + 56;
     var profile = String(opts.profile || '').trim();
- var footerText ='MacNotes'+ (profile ?'·'+ profile :'') +
+ var footerText ='CozyInk'+ (profile ?'·'+ profile :'') +
       (opts.dateLabel ? '  ·  ' + opts.dateLabel : '');
     ctx.font = '600 40px -apple-system, "Segoe UI", sans-serif';
     var pillW = Math.min(W - 160, ctx.measureText(footerText).width + 90);

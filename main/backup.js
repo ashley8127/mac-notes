@@ -1,4 +1,4 @@
-/* MacNotes scheduled backups with version rotation (main process).
+/* CozyInk scheduled backups with version rotation (main process).
    Versions are full-library zips (main/storage.js exportLibraryZip)
    named macnotes-backup-<yyyymmdd>-<hhmmss>[-pre-restore].zip in the
    backup folder (settings.backupFolder, or <userData>/backups).
@@ -188,7 +188,7 @@ function restoreBackup(baseDir, name) {
     const looksLikeLibrary = fs.existsSync(path.join(staging, 'bookcases')) ||
       fs.existsSync(path.join(staging, 'settings.json'));
     if (!looksLikeLibrary) {
-      throw new Error('That zip does not look like a MacNotes library backup');
+      throw new Error('That zip does not look like a CozyInk library backup');
     }
     const safety = createBackup(baseDir, { kind: 'pre-restore', prune: false });
 

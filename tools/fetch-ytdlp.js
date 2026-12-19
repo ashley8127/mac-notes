@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/* Fetch the pinned standalone macOS yt-dlp for bundling.
+/* Fetch the pinned standalone yt-dlp (macOS + Windows) for bundling.
  *
  * MacNotes 0.9 bundles yt-dlp (Contents/Resources/bin/yt-dlp via
  * electron-builder extraResources) so pasting a YouTube link into
@@ -21,13 +21,15 @@ const path = require('path');
 const crypto = require('crypto');
 
 const VERSION = '2026.12.12';
-const ASSET = 'yt-dlp_macos';
-const SHA256 = '1f5896e8d8f6a29c97ce1b9831923284cbe852d086a52b9d7286065e5bbed619';
-const URL = 'https://github.com/yt-dlp/yt-dlp/releases/download/' +
-  VERSION + '/' + ASSET;
-
-const destDir = path.join(__dirname, '..', 'build-resources', 'bin');
-const dest = path.join(destDir, 'yt-dlp');
+// Pinned from the release SHA2-256SUMS asset.
+const TARGETS = {
+  mac: { asset: 'yt-dlp_macos',
+    sha256: '1f5896e8d8f6a29c97ce1b9831923284cbe852d086a52b9d7286065e5bbed619',
+    dest: path.join(__dirname, '..', 'build-resources', 'bin-mac', 'yt-dlp') },
+  win: { asset: 'yt-dlp.exe',
+    sha256: '4ecf269cf8d492df9a1e5c8b52658a2b531bb18cb7739045229707fa3d8c76b6',
+    dest: path.join(__dirname, '..', 'build-resources', 'bin-win', 'yt-dlp.exe') },
+};
 
 function sha256File(file) {
   return new Promise((resolve, reject) => {
@@ -39,8 +41,10 @@ function sha256File(file) {
   });
 }
 
-async function main() {
-  const force = process.argv.includes('--force');
+async function fetchOne(target, force) {
+  const { asset: ASSET, sha256: SHA256, dest } = target;
+  const URL = 'https://github.com/yt-dlp/yt-dlp/releases/download/' + VERSION + '/' + ASSET;
+  const destDir = path.dirname(dest);
   if (!force && fs.existsSync(dest) && (await sha256File(dest)) === SHA256) {
     fs.chmodSync(dest, 0o755);
     console.log('yt-dlp ' + VERSION + ' already fetched and verified: ' +
@@ -84,8 +88,19 @@ async function main() {
     path.relative(path.join(__dirname, '..'), dest));
 }
 
+async function main() {
+  const force = process.argv.includes('--force');
+  const i = process.argv.indexOf('--platform');
+  const which = i >= 0 ? process.argv[i + 1] : 'all';
+  const names = which === 'all' ? Object.keys(TARGETS) : [which];
+  for (const name of names) {
+    if (!TARGETS[name]) throw new Error('unknown --platform ' + name + ' (mac|win|all)');
+    await fetchOne(TARGETS[name], force);
+  }
+}
+
 if (require.main === module) {
   main().catch((err) => { console.error(err.message || err); process.exit(1); });
 }
 
-module.exports = { VERSION, ASSET, SHA256, URL, dest };
+module.exports = { VERSION, TARGETS };

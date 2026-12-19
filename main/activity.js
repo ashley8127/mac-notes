@@ -1,4 +1,4 @@
-/* MacNotes study activity (main process, Node).
+/* CozyInk study activity (main process, Node).
    Powers the personal subject leaderboard: how long each notebook was
    open for studying + how many distinct pages were edited.
    Stored as daily aggregates in <baseDir>/activity.json:

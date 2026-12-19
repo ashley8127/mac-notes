@@ -1,4 +1,4 @@
-// MacNotes — Electron main process.
+// CozyInk — Electron main process.
 // Window + native menu + IPC bridge. Storage logic lives in ./main/storage.js
 // (written by a teammate); this file only delegates to it.
 const { app, BrowserWindow, Menu, ipcMain, dialog, Notification, safeStorage, shell, clipboard } = require('electron');
@@ -60,7 +60,7 @@ function fireReminder(id) {
     if (!r || r.done || r.notifiedAt || !r.due) return;
     const dueMs = Date.parse(r.due);
     if (Number.isNaN(dueMs) || dueMs > Date.now() + 500) return; // not due yet
-    new Notification({ title: 'MacNotes reminder', body: r.text }).show();
+    new Notification({ title: 'CozyInk reminder', body: r.text }).show();
     org().markReminderNotified(baseDir, r.id);
   } catch (err) {
     console.error('Reminder notification failed:', err);
@@ -75,7 +75,7 @@ function checkCardsDue() {
     const res = Cards.checkDueReminder(getBaseDir());
     if (!res.notify) return;
     const n = new Notification({
-      title: 'MacNotes flashcards',
+      title: 'CozyInk flashcards',
       body: res.due + (res.due === 1 ? ' card is' : ' cards are') + ' due for review 🃏',
     });
     n.on('click', () => {
@@ -381,26 +381,53 @@ async function installUpdate() {
 }
 
 async function installUpdateInner() {
-  if (process.platform !== 'darwin' || !app.isPackaged) {
+  if (!app.isPackaged || (process.platform !== 'darwin' && process.platform !== 'win32')) {
     return {
       status: 'error', code: 'not-packaged',
-      message: 'In-app updating works in the packaged MacNotes.app on macOS. ' +
+      message: 'In-app updating works in the packaged CozyInk app on macOS and Windows. ' +
         'This copy is running unpackaged, so download the new version from GitHub Releases instead.',
     };
+  }
+  if (process.platform === 'win32') {
+    const freshWin = await runUpdateCheck(false);
+    if (!freshWin || freshWin.status === 'error' || freshWin.status === 'up-to-date') return freshWin;
+    if (!lastUpdateCheck || !lastUpdateCheck.asset) {
+      return { status: 'error', code: 'no-asset',
+        message: 'CozyInk ' + Updater.displayVersion(freshWin.latestVersion) +
+          ' is available, but that release has no downloadable Windows installer.',
+        latestVersion: freshWin.latestVersion };
+    }
+    try {
+      const result = await Updater.performWindowsUpdate({
+        check: lastUpdateCheck, tmpRoot: app.getPath('temp'),
+        onProgress: sendUpdateProgress,
+      });
+      try { Updater.writePending(getBaseDir(), {
+        newVersion: result.version, previousVersion: app.getVersion(),
+        backupPath: null, deltaBackupDir: null,
+        installedAt: new Date().toISOString() }); } catch (e) { /* marker only */ }
+      sendUpdateProgress({ stage: 'restarting', message: 'Update installed. Restarting CozyInk…' });
+      setTimeout(() => app.quit(), 900); // NSIS installer relaunches the app
+      return { status: 'restarting', version: result.version };
+    } catch (err) {
+      sendUpdateProgress({ stage: 'error', message: err.message || String(err) });
+      return { status: 'error', code: err.code || 'install-failed',
+        message: err.message || String(err) };
+    }
   }
   const currentAppPath = Updater.currentAppBundlePath(app.getPath('exe'));
   if (!currentAppPath) {
     return {
       status: 'error', code: 'no-bundle',
-      message: 'MacNotes could not find its own app bundle, so it cannot update itself. ' +
+      message: 'CozyInk could not find its own app bundle, so it cannot update itself. ' +
         'Download the new version from GitHub Releases instead.',
     };
   }
   if (currentAppPath.includes('/AppTranslocation/')) {
     return {
       status: 'error', code: 'translocated',
-      message: 'MacNotes is running from a temporary translocated location. ' +
-        'Move MacNotes.app into your Applications folder, launch it from there, then update.',
+      message: 'CozyInk is running from a temporary translocated location. ' +
+        'Move the app into your Applications folder, launch it from there, then update.',
     };
   }
   try {
@@ -408,8 +435,8 @@ async function installUpdateInner() {
   } catch (e) {
     return {
       status: 'error', code: 'not-writable',
-      message: 'MacNotes cannot write to the folder it lives in (' + path.dirname(currentAppPath) +
-        '), so it cannot replace itself. Move MacNotes.app somewhere you own, like Applications, then try again.',
+      message: 'CozyInk cannot write to the folder it lives in (' + path.dirname(currentAppPath) +
+        '), so it cannot replace itself. Move CozyInk.app somewhere you own, like Applications, then try again.',
     };
   }
 
@@ -422,7 +449,7 @@ async function installUpdateInner() {
   if (!lastUpdateCheck || (!lastUpdateCheck.asset && !lastUpdateCheck.delta)) {
     return {
       status: 'error', code: 'no-asset',
-      message: 'MacNotes ' + Updater.displayVersion(fresh.latestVersion) + ' is available, but that release has no ' +
+      message: 'CozyInk ' + Updater.displayVersion(fresh.latestVersion) + ' is available, but that release has no ' +
         'downloadable macOS zip, so it cannot be installed from inside the app.',
       latestVersion: fresh.latestVersion,
     };
@@ -451,7 +478,7 @@ async function installUpdateInner() {
           'regular package:', deltaErr);
         sendUpdateProgress({
           stage: 'installing',
-          message: 'The delta update could not be applied, so MacNotes is ' +
+          message: 'The delta update could not be applied, so CozyInk is ' +
             'downloading the regular update package instead…',
         });
       }
@@ -484,7 +511,7 @@ async function installUpdateInner() {
       // means the backup bundle is not auto-cleaned next launch.
       console.error('Updater: could not write pending marker:', pendingErr);
     }
-    sendUpdateProgress({ stage: 'restarting', message: 'Update installed. Restarting MacNotes…' });
+    sendUpdateProgress({ stage: 'restarting', message: 'Update installed. Restarting CozyInk…' });
     // Give the renderer a moment to show the restarting state.
     setTimeout(() => {
       app.relaunch();
@@ -513,7 +540,7 @@ async function installUpdateInner() {
    (cleanupOldPack). */
 function bundledYtDlpPath() {
   return app.isPackaged
-    ? path.join(process.resourcesPath, 'bin', 'yt-dlp')
+    ? path.join(process.resourcesPath, 'bin', process.platform === 'win32' ? 'yt-dlp.exe' : 'yt-dlp')
     : null; // dev: user-music falls back to build-resources/, then system
 }
 const musicDownloading = {}; // track id -> percent (null = unknown)
@@ -557,6 +584,7 @@ async function downloadMusicTrack(input) {
 
 function createWindow() {
   mainWindow = new BrowserWindow({
+    title: 'CozyInk',
     width: 1280,
     height: 860,
     minWidth: 900,
@@ -761,7 +789,7 @@ function registerIpc() {
     org().updateStudySubject(baseDir, name, patch)));
   ipcMain.handle('organizer:notify', safe((e, title, body) => {
     if (Notification.isSupported()) {
-      new Notification({ title: String(title || 'MacNotes'), body: String(body || '') }).show();
+      new Notification({ title: String(title || 'CozyInk'), body: String(body || '') }).show();
     }
   }));
   ipcMain.handle('organizer:list-goals', safe(() => org().listGoals(baseDir)));
@@ -843,7 +871,7 @@ function registerIpc() {
      is never sent to the renderer. Content goes to the chosen provider
      only when the owner presses an AI button. NOTE: userData is
      ~/Library/Application Support/mac-notes (package.json name), not
-     MacNotes — do not "fix" that by adding productName, it would move
+     CozyInk — do not "fix" that by adding productName, it would move
      userData and orphan the library. */
   ipcMain.handle('ai:status', safe(() => Ai.getAiStatus(baseDir)));
   ipcMain.handle('ai:set-key', safe((e, key) => Ai.setAiKey(baseDir, key)));
@@ -899,7 +927,7 @@ function registerIpc() {
     if (!pendingShare || pendingShare.key !== bcId + '/' + nbId) prepareShare(bcId, nbId);
     const { canceled, filePath } = await dialog.showSaveDialog(mainWindow, {
       defaultPath: pendingShare.fileName,
-      filters: [{ name: 'MacNotes shared notebook', extensions: ['macnotes'] }],
+      filters: [{ name: 'CozyInk shared notebook', extensions: ['macnotes'] }],
     });
     if (canceled || !filePath) return { canceled: true };
     await fs.writeFile(filePath, pendingShare.text, 'utf8');
@@ -907,7 +935,7 @@ function registerIpc() {
   }));
   ipcMain.handle('share:import-notebook', safe(async (e, bcId) => {
     const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
-      filters: [{ name: 'MacNotes shared notebook', extensions: ['macnotes', 'json'] }],
+      filters: [{ name: 'CozyInk shared notebook', extensions: ['macnotes', 'json'] }],
       properties: ['openFile'],
     });
     if (canceled || !filePaths.length) return { canceled: true };

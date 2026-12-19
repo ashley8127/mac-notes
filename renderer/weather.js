@@ -1,4 +1,4 @@
-/* MacNotes — Weather window (issue 6).
+/* CozyInk — Weather window (issue 6).
    Clicking the pixel-room window opens today's forecast for an area
    the user picks by name (Open-Meteo geocoding, no key). The chosen
    area persists in settings.json (settings.weather, sanitized in

@@ -1,4 +1,4 @@
-/* MacNotes notebook sharing (main process, Node).
+/* CozyInk notebook sharing (main process, Node).
    A shared notebook is a single .macnotes file: JSON with
      { format: 'macnotes-share', version: 1, exportedAt,
        notebook: { title, cover, paper, kind, pages: [...] },
@@ -39,7 +39,7 @@ function buildPackage(baseDir, bcId, nbId, cards) {
   const pkg = {
     format: FORMAT,
     version: FORMAT_VERSION,
-    app: 'MacNotes',
+    app: 'CozyInk',
     exportedAt: new Date().toISOString(),
     notebook: {
       title: meta.title,
@@ -63,7 +63,7 @@ function buildPackage(baseDir, bcId, nbId, cards) {
 function packageToText(pkg) { return JSON.stringify(pkg); }
 
 /* The short payload the QR code carries: enough for a phone scan to say
-   what the file is and for MacNotes to sanity-check the file matches.
+   what the file is and for CozyInk to sanity-check the file matches.
    The notebook itself travels as the .macnotes file. */
 function importInfoText(pkg, fileName) {
   const text = packageToText(pkg);
@@ -82,13 +82,13 @@ function parsePackage(text) {
   if (text.length > MAX_PACKAGE_BYTES) throw new Error('That .macnotes file is too large to import');
   let pkg;
   try { pkg = JSON.parse(text); }
-  catch { throw new Error('That is not a MacNotes share file (.macnotes)'); }
+  catch { throw new Error('That is not a CozyInk share file (.macnotes)'); }
   if (!pkg || pkg.format !== FORMAT) {
-    throw new Error('That is not a MacNotes share file (.macnotes)');
+    throw new Error('That is not a CozyInk share file (.macnotes)');
   }
   if (pkg.version !== FORMAT_VERSION) {
     throw new Error('This share file is version ' + pkg.version +
-      ' — update MacNotes to import it');
+      ' — update CozyInk to import it');
   }
   const nb = pkg.notebook;
   if (!nb || typeof nb.title !== 'string' || !Array.isArray(nb.pages)) {

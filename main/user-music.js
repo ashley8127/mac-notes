@@ -1,4 +1,4 @@
-// MacNotes — user music links (main process).
+// CozyInk — user music links (main process).
 //
 // The player no longer ships a bundled soundtrack or a music pack.
 // The owner pastes a link (a YouTube video or a direct audio URL);
@@ -205,7 +205,7 @@ async function importFiles(userDataDir, filePaths) {
 // copies, any partial downloads of them, and — when the installed
 // bundle still carries them (a delta update from the last version
 // that shipped them keeps them, since that updater excluded music
-// from its diff) — the copies inside MacNotes.app itself. Only
+// from its diff) — the copies inside CozyInk.app itself. Only
 // exactly the known file names, only inside a real .app bundle
 // (never a dev checkout). Best-effort; returns what was removed.
 async function cleanupOldPack(userDataDir, appBundlePath) {
@@ -313,8 +313,11 @@ function ytDlpCandidates(opts) {
   const o = opts || {};
   const list = [];
   if (o.ytDlpPath) list.push(o.ytDlpPath);
-  list.push(path.join(__dirname, '..', 'build-resources', 'bin', 'yt-dlp'));
-  list.push('/opt/homebrew/bin/yt-dlp', '/usr/local/bin/yt-dlp', 'yt-dlp');
+  const exe = process.platform === 'win32' ? 'yt-dlp.exe' : 'yt-dlp';
+  list.push(path.join(__dirname, '..', 'build-resources',
+    process.platform === 'win32' ? 'bin-win' : 'bin-mac', exe));
+  if (process.platform === 'win32') list.push('yt-dlp.exe', 'yt-dlp');
+  else list.push('/opt/homebrew/bin/yt-dlp', '/usr/local/bin/yt-dlp', 'yt-dlp');
   return list;
 }
 
@@ -422,9 +425,9 @@ function friendlyYtDlpError(stderr) {
     return 'The download could not reach YouTube. Check the connection and tap the track to try again.';
   }
   if (/unsupported url|not a valid url/i.test(text)) {
-    return 'That link is not a YouTube video MacNotes can download. Paste a link to a single video.';
+    return 'That link is not a YouTube video CozyInk can download. Paste a link to a single video.';
   }
-  return 'YouTube would not let MacNotes download that video. ' +
+  return 'YouTube would not let CozyInk download that video. ' +
     'Check the link, or tap the track to try again in a few minutes.';
 }
 
@@ -435,7 +438,7 @@ async function downloadWithYtDlp(userDataDir, id, url, opts) {
   const bin = resolveYtDlpPath(o);
   if (!bin) {
     throw new Error('The built-in YouTube downloader is missing from this ' +
-      'copy of MacNotes. Reinstalling the app will bring it back.');
+      'copy of CozyInk. Reinstalling the app will bring it back.');
   }
   const dir = userMusicDir(userDataDir);
   await fsp.mkdir(dir, { recursive: true });
@@ -556,7 +559,7 @@ async function downloadTrack(userDataDir, input, opts) {
 
   // Direct audio link.
   const res = await fetchImpl(url, {
-    headers: { 'User-Agent': 'MacNotes focus music' },
+    headers: { 'User-Agent': 'CozyInk focus music' },
     redirect: 'follow',
   });
   if (!res.ok || !res.body) {

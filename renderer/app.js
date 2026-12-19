@@ -1,4 +1,4 @@
-/* MacNotes renderer controller — round 4 UI.
+/* CozyInk renderer controller — round 4 UI.
    Home = pixel-art library room (pixel-home.js): bookcase shelves with
    notebook spines, desk objects (calendar / flashcard stack / pen cup),
    standing whiteboard, cork pinboard and clock reminders. Dialogs/panels/notebook keep the round 3 style. Notebook view: A4 pages, paper templates +
@@ -1190,13 +1190,13 @@
       t.segmentStartMs = Date.now(); // next phase starts right away
       const msg = wasBreak ? 'Break over — back to focus ' : 'Focus done — take a break ';
       toast(msg);
-      try { await Organizer.notify('MacNotes study timer', msg); } catch (e) { /* toast already shown */ }
+      try { await Organizer.notify('CozyInk study timer', msg); } catch (e) { /* toast already shown */ }
       renderTimer();
     } else {
       t.done = true;
       setTimerRunning(false);
       toast('Time is up — nice work ');
-      try { await Organizer.notify('MacNotes study timer', 'Time is up — nice work!'); }
+      try { await Organizer.notify('CozyInk study timer', 'Time is up — nice work!'); }
       catch (e) { /* toast already shown */ }
     }
     t.completing = false;
@@ -5045,7 +5045,7 @@
       } else {
         res = { ok: false, output: '',
           error: 'Running ' + window.MacNotesCodeBox.languageOf(c.language).label +
-            ' needs the MacNotes app.' };
+            ' needs the CozyInk app.' };
       }
       if (res.preview) {
         setCodeOutput(c, page, slot, res.preview, '');
@@ -6978,7 +6978,7 @@
       existing ? 'Your profile' : 'Create your profile',
       firstRun
         ? 'Welcome to your library  Add your name and it will sign your exported notebooks — “This notebook was created by <your name>!” You can skip this and set it up later in Settings.'
-        : 'Your name signs exported notebooks — “This notebook was created by <your name>!” — and your accent colour tints the app. Stored only on this Mac.',
+        : 'Your name signs exported notebooks — “This notebook was created by <your name>!” — and your accent colour tints the app. Stored only on this computer.',
       false);
     modal.box.classList.add('profile-modal');
     let name = existing ? existing.name : '';
@@ -7302,7 +7302,7 @@
     const available = !!(check && check.status === 'update-available');
     dot.classList.toggle('hidden', !available);
     btn.title = available
-      ? 'MacNotes ' + displayVersion(check.latestVersion) + ' is available — open Settings to update'
+      ? 'CozyInk ' + displayVersion(check.latestVersion) + ' is available — open Settings to update'
       : 'Backup & settings';
   }
   function applyUpdaterState(s) {
@@ -7353,7 +7353,7 @@
     const versionLine = $('updater-version-line');
     if (versionLine) {
       versionLine.textContent = u.currentVersion
-        ? 'You are on MacNotes ' + displayVersion(u.currentVersion) + '.'
+        ? 'You are on CozyInk ' + displayVersion(u.currentVersion) + '.'
         : 'Checking which version this is…';
     }
     statusBox.innerHTML = '';
@@ -7362,28 +7362,28 @@
     if (u.installing) {
       statusBox.appendChild(el('b', null, 'Installing the update…'));
       statusBox.appendChild(el('div', null,
-       'MacNotes will restart by itself when it is done. Your library is not touched.'));
+       'CozyInk will restart by itself when it is done. Your library is not touched.'));
     } else if (u.busy) {
       statusBox.textContent = 'Checking GitHub for a newer version…';
     } else if (!check) {
       statusBox.textContent =
-       'Press “Check for updates” to see whether a newer MacNotes is out.';
+       'Press “Check for updates” to see whether a newer CozyInk is out.';
     } else if (check.status === 'up-to-date') {
       statusBox.appendChild(el('b', null, 'You are up to date.'));
       statusBox.appendChild(el('div', null,
-       'MacNotes ' + displayVersion(check.latestVersion || u.currentVersion) + ' is the latest release.'));
+       'CozyInk ' + displayVersion(check.latestVersion || u.currentVersion) + ' is the latest release.'));
     } else if (check.status === 'update-available') {
-      statusBox.appendChild(el('b', null, 'MacNotes ' + displayVersion(check.latestVersion) + ' is available.'));
+      statusBox.appendChild(el('b', null, 'CozyInk ' + displayVersion(check.latestVersion) + ' is available.'));
       const detail = check.delta
         ? 'Delta update: only the files that changed are downloaded (' +
          formatBytes(check.delta.size + check.delta.manifestSize) +
-         '), verified by hash; if the delta cannot be applied, MacNotes ' +
+         '), verified by hash; if the delta cannot be applied, CozyInk ' +
          'falls back to the light package. Your focus music stays on ' +
-         'this Mac — it is never re-downloaded for an update.'
+         'this computer — it is never re-downloaded for an update.'
         : check.asset
         ? 'Download size: ' + formatBytes(check.asset.size) +
          (check.asset.light
-           ? ' (light package — your focus music stays on this Mac and is not re-downloaded). '
+           ? ' (light package — your focus music stays on this computer and is not re-downloaded). '
            : '. ') +
          'Installing keeps a backup of this version until the new one has launched successfully.'
         : 'That release has no downloadable macOS zip, so it cannot be installed from here.';
@@ -7437,7 +7437,7 @@
     try {
       const res = await bridge.install();
       if (res && res.status === 'restarting') {
-        renderUpdaterProgress({ stage: 'restarting', message: 'Update installed. Restarting MacNotes…' });
+        renderUpdaterProgress({ stage: 'restarting', message: 'Update installed. Restarting CozyInk…' });
         return; // main relaunches the app; stay locked
       }
       state.updater.installing = false;
@@ -7529,7 +7529,7 @@
     } else if (!d.configured) {
       statusBox.textContent = 'Not set up yet. Create a Google OAuth client (Desktop app) ' +
        'and paste its ID and secret below — the README has the step-by-step. ' +
-       'MacNotes only ever sees the backup folder it creates (drive.file scope).';
+       'CozyInk only ever sees the backup folder it creates (drive.file scope).';
     } else if (!d.connected) {
       statusBox.textContent = 'Ready to connect. “Connect Google Drive” opens your browser ' +
        'for Google sign-in; you only do this once.';
@@ -7557,7 +7557,7 @@
     const secret = $('drive-client-secret');
     if (secret) {
       secret.placeholder = d.hasClientSecret
-        ? 'A secret is saved on this Mac — paste a new one to replace it'
+        ? 'A secret is saved on this computer — paste a new one to replace it'
         : 'Google OAuth client secret';
     }
   }
@@ -7580,7 +7580,7 @@
     headText.appendChild(el('b', null, ' Google Drive backup'));
     headText.appendChild(el('div', 'muted small',
      'Auto-upload your library zip to a Drive folder, and restore from it. ' +
-     'Credentials stay on this Mac and are never included in backups.'));
+     'Credentials stay on this computer and are never included in backups.'));
     head.appendChild(headText);
     section.appendChild(head);
     const statusBox = el('div', 'drive-status');
@@ -7683,7 +7683,7 @@
           const restore = el('button', 'pill-btn', 'Restore');
           restore.onclick = async () => {
             if (!window.confirm('Restore “' + b.name + '”? Your current library will be ' +
-             'replaced, and a safety copy (before-restore-….zip) is kept on this Mac.')) return;
+             'replaced, and a safety copy (before-restore-….zip) is kept on this computer.')) return;
             try {
               setBusy(true, 'Downloading and restoring your library…');
               const res = await bridge.restore(b.id);
@@ -7703,7 +7703,7 @@
     mkBtn('drive-disconnect-btn', 'Disconnect', false, async () => {
       const bridge = driveBridge(); if (!bridge) return;
       if (!window.confirm('Disconnect Google Drive? Backups already in Drive stay there; ' +
-       'MacNotes just forgets the sign-in on this Mac.')) return;
+       'CozyInk just forgets the sign-in on this computer.')) return;
       try {
         const res = await bridge.disconnect();
         if (res && res.error) throw new Error(res.error);
@@ -7783,7 +7783,7 @@
     const intervalRow = el('div', 'settings-row');
     const intervalText = el('div', 'grow');
     intervalText.appendChild(el('b', null, 'Backup every'));
-    intervalText.appendChild(el('div', 'muted small', 'How often a new backup version is made while MacNotes is open.'));
+    intervalText.appendChild(el('div', 'muted small', 'How often a new backup version is made while CozyInk is open.'));
     const intervalSelect = el('select');
     [[1, '1 hour'], [3, '3 hours'], [6, '6 hours'], [12, '12 hours'], [24, '24 hours']].forEach(([v, label]) => {
       const opt = el('option', null, label); opt.value = String(v); intervalSelect.appendChild(opt);
@@ -7882,7 +7882,7 @@
     const quoteText = el('div', 'grow');
     quoteText.appendChild(el('b', null, 'Morning quote'));
     quoteText.appendChild(el('div', 'muted small',
-      'A motivational quote card the first time you open MacNotes each day.'));
+      'A motivational quote card the first time you open CozyInk each day.'));
     const quoteCheck = el('input'); quoteCheck.type = 'checkbox';
     quoteCheck.checked = state.settings.morningQuote !== false;
     quoteCheck.style.cssText = 'width:20px;height:20px;accent-color:var(--accent)';
@@ -8009,7 +8009,7 @@
     const support = el('div', 'support-creator');
     support.appendChild(el('b', null, 'Support the little creator'));
     support.appendChild(el('div', 'muted small',
-      'MacNotes is made with love by a tiny one-person studio. If it makes your study days cozier, a little MoMo treat keeps the gramophone spinning. Thank you!'));
+      'CozyInk is made with love by a tiny one-person studio. If it makes your study days cozier, a little MoMo treat keeps the gramophone spinning. Thank you!'));
     const qr = el('img', 'support-qr');
     qr.src = 'assets/momo-qr.png';
     qr.alt = 'MoMo QR code to support the creator';
@@ -8106,6 +8106,12 @@
     });
   }
   async function init() {
+    // Windows shortcut labels: Ctrl instead of the Command symbol.
+    if (window.macNotes && window.macNotes.platform === 'win32') {
+      document.querySelectorAll('[title]').forEach((n) => {
+        n.title = n.title.replace(/⌘⇧/g, 'Ctrl+Shift+').replace(/⌘/g, 'Ctrl+');
+      });
+    }
     if (window.MacNotesAI) {
       window.MacNotesAI.init({
         el, openModal, closeModal, toast,

@@ -1,4 +1,4 @@
-// MacNotes — PDF layer (renderer/pdf.js)
+// CozyInk — PDF layer (renderer/pdf.js)
 //
 // Plain script (no modules). PDF.js is loaded by index.html as an ES module
 // before this script and exposed as window.pdfjsLib:

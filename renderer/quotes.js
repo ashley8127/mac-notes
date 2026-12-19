@@ -1,4 +1,4 @@
-/* MacNotes morning quotes — bundled, no network.
+/* CozyInk morning quotes — bundled, no network.
    A mix of English and Vietnamese study motivation. The quote of the
    day is deterministic (same all day, even across restarts); the
    shuffle button picks a different random one. */
@@ -40,7 +40,7 @@
     { text: 'Mistakes are proof that you are trying.', author: '' },
     { text: 'Học, học nữa, học mãi.', author: 'V.I. Lenin' },
     { text: 'Dream big, start small, but most of all: start.', author: 'Simon Sinek' },
-    { text: 'Good morning! Your notebooks missed you.', author: 'MacNotes' },
+    { text: 'Good morning! Your notebooks missed you.', author: 'CozyInk' },
   ];
 
   function hash(str) {

@@ -1,4 +1,4 @@
-/* MacNotes — room life: seasonal decor choice for the pixel room.
+/* CozyInk — room life: seasonal decor choice for the pixel room.
  *
  * Pure state logic (no DOM) so it can be unit-tested in Node; app.js
  * owns persistence (localStorage 'macnotes-room-life-v1', same pattern

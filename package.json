@@ -1,11 +1,13 @@
 {
   "name": "mac-notes",
-  "version": "1.3.2",
-  "description": "Local-first note-taking app for macOS",
+  "version": "1.4.0",
+  "description": "Local-first note-taking app for macOS and Windows",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "build": "node tools/fetch-ytdlp.js && electron-builder --mac --arm64 --publish=never",
+    "build": "node tools/fetch-ytdlp.js --platform mac && electron-builder --mac --arm64 --publish=never",
+    "build:mac": "node tools/fetch-ytdlp.js --platform mac && electron-builder --mac --arm64 --publish=never",
+    "build:win": "node tools/fetch-ytdlp.js --platform win && electron-builder --win --x64 --publish=never",
     "build:release": "node tools/build-release.js"
   },
   "dependencies": {
@@ -17,7 +19,7 @@
   },
   "build": {
     "appId": "com.ashley8127.macnotes",
-    "productName": "MacNotes",
+    "productName": "CozyInk",
     "mac": {
       "target": [
         {
@@ -28,7 +30,15 @@
         }
       ],
       "icon": "build/icon.icns",
-      "category": "public.app-category.productivity"
+      "category": "public.app-category.productivity",
+      "executableName": "MacNotes",
+      "artifactName": "CozyInk-${version}-arm64-mac.zip",
+      "extraResources": [
+        {
+          "from": "build-resources/bin-mac/yt-dlp",
+          "to": "bin/yt-dlp"
+        }
+      ]
     },
     "files": [
       "main.js",
@@ -40,15 +50,43 @@
       "package.json",
       "!node_modules/@napi-rs/**"
     ],
-    "extraResources": [
-      {
-        "from": "build-resources/bin/yt-dlp",
-        "to": "bin/yt-dlp"
-      }
-    ],
     "directories": {
       "output": "dist"
     },
-    "asar": false
+    "asar": false,
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico",
+      "artifactName": "CozyInk-${version}-win-${arch}.${ext}",
+      "signAndEditExecutable": false,
+      "extraResources": [
+        {
+          "from": "build-resources/bin-win/yt-dlp.exe",
+          "to": "bin/yt-dlp.exe"
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": false,
+      "deleteAppDataOnUninstall": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "CozyInk",
+      "uninstallDisplayName": "CozyInk",
+      "differentialPackage": false,
+      "runAfterFinish": true,
+      "packElevateHelper": false,
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico"
+    }
   }
 }

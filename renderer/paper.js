@@ -1,4 +1,4 @@
-/* MacNotes — paper templates + decorative patterns (renderer/paper.js).
+/* CozyInk — paper templates + decorative patterns (renderer/paper.js).
    window.Paper.draw(ctx, w, h, paper) paints the page background:
    paper = {template:'grid'|'line'|'dot'|'blank'|..., pattern:<id>|null},
    or a custom paper the owner designed:

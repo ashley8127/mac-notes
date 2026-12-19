@@ -1,6 +1,6 @@
-/* MacNotes AI panel (renderer) — Gemini / Claude / OpenAI-compatible.
+/* CozyInk AI panel (renderer) — Gemini / Claude / OpenAI-compatible.
    Handwriting recognition, summary, Q&A chat and flashcards/quiz for
-/* MacNotes AI panel (renderer) — Gemini features.
+/* CozyInk AI panel (renderer) — Gemini features.
    Handwriting recognition, summary, Q&A chat, flashcards/quiz and a
    study-path advisor chat for
    the open notebook. All network + key handling lives in the main
@@ -32,7 +32,7 @@
   /* ---------------- bridge ---------------- */
   function bridge() {
     if (!window.macNotes || !window.macNotes.ai) {
-      throw new Error('AI needs a newer version of MacNotes (AI bridge missing).');
+      throw new Error('AI needs a newer version of CozyInk (AI bridge missing).');
     }
     return window.macNotes.ai;
   }
@@ -421,7 +421,7 @@
       stored.cards.push(built.card);
       return true;
     });
-    if (!updated) return { error: 'Could not save the card on this Mac — storage may be full.' };
+    if (!updated) return { error: 'Could not save the card on this computer — storage may be full.' };
     return { set: updated, index: updated.cards.length - 1 };
   }
   function updateFlashcardCard(setId, cardIndex, fields) {
@@ -438,7 +438,7 @@
       stored.cards[index] = built.card;
       return true;
     });
-    if (!updated) return { error: 'Could not save the card on this Mac — storage may be full.' };
+    if (!updated) return { error: 'Could not save the card on this computer — storage may be full.' };
     return { set: updated, index: index };
   }
   function deleteFlashcardCard(setId, cardIndex) {
@@ -459,7 +459,7 @@
       stored.cards.splice(index, 1);
       return true;
     });
-    if (!updated) return { error: 'Could not delete the card on this Mac — storage may be full.' };
+    if (!updated) return { error: 'Could not delete the card on this computer — storage may be full.' };
     return { set: updated, index: index };
   }
   function createFlashcardFolder(name) {
@@ -698,7 +698,7 @@
       color: input.color,
       cards: parsed.cards, quiz: [],
     });
-    if (!set) return { error: 'Could not save the set on this Mac — storage may be full.' };
+    if (!set) return { error: 'Could not save the set on this computer — storage may be full.' };
     return { set: set, warnings: parsed.warnings };
   }
 
@@ -2574,7 +2574,7 @@
       }
     };
     saveBtn.onclick = async function () {
-      if (!deps.insertImage) { deps.toast('Saving into the notebook needs a newer MacNotes'); return; }
+      if (!deps.insertImage) { deps.toast('Saving into the notebook needs a newer CozyInk'); return; }
       var dataUrl = renderPngCanvas().toDataURL('image/png');
       await deps.insertImage('mind-map.png', dataUrl);
  deps.toast('Mind map saved onto this page');
@@ -2884,7 +2884,7 @@
     var nb = notebook();
     if (!nb) { deps.toast('Open a notebook first, then tap  AI'); return; }
     var modal = deps.openModal(' AI tools',
-     'Your notes are sent to your AI provider only when you press an AI button — nothing leaves this Mac in the background. Provider, endpoint and model live in Settings → AI.', true);
+     'Your notes are sent to your AI provider only when you press an AI button — nothing leaves this computer in the background. Provider, endpoint and model live in Settings → AI.', true);
 
     var banner = el('div', 'ai-banner muted small', 'Checking AI setup…');
     modal.body.appendChild(banner);
@@ -2966,7 +2966,7 @@
       if (configured === false) {
         entry.result.innerHTML = '';
         entry.result.appendChild(el('p', 'muted',
-         'Once Mie has set AI up on this Mac, you can ask questions here right away — you don’t need to enter anything yourself.'));
+         'Once Mie has set AI up on this computer, you can ask questions here right away — you don’t need to enter anything yourself.'));
         entry.askStarted = false;
         return;
       }
@@ -3098,7 +3098,7 @@
     headText.appendChild(statusLine);
     headText.appendChild(el('div', 'muted small',
      'Privacy: your notes are sent to your AI provider only when you press an AI button. ' +
-     'Nothing is sent in the background, the key stays on this Mac, and it is left out of library backups.'));
+     'Nothing is sent in the background, the key stays on this computer, and it is left out of library backups.'));
     head.appendChild(headText);
     wrap.appendChild(head);
 
@@ -3165,7 +3165,7 @@
     keyInput.type = 'password';
     keyInput.autocomplete = 'off';
     var keyHint = el('div', 'muted small',
-     'Stored only on this Mac. Leave blank to keep the saved key. Local endpoints (Ollama / LM Studio) usually need no key.');
+     'Stored only on this computer. Leave blank to keep the saved key. Local endpoints (Ollama / LM Studio) usually need no key.');
     var keyField = field('API key', keyInput);
     keyField.appendChild(keyHint);
     keyInput.addEventListener('input', paintCurrentModel);
@@ -3229,8 +3229,8 @@
         ? 'Custom model id, e.g. claude-sonnet-4-5-20250929'
         : 'Custom model id, e.g. qwen2.5-vl:7b';
       keyHint.textContent = name === 'claude'
-        ? 'Anthropic API key from console.anthropic.com (starts with sk-ant-). Stored only on this Mac; leave blank to keep the saved key.'
-        : 'Stored only on this Mac. Leave blank to keep the saved key. Local endpoints (Ollama / LM Studio) usually need no key.';
+        ? 'Anthropic API key from console.anthropic.com (starts with sk-ant-). Stored only on this computer; leave blank to keep the saved key.'
+        : 'Stored only on this computer. Leave blank to keep the saved key. Local endpoints (Ollama / LM Studio) usually need no key.';
       paintCurrentModel();
       if (fromClick) paintStatusLine();
     }
@@ -3269,9 +3269,9 @@
         statusLine.textContent = 'AI is set up  (' + (status.providerLabel || 'Gemini') + ' · ' +
           status.model + ') — you don’t need to do anything here.';
       } else if (status.configProblem === 'unreadable' || status.configProblem === 'empty') {
-        statusLine.textContent = ' Found an ai-config.json on this Mac but could not read a key from it — ask Mie to check it, or paste a key below.';
+        statusLine.textContent = ' Found an ai-config.json on this computer but could not read a key from it — ask Mie to check it, or paste a key below.';
       } else if (status.configProblem === 'no-key') {
-        statusLine.textContent = ' Found AI settings on this Mac but no API key in them — ask Mie to set it up, or paste a key below.';
+        statusLine.textContent = ' Found AI settings on this computer but no API key in them — ask Mie to set it up, or paste a key below.';
       } else {
         statusLine.textContent = 'AI isn’t set up yet — ask Mie to set it up for you, or add an API key below ';
       }
@@ -3315,7 +3315,7 @@
     };
     removeBtn.onclick = async function () {
       if (!window.confirm('Remove the saved ' + providers()[provider].label +
-       ' API key from this Mac? AI tools will stop working until a key is added again.')) return;
+       ' API key from this computer? AI tools will stop working until a key is added again.')) return;
       removeBtn.disabled = true;
       try {
         var next = await callAi('setSettings', {

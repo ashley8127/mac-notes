@@ -1,4 +1,4 @@
-// MacNotes — code-box runner (1.1).
+// CozyInk — code-box runner (1.1).
 // Runs ONLY the code the user typed in their own code box, through
 // compilers/interpreters already installed on this Mac. Every
 // process is spawned with an argument array (never a shell, so no
@@ -14,11 +14,37 @@ const TIMEOUT_MS = 5000;
 const OUTPUT_CAP = 64 * 1024;
 const CODE_CAP = 200 * 1024;
 // A GUI-launched app inherits a minimal PATH on macOS, so look in
-// the usual install locations too.
-const EXTRA_DIRS = ['/usr/bin', '/bin', '/usr/local/bin', '/opt/homebrew/bin'];
+// the usual install locations too. On Windows, compilers usually
+// live under Program Files / a JDK / MinGW and may not be on PATH.
+const IS_WIN = process.platform === 'win32';
+const EXTRA_DIRS = IS_WIN
+  ? [process.env.JAVA_HOME ? path.join(process.env.JAVA_HOME, 'bin') : '',
+     'C:\\Program Files\\Java', 'C:\\msys64\\mingw64\\bin', 'C:\\MinGW\\bin',
+     'C:\\Program Files\\LLVM\\bin', 'C:\\Program Files\\nodejs',
+     process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Programs', 'Python') : '']
+      .filter(Boolean)
+  : ['/usr/bin', '/bin', '/usr/local/bin', '/opt/homebrew/bin'];
+function toolNames(base) {
+  return IS_WIN ? base.map((n) => (n.endsWith('.exe') ? n : n + '.exe')) : base;
+}
 
 function findTool(names) {
-  const dirs = [...(process.env.PATH || '').split(path.delimiter), ...EXTRA_DIRS];
+  names = toolNames(names);
+  let dirs = [...(process.env.PATH || '').split(path.delimiter), ...EXTRA_DIRS]
+    .filter((d) => !/WindowsApps/i.test(d || '')); // Store stub
+  if (IS_WIN) {
+    // e.g. C:\Program Files\Java\jdk-21\bin\javac.exe,
+    // ...\Programs\Python\Python312\python.exe
+    const extra = [];
+    for (const d of EXTRA_DIRS) {
+      try {
+        for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+          if (e.isDirectory()) extra.push(path.join(d, e.name), path.join(d, e.name, 'bin'));
+        }
+      } catch (err) { /* dir absent */ }
+    }
+    dirs = dirs.concat(extra);
+  }
   for (const name of names) {
     for (const dir of dirs) {
       if (!dir) continue;
@@ -105,7 +131,7 @@ function result(r, label) {
 
 function missing(toolLabel, hint) {
   return { ok: false, output: '',
-    error: toolLabel + ' was not found on this Mac. ' + hint };
+    error: toolLabel + ' was not found on this computer. ' + hint };
 }
 
 /* Java: run the public class the user wrote; a bare snippet with no
@@ -135,20 +161,21 @@ async function runCode(baseDir, input) {
     crypto.randomBytes(4).toString('hex') + '-'));
   try {
     if (language === 'python') {
-      const python = findTool(['python3', 'python']);
-      if (!python) return missing('Python 3', 'Install it from python.org, then try again.');
+      const python = findTool(IS_WIN ? ['py', 'python', 'python3'] : ['python3', 'python']);
+      if (!python) return missing('Python 3', 'Install it from python.org' + (IS_WIN ? ' (tick "Add python.exe to PATH")' : '') + ', then try again.');
       const file = path.join(dir, 'main.py');
       fs.writeFileSync(file, code);
       return result(await runProcess(python, ['-u', file], { cwd: dir }), 'Python');
     }
     if (language === 'cpp') {
-      const compiler = findTool(['clang++', 'g++', 'c++']);
+      const compiler = findTool(IS_WIN ? ['g++', 'clang++', 'c++'] : ['clang++', 'g++', 'c++']);
       if (!compiler) {
-        return missing('A C++ compiler (clang++)',
-          'Install the Xcode Command Line Tools (xcode-select --install), then try again.');
+        return missing('A C++ compiler (' + (IS_WIN ? 'g++' : 'clang++') + ')',
+          IS_WIN ? 'Install MinGW-w64 or LLVM and add its bin folder to PATH, then try again.'
+                 : 'Install the Xcode Command Line Tools (xcode-select --install), then try again.');
       }
       const src = path.join(dir, 'main.cpp');
-      const bin = path.join(dir, 'main');
+      const bin = path.join(dir, IS_WIN ? 'main.exe' : 'main');
       fs.writeFileSync(src, code);
       const built = await runProcess(compiler,
         ['-std=c++17', '-O0', '-o', bin, src], { cwd: dir });
@@ -182,7 +209,7 @@ async function runCode(baseDir, input) {
       const sqlite = findTool(['sqlite3']);
       if (!sqlite) {
         return { ok: false, output: '',
-          error: 'Run is not supported for SQL here — sqlite3 was not found on this Mac.' };
+          error: 'Run is not supported for SQL here — sqlite3 was not found on this computer.' };
       }
       // Fresh in-memory database each run; code arrives on stdin.
       return result(await runProcess(sqlite,
@@ -196,4 +223,4 @@ async function runCode(baseDir, input) {
   }
 }
 
-module.exports = { runCode, findTool, javaSource, TIMEOUT_MS, OUTPUT_CAP };
+module.exports = { runCode, findTool, javaSource, toolNames, IS_WIN, TIMEOUT_MS, OUTPUT_CAP };

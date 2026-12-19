@@ -1,4 +1,4 @@
-/* MacNotes pen settings — opened from the pen cup on the desk.
+/* CozyInk pen settings — opened from the pen cup on the desk.
    Smoothness (stabilization), pressure sensitivity and min/max width
    for the pen tools (pen / pencil / ink pen). Settings persist in
    localStorage['macnotes-pen-settings'] (same pattern as the theme)

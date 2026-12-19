@@ -1,4 +1,4 @@
-/* MacNotes ink + reading helpers — pure logic, no DOM.
+/* CozyInk ink + reading helpers — pure logic, no DOM.
  *
  * Shared by app.js (clipboard paste, custom sticker library, reading
  * mode) and unit-tested directly in Node by the QA harness. The

@@ -1,4 +1,4 @@
-/* MacNotes wellness layer (main process, Node) — achievements + mood diary.
+/* CozyInk wellness layer (main process, Node) — achievements + mood diary.
  *
  * Local-first, one file: <userData>/wellness.json
  *   {
