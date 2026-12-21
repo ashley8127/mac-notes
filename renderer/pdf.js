@@ -97,7 +97,15 @@
     var doc;
     try {
       // workerSrc is already set by index.html; rely on it.
-      var loadingTask = pdfjsLib.getDocument({ data: data });
+      // cMaps / standard fonts / wasm image decoders ship inside
+      // pdfjs-dist; without these URLs scanned (JBIG2/JPEG2000) and
+      // CID-font PDFs silently fail to load/render in the packaged app.
+      var base = '../node_modules/pdfjs-dist/';
+      var loadingTask = pdfjsLib.getDocument({
+        data: data,
+        cMapUrl: base + 'cmaps/', cMapPacked: true,
+        standardFontDataUrl: base + 'standard_fonts/',
+      });
       doc = await loadingTask.promise;
     } catch (err) {
       throw new Error('Couldn’t open PDF file: ' + (err && err.message ? err.message : err));

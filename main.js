@@ -979,7 +979,7 @@ function registerIpc() {
   ipcMain.handle('code:run', safe((e, input) => CodeRunner.runCode(baseDir, input)));
   ipcMain.handle('dialog:open-pdf', safe(async () => {
     const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
-      filters: [{ name: 'PDF', extensions: ['pdf'] }],
+      filters: [{ name: 'PDF', extensions: ['pdf'] }, { name: 'All Files', extensions: ['*'] }],
       properties: ['openFile'],
     });
     if (canceled || !filePaths.length) return { canceled: true };

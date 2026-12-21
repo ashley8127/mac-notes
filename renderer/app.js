@@ -895,11 +895,15 @@
   async function importPdfBookFlow(bc) {
     const res = await window.macNotes.dialog.openPdf();
     if (!res || res.canceled) return;
-    await importPdfBookData(bc, res.name.replace(/\.pdf$/i, ''), res.dataBase64);
+    if (res.error) { toast('Couldn’t import PDF: ' + res.error); return; }
+    try { await importPdfBookData(bc, res.name.replace(/\.pdf$/i, ''), res.dataBase64); }
+    catch (e) { toast('Couldn’t import PDF: ' + e.message); }
   }
   async function importPdfBookData(bc, title, dataBase64) {
+    await window.PDF.load(b64ToBytes(dataBase64)); // readable? fail loudly
     try {
       const book = await Store.importPdfBook(bc.id, title, dataBase64);
+      if (book && book.error) throw new Error(book.error);
       await refreshLibrary(); toast('Added the book “' + title + '” ');
       if (book && book.id) await openNotebook(bc.id, book.id);
     } catch (e) {
@@ -911,9 +915,13 @@
     }
   }
   async function addPdfPagesToNotebook(bcId, nbId, name, dataBase64) {
-    const rel = await Store.saveAsset(bcId, nbId, name, dataBase64);
+    // Validate first: a PDF the app cannot read must fail loudly here,
+    // not silently after saving an orphan asset.
     const doc = await window.PDF.load(b64ToBytes(dataBase64));
     const count = Math.min(await window.PDF.pageCount(doc), 200);
+    if (!count) throw new Error('That PDF has no pages.');
+    const rel = await Store.saveAsset(bcId, nbId, name, dataBase64);
+    if (rel && rel.error) throw new Error(rel.error);
     for (let i = 0; i < count; i++) {
       const size = await window.PDF.getPageSize(doc, i).catch(() => null);
       await Store.addPage(bcId, nbId, 'pdf', {
@@ -6190,11 +6198,14 @@
     $('btn-add-page-pdf').onclick = async () => {
       const res = await window.macNotes.dialog.openPdf();
       if (!res || res.canceled) return;
-      const n = await addPdfPagesToNotebook(state.currentBc, state.currentNb.meta.id, res.name, res.dataBase64);
-      state.currentNb = await Store.getNotebook(state.currentBc, state.currentNb.meta.id);
-      renderPageList();
-      await selectPage(state.currentNb.pages.length - n, true);
-      toast('Added PDF — ' + n + (n === 1 ? ' page' : ' pages'));
+      if (res.error) { toast('Couldn’t import PDF: ' + res.error); return; }
+      try {
+        const n = await addPdfPagesToNotebook(state.currentBc, state.currentNb.meta.id, res.name, res.dataBase64);
+        state.currentNb = await Store.getNotebook(state.currentBc, state.currentNb.meta.id);
+        renderPageList();
+        await selectPage(state.currentNb.pages.length - n, true);
+        toast('Added PDF — ' + n + (n === 1 ? ' page' : ' pages'));
+      } catch (e) { toast('Couldn’t import PDF: ' + e.message); }
     };
     $('btn-delete-page').onclick = async () => {
       const page = currentPage(); if (!page) return;
@@ -6214,10 +6225,12 @@
     stage.addEventListener('drop', async (e) => {
       e.preventDefault(); stage.classList.remove('drop-hl');
       for (const file of e.dataTransfer.files) {
-        if (/\.pdf$/i.test(file.name)) {
-          const n = await addPdfPagesToNotebook(state.currentBc, state.currentNb.meta.id, file.name, await fileToBase64(file));
-          state.currentNb = await Store.getNotebook(state.currentBc, state.currentNb.meta.id);
-          renderPageList(); toast('Added ' + n + ' PDF ' + (n === 1 ? 'page' : 'pages'));
+        if (/\.pdf$/i.test(file.name) || file.type === 'application/pdf') {
+          try {
+            const n = await addPdfPagesToNotebook(state.currentBc, state.currentNb.meta.id, file.name, await fileToBase64(file));
+            state.currentNb = await Store.getNotebook(state.currentBc, state.currentNb.meta.id);
+            renderPageList(); toast('Added ' + n + ' PDF ' + (n === 1 ? 'page' : 'pages'));
+          } catch (e) { toast('Couldn’t import PDF: ' + e.message); }
         } else if (/^image\//.test(file.type)) {
           await insertImageOnPage(file.name, await fileToBase64(file));
         }
@@ -8091,12 +8104,15 @@
         if (zone === 'calendar') { renderExams(); $('exam-date').value = state.calSelected || ''; }
       },
       onDropPdf: async (bc, file) => {
-        await importPdfBookData(bc, file.name.replace(/\.pdf$/i, ''), await fileToBase64(file));
+        try { await importPdfBookData(bc, file.name.replace(/\.pdf$/i, ''), await fileToBase64(file)); }
+        catch (e) { toast('Couldn’t import PDF: ' + e.message); }
       },
       onDropPdfOnNotebook: async (bc, nb, file) => {
-        await addPdfPagesToNotebook(bc.id, nb.id, file.name, await fileToBase64(file));
-        toast('Added PDF pages to “' + nb.title + '”');
-        await refreshLibrary();
+        try {
+          await addPdfPagesToNotebook(bc.id, nb.id, file.name, await fileToBase64(file));
+          toast('Added PDF pages to “' + nb.title + '”');
+          await refreshLibrary();
+        } catch (e) { toast('Couldn’t import PDF: ' + e.message); }
       },
     }, $('room-tooltip'));
     document.querySelectorAll('[data-close-panel]').forEach((b) => { b.onclick = closePanels; });
