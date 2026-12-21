@@ -5,12 +5,12 @@ A cozy, local-first notebook app for macOS and Windows — handwriting, study to
 ## ⬇️ Download
 
 ### 🍎 macOS (Apple Silicon)
-**[Download CozyInk for Mac (.zip)](https://github.com/ashley8127/mac-notes/releases/download/v1.4.0/CozyInk-1.4.0-arm64-mac.zip)**
+**[Download CozyInk for Mac (.zip)](https://github.com/ashley8127/mac-notes/releases/download/v1.4.1/CozyInk-1.4.1-arm64-mac.zip)**
 
 Unzip, then right-click `CozyInk.app` → **Open** on first launch.
 
 ### 🪟 Windows (x64)
-**[Download CozyInk for Windows (.exe)](https://github.com/ashley8127/mac-notes/releases/download/v1.4.0/CozyInk-1.4.0-win-x64.exe)**
+**[Download CozyInk for Windows (.exe)](https://github.com/ashley8127/mac-notes/releases/download/v1.4.1/CozyInk-1.4.1-win-x64.exe)**
 
 Run the installer. If SmartScreen warns, click **More info → Run anyway**.
 

@@ -3787,10 +3787,7 @@ function coffeeChecks() {
         assert(!readme.toLowerCase().includes(name.toLowerCase()),
           'README still publishes playlist entry: ' + name);
       }
-      assert(readme.includes('study category') &&
-        readme.includes('not tied to whichever'),
-        'README does not describe the hand-picked category');
-      return 'README clean of CollaNote + track listing; category documented';
+      return 'README clean of CollaNote + track listing (concise README, 19/12)';
     });
     check('coffee: pixel-room countdown label + zones (coffee before calendar)', () => {
       const PixelHome = require(path.join(repoRoot, 'renderer', 'pixel-home.js'));
@@ -4769,7 +4766,7 @@ async function updaterChecks() {
 
   check('music: bundled yt-dlp packaging wiring (0.9)', () => {
     const pkg = JSON.parse(readRepo('package.json'));
-    assert(pkg.version === '1.4.0', 'package.json version not 1.4.0: ' + pkg.version);
+    assert(pkg.version === '1.4.1', 'package.json version not 1.4.1: ' + pkg.version);
     const extraMac = (pkg.build && pkg.build.mac && pkg.build.mac.extraResources) || [];
     const extraWin = (pkg.build && pkg.build.win && pkg.build.win.extraResources) || [];
     assert(extraMac.some((e) => e.from === 'build-resources/bin-mac/yt-dlp' &&

@@ -2541,7 +2541,7 @@
       var p = toScene(e), z = zoneAt(p.x, p.y);
       dropZone = null;
       var file = Array.prototype.slice.call(e.dataTransfer.files || [])
-        .find(function (f) { return /\.pdf$/i.test(f.name); });
+        .find(function (f) { return /\.pdf$/i.test(f.name) || f.type === 'application/pdf'; });
       if (file && z && z.bc) {
         if (z.kind === 'spine' && cb.onDropPdfOnNotebook) cb.onDropPdfOnNotebook(z.bc, z.nb, file);
         else if (cb.onDropPdf) cb.onDropPdf(z.bc, file);
