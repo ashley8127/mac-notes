@@ -97,8 +97,8 @@
     var doc;
     try {
       // workerSrc is already set by index.html; rely on it.
-      // cMaps / standard fonts / wasm image decoders ship inside
-      // pdfjs-dist; without these URLs scanned (JBIG2/JPEG2000) and
+      // cMaps / standard fonts ship inside pdfjs-dist (build.files);
+      // without these URLs CID-font and
       // CID-font PDFs silently fail to load/render in the packaged app.
       var base = '../node_modules/pdfjs-dist/';
       var loadingTask = pdfjsLib.getDocument({

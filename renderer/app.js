@@ -1948,8 +1948,10 @@
     handle.tabIndex = 0;
     handle.addEventListener('dblclick', (e) => e.stopPropagation());
     const persist = async () => {
-      try { await Organizer.updatePinNote(note.id, { w: note.w, h: note.h }); }
-      catch (err) { toast('Could not save the note size'); }
+      try {
+        const res = await Organizer.updatePinNote(note.id, { w: note.w, h: note.h });
+        if (res && res.error) throw new Error(res.error);
+      } catch (err) { toast('Could not save the note size'); }
     };
     handle.addEventListener('pointerdown', (e) => {
       if (penHoverDown(e)) return; // hovering pen (barrel/eraser-end) never resizes
@@ -1975,10 +1977,12 @@
         node.classList.remove('is-resizing');
         window.removeEventListener('pointermove', move);
         window.removeEventListener('pointerup', up);
+        window.removeEventListener('pointercancel', up);
         if (resized) await persist();
       };
       window.addEventListener('pointermove', move);
       window.addEventListener('pointerup', up);
+      window.addEventListener('pointercancel', up);
     });
     handle.addEventListener('keydown', async (e) => {
       const step = e.shiftKey ? 24 : 10;
