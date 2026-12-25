@@ -2309,6 +2309,74 @@ function musicChecks() {
     return 'shuffle, loop off/all/one, spinning disc in panel/mini/room';
   });
 
+  check('music: search + stream + queue wiring (Discord-bot style)', () => {
+    for (const id of ['music-search-input', 'music-search-btn',
+      'music-search-results', 'music-queue', 'music-queue-empty',
+      'music-queue-clear']) {
+      assert(htmlSrc.includes(`id="${id}"`), 'index.html missing #' + id);
+    }
+    assert(htmlSrc.includes('Type a song name or paste a link'),
+      'search box must accept a song name or a link');
+    assert(htmlSrc.includes('Streams instantly from YouTube'),
+      'streaming (no download) copy missing');
+    const musicSrc = readRepo('renderer/music.js');
+    assert(musicSrc.includes('b.streamUrl') && musicSrc.includes('b.search') &&
+      musicSrc.includes('isStreamExpired') && musicSrc.includes('refresh: !!o.force') &&
+      musicSrc.includes('enqueue(result, { playNow: true })') &&
+      musicSrc.includes('removeFromQueue') && musicSrc.includes('clearQueue'),
+      'renderer search/stream/queue logic missing');
+    const mainSrc = readRepo('main.js');
+    assert(mainSrc.includes("'music:search'") && mainSrc.includes("'music:stream-url'"),
+      'main.js does not wire music search/stream IPC');
+    const preloadSrc = readRepo('preload.js');
+    assert(preloadSrc.includes("ipcRenderer.invoke('music:search'") &&
+      preloadSrc.includes("ipcRenderer.invoke('music:stream-url'"),
+      'preload search/stream bridge missing');
+    // Search-box classification: names search, links play.
+    assert(music._classifySearchInput('lofi beats to study').kind === 'search',
+      'song name not classified as search');
+    assert(music._classifySearchInput('https://youtu.be/dQw4w9WgXcQ').kind === 'youtube',
+      'pasted youtube link not classified');
+    assert(music._classifySearchInput('youtube.com/watch?v=dQw4w9WgXcQ').kind === 'youtube',
+      'scheme-less youtube link not classified');
+    assert(music._classifySearchInput('https://example.com/a.mp3').kind === 'audio',
+      'direct audio link not classified');
+    // Queue index math: loop/shuffle/auto-end.
+    assert(music._queueNextIndex(3, 2, 1, { loop: 'off', auto: true }) === -1,
+      'auto end with loop off must finish');
+    assert(music._queueNextIndex(3, 2, 1, { loop: 'all', auto: true }) === 0,
+      'loop all must wrap');
+    assert(music._queueNextIndex(3, 2, 1, { loop: 'off', auto: false }) === 0,
+      'manual skip must wrap');
+    assert(music._queueNextIndex(3, 0, -1, {}) === 2, 'prev must wrap');
+    assert(music._queueNextIndex(3, 1, 1, { shuffle: true, randomValue: 0.4 }) === 2,
+      'shuffle must not repeat the current song');
+    assert(music._isStreamExpired(Date.now() + 30000) === true &&
+      music._isStreamExpired(Date.now() + 3600000) === false &&
+      music._isStreamExpired(null) === false, 'stream expiry check wrong');
+    // Queue add/remove/clear through the same ops the buttons call.
+    const a = music._enqueue({ id: 'yt-aaaaaaaaaaa', title: 'A',
+      url: 'https://www.youtube.com/watch?v=aaaaaaaaaaa', duration: 10 });
+    const b = music._enqueue({ id: 'yt-bbbbbbbbbbb', title: 'B',
+      url: 'https://www.youtube.com/watch?v=bbbbbbbbbbb' });
+    music._enqueue({ id: 'yt-ccccccccccc', title: 'C',
+      url: 'https://www.youtube.com/watch?v=ccccccccccc' });
+    let st = music._queueState();
+    assert(st.queue.length === 3 && st.currentId === 'yt-aaaaaaaaaaa',
+      'enqueue wrong: ' + JSON.stringify(st));
+    music._removeFromQueue(b.queueId);
+    st = music._queueState();
+    assert(st.queue.map((x) => x.track.title).join() === 'A,C',
+      'remove from queue wrong: ' + JSON.stringify(st.queue));
+    music._clearQueue();
+    st = music._queueState();
+    assert(st.queue.length === 1 && st.queue[0].track.title === 'A',
+      'clear queue must keep the current song: ' + JSON.stringify(st.queue));
+    music._removeFromQueue(a.queueId);
+    assert(music._queueState().queue.length === 0, 'queue not emptied');
+    return 'search box, stream refresh, queue add/remove/clear, loop/shuffle math';
+  });
+
   check('offline: no web fonts/CDN in the renderer; updater fails silently', () => {
     assert(!/fonts\.googleapis|fonts\.gstatic|cdn\.|unpkg|jsdelivr/.test(htmlSrc + cssSrc),
       'external font/CDN reference remains');
@@ -4783,6 +4851,99 @@ async function updaterChecks() {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
     return 'bundled > dev > system > PATH; bestaudio args; progress/meta parsed; errors friendly';
+  });
+
+  await check('user music: ytsearch + stream URL resolution, cache, expiry (mock spawn)', async () => {
+    const UserMusic = require(path.join(repoRoot, 'main', 'user-music.js'));
+    const { EventEmitter } = require('events');
+    const bundled = '/Apps/MacNotes.app/Contents/Resources/bin/yt-dlp';
+    const calls = [];
+    const fakeSpawn = (bin, args) => {
+      calls.push({ bin, args });
+      const child = new EventEmitter();
+      child.stdout = new EventEmitter();
+      child.stdout.setEncoding = () => {};
+      child.stderr = new EventEmitter();
+      child.stderr.setEncoding = () => {};
+      child.kill = () => {};
+      setImmediate(() => {
+        if (args.some((a) => a.startsWith('ytsearch'))) {
+          child.stdout.emit('data',
+            JSON.stringify({ id: 'dQw4w9WgXcQ', title: 'Harness Song',
+              duration: 213.6, channel: 'Harness Channel' }) + '\n' +
+            'not json\n' +
+            JSON.stringify({ id: 'abc123XYZ_-', title: 'Second Song',
+              duration: 95, uploader: 'Someone' }) + '\n' +
+            JSON.stringify({ id: 'dQw4w9WgXcQ', title: 'Duplicate' }) + '\n');
+        } else if (args.includes('-g')) {
+          child.stdout.emit('data',
+            'https://rr1---sn.example.googlevideo.com/videoplayback?expire=1999999999&mime=audio%2Fwebm\n');
+        } else {
+          child.stdout.emit('data',
+            'MACNOTES_TITLE "Pasted Song"\nMACNOTES_DURATION 187\n' +
+            'MACNOTES_CHANNEL "Pasted Channel"\n');
+        }
+        child.emit('close', 0);
+      });
+      return child;
+    };
+    const opts = { spawnImpl: fakeSpawn, ytDlpPath: bundled,
+      existsImpl: (f) => f === bundled, pathEnv: '' };
+    UserMusic.clearStreamCache();
+    const results = await UserMusic.searchYouTube({ query: 'harness song', limit: 99 }, opts);
+    assert(results.length === 2 && results[0].id === 'yt-dQw4w9WgXcQ' &&
+      results[0].duration === 214 && results[0].channel === 'Harness Channel' &&
+      results[0].url === 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+      'search results wrong: ' + JSON.stringify(results));
+    assert(calls[0].args.at(-1) === 'ytsearch10:harness song' &&
+      calls[0].args.includes('--flat-playlist') &&
+      calls[0].args.includes('--dump-json'),
+      'ytsearch args wrong: ' + calls[0].args.join(' '));
+    const meta = await UserMusic.searchYouTube(
+      { query: 'https://youtu.be/abc123XYZ_-' }, opts);
+    assert(meta.length === 1 && meta[0].title === 'Pasted Song' &&
+      meta[0].duration === 187 && meta[0].channel === 'Pasted Channel',
+      'pasted-link metadata wrong: ' + JSON.stringify(meta));
+    const stream = await UserMusic.resolveStreamUrl(
+      { url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' }, opts);
+    assert(stream.streamUrl.includes('googlevideo.com') &&
+      stream.expiresAt === 1999999999000 && stream.cached === false,
+      'stream resolution wrong: ' + JSON.stringify(stream));
+    const streamCall = calls.at(-1);
+    assert(streamCall.args[streamCall.args.indexOf('-f') + 1] === 'bestaudio' &&
+      streamCall.args.includes('-g') && streamCall.args.includes('--no-playlist'),
+      'stream args must be -f bestaudio -g: ' + streamCall.args.join(' '));
+    // Cached until near expiry: no second spawn; refresh forces one.
+    const before = calls.length;
+    const cached = await UserMusic.resolveStreamUrl(
+      { url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' },
+      { ...opts, spawnImpl: () => { throw new Error('must not spawn'); } });
+    assert(cached.cached === true && calls.length === before,
+      'stream URL not cached');
+    const refreshed = await UserMusic.resolveStreamUrl(
+      { url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', refresh: true }, opts);
+    assert(refreshed.cached === false && calls.length === before + 1,
+      'refresh did not re-resolve the stream URL');
+    const direct = await UserMusic.resolveStreamUrl(
+      { url: 'https://example.com/song.mp3' }, opts);
+    assert(direct.direct === true && direct.streamUrl.endsWith('song.mp3'),
+      'direct audio must stream as itself');
+    let err = null;
+    try {
+      await UserMusic.resolveStreamUrl(
+        { url: 'https://www.youtube.com/playlist?list=PLx' }, opts);
+    } catch (e) { err = e; }
+    assert(err && /single YouTube video/.test(err.message),
+      'playlist stream not rejected: ' + (err && err.message));
+    assert(UserMusic.isHlsStreamUrl(
+      'https://manifest.googlevideo.com/api/manifest/hls_playlist/expire/1999999999/x') &&
+      !UserMusic.isHlsStreamUrl(stream.streamUrl),
+      'live HLS stream detection wrong');
+    assert(UserMusic.streamExpiry(
+      'https://manifest.googlevideo.com/api/manifest/hls_playlist/expire/1999999999/x') ===
+      1999999999000, 'HLS path expiry not parsed');
+    UserMusic.clearStreamCache();
+    return 'ytsearch parse/dedupe, pasted-link meta, -g bestaudio, cache + refresh, expiry parsed';
   });
 
   check('music: bundled yt-dlp packaging wiring (0.9)', () => {

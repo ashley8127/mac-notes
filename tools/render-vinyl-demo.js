@@ -72,6 +72,19 @@ const demoMusic = {
   lastTrackId: 'demo1',
   loop: 'all',
   shuffle: false,
+  searchResults: [
+    { id: 'yt-aaaaaaaaaaa', title: 'Rainy cafe piano', channel: 'Cafe Music BGM',
+      url: 'https://www.youtube.com/watch?v=aaaaaaaaaaa', duration: 3723 },
+    { id: 'yt-bbbbbbbbbbb', title: 'Night drive synthwave mix', channel: 'Chill Lab',
+      url: 'https://www.youtube.com/watch?v=bbbbbbbbbbb', duration: 2410 },
+  ],
+  queue: [
+    { id: 'demo1', title: 'Piano for studying', channel: 'Study Piano',
+      url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', duration: 3600 },
+    { id: 'yt-ccccccccccc', title: 'Morning jazz cafe', channel: 'Jazz Cafe',
+      url: 'https://www.youtube.com/watch?v=ccccccccccc', duration: 2980 },
+    { id: 'demo2', title: 'My lofi mix', url: 'https://example.com/lofi-mix.mp3', duration: 2700 },
+  ],
 };
 const demoDownloads = {
   tracks: {
@@ -112,7 +125,10 @@ app.whenReady().then(async () => {
       PixelHome.refresh();
       document.getElementById('zone-music').classList.toggle('hidden', !\${openPlayer});
       document.getElementById('panel-backdrop').classList.toggle('hidden', !\${openPlayer});
-      if (\${openPlayer}) MacNotesMusic._seedDemo(JSON.parse(\${JSON.stringify(music)}), 'demo1', JSON.parse(\${JSON.stringify(downloads)}));
+      if (\${openPlayer}) {
+        MacNotesMusic._seedDemo(JSON.parse(\${JSON.stringify(music)}), 'demo1', JSON.parse(\${JSON.stringify(downloads)}));
+        document.getElementById('music-search-input').value = 'rainy cafe piano';
+      }
       else document.getElementById('music-mini').classList.add('hidden');
     \`);
     await sleep(450);

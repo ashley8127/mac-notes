@@ -165,6 +165,8 @@ contextBridge.exposeInMainWorld('macNotes', {
   },
   music: {
     getState: () => ipcRenderer.invoke('music:get-state'),
+    search: (input) => ipcRenderer.invoke('music:search', input),
+    streamUrl: (input) => ipcRenderer.invoke('music:stream-url', input),
     download: (track) => ipcRenderer.invoke('music:download', track),
     importPick: () => ipcRenderer.invoke('music:import-pick'),
     importPaths: (paths) => ipcRenderer.invoke('music:import-paths', paths),

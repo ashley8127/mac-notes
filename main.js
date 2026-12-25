@@ -529,11 +529,14 @@ async function installUpdateInner() {
 }
 
 
-/* ---- Focus music: user-pasted links ----
-   No bundled soundtrack: the owner pastes a YouTube or direct
-   audio link in the player, the audio is downloaded once into
-   <userData>/music-user (main/user-music.js) and plays offline
-   from there. YouTube links download audio-only with the yt-dlp
+/* ---- Focus music: search, stream, queue, download ----
+   No bundled soundtrack: the owner types a song name or pastes a
+   YouTube/direct audio link in the player and it streams right
+   away (yt-dlp ytsearch + -g bestaudio in main/user-music.js,
+   played by the renderer's audio element, queue in the renderer).
+   Downloading for offline play is still offered: the audio is
+   saved once into <userData>/music-user and plays offline from
+   there. YouTube links download audio-only with the yt-dlp
    bundled at Contents/Resources/bin/yt-dlp (electron-builder
    extraResources; fetched pinned at build time). The old
    packaged soundtrack cache is removed on launch
@@ -579,6 +582,28 @@ async function downloadMusicTrack(input) {
   } finally {
     if (id) delete musicDownloading[id];
     broadcastMusicState();
+  }
+}
+
+async function searchMusic(input) {
+  try {
+    const results = await UserMusic.searchYouTube(
+      { query: input && input.query, limit: input && input.limit },
+      { ytDlpPath: bundledYtDlpPath() });
+    return { status: 'ok', results };
+  } catch (err) {
+    return { status: 'error', message: err.message || String(err), results: [] };
+  }
+}
+
+async function streamMusicUrl(input) {
+  try {
+    const res = await UserMusic.resolveStreamUrl(
+      { url: input && input.url, refresh: !!(input && input.refresh) },
+      { ytDlpPath: bundledYtDlpPath() });
+    return { status: 'ok', ...res };
+  } catch (err) {
+    return { status: 'error', message: err.message || String(err) };
   }
 }
 
@@ -835,6 +860,8 @@ function registerIpc() {
   ipcMain.handle('updater:check', safe(() => runUpdateCheck(false)));
   ipcMain.handle('updater:install', safe(() => installUpdate()));
   ipcMain.handle('music:get-state', safe(() => musicState()));
+  ipcMain.handle('music:search', safe((e, input) => searchMusic(input)));
+  ipcMain.handle('music:stream-url', safe((e, input) => streamMusicUrl(input)));
   ipcMain.handle('music:download', safe((e, input) => downloadMusicTrack(input)));
   ipcMain.handle('music:remove', safe((e, id) => UserMusic.removeTrack(getBaseDir(), id)));
   // Import audio files the owner already has: pick via the native
