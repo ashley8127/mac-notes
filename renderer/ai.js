@@ -3225,7 +3225,11 @@
       register: function (id, send) { sendHandlers[id] = send; },
     };
     function dispatchSend() {
-      var send = sendHandlers[activeTool];
+      /* Only a chat that actually started for the current scope may
+         send: a failed ensureChat (no text in the new scope) must
+         never fire the previous scope's closure into its detached
+         log and swallow the question. */
+      var send = chatStarted[activeTool] ? sendHandlers[activeTool] : null;
       if (send && !busy) send();
     }
     sendBtn.onclick = dispatchSend;
@@ -3269,7 +3273,12 @@
     }
     function paintChatChrome() {
       var def = toolDef(activeTool);
-      var chatOn = !!(def && def.chat && configured !== false);
+      /* A chat tool whose log could not start for the picked scope
+         (no text there yet) keeps the shared input + Send disabled,
+         so a typed question stays put instead of being sent into
+         the previous scope's detached log. */
+      var chatOn = !!(def && def.chat && configured !== false &&
+        chatStarted[def.id]);
       chatInput.disabled = !chatOn;
       sendBtn.disabled = !chatOn;
     }
@@ -3292,7 +3301,15 @@
     function ensureChat(def) {
       if (chatStarted[def.id] && chatScopeBuilt[def.id] === chatScopeKey(nb)) return;
       chatStarted[def.id] = !!def.run(containers[def.id], toolBtns, chat);
-      if (chatStarted[def.id]) chatScopeBuilt[def.id] = chatScopeKey(nb);
+      if (chatStarted[def.id]) {
+        chatScopeBuilt[def.id] = chatScopeKey(nb);
+      } else {
+        /* The new scope has no text to chat about: drop the previous
+           scope's send handler so Send/Enter cannot fire its stale
+           closure (paintChatChrome disables the chrome to match). */
+        delete sendHandlers[def.id];
+        delete chatScopeBuilt[def.id];
+      }
     }
     function refreshChatForScope() {
       var def = toolDef(activeTool);
@@ -3323,6 +3340,7 @@
            a scope change since it was built rebuilds it (see
            ensureChat), so the visible chat always matches the hint. */
         ensureChat(def);
+        paintChatChrome();
         if (chatStarted[id] && configured !== false) chatInput.focus();
       } else if (run) {
         if (configured === false) showSetup(containers[id]);

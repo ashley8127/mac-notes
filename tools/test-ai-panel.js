@@ -14,7 +14,9 @@
  * per scope: switching scope mid-chat sends no prior-scope Q&A, the
  * greeting matches the new scope, switching back restores that
  * scope's conversation, and whole-notebook Ask/advisor payloads
- * carry every page.
+ * carry every page. Switching to a textless scope disables the
+ * shared input + Send and drops the old send handler, so a typed
+ * question is neither fired into the detached log nor lost.
  * Screenshot: docs/shots/ai-panel.png
  * Usage: node tools/test-ai-panel.js */
 'use strict';
@@ -61,6 +63,7 @@ window.macNotes = { ai: {
 var pages = [];
 for (var i = 1; i <= 8; i++) pages.push({ id: 'p' + i, strokes: [], texts: [{ text: 'Content of page ' + i }], aiText: '' });
 var notebook = { meta: { id: 'nb1', title: 'DSA' }, pages: pages };
+window.__notebook = notebook;
 function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
 function openModal(title, sub, wide) {
   var root = document.getElementById('modal-root'); root.innerHTML = '';
@@ -301,6 +304,47 @@ app.whenReady().then(async () => {
     toI.value = '99'; toI.dispatchEvent(new Event('change', { bubbles: true }));
     await sleep(30);
     ok('rangeClamped', toI.value === '8', fromI.value + '-' + toI.value);
+    // textless current page: whole-notebook Ask works, then switching
+    // to This page cannot start a chat there. The shared input + Send
+    // must disable and the old scope's send handler must be dropped,
+    // so Send/Enter fire nothing and the typed question is not lost
+    // into the detached whole-notebook log.
+    window.__notebook.pages[0].texts = [];
+    window.__notebook.pages[0].aiText = '';
+    byScope('notebook').click(); byTool('ask').click(); await sleep(30);
+    ok('textlessWholeStillChats', !input.disabled && !send.disabled &&
+      document.querySelector('.ai-scope-hint').textContent ===
+        'This chat uses the whole notebook.',
+      resultOf('ask').textContent.slice(0, 80));
+    input.value = 'Question typed before the scope switch';
+    const chatsBeforeTextless = window.__calls.filter(c => c.name === 'chat').length;
+    byScope('page').click(); await sleep(30);
+    ok('textlessPageShowsNoText', resultOf('ask').textContent.includes('no text to work with yet'),
+      resultOf('ask').textContent.slice(0, 120));
+    ok('textlessPageDisablesChatChrome', input.disabled && send.disabled);
+    ok('textlessPageKeepsQuestion', input.value === 'Question typed before the scope switch',
+      input.value);
+    send.click();
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await sleep(60);
+    ok('textlessPageSendFiresNothing',
+      window.__calls.filter(c => c.name === 'chat').length === chatsBeforeTextless &&
+      input.value === 'Question typed before the scope switch' &&
+      !resultOf('ask').textContent.includes('Question typed before the scope switch'),
+      'chat calls=' + window.__calls.filter(c => c.name === 'chat').length +
+        ' value=' + input.value);
+    // switching back re-enables the chrome with the question intact,
+    // and Send now fires exactly once for the whole notebook
+    byScope('notebook').click(); await sleep(30);
+    ok('textlessBackReenablesChatChrome', !input.disabled && !send.disabled &&
+      input.value === 'Question typed before the scope switch', input.value);
+    send.click(); await sleep(120);
+    chats = window.__calls.filter(c => c.name === 'chat');
+    ok('textlessBackSendFiresOnce', chats.length === chatsBeforeTextless + 1 &&
+      chats[chats.length - 1].arg.question === 'Question typed before the scope switch' &&
+      chats[chats.length - 1].arg.text.includes('Content of page 8') &&
+      input.value === '',
+      JSON.stringify(chats[chats.length - 1] && chats[chats.length - 1].arg.question));
     // streaming: the bubble showed a partial answer before the
     // bridge resolved, for Ask, Summarize and Study advisor; the
     // final bubbles/history above are the full text, no leftovers

@@ -1579,6 +1579,33 @@ async function aiChecks() {
         onChunk: (d) => sumChunks.push(d),
       });
       assert(sum.text === '- **Paging**' && sumChunks.length === 1, 'summarize stream wrong');
+      // A 400 that is really auth must NOT silently retry
+      // non-streaming: Gemini reports a bad key as 400
+      // INVALID_ARGUMENT / API_KEY_INVALID. One call, error surfaces
+      // (the mock would happily answer a non-streaming retry).
+      let authCalls = 0;
+      let authThrew = null;
+      try {
+        await ai.chatAboutNotebook(tmp, { text: 'notes', question: 'q?' }, {
+          fetchImpl: async (url) => {
+            authCalls++;
+            if (url.includes(':streamGenerateContent')) {
+              return { ok: false, status: 400,
+                headers: { get: () => 'application/json' },
+                json: async () => ({ error: { code: 400,
+                  message: 'API key not valid. Please pass a valid API key.',
+                  status: 'INVALID_ARGUMENT',
+                  details: [{ reason: 'API_KEY_INVALID' }] } }) };
+            }
+            return okResponse('plain answer that must never be requested');
+          },
+          onChunk: () => {},
+        });
+      } catch (e) { authThrew = e; }
+      assert(authThrew && /API_KEY_INVALID/.test(authThrew.message) &&
+        /refused the API key/.test(authThrew.message),
+        'gemini auth 400 must surface: ' + (authThrew && authThrew.message));
+      assert(authCalls === 1, 'gemini auth 400 retried non-streaming: calls=' + authCalls);
       // OpenAI-compatible server that rejects stream:true -> one
       // plain retry, answer emitted as a single chunk.
       const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-ai-oai-'));
@@ -1606,11 +1633,56 @@ async function aiChecks() {
         assert(calls === 2 && fb.text === 'plain answer' &&
           fbChunks.join('') === 'plain answer',
           'fallback wrong: calls=' + calls + ' ' + JSON.stringify(fb));
+        // Same gate on the OpenAI-compatible path: auth reported as
+        // 400 invalid_api_key surfaces after one call (no silent
+        // non-streaming retry), a generic 400 likewise, while a 400
+        // naming the stream parameter still falls back.
+        const oai400 = async (payload) => {
+          let n = 0; let threw = null; let out = null;
+          try {
+            out = await ai.chatAboutNotebook(dir2,
+              { text: 'notes', question: 'q?' }, {
+                fetchImpl: async (url, opts) => {
+                  n++;
+                  if (JSON.parse(opts.body).stream) {
+                    return { ok: false, status: 400,
+                      headers: { get: () => 'application/json' },
+                      json: async () => payload };
+                  }
+                  return { ok: true, status: 200,
+                    headers: { get: () => 'application/json' },
+                    json: async () => ({ model: 'm',
+                      choices: [{ message: { content: 'plain answer' } }] }) };
+                },
+                onChunk: () => {},
+              });
+          } catch (e) { threw = e; }
+          return { n, threw, out };
+        };
+        const oaiAuth = await oai400({ error: {
+          message: 'Incorrect API key provided',
+          type: 'invalid_request_error', code: 'invalid_api_key' } });
+        assert(oaiAuth.threw && /invalid_api_key/.test(oaiAuth.threw.message) &&
+          oaiAuth.n === 1,
+          'openai auth-as-400 must surface after 1 call: n=' + oaiAuth.n +
+            ' ' + (oaiAuth.threw && oaiAuth.threw.message));
+        const generic400 = await oai400({ error: {
+          message: 'Invalid request: temperature is too high' } });
+        assert(generic400.threw && generic400.n === 1,
+          'generic 400 must not fall back: n=' + generic400.n);
+        const unknownStream = await oai400({ error: {
+          message: "Unknown parameter: 'stream'" } });
+        assert(!unknownStream.threw && unknownStream.n === 2 &&
+          unknownStream.out.text === 'plain answer',
+          'stream-parameter 400 must fall back: n=' + unknownStream.n +
+            ' ' + (unknownStream.threw && unknownStream.threw.message));
       } finally {
         fs.rmSync(dir2, { recursive: true, force: true });
       }
       return 'gemini SSE chunks, ttft ' + ttft + 'ms of ' + total +
-        'ms total; summarize streams; stream-rejecting endpoint falls back';
+        'ms total; summarize streams; stream-rejecting endpoint falls back; ' +
+        'auth-as-400 (API_KEY_INVALID / invalid_api_key) and generic 400 ' +
+        'surface after 1 call, stream-parameter 400 falls back';
     });
     await check('ai: flashcards JSON parsed + validated, quiz shape kept (mocked)', async () => {
       const payload = '```json\n' + JSON.stringify({

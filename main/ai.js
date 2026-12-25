@@ -442,7 +442,8 @@ function friendlyHttpError(settings, status, detail) {
   const label = settings.label;
   const clean = redact(detail, settings.apiKey).slice(0, 300);
   let message;
-  if (status === 400) message = label + ' rejected the request for model “' + settings.model + '” (400). The page or text may be too large, or the model/endpoint settings may not match this provider.';
+  if (status === 400 && isAuthErrorDetail(detail)) message = label + ' refused the API key for model “' + settings.model + '” (400). The key saved in Settings may be wrong, disabled, not allowed this model, or for a different provider — check Settings → AI.';
+  else if (status === 400) message = label + ' rejected the request for model “' + settings.model + '” (400). The page or text may be too large, or the model/endpoint settings may not match this provider.';
   else if (status === 401 || status === 403) message = label + ' refused the API key for model “' + settings.model + '” (' + status + '). The key saved in Settings may be wrong, disabled, not allowed this model, or for a different provider — check Settings → AI.';
   else if (status === 404) message = label + ' could not find the model “' + settings.model + '” at this endpoint (404). Pick another model or check the endpoint in Settings → AI.';
   else if (status === 429) message = label + ' rate limit reached for model “' + settings.model + '” (429) — the provider is busy or the quota for this model is used up. Wait a minute and try again.';
@@ -479,10 +480,33 @@ async function fetchJson(settings, fetchImpl, url, init, timeoutMs) {
 
 function errorDetail(data) {
   if (!data || typeof data !== 'object') return '';
-  if (data.error && typeof data.error === 'object' && data.error.message) return String(data.error.message);
-  if (typeof data.error === 'string') return data.error;
-  if (data.message) return String(data.message);
-  return '';
+  const err = data.error && typeof data.error === 'object' ? data.error : null;
+  let message = '';
+  if (err && err.message) message = String(err.message);
+  else if (typeof data.error === 'string') message = data.error;
+  else if (data.message) message = String(data.message);
+  /* Keep the machine-readable code/reason too: Gemini reports a bad
+     key as 400 INVALID_ARGUMENT with details[].reason
+     API_KEY_INVALID, and OpenAI-compatible servers report auth as
+     400 with code invalid_api_key — the message alone may not say
+     either, and the streaming fallback classifier below needs it. */
+  const codes = [];
+  const addCode = (v) => {
+    if (typeof v === 'string' && v && !message.includes(v) && !codes.includes(v)) {
+      codes.push(v);
+    }
+  };
+  if (err) {
+    addCode(err.code); addCode(err.status); addCode(err.type); addCode(err.reason);
+    if (Array.isArray(err.details)) {
+      for (const d of err.details) {
+        if (d && typeof d === 'object') { addCode(d.reason); addCode(d.code); }
+      }
+    }
+  }
+  addCode(data.code); addCode(data.type);
+  if (!message) return codes.join(' ');
+  return codes.length ? message + ' (' + codes.join(', ') + ')' : message;
 }
 
 /* ---------- streaming (Ask / Study advisor / Summarize) ----------
@@ -493,16 +517,37 @@ function errorDetail(data) {
    the bubble while the rest is still generating. The full text is
    still returned exactly like generate() always has.
    Graceful fallback: if the endpoint rejects/ignores streaming
-   BEFORE any text arrives (400/404/405/501, a non-SSE body, or an
+   BEFORE any text arrives (404/405/501, a 400 whose detail
+   implicates streaming being unsupported, a non-SSE body, or an
    empty stream — e.g. an OpenAI-compatible server without stream
    support), the error is tagged streamFallback and generate()
    retries once on the plain non-streaming path. Once text has
    streamed, a failure is reported as-is (retrying would silently
    regenerate a different answer); auth/rate-limit/server errors
-   are never retried either. */
+   are never retried either — in particular a 400 that is really
+   auth (Gemini API_KEY_INVALID, an OpenAI-compatible
+   invalid_api_key) surfaces after the one call instead of being
+   silently retried non-streaming, where it would fail again (or
+   worse, mask the real problem behind a second error). */
 function streamFallbackError(err) {
   err.streamFallback = true;
   return err;
+}
+
+/* Does a 400 detail say streaming itself is the problem (as opposed
+   to the request, the model, or the key)? Auth/api-key detail
+   always wins: that error must surface, never fall back. */
+function isAuthErrorDetail(detail) {
+  return /api[\s_-]?key|invalid_api_key|authentication|unauthori[sz]ed|invalid[\s_-]?credentials|incorrect[\s_-]?key|x-api-key|x-goog-api-key|bearer[\s_-]?token|access[\s_-]?denied/i
+    .test(String(detail || ''));
+}
+function streamUnsupportedDetail(detail) {
+  const text = String(detail || '');
+  if (isAuthErrorDetail(text)) return false;
+  const mentionsStreaming =
+    /stream(?:ing|GenerateContent)?\b|server[\s-]sent[\s-]events|\bsse\b|alt=sse/i.test(text);
+  if (!mentionsStreaming) return false;
+  return /unsupported|not[\s_-]?supported|does(?:n'?t| not) support|unknown|unrecogni[sz]ed|invalid|not[\s_-]?allowed|not[\s_-]?enabled|not[\s_-]?available|unavailable|not[\s_-]?implemented|disabled|unexpected|no[\s_-]?such|can(?:not|'t) stream/i.test(text);
 }
 
 /* POST and return the raw response for SSE reading. The abort
@@ -614,13 +659,21 @@ async function streamRequest(settings, opts, fetchImpl, spec) {
   const { res } = stream;
   if (!res.ok) {
     stream.disarm();
+    const detail = errorDetail(await streamErrorData(res));
     const err = friendlyHttpError({ ...settings, model: spec.model || settings.model },
-      res.status, errorDetail(await streamErrorData(res)));
+      res.status, detail);
     // The endpoint may simply not do streaming; let generate()
-    // retry non-streaming. 401/403/429/5xx would fail the same
-    // way there, so they are reported directly (Gemini's model
-    // chain handles its own 403/429/404 before this point).
-    if ([400, 404, 405, 501].includes(res.status)) throw streamFallbackError(err);
+    // retry non-streaming. 404/405/501 say that by themselves, but
+    // a 400 only falls back when its detail implicates streaming
+    // being unsupported — a 400 that is really auth (Gemini
+    // API_KEY_INVALID, OpenAI-compatible invalid_api_key) or any
+    // other bad request would fail the same way non-streaming, so
+    // it surfaces after this one call. 401/403/429/5xx likewise
+    // (Gemini's model chain handles its own 403/429/404 first).
+    if ([404, 405, 501].includes(res.status) ||
+        (res.status === 400 && streamUnsupportedDetail(detail))) {
+      throw streamFallbackError(err);
+    }
     throw err;
   }
   const contentType = res.headers && typeof res.headers.get === 'function'
