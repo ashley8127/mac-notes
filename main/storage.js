@@ -832,6 +832,8 @@ function sanitizeMusic(raw) {
         title: typeof s.title === 'string' ? s.title.trim().slice(0, 200) : '',
         url,
         duration,
+        // YouTube channel for tracks saved from search (display only).
+        channel: typeof s.channel === 'string' ? s.channel.trim().slice(0, 200) : '',
       });
     }
   }

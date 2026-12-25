@@ -170,11 +170,28 @@
       <span id="music-volume-label" class="music-time">80%</span>
     </div>
     <p id="music-status" class="music-status hidden" role="status"></p>
+    <h3 class="music-list-head">Search &amp; stream</h3>
+    <div class="music-search">
+      <input id="music-search-input" type="text"
+        placeholder="Type a song name or paste a link…"
+        aria-label="Song name or link" autocomplete="off">
+      <button id="music-search-btn" class="pill-btn solid">Search</button>
+    </div>
+    <p class="muted small music-search-hint">Streams instantly from YouTube — no download.
+      Play starts a song now, + Queue lines it up next.</p>
+    <div id="music-search-results" class="music-list music-results hidden"></div>
+    <div class="music-queue-head-row">
+      <h3 class="music-list-head" id="music-queue-head">Queue</h3>
+      <button id="music-queue-clear" class="pill-btn" title="Clear the queue (the current song keeps playing)">Clear queue</button>
+    </div>
+    <p id="music-queue-empty" class="muted small">Nothing queued yet — search a song and tap + Queue.</p>
+    <div id="music-queue" class="music-list music-queue"></div>
     <h3 class="music-list-head">Your music</h3>
     <div id="music-empty" class="music-empty hidden">
       <b>Add a music link</b>
-      <p class="muted small">Paste a YouTube link or a direct audio URL below,
-        or import audio files you already have. Either way it then plays offline.</p>
+      <p class="muted small">Search a song above to stream it, paste a YouTube link
+        or a direct audio URL below to download it for offline play,
+        or import audio files you already have.</p>
     </div>
     <div id="music-list" class="music-list"></div>
     <div id="music-drop" class="music-drop">
@@ -188,11 +205,10 @@
       <input id="music-add-url" type="url" placeholder="Paste a YouTube or direct audio link…" aria-label="Source URL">
       <button id="music-add-btn" class="pill-btn solid">＋ Add &amp; download</button>
     </div>
-    <p class="muted small">Paste a YouTube link or a direct audio URL and CozyInk
-      downloads it to this computer, or import audio files you already have — either
-      way it plays fully offline after that. Removing a track deletes only the
+    <p class="muted small">Streaming needs the internet; downloaded and imported
+      tracks play fully offline. Removing a track deletes only the
       copy inside CozyInk, never your original file. Music keeps playing while you write — use
-      the mini player at the bottom of the screen to pause or stop it.</p>
+      the mini player at the bottom of the screen to pause, skip or stop it.</p>
   </section>
 
   <section class="card zone-panel zone-coffee hidden" id="zone-coffee" aria-label="Study stats and timer panel">

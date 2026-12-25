@@ -1,10 +1,14 @@
 // CozyInk — user music links (main process).
 //
 // The player no longer ships a bundled soundtrack or a music pack.
-// The owner pastes a link (a YouTube video or a direct audio URL);
-// the app downloads the audio once into <userData>/music-user/ and
-// plays that local file fully offline after that. Removing a track
-// in the player deletes its downloaded file.
+// Discord-bot style: the owner types a song name (searched on
+// YouTube via yt-dlp ytsearch) or pastes a link, and the audio
+// streams straight away — yt-dlp resolves the direct bestaudio
+// URL (-g) and the renderer plays it, nothing is downloaded.
+// Downloading for offline play is still offered: the audio is
+// saved once into <userData>/music-user/ and plays from that
+// local file after that. Removing a track in the player deletes
+// its downloaded file.
 //
 // YouTube: audio-only is downloaded with the yt-dlp bundled in
 // the app (Contents/Resources/bin/yt-dlp, fetched pinned +
@@ -400,7 +404,7 @@ function parseYtDlpProgressLine(line) {
 // JSON-encoded value (%(field)j), so titles with quotes or
 // newlines survive intact. Returns { key, value } or null.
 function parseYtDlpMetaLine(line) {
-  const m = /^MACNOTES_(TITLE|DURATION|FILE)\s+(.+)$/.exec(String(line || '').trim());
+  const m = /^MACNOTES_(TITLE|DURATION|FILE|CHANNEL)\s+(.+)$/.exec(String(line || '').trim());
   if (!m) return null;
   try {
     return { key: m[1].toLowerCase(), value: JSON.parse(m[2]) };
@@ -408,27 +412,34 @@ function parseYtDlpMetaLine(line) {
 }
 
 // yt-dlp stderr is never shown raw: map the failures the owner can
-// act on to one plain sentence each.
-function friendlyYtDlpError(stderr) {
+// act on to one plain sentence each. `action` is 'download'
+// (default), 'search' or 'stream' so the wording matches what the
+// owner was doing.
+function friendlyYtDlpError(stderr, action) {
   const text = String(stderr || '');
+  const verb = action === 'search' ? 'search YouTube'
+    : action === 'stream' ? 'stream that video' : 'download that video';
   if (/private video|unavailable|removed by the uploader|no longer available|does not exist/i.test(text)) {
-    return 'That YouTube video is private or no longer available, so it cannot be downloaded.';
+    return action === 'search'
+      ? 'YouTube search came back empty. Try another song name.'
+      : 'That YouTube video is private or no longer available, so it cannot be ' +
+        (action === 'stream' ? 'streamed.' : 'downloaded.');
   }
   if (/sign in to confirm|not a bot|age.restrict|confirm your age/i.test(text)) {
-    return 'YouTube is asking for a sign-in check on that video right now. ' +
-      'Wait a few minutes and tap the track to try again.';
+    return 'YouTube is asking for a sign-in check right now. ' +
+      'Wait a few minutes and try again.';
   }
   if (/max-filesize|larger than/i.test(text)) {
     return 'That audio file is larger than 600 MB, so it was not downloaded.';
   }
   if (/urlopen error|timed out|timeout|network|connection|temporary failure|name or service not known|getaddrinfo/i.test(text)) {
-    return 'The download could not reach YouTube. Check the connection and tap the track to try again.';
+    return 'CozyInk could not reach YouTube. Check the connection and try again.';
   }
   if (/unsupported url|not a valid url/i.test(text)) {
-    return 'That link is not a YouTube video CozyInk can download. Paste a link to a single video.';
+    return 'That link is not a YouTube video CozyInk can play. Paste a link to a single video.';
   }
-  return 'YouTube would not let CozyInk download that video. ' +
-    'Check the link, or tap the track to try again in a few minutes.';
+  return 'YouTube would not let CozyInk ' + verb + '. ' +
+    'Check the link, or try again in a few minutes.';
 }
 
 async function downloadWithYtDlp(userDataDir, id, url, opts) {
@@ -526,6 +537,279 @@ async function downloadWithYtDlp(userDataDir, id, url, opts) {
   };
 }
 
+
+/* ---------------- Search + streaming via yt-dlp ----------------
+   Discord-bot style playback: a typed song name is searched with
+   yt-dlp's ytsearch (flat playlist JSON, no download), and playing
+   a result resolves the direct bestaudio stream URL with
+   `yt-dlp -g` for the renderer's <audio> element. Stream URLs are
+   signed and expire (the googlevideo `expire` parameter, usually
+   ~6 hours); they are cached until shortly before expiry and the
+   renderer asks for a fresh one (refresh: true) when playback
+   errors or the cached URL has expired. Nothing is written to
+   disk for streaming — downloading stays the explicit offline
+   option above. */
+
+const SEARCH_LIMIT_DEFAULT = 8;
+const SEARCH_LIMIT_MAX = 10;
+const STREAM_CACHE_MARGIN_MS = 5 * 60 * 1000;
+
+function clampSearchLimit(limit) {
+  const n = Math.floor(Number(limit));
+  if (!Number.isFinite(n) || n < 1) return SEARCH_LIMIT_DEFAULT;
+  return Math.min(SEARCH_LIMIT_MAX, n);
+}
+
+function ytDlpSearchArgs(query, limit) {
+  return [
+    '--no-playlist',
+    '--no-warnings',
+    '--flat-playlist',
+    '--dump-json',
+    '--', 'ytsearch' + clampSearchLimit(limit) + ':' + String(query || ''),
+  ];
+}
+
+// Metadata for one pasted YouTube link (title/duration/channel),
+// without downloading or resolving formats beyond the page itself.
+function ytDlpMetaArgs(url) {
+  return [
+    '--no-playlist',
+    '--no-warnings',
+    '--skip-download',
+    '--print', 'MACNOTES_TITLE %(title)j',
+    '--print', 'MACNOTES_DURATION %(duration)j',
+    '--print', 'MACNOTES_CHANNEL %(channel)j',
+    '--', url,
+  ];
+}
+
+// The stream resolver: -g prints the direct bestaudio URL only.
+function ytDlpStreamArgs(url) {
+  return [
+    '--no-playlist',
+    '--no-warnings',
+    '-f', 'bestaudio',
+    '-g',
+    '--', url,
+  ];
+}
+
+// One ytsearch JSON entry -> the track shape the player queues.
+// Entries without a usable video id are dropped, never guessed.
+function searchResultFromEntry(entry) {
+  if (!entry || typeof entry !== 'object') return null;
+  const videoId = typeof entry.id === 'string' ? entry.id : '';
+  if (!/^[A-Za-z0-9_-]{6,20}$/.test(videoId)) return null;
+  const duration = typeof entry.duration === 'number' &&
+    Number.isFinite(entry.duration) && entry.duration > 0
+    ? Math.round(entry.duration) : null;
+  const channel = typeof entry.channel === 'string' && entry.channel.trim()
+    ? entry.channel.trim().slice(0, 200)
+    : (typeof entry.uploader === 'string' ? entry.uploader.trim().slice(0, 200) : '');
+  return {
+    id: 'yt-' + videoId,
+    videoId,
+    title: typeof entry.title === 'string' && entry.title.trim()
+      ? entry.title.trim().slice(0, 300) : 'YouTube video',
+    duration,
+    channel,
+    url: 'https://www.youtube.com/watch?v=' + videoId,
+    live: entry.live_status === 'is_live' || entry.is_live === true,
+  };
+}
+
+// --dump-json prints one JSON object per line; junk lines and
+// duplicate videos are skipped, order (relevance) is kept.
+function parseYtDlpSearchOutput(text, limit) {
+  const results = [];
+  const seen = new Set();
+  for (const line of String(text || '').split('\n')) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    let entry = null;
+    try { entry = JSON.parse(trimmed); } catch (e) { continue; }
+    const result = searchResultFromEntry(entry);
+    if (!result || seen.has(result.videoId)) continue;
+    seen.add(result.videoId);
+    results.push(result);
+    if (results.length >= clampSearchLimit(limit)) break;
+  }
+  return results;
+}
+
+// -g prints the stream URL on its own line (first https line wins).
+function parseStreamUrlOutput(text) {
+  for (const line of String(text || '').split('\n')) {
+    const trimmed = line.trim();
+    if (/^https:\/\//i.test(trimmed)) return trimmed;
+  }
+  return null;
+}
+
+// Signed googlevideo URLs carry ?expire=<epoch seconds> (HLS
+// manifests carry /expire/<epoch>/ in the path instead).
+function streamExpiry(streamUrl) {
+  try {
+    const parsed = new URL(streamUrl);
+    let expire = Number(parsed.searchParams.get('expire'));
+    if (!expire) {
+      const m = /\/expire\/(\d+)\//.exec(parsed.pathname);
+      expire = m ? Number(m[1]) : 0;
+    }
+    return Number.isFinite(expire) && expire > 0 ? expire * 1000 : null;
+  } catch (e) { return null; }
+}
+
+// Live videos only offer HLS (m3u8) audio, which Chromium's
+// <audio> element cannot play and no ffmpeg is bundled to
+// transcode it — say so plainly instead of failing in the player.
+function isHlsStreamUrl(streamUrl) {
+  try {
+    const parsed = new URL(streamUrl);
+    return /\.m3u8($|\?)/i.test(parsed.pathname) ||
+      parsed.pathname.includes('/hls_playlist/');
+  } catch (e) { return false; }
+}
+
+// Run yt-dlp to completion collecting stdout (search/meta/stream
+// are all small outputs). Injectable spawn for the harness.
+function runYtDlp(args, opts, action) {
+  const o = opts || {};
+  const spawnImpl = o.spawnImpl || spawn;
+  const bin = resolveYtDlpPath(o);
+  if (!bin) {
+    throw new Error('The built-in YouTube player is missing from this ' +
+      'copy of CozyInk. Reinstalling the app will bring it back.');
+  }
+  const timeoutMs = o.timeoutMs || 45 * 1000;
+  return new Promise((resolve, reject) => {
+    let child;
+    try {
+      child = spawnImpl(bin, args, { env: process.env, stdio: ['ignore', 'pipe', 'pipe'] });
+    } catch (err) {
+      reject(new Error(friendlyYtDlpError(err && err.message, action)));
+      return;
+    }
+    let stdout = '';
+    let stderr = '';
+    let settled = false;
+    const timer = setTimeout(() => {
+      try { child.kill('SIGTERM'); } catch (e) { /* already gone */ }
+      finish(new Error('YouTube took too long to answer. Check the connection and try again.'));
+    }, timeoutMs);
+    function finish(err, value) {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (err) reject(err); else resolve(value);
+    }
+    if (child.stdout) {
+      child.stdout.setEncoding('utf8');
+      child.stdout.on('data', (chunk) => {
+        stdout += chunk;
+        if (stdout.length > 4 * 1024 * 1024) {
+          try { child.kill('SIGTERM'); } catch (e) { /* noop */ }
+          finish(new Error(friendlyYtDlpError('', action)));
+        }
+      });
+    }
+    if (child.stderr) {
+      child.stderr.setEncoding('utf8');
+      child.stderr.on('data', (chunk) => { stderr = (stderr + chunk).slice(-8192); });
+    }
+    child.on('error', (err) => finish(new Error(friendlyYtDlpError(
+      String(stderr || (err && err.message) || ''), action))));
+    child.on('close', (code) => {
+      if (code === 0) finish(null, stdout);
+      else finish(new Error(friendlyYtDlpError(stderr, action)));
+    });
+  });
+}
+
+// Search YouTube by song name, or describe one pasted YouTube
+// link. Returns track results (possibly empty for no matches);
+// direct audio links are the renderer's job and are rejected here.
+async function searchYouTube(input, opts) {
+  const raw = typeof input === 'string' ? input
+    : String((input && input.query) || '');
+  const query = raw.trim().slice(0, 300);
+  const limit = clampSearchLimit(input && typeof input === 'object' ? input.limit : null);
+  if (!query) throw new Error('Type a song name or paste a link first.');
+  if (/^https?:\/\//i.test(query)) {
+    const videoId = youtubeVideoId(query);
+    if (isYoutubeUrl(query) && !videoId) {
+      throw new Error('Paste a link to a single YouTube video (a playlist link cannot be played).');
+    }
+    if (!videoId) {
+      throw new Error('That link is not a YouTube video. Paste a YouTube link, a direct audio URL, or type a song name.');
+    }
+    const out = await runYtDlp(ytDlpMetaArgs(query), opts, 'stream');
+    const meta = { title: '', duration: null, channel: '' };
+    for (const line of String(out || '').split('\n')) {
+      const parsed = parseYtDlpMetaLine(line);
+      if (parsed && parsed.key in meta) meta[parsed.key] = parsed.value;
+    }
+    return [searchResultFromEntry({
+      id: videoId,
+      title: typeof meta.title === 'string' ? meta.title : '',
+      duration: typeof meta.duration === 'number' ? meta.duration : null,
+      channel: typeof meta.channel === 'string' ? meta.channel : '',
+    })];
+  }
+  const out = await runYtDlp(ytDlpSearchArgs(query, limit), opts, 'search');
+  return parseYtDlpSearchOutput(out, limit);
+}
+
+const streamCache = new Map(); // videoId -> { streamUrl, expiresAt, resolvedAt }
+
+function clearStreamCache() { streamCache.clear(); }
+
+// Resolve the direct audio stream URL for one track. YouTube goes
+// through yt-dlp -g bestaudio (cached until near expiry unless
+// refresh is set); a direct audio URL streams as itself.
+async function resolveStreamUrl(input, opts) {
+  const o = opts || {};
+  const url = String((input && input.url) || '').trim();
+  let parsed;
+  try { parsed = new URL(url); } catch (e) {
+    throw new Error('That does not look like a valid URL.');
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('Music links need an http(s) URL.');
+  }
+  const videoId = youtubeVideoId(url);
+  if (isYoutubeUrl(url) && !videoId) {
+    throw new Error('Paste a link to a single YouTube video (a playlist link cannot be played).');
+  }
+  if (!videoId) {
+    return { streamUrl: url, expiresAt: null, videoId: null, direct: true, cached: false };
+  }
+  const refresh = !!(input && input.refresh) || !!o.refresh;
+  const now = typeof o.now === 'number' ? o.now : Date.now();
+  if (!refresh) {
+    const hit = streamCache.get(videoId);
+    if (hit) {
+      const freshUntil = hit.expiresAt
+        ? hit.expiresAt - STREAM_CACHE_MARGIN_MS
+        : hit.resolvedAt + 60 * 60 * 1000;
+      if (now < freshUntil) return { ...hit, videoId, direct: false, cached: true };
+      streamCache.delete(videoId);
+    }
+  }
+  const out = await runYtDlp(ytDlpStreamArgs(url), o, 'stream');
+  const streamUrl = parseStreamUrlOutput(out);
+  if (!streamUrl) {
+    throw new Error('YouTube did not give CozyInk a stream for that video. Try again in a few minutes.');
+  }
+  if (isHlsStreamUrl(streamUrl)) {
+    throw new Error('That is a live stream, which CozyInk cannot stream yet. Pick a regular video instead.');
+  }
+  const entry = { streamUrl, expiresAt: streamExpiry(streamUrl), resolvedAt: now };
+  streamCache.set(videoId, entry);
+  return { ...entry, videoId, direct: false, cached: false };
+}
+
 // Download one pasted link. Returns { id, title, duration, file,
 // size, url } — url is the local file:// URL the player plays.
 async function downloadTrack(userDataDir, input, opts) {
@@ -598,6 +882,19 @@ module.exports = {
   friendlyYtDlpError,
   downloadWithYtDlp,
   downloadTrack,
+  clampSearchLimit,
+  ytDlpSearchArgs,
+  ytDlpMetaArgs,
+  ytDlpStreamArgs,
+  searchResultFromEntry,
+  parseYtDlpSearchOutput,
+  parseStreamUrlOutput,
+  streamExpiry,
+  isHlsStreamUrl,
+  runYtDlp,
+  searchYouTube,
+  resolveStreamUrl,
+  clearStreamCache,
   IMPORT_EXTS,
   titleFromFilename,
   importFiles,
