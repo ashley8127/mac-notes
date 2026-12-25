@@ -1205,18 +1205,35 @@ function a4Checks() {
   });
 
   check('a4: PNG export composites 794 wide, A4 normal / true ratio PDF', () => {
-    const fn = appSrc.match(/async function compositePageCanvas\(page, opts\) \{([\s\S]*?)\n  \}/);
-    assert(fn, 'compositePageCanvas not found in app.js');
+    const fn = appSrc.match(/async function compositePageLayers\(page, opts\) \{([\s\S]*?)\n  \}/);
+    assert(fn, 'compositePageLayers not found in app.js');
     assert(/const k = opts\.scale \|\| 1;/.test(fn[1]) &&
-      /out\.width = PAGE_W \* k; out\.height = pageH \* k;/.test(fn[1]) &&
+      /bottom\.width = Math\.round\(PAGE_W \* k\); bottom\.height = Math\.round\(pageH \* k\);/.test(fn[1]) &&
       /heightForPdfSize\(psize\.width, psize\.height\)/.test(fn[1]),
-      'composite canvas is not PAGE_W x pageH (PDF ratio) at scale 1');
+      'composite layers are not PAGE_W x pageH (PDF ratio) at scale 1');
     assert(/compositePageCanvas\(page, 2\)/.test(appSrc),
       'presentation mode does not composite at 2x');
-    assert(/exportCurrentPagePng[\s\S]*?resolveExportProfileName[\s\S]*?compositePageCanvas\(currentPage\(\),\s*\{ footer: true, footerName \}\)/.test(appSrc),
-      'exportCurrentPagePng does not export the composite canvas (with profile footer)');
+    assert(/exportCurrentPagePng[\s\S]*?resolveExportProfileName[\s\S]*?exportPagePngCanvas\(currentPage\(\),\s*\{ footer: true, footerName \}\)/.test(appSrc),
+      'exportCurrentPagePng does not export the PNG canvas (with profile footer)');
+    // 1.5: only inserted images gain resolution in PNG export — the
+    // base layers are nearest-neighbour enlarged, never re-rendered.
+    assert(/function exportImageScale\(images, pageH\)/.test(appSrc) &&
+      /ctx\.imageSmoothingEnabled = false;/.test(appSrc) &&
+      /naturalWidth \/ it\.w/.test(appSrc),
+      'PNG export does not keep inserted images at native resolution');
     // 794x1123 px at 96dpi = 210.0x297.0mm; ratio checked in check 1 above.
-    return 'PNG 794 wide; normal pages 794x1123, PDF pages keep ratio';
+    return 'PNG base 794 wide (images native-res); normal pages 794x1123, PDF pages keep ratio';
+  });
+
+  check('thumbs: overview paints images/stickers/text/code/ink (1.5)', () => {
+    assert(/function paintPageThumb\(cv, page, big, fontsReady\)/.test(appSrc) &&
+      /renderStrokesTo\(ctx, page\.strokes \|\| \[\], 1\);[\s\S]*?for \(const img of page\.images \|\| \[\]\)/.test(appSrc) &&
+      /drawStickerTo\(ctx, st, im\)/.test(appSrc) &&
+      /drawTextsAndCodeTo\(ctx, page\);/.test(appSrc),
+      'thumbnail does not paint ink + images + stickers + text/code');
+    assert(/thumbImageFor\(img, repaint\)/.test(appSrc),
+      'thumbnail images do not repaint in layer order once loaded');
+    return 'thumbnail layer order paper/ink/images/stickers/text/code';
   });
 
   check('a4: PDF export A4 sheets, images keep page ratio (no stretch)', () => {
@@ -1225,8 +1242,9 @@ function a4Checks() {
     assert(/pageSize:\s*'A4'/.test(m[1]), "printToPDF pageSize is not 'A4': " + m[1].trim());
     assert(/marginType:\s*'none'/.test(m[1]),
       'printToPDF margins not none — default margins clip the full-bleed A4 image');
-    assert(/const mmH = Math\.min\(297, 210 \* img\.h \/ img\.w\);/.test(appSrc) &&
-      /const mmW = mmH \* img\.w \/ img\.h;/.test(appSrc),
+    assert(/const mmH = Math\.min\(297, 210 \* sheet\.pageH \/ PAGE_W\);/.test(appSrc) &&
+      /const mmW = mmH \* PAGE_W \/ sheet\.pageH;/.test(appSrc) &&
+      /layerImg\(it\.src,/.test(appSrc),
       'PDF export images must fit the A4 sheet in mm keeping their ratio ' +
       '(px sizing let print layout crop the footer / clip pages)');
     const css = readRepo('renderer/styles.css');
@@ -5058,9 +5076,9 @@ function profileChecks() {
       'export footer text missing');
     assert(!appJs.includes('created by you'),
       'placeholder "created by you" must never be presented as the signature');
-    assert(/exportNotebookPdf[\s\S]*?resolveExportProfileName[\s\S]*?compositePageCanvas\(pages\[i\],\s*\{ footer: true, footerName \}\)/.test(appJs),
+    assert(/exportNotebookPdf[\s\S]*?resolveExportProfileName[\s\S]*?compositePageLayers\(pages\[i\],\s*\{ footer: true, footerName, scale: 1 \}\)/.test(appJs),
       'PDF export does not request the footer (fresh profile name) on every page');
-    assert(/if \(opts && opts\.footer\) drawExportFooter\(ctx, opts\.footerName, pageH\);/.test(appJs),
+    assert(/if \(opts\.footer\) drawExportFooter\(tctx, opts\.footerName, pageH\);/.test(appJs),
       'footer is not opt-in per composite (AI recognition would get it too)');
     assert(appJs.includes('async function resolveExportProfileName') &&
       appJs.includes('Store.getSettings()'),
