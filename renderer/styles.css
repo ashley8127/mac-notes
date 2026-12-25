@@ -1000,27 +1000,36 @@ html[data-theme="dark"] .pin-draw-tools .pill-btn.active{color:#2A1830}
 .ai-banner-ok{color:var(--accent-strong);font-weight:700}
 .ai-banner-warn{color:var(--danger);font-weight:700}
 .ai-banner-model{font-size:15px;border:1.5px solid var(--border)}
-/* Equal-width tab bar: the four tools always line up in one row and
-   fill the dialog width; the selected tab is the solid one and the
-   highlight moves with the click (before, Recognize was permanently
-   solid and the other tools looked unselectable). */
-.ai-tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:0 0 14px}
-.ai-tab{border:1.5px solid var(--border);background:var(--card);color:var(--text);border-radius:999px;
-  min-height:38px;padding:7px 10px;font-size:13px;font-weight:700;line-height:1.25;
+/* ONE tool row: the six tools in a 3x2 grid of equal pills filling
+   the dialog width; the picked tool is the solid gradient one and
+   the highlight moves with the click. */
+.ai-tools{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:0 0 14px}
+.ai-tool{border:1.5px solid var(--border);background:var(--card);color:var(--text);border-radius:999px;
+  min-height:44px;padding:9px 12px;font-size:14px;font-weight:700;line-height:1.25;
   display:flex;align-items:center;justify-content:center;text-align:center;
   box-shadow:var(--shadow-sm);transition:.15s;min-width:0;overflow-wrap:anywhere}
-.ai-tab:hover{border-color:var(--accent)}
-.ai-tab.selected{background:linear-gradient(135deg,var(--card-pink2),var(--accent));color:#fff;
+.ai-tool:hover{border-color:var(--accent)}
+.ai-tool.selected{background:linear-gradient(135deg,var(--card-pink2),var(--accent));color:#fff;
   border-color:rgba(198,93,123,.5);border-color:color-mix(in srgb,var(--accent) 55%,transparent)}
-html[data-theme="dark"] .ai-tab.selected{color:#2A1830}
-.ai-panel-desc{color:var(--muted);line-height:1.55;margin:0 0 12px;overflow-wrap:anywhere}
-/* Rows inside a panel share the banner/tab-bar left edge (the modal
-   body's generic .row-gap padding would inset them by 2px). */
-.ai-panel .row-gap{padding-left:0;padding-right:0}
+html[data-theme="dark"] .ai-tool.selected{color:#2A1830}
+.ai-tool:disabled{opacity:.45;cursor:default}
+/* The one scope row: This page / Whole notebook / Page range + From-to */
+.ai-scope{align-items:center;padding-left:0;padding-right:0;margin:0}
 .ai-scope-label{flex:0 0 auto}
-.ai-scope .choice{min-height:34px;display:inline-flex;align-items:center}
+.ai-scope .choice{min-height:38px;display:inline-flex;align-items:center;border-radius:999px;padding:7px 16px}
+.ai-range-word{color:var(--muted);flex:0 0 auto}
+.ai-range-input{width:58px;flex:0 0 auto;text-align:center;border-radius:12px;min-height:38px;padding:7px 6px}
+.ai-range-input.active{border-color:var(--accent)}
+.ai-scope-hint{margin:7px 0 0;min-height:15px;line-height:1.4}
 .ai-actions{margin:4px 0 12px}
-@media(max-width:640px){.ai-tabs{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:640px){.ai-tools{grid-template-columns:repeat(2,minmax(0,1fr))}}
+/* The one bottom area: chat log for Ask / Study advisor, result for
+   the other tools, under a dashed divider. */
+.ai-divider{border-top:1.5px dashed var(--border);margin:14px 0}
+.ai-bottom{border:1.5px solid var(--border);border-radius:16px;background:var(--input);
+  padding:16px;min-height:190px}
+.ai-bottom>p,.ai-tool-result>p{margin:0;line-height:1.55}
+.ai-bottom .ai-chat-log{margin-right:0;padding:2px 2px 4px 0;max-height:38vh}
 .ai-actions .muted{align-self:center;line-height:1.3}
 .ai-actions .pill-btn:disabled,.ai-actions .choice:disabled{opacity:.45;cursor:default;transform:none}
 .ai-result{border-top:1.5px dashed var(--border);padding-top:14px;min-height:96px}
@@ -1072,8 +1081,11 @@ html[data-theme="dark"] .ai-bubble.user{color:#2A1830}
 .ai-bubble.model{align-self:flex-start;background:var(--accent-soft);border-bottom-left-radius:6px;white-space:normal}
 .ai-bubble.model .ai-para:last-child,.ai-bubble.model .ai-list:last-child{margin-bottom:0}
 .ai-thinking{display:flex;align-items:center;color:var(--muted);font-weight:700}
-.ai-chat-form{display:flex;gap:8px;align-items:center}
-.ai-chat-input{flex:1 1 auto;min-width:0}
+.ai-chat-form{display:flex;gap:10px;align-items:center;margin-top:12px}
+.ai-chat-input{flex:1 1 auto;min-width:0;border-radius:999px;min-height:44px;padding:10px 18px}
+.ai-chat-input:disabled{opacity:.55}
+.ai-send{min-width:92px;min-height:44px}
+.ai-send:disabled{opacity:.45;cursor:default;transform:none}
 /* study advisor */
 .ai-advisor-context{line-height:1.5;margin:0 0 10px;overflow-wrap:anywhere}
 .ai-suggestions{margin-bottom:10px}

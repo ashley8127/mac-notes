@@ -23,9 +23,11 @@
  'use strict';
 
   var deps = null; // injected by app.js: el/openModal/closeModal/toast/...
-  var scope = 'notebook'; // 'page' | 'notebook' (summary + flashcards)
+  var scope = 'notebook'; // 'page' | 'notebook' | 'range'
+  var rangeFrom = null; // 1-based page range, set when the panel opens
+  var rangeTo = null;
   var busy = false;
-  var panelCtx = null; // open dialog: selectTab/resultOf/isConfigured
+  var panelCtx = null; // open dialog: selectTool/resultOf/isConfigured
   var chatByNotebook = {}; // nbId -> [{role:'user'|'model', text}]
   var advisorByNotebook = {}; // nbId -> [{role:'user'|'model', text}]
 
@@ -68,9 +70,55 @@
     });
     return chunks.join('\n\n');
   }
+  /* Clamp the stored 1-based range to the notebook (and un-swap it),
+     so a range picked on a longer notebook never reads past the end
+     of a shorter one. Returns [from, to] 1-based, inclusive. */
+  function normalizedRange(nb) {
+    var count = nb && Array.isArray(nb.pages) ? nb.pages.length : 0;
+    var from = Math.floor(Number(rangeFrom));
+    var to = Math.floor(Number(rangeTo));
+    if (!isFinite(from) || from < 1) from = 1;
+    if (!isFinite(to) || to < 1) to = count || 1;
+    if (count) { from = Math.min(from, count); to = Math.min(to, count); }
+    if (to < from) { var tmp = from; from = to; to = tmp; }
+    return [from, to];
+  }
+  function collectRangeText(nb) {
+    if (!nb || !Array.isArray(nb.pages)) return '';
+    var range = normalizedRange(nb);
+    var chunks = [];
+    for (var i = range[0] - 1; i <= range[1] - 1 && i < nb.pages.length; i++) {
+      var text = collectPageText(nb.pages[i]);
+      if (text) chunks.push('## Page ' + (i + 1) + '\n' + text);
+    }
+    return chunks.join('\n\n');
+  }
+  /* Summarize / Flashcards / Mind map honour all three scopes.
+     Ask / Study advisor chat about the whole notebook, or about the
+     picked page range when one is selected ('This page' is too
+     narrow for a chat, so it also means the whole notebook there).
+     Recognize always works on the current page. */
   function collectScopeText(nb, pageIdx) {
     if (scope === 'page') return collectPageText(nb.pages[pageIdx]);
+    if (scope === 'range') return collectRangeText(nb);
     return collectNotebookText(nb);
+  }
+  function collectChatText(nb) {
+    if (scope === 'range') return collectRangeText(nb);
+    return collectNotebookText(nb);
+  }
+  function scopeLabel(nb) {
+    if (scope === 'page') return 'this page';
+    if (scope === 'range') {
+      var range = normalizedRange(nb);
+      return range[0] === range[1]
+        ? 'page ' + range[0]
+        : 'pages ' + range[0] + '\u2013' + range[1];
+    }
+    return 'the whole notebook';
+  }
+  function chatScopeLabel(nb) {
+    return scope === 'range' ? scopeLabel(nb) : 'this notebook';
   }
 
   /* ---------------- saved flashcard sets + folders ----------------
@@ -820,27 +868,27 @@
     (actionBtns || []).forEach(function (b) { b.disabled = on; });
   }
 
-  /* No text yet: explain inside THIS tab (the tab stays selected —
-     bouncing the owner back to a "recognize first" prompt in place of
-     every other tool is what made the dialog feel stuck on
-     Recognize). The button switches to the Recognize tab, runs it
-     there, and offers a Continue back to the original tool. */
-  function showNoText(result, actionBtns, retry, fromTab) {
+  /* No text in the picked scope yet: explain in the bottom area
+     (the picked tool stays selected — bouncing the owner back to a
+     "recognize first" prompt in place of every other tool is what
+     made the old dialog feel stuck on Recognize). The button
+     switches to Recognize, runs it there, and offers a Continue
+     back to the original tool. */
+  function showNoText(result, actionBtns, retry, fromTool) {
     result.innerHTML = '';
     var box = el('div', 'ai-empty');
     box.appendChild(el('p', null,
-     'There is no text to work with yet — this ' +
-      (scope === 'page' ? 'page' : 'notebook') +
-     ' is handwriting so far. Recognize the current page first, then I can use it.'));
-    var btn = el('button', 'pill-btn solid', ' Recognize this page first');
+     'There is no text to work with yet in ' + scopeLabel(notebook()) +
+     ' — it is handwriting so far. Recognize the current page first, then I can use it.'));
+    var btn = el('button', 'pill-btn solid', 'Recognize this page first');
     btn.onclick = async function () {
       if (!panelCtx) return;
-      panelCtx.selectTab('recognize');
+      panelCtx.selectTool('recognize');
       var text = await runRecognize(panelCtx.resultOf('recognize'), actionBtns);
       if (text && retry) {
-        var cont = el('button', 'pill-btn solid', 'Continue →');
+        var cont = el('button', 'pill-btn solid', 'Continue \u2192');
         cont.onclick = function () {
-          if (fromTab) panelCtx.selectTab(fromTab);
+          if (fromTool) panelCtx.selectTool(fromTool);
           retry();
         };
         panelCtx.resultOf('recognize').appendChild(cont);
@@ -908,13 +956,13 @@
     deps.syncCurrentPage();
     var text = collectScopeText(nb, deps.getPageIndex());
     if (!text) { showNoText(result, actionBtns, function () { runSummarize(result, actionBtns); }, 'summarize'); return; }
+    var label = scopeLabel(nb);
     setBusy(true, actionBtns);
-    showLoading(result, 'Summarizing your ' + scope + '…');
+    showLoading(result, 'Summarizing ' + label + '\u2026');
     try {
       var out = await callAi('summarize', { scope: scope, title: notebookTitle(nb), text: text });
       result.innerHTML = '';
-      result.appendChild(el('h4', 'ai-heading',
-       ' Summary — ' + (scope === 'page' ? 'this page' : 'whole notebook')));
+      result.appendChild(el('h4', 'ai-heading', 'Summary \u2014 ' + label));
       var body = el('div', 'ai-rich');
       renderRichText(body, out.text);
       result.appendChild(body);
@@ -930,29 +978,54 @@
     }
   }
 
-  /* ---------------- b2. Q&A chat ---------------- */
-  function runChat(result, actionBtns) {
-    var nb = notebook(); if (!nb) return;
+  /* The panel owns ONE chat input + Send button under the bottom
+     area (see openPanel); Ask and Study advisor register their send
+     handler for it. Without panel chrome (standalone call) the chat
+     builds its own input row inside the result instead. */
+  function chatChrome(result, toolId, chat, placeholder) {
+    if (chat && chat.input && chat.sendBtn) {
+      return { input: chat.input, sendBtn: chat.sendBtn,
+        register: function (send) { chat.register(toolId, send); } };
+    }
+    var formRow = el('div', 'ai-chat-form');
+    var input = el('input', 'ai-chat-input');
+    input.type = 'text';
+    input.placeholder = placeholder;
+    var sendBtn = el('button', 'pill-btn solid', 'Send');
+    formRow.append(input, sendBtn);
+    result.appendChild(formRow);
+    return { input: input, sendBtn: sendBtn,
+      register: function (send) {
+        sendBtn.onclick = function () { send(); };
+        input.addEventListener('keydown', function (e) {
+          if (e.key === 'Enter') send();
+        });
+      } };
+  }
+
+  /* ---------------- b2. Q&A chat ----------------
+     Multi-turn chat about the whole notebook, or the picked page
+     range. Returns true when the chat is up (false = no text yet,
+     the recognize-first prompt is showing instead). */
+  function runChat(result, actionBtns, chat) {
+    var nb = notebook(); if (!nb) return false;
     deps.syncCurrentPage();
-    if (!collectNotebookText(nb)) {
-      showNoText(result, actionBtns, function () { runChat(result, actionBtns); }, 'ask');
-      return;
+    if (!collectChatText(nb)) {
+      showNoText(result, actionBtns,
+        function () { runChat(result, actionBtns, chat); }, 'ask');
+      return false;
     }
     var nbId = nb.meta.id;
     if (!chatByNotebook[nbId]) chatByNotebook[nbId] = [];
     var history = chatByNotebook[nbId];
 
     result.innerHTML = '';
-    result.appendChild(el('h4', 'ai-heading', ' Ask about “' + notebookTitle(nb) + '”'));
     var log = el('div', 'ai-chat-log');
     result.appendChild(log);
-    var formRow = el('div', 'ai-chat-form');
-    var input = el('input', 'ai-chat-input');
-    input.type = 'text';
-    input.placeholder = 'Ask anything about this notebook…';
-    var sendBtn = el('button', 'pill-btn solid', 'Send');
-    formRow.append(input, sendBtn);
-    result.appendChild(formRow);
+    var chrome = chatChrome(result, 'ask', chat,
+      'Ask about ' + chatScopeLabel(nb) + '\u2026');
+    var input = chrome.input;
+    var sendBtn = chrome.sendBtn;
 
     function bubble(role, text) {
       var b = el('div', 'ai-bubble ' + role);
@@ -963,7 +1036,8 @@
       return b;
     }
     if (!history.length) {
-      bubble('model', 'Hi! Ask me anything about this notebook — definitions, explanations, or a quick recap before your exam. ');
+      bubble('model', 'Hi! Ask me anything about ' + chatScopeLabel(nb) +
+        ' \u2014 definitions, explanations, or a quick recap before your exam.');
     } else {
       history.forEach(function (h) { bubble(h.role, h.text); });
     }
@@ -984,7 +1058,7 @@
         deps.syncCurrentPage();
         var out = await callAi('chat', {
           title: notebookTitle(nb),
-          text: collectNotebookText(nb),
+          text: collectChatText(nb),
           history: history.slice(-10),
           question: q,
         });
@@ -1005,9 +1079,8 @@
         input.focus();
       }
     }
-    sendBtn.onclick = function () { send(); };
-    input.addEventListener('keydown', function (e) { if (e.key === 'Enter') send(); });
-    input.focus();
+    chrome.register(send);
+    return true;
   }
 
   /* ---------------- c. flashcards + quiz ---------------- */
@@ -1017,7 +1090,7 @@
     var text = collectScopeText(nb, deps.getPageIndex());
     if (!text) { showNoText(result, actionBtns, function () { runFlashcards(result, actionBtns); }, 'flashcards'); return; }
     setBusy(true, actionBtns);
-    showLoading(result, 'Making flashcards from your ' + scope + '…');
+    showLoading(result, 'Making flashcards from ' + scopeLabel(nb) + '\u2026');
     try {
       var out = await callAi('flashcards', { scope: scope, title: notebookTitle(nb), text: text });
       var saved = saveFlashcardSet({
@@ -2343,9 +2416,9 @@
     var nb = notebook(); if (!nb) return;
     deps.syncCurrentPage();
     var text = collectScopeText(nb, deps.getPageIndex());
-    if (!text) { showNoText(result, actionBtns, function () { runMindMap(result, actionBtns); }); return; }
+    if (!text) { showNoText(result, actionBtns, function () { runMindMap(result, actionBtns); }, 'mindmap'); return; }
     setBusy(true, actionBtns);
-    showLoading(result, 'Drawing a mind map of your ' + scope + '…');
+    showLoading(result, 'Drawing a mind map of ' + scopeLabel(nb) + '\u2026');
     try {
       var out = await callAi('mindmap', { scope: scope, title: notebookTitle(nb), text: text });
       renderMindMap(result, out.map);
@@ -2750,8 +2823,10 @@
     return bits.join(' · ');
   }
 
-  function runAdvisor(result, actionBtns) {
-    var nb = notebook(); if (!nb) return;
+  /* Multi-turn study-advisor chat; same shared input + Send as Ask,
+     notes from the whole notebook or the picked page range. */
+  function runAdvisor(result, actionBtns, chat) {
+    var nb = notebook(); if (!nb) return false;
     deps.syncCurrentPage();
     var nbId = nb.meta.id;
     if (!advisorByNotebook[nbId]) advisorByNotebook[nbId] = [];
@@ -2759,20 +2834,16 @@
     var context = null;
 
     result.innerHTML = '';
- result.appendChild(el('h4','ai-heading','Study advisor — “'+ notebookTitle(nb) +'”'));
-    var contextLine = el('p', 'muted small ai-advisor-context', 'Checking your calendar and flashcards…');
+    var contextLine = el('p', 'muted small ai-advisor-context', 'Checking your calendar and flashcards\u2026');
     result.appendChild(contextLine);
     var suggestions = el('div', 'row-gap ai-actions ai-suggestions');
     result.appendChild(suggestions);
     var log = el('div', 'ai-chat-log');
     result.appendChild(log);
-    var formRow = el('div', 'ai-chat-form');
-    var input = el('input', 'ai-chat-input');
-    input.type = 'text';
-    input.placeholder = 'Ask for a revision plan, or what to study next…';
-    var sendBtn = el('button', 'pill-btn solid', 'Send');
-    formRow.append(input, sendBtn);
-    result.appendChild(formRow);
+    var chrome = chatChrome(result, 'advisor', chat,
+      'Ask for a revision plan, or what to study next\u2026');
+    var input = chrome.input;
+    var sendBtn = chrome.sendBtn;
 
     function planActions(text) {
       var row = el('div', 'row-gap ai-actions ai-plan-actions');
@@ -2850,7 +2921,7 @@
         if (!context) context = await fetchAdvisorContext(nb);
         var out = await callAi('advisor', {
           title: notebookTitle(nb),
-          text: collectNotebookText(nb),
+          text: collectChatText(nb),
           context: context,
           history: history.slice(-10),
           question: q,
@@ -2874,195 +2945,293 @@
         input.focus();
       }
     }
-    sendBtn.onclick = function () { send(); };
-    input.addEventListener('keydown', function (e) { if (e.key === 'Enter') send(); });
-    input.focus();
+    chrome.register(send);
+    return true;
   }
 
-  /* ---------------- AI panel ---------------- */
+  /* ---------------- AI panel ----------------
+     ONE tool row, ONE scope row, ONE bottom area. (The old panel
+     stacked a four-tab bar, per-tab panels AND two appended action
+     rows, so most tools appeared two or three times.)
+       - Six tools in a single grid: Recognize handwriting /
+         Summarize / Ask a question / Flashcards & quiz / Mind map /
+         Study advisor. Clicking a run-tool runs it; clicking Ask or
+         Study advisor opens its chat. The picked tool stays lit.
+       - Scope: This page / Whole notebook / Page range (From-to).
+         Summarize, Flashcards and Mind map use the picked scope;
+         Recognize always uses the current page; Ask and Study
+         advisor use the whole notebook, or the page range when one
+         is picked. Changing scope never sends anything by itself —
+         notes leave only when a tool button (or Send) is pressed.
+       - Bottom area: each tool keeps its own result there (switching
+         tools and back does not lose it or re-call the AI); Ask and
+         Study advisor show their multi-turn chat log there, with the
+         shared input + Send row underneath. */
   async function openPanel() {
     var nb = notebook();
-    if (!nb) { deps.toast('Open a notebook first, then tap  AI'); return; }
-    var modal = deps.openModal(' AI tools',
-     'Your notes are sent to your AI provider only when you press an AI button — nothing leaves this computer in the background. Provider, endpoint and model live in Settings → AI.', true);
+    if (!nb) { deps.toast('Open a notebook first, then tap AI'); return; }
+    var modal = deps.openModal('AI tools',
+      'Your notes are sent to your AI provider only when you press an AI button. ' +
+      'Provider, endpoint and model live in Settings > AI.', true);
 
-    var banner = el('div', 'ai-banner muted small', 'Checking AI setup…');
+    var banner = el('div', 'ai-banner muted small', 'Checking AI setup\u2026');
     modal.body.appendChild(banner);
 
-    var TABS = [
-      { id: 'recognize', label: ' Recognize handwriting',
-        desc: 'Transcribe the handwriting on the current page into text you can copy or insert as a text box. The recognized text is saved with the page, so the other tools can use it.',
-        action: ' Recognize this page',
+    var TOOLS = [
+      { id: 'recognize', label: 'Recognize handwriting',
+        title: 'Transcribe the handwriting on the current page',
         run: function (result, btns) { runRecognize(result, btns); } },
-      { id: 'summarize', label: ' Summarize', scope: true,
-        desc: 'A short summary with the key points, from the text on this page or in the whole notebook (recognized handwriting counts).',
-        action: ' Summarize',
+      { id: 'summarize', label: 'Summarize',
+        title: 'Summarize the picked scope',
         run: function (result, btns) { runSummarize(result, btns); } },
-      { id: 'ask', label: ' Ask a question',
-        desc: 'Chat about this notebook — definitions, explanations, or a quick recap before your exam. Answers use the text in the whole notebook.',
-        action: null, run: null },
-      { id: 'flashcards', label: ' Flashcards & quiz', scope: true,
-        desc: 'Flip-card flashcards and a multiple-choice quiz made from this page or the whole notebook.',
-        action: ' Make flashcards & quiz',
+      { id: 'ask', label: 'Ask a question', chat: true,
+        title: 'Chat about this notebook (or the picked page range)',
+        run: function (result, btns, chat) { return runChat(result, btns, chat); } },
+      { id: 'flashcards', label: 'Flashcards & quiz',
+        title: 'Flashcards and a quiz from the picked scope',
         run: function (result, btns) { runFlashcards(result, btns); } },
+      { id: 'mindmap', label: 'Mind map',
+        title: 'Turn the picked scope into a visual mind map',
+        run: function (result, btns) { runMindMap(result, btns); } },
+      { id: 'advisor', label: 'Study advisor', chat: true,
+        title: 'Revision plan from your notes, exam dates and flashcards',
+        run: function (result, btns, chat) { return runAdvisor(result, btns, chat); } },
     ];
+    function toolDef(id) {
+      var found = null;
+      TOOLS.forEach(function (def) { if (def.id === id) found = def; });
+      return found;
+    }
 
     var configured = null; // null = still checking
-    var scopePainters = [];
-    function makeScopeRow() {
-      var row = el('div', 'row-gap ai-actions ai-scope');
-      row.appendChild(el('b', 'ai-scope-label', 'Use:'));
-      var pageChoice = el('button', 'choice', 'This page');
-      var nbChoice = el('button', 'choice', 'Whole notebook');
-      function paint() {
-        pageChoice.classList.toggle('selected', scope === 'page');
-        nbChoice.classList.toggle('selected', scope === 'notebook');
-      }
-      pageChoice.onclick = function () { scope = 'page'; scopePainters.forEach(function (p) { p(); }); };
-      nbChoice.onclick = function () { scope = 'notebook'; scopePainters.forEach(function (p) { p(); }); };
-      scopePainters.push(paint); paint();
-      row.append(pageChoice, nbChoice);
-      return row;
-    }
+    var activeTool = null;
+    var containers = {}; // tool id -> result element in the bottom area
+    var toolBtns = [];
+    var chatStarted = {}; // chat tool id -> chat log is built
+    var sendHandlers = {}; // chat tool id -> send()
+    var drafts = {}; // chat tool id -> half-typed question
 
-    var tabBar = el('div', 'ai-tabs');
-    tabBar.setAttribute('role', 'tablist');
-    modal.body.appendChild(tabBar);
-
-    var panels = {}; // id -> {tab, panel, result, actionBtn, askStarted}
-    var actionBtns = [];
-    TABS.forEach(function (def) {
-      var tab = el('button', 'ai-tab', def.label);
-      tab.setAttribute('role', 'tab');
-      tab.dataset.aiTab = def.id;
-      tabBar.appendChild(tab);
-
-      var panel = el('section', 'ai-panel');
-      panel.setAttribute('role', 'tabpanel');
-      panel.dataset.aiPanel = def.id;
-      panel.appendChild(el('p', 'ai-panel-desc', def.desc));
-      if (def.scope) panel.appendChild(makeScopeRow());
-      var entry = { tab: tab, panel: panel, result: null, actionBtn: null, askStarted: false };
-      if (def.action) {
-        var row = el('div', 'row-gap ai-actions');
-        var btn = el('button', 'pill-btn solid', def.action);
-        btn.onclick = function () { if (!busy) def.run(entry.result, actionBtns); };
-        row.appendChild(btn);
-        panel.appendChild(row);
-        entry.actionBtn = btn;
-        actionBtns.push(btn);
-      }
-      var result = el('div', 'ai-result');
-      result.setAttribute('aria-live', 'polite');
-      panel.appendChild(result);
-      entry.result = result;
-      panels[def.id] = entry;
-      modal.body.appendChild(panel);
-      tab.onclick = function () { selectTab(def.id); };
+    /* ---- the one tool row ---- */
+    var toolGrid = el('div', 'ai-tools');
+    toolGrid.setAttribute('role', 'group');
+    toolGrid.setAttribute('aria-label', 'AI tools');
+    modal.body.appendChild(toolGrid);
+    TOOLS.forEach(function (def) {
+      var btn = el('button', 'ai-tool', def.label);
+      btn.type = 'button';
+      btn.title = def.title;
+      btn.dataset.aiTool = def.id;
+      btn.setAttribute('aria-pressed', 'false');
+      btn.onclick = function () { if (!busy) selectTool(def.id, true); };
+      toolGrid.appendChild(btn);
+      toolBtns.push(btn);
     });
 
-    function renderAsk() {
-      var entry = panels.ask;
-      if (configured === false) {
-        entry.result.innerHTML = '';
-        entry.result.appendChild(el('p', 'muted',
-         'Once Mie has set AI up on this computer, you can ask questions here right away — you don’t need to enter anything yourself.'));
-        entry.askStarted = false;
-        return;
-      }
-      // (Re)render until the chat is actually up, so recognizing a
-      // page in another tab unblocks Ask without reopening the dialog.
-      if (!entry.askStarted) {
-        deps.syncCurrentPage();
-        entry.askStarted = !!collectNotebookText(notebook());
-        runChat(entry.result, actionBtns);
-      }
-    }
-
-    function selectTab(id) {
-      TABS.forEach(function (def) {
-        var entry = panels[def.id];
-        var active = def.id === id;
-        entry.tab.classList.toggle('selected', active);
-        entry.tab.setAttribute('aria-selected', active ? 'true' : 'false');
-        entry.panel.classList.toggle('hidden', !active);
+    /* ---- the one scope row ---- */
+    var pageCount = Array.isArray(nb.pages) ? nb.pages.length : 1;
+    if (rangeFrom == null) rangeFrom = 1;
+    if (rangeTo == null) rangeTo = pageCount;
+    var scopeRow = el('div', 'row-gap ai-scope');
+    scopeRow.appendChild(el('b', 'ai-scope-label', 'Use:'));
+    var scopeBtns = {};
+    [['page', 'This page'], ['notebook', 'Whole notebook'],
+     ['range', 'Page range']].forEach(function (pair) {
+      var btn = el('button', 'choice', pair[1]);
+      btn.type = 'button';
+      btn.dataset.aiScope = pair[0];
+      btn.setAttribute('aria-pressed', 'false');
+      btn.onclick = function () { scope = pair[0]; paintScope(); };
+      scopeBtns[pair[0]] = btn;
+      scopeRow.appendChild(btn);
+    });
+    function rangeInput(label) {
+      var input = el('input', 'ai-range-input');
+      input.type = 'number';
+      input.min = '1';
+      input.max = String(Math.max(1, pageCount));
+      input.step = '1';
+      input.setAttribute('aria-label', label);
+      /* Typing a page number is picking the range. */
+      input.addEventListener('focus', function () {
+        if (scope !== 'range') { scope = 'range'; paintScope(); }
       });
-      if (id === 'ask') renderAsk();
+      return input;
     }
-    tabBar.addEventListener('keydown', function (e) {
-      if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
-      var ids = TABS.map(function (d) { return d.id; });
-      var cur = ids.indexOf(document.activeElement && document.activeElement.dataset.aiTab);
-      if (cur < 0) return;
-      var next = ids[(cur + (e.key === 'ArrowRight' ? 1 : ids.length - 1)) % ids.length];
-      selectTab(next);
-      panels[next].tab.focus();
+    var fromInput = rangeInput('First page of the range');
+    var toInput = rangeInput('Last page of the range');
+    function syncRangeInputs() {
+      var range = normalizedRange(nb);
+      rangeFrom = range[0]; rangeTo = range[1];
+      fromInput.value = String(range[0]);
+      toInput.value = String(range[1]);
+    }
+    fromInput.addEventListener('input', function () {
+      var v = Math.floor(Number(fromInput.value));
+      if (isFinite(v) && v >= 1) { rangeFrom = v; paintScopeHint(); }
     });
+    toInput.addEventListener('input', function () {
+      var v = Math.floor(Number(toInput.value));
+      if (isFinite(v) && v >= 1) { rangeTo = v; paintScopeHint(); }
+    });
+    fromInput.addEventListener('change', function () { syncRangeInputs(); paintScope(); });
+    toInput.addEventListener('change', function () { syncRangeInputs(); paintScope(); });
+    syncRangeInputs();
+    scopeRow.appendChild(el('span', 'ai-range-word', 'From'));
+    scopeRow.appendChild(fromInput);
+    scopeRow.appendChild(el('span', 'ai-range-word', 'to'));
+    scopeRow.appendChild(toInput);
+    modal.body.appendChild(scopeRow);
+    var scopeHint = el('p', 'muted small ai-scope-hint');
+    modal.body.appendChild(scopeHint);
 
-    panelCtx = {
-      selectTab: selectTab,
-      resultOf: function (id) { return panels[id].result; },
-      isConfigured: function () { return configured; },
+    /* ---- the one bottom area + shared chat input ---- */
+    modal.body.appendChild(el('div', 'ai-divider'));
+    var bottom = el('div', 'ai-bottom');
+    bottom.setAttribute('aria-live', 'polite');
+    TOOLS.forEach(function (def) {
+      var box = el('div', 'ai-tool-result hidden');
+      box.dataset.aiResult = def.id;
+      containers[def.id] = box;
+      bottom.appendChild(box);
+    });
+    containers.recognize.appendChild(el('p', 'muted',
+      'Press Recognize handwriting to transcribe the current page. ' +
+      'The recognized text is saved with the page, so the other tools can use it.'));
+    modal.body.appendChild(bottom);
+
+    var chatForm = el('div', 'ai-chat-form');
+    var chatInput = el('input', 'ai-chat-input');
+    chatInput.type = 'text';
+    chatInput.setAttribute('aria-label', 'Ask the AI');
+    var sendBtn = el('button', 'pill-btn solid ai-send', 'Send');
+    sendBtn.type = 'button';
+    chatForm.append(chatInput, sendBtn);
+    modal.body.appendChild(chatForm);
+    var chat = {
+      input: chatInput, sendBtn: sendBtn,
+      register: function (id, send) { sendHandlers[id] = send; },
     };
-    selectTab('recognize');
-    var result = el('div', 'ai-result');
-    result.setAttribute('aria-live', 'polite');
-    var actionRow = el('div', 'row-gap ai-actions');
- var recognizeBtn = el('button','pill-btn solid','Recognize handwriting');
- var summarizeBtn = el('button','pill-btn','Summarize');
- var chatBtn = el('button','pill-btn','Ask a question');
- var cardsBtn = el('button','pill-btn','Flashcards & quiz');
- var mindBtn = el('button','pill-btn','Mind map');
-    var actionBtns = [recognizeBtn, summarizeBtn, chatBtn, cardsBtn, mindBtn];
- var advisorBtn = el('button','pill-btn','Study advisor');
-    var actionBtns = [recognizeBtn, summarizeBtn, chatBtn, cardsBtn, advisorBtn];
-    recognizeBtn.title = 'Transcribe the handwriting on the current page';
-    recognizeBtn.onclick = function () { if (!busy) runRecognize(result, actionBtns); };
-    summarizeBtn.onclick = function () { if (!busy) runSummarize(result, actionBtns); };
-    chatBtn.onclick = function () { if (!busy) runChat(result, actionBtns); };
-    cardsBtn.onclick = function () { if (!busy) runFlashcards(result, actionBtns); };
-    mindBtn.title = 'Turn these notes into a visual mind map';
-    mindBtn.onclick = function () { if (!busy) runMindMap(result, actionBtns); };
-    actionRow.append(recognizeBtn, summarizeBtn, chatBtn, cardsBtn, mindBtn);
-    modal.body.appendChild(actionRow);
-    result.appendChild(el('p', 'muted',
-      'Pick a tool above. Recognize works on the current page; Summarize, Flashcards and Mind map use the scope you picked; Ask chats about the whole notebook.'));
-    advisorBtn.title = 'Revision plan from your notes, exam dates and flashcards';
-    advisorBtn.onclick = function () { if (!busy) runAdvisor(result, actionBtns); };
-    actionRow.append(recognizeBtn, summarizeBtn, chatBtn, cardsBtn, advisorBtn);
-    modal.body.appendChild(actionRow);
-    result.appendChild(el('p', 'muted',
-      'Pick a tool above. Recognize works on the current page; Summarize and Flashcards use the scope you picked; Ask and Study advisor use the whole notebook (the advisor also checks your calendar and flashcards).'));
-    modal.body.appendChild(result);
+    function dispatchSend() {
+      var send = sendHandlers[activeTool];
+      if (send && !busy) send();
+    }
+    sendBtn.onclick = dispatchSend;
+    chatInput.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') dispatchSend();
+    });
 
     var close = el('button', 'pill-btn', 'Close');
     close.onclick = deps.closeModal;
     modal.actions.appendChild(close);
 
+    function paintScopeHint() {
+      var def = toolDef(activeTool);
+      if (!def) { scopeHint.textContent = ''; return; }
+      if (def.id === 'recognize') {
+        scopeHint.textContent = 'Recognize always uses the current page.';
+      } else if (def.chat) {
+        scopeHint.textContent = scope === 'range'
+          ? 'This chat uses ' + scopeLabel(nb) + ' only.'
+          : 'This chat uses the whole notebook. Pick Page range to narrow it.';
+      } else {
+        scopeHint.textContent = def.label + ' will use ' + scopeLabel(nb) + '.';
+      }
+      if (def.id === 'ask') {
+        chatInput.placeholder = 'Ask about ' + chatScopeLabel(nb) + '\u2026';
+      } else if (def.id === 'advisor') {
+        chatInput.placeholder = 'Ask for a revision plan, or what to study next\u2026';
+      } else {
+        chatInput.placeholder = 'Pick Ask a question or Study advisor to chat\u2026';
+      }
+    }
+    function paintScope() {
+      Object.keys(scopeBtns).forEach(function (id) {
+        scopeBtns[id].classList.toggle('selected', scope === id);
+        scopeBtns[id].setAttribute('aria-pressed', scope === id ? 'true' : 'false');
+      });
+      fromInput.classList.toggle('active', scope === 'range');
+      toInput.classList.toggle('active', scope === 'range');
+      paintScopeHint();
+    }
+    function paintChatChrome() {
+      var def = toolDef(activeTool);
+      var chatOn = !!(def && def.chat && configured !== false);
+      chatInput.disabled = !chatOn;
+      sendBtn.disabled = !chatOn;
+    }
+    function showSetup(box) {
+      if (box.dataset.aiSetup === '1' || box.firstChild) return;
+      box.dataset.aiSetup = '1';
+      box.appendChild(el('p', 'muted',
+        'Once Mie has set AI up on this computer, this tool works right away ' +
+        '\u2014 you don\u2019t need to enter anything yourself. ' +
+        'You can also add an API key in Settings > AI.'));
+    }
+
+    function selectTool(id, run) {
+      var def = toolDef(id);
+      if (!def) return;
+      var prev = toolDef(activeTool);
+      if (prev && prev.chat) drafts[prev.id] = chatInput.value;
+      activeTool = id;
+      toolBtns.forEach(function (btn) {
+        var active = btn.dataset.aiTool === id;
+        btn.classList.toggle('selected', active);
+        btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+      });
+      TOOLS.forEach(function (d) {
+        containers[d.id].classList.toggle('hidden', d.id !== id);
+      });
+      if (def.chat) chatInput.value = drafts[id] || '';
+      paintScope();
+      paintChatChrome();
+      if (def.chat) {
+        /* Build the chat once; switching away and back keeps the
+           log (and history) instead of rebuilding it. A chat that
+           could not start (no text yet) retries on the next pick,
+           so recognizing a page unblocks it without reopening. */
+        if (!chatStarted[id]) {
+          chatStarted[id] = !!def.run(containers[id], toolBtns, chat);
+        }
+        if (chatStarted[id] && configured !== false) chatInput.focus();
+      } else if (run) {
+        if (configured === false) showSetup(containers[id]);
+        else def.run(containers[id], toolBtns);
+      }
+    }
+
+    panelCtx = {
+      selectTool: function (id) { selectTool(id, false); },
+      resultOf: function (id) { return containers[id]; },
+      isConfigured: function () { return configured; },
+    };
+    paintScope();
+    /* Open on the chat when there is text to chat about (the demo
+       state); on a handwriting-only notebook open on Recognize
+       instead of a "no text yet" prompt. Nothing is sent either way. */
+    deps.syncCurrentPage();
+    selectTool(collectChatText(nb) ? 'ask' : 'recognize', false);
+
     try {
       var status = await callAi('status');
       if (status && status.configured) {
         configured = true;
-        // Model name up front in the dialog header area, so it is
-        // always clear which model will answer.
-        banner.textContent = ' Model: ' + (status.model || 'flash') +
-         ' (' + (status.providerLabel || 'Gemini') + ') — AI is ready ';
+        /* Model name up front, so it is always clear which model
+           will answer. */
+        banner.textContent = 'Model: ' + (status.model || 'flash') +
+          ' (' + (status.providerLabel || 'Gemini') + ') \u2014 AI is ready';
         banner.classList.add('ai-banner-ok', 'ai-banner-model');
       } else {
         configured = false;
-        banner.textContent = 'AI isn’t set up yet — ask Mie to set it up for you, or add an API key in Settings → AI ';
+        banner.textContent = 'AI isn\u2019t set up yet \u2014 ask Mie to set it up for you, or add an API key in Settings > AI';
         banner.classList.add('ai-banner-warn');
-        // Disable only the actions, never the tabs: every tab still
-        // opens and explains itself.
-        actionBtns.forEach(function (b) { b.disabled = true; });
-        if (!panels.ask.panel.classList.contains('hidden')) renderAsk();
       }
     } catch (err) {
       configured = false;
-      banner.textContent = ' ' + (err.message || String(err));
+      banner.textContent = (err.message || String(err));
       banner.classList.add('ai-banner-warn');
-      actionBtns.forEach(function (b) { b.disabled = true; });
     }
+    paintChatChrome();
   }
 
   /* ---------------- Settings section ----------------

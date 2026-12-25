@@ -679,7 +679,8 @@ async function recognizeHandwriting(baseDir, imageBase64, opts) {
 async function summarize(baseDir, input, opts) {
   input = input || {};
   const text = requireText(input.text, 'summarizing');
-  const scope = input.scope === 'page' ? 'page' : 'notebook';
+  const scope = input.scope === 'page' ? 'page'
+    : input.scope === 'range' ? 'selected pages' : 'notebook';
   const prompt = [
     'Summarise the following ' + scope + ' from a student notebook' +
       (input.title ? ' titled "' + String(input.title).slice(0, 120) + '"' : '') + '.',
@@ -761,7 +762,8 @@ function parseFlashcards(raw) {
 async function makeFlashcards(baseDir, input, opts) {
   input = input || {};
   const text = requireText(input.text, 'making flashcards');
-  const scope = input.scope === 'page' ? 'page' : 'notebook';
+  const scope = input.scope === 'page' ? 'page'
+    : input.scope === 'range' ? 'selection of pages' : 'notebook';
   const prompt = [
     'Create study flashcards and a short quiz from this ' + scope + ' of a student notebook' +
       (input.title ? ' titled "' + String(input.title).slice(0, 120) + '"' : '') + '.',
@@ -832,7 +834,8 @@ function parseMindMap(raw) {
 async function makeMindMap(baseDir, input, opts) {
   input = input || {};
   const text = requireText(input.text, 'making a mind map');
-  const scope = input.scope === 'page' ? 'page' : 'notebook';
+  const scope = input.scope === 'page' ? 'page'
+    : input.scope === 'range' ? 'selected pages' : 'notebook';
   const prompt = [
     'Turn the following ' + scope + ' of a student notebook' +
       (input.title ? ' titled "' + String(input.title).slice(0, 120) + '"' : '') +
