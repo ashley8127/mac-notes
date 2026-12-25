@@ -4417,12 +4417,68 @@
   }
 
   /* ---------------- page strip / overview / insert ---------------- */
-  function pageThumb(page, idx, big) {
-    const inSpread = state.spread && idx !== state.currentPageIdx &&
-      visiblePages().some((v) => v.idx === idx);
-    const wrap = el('div', 'page-thumb' + (idx === state.currentPageIdx ? ' active' : '') +
-      (inSpread ? ' in-spread' : ''));
-    const cv = document.createElement('canvas');
+  /* Decoded inserted/custom-sticker images for thumbnails, keyed by
+     data URL (or asset path). Thumbnails paint synchronously with
+     whatever is already decoded; a miss starts one load and repaints
+     that thumbnail in full layer order once the picture arrives, so
+     images never cover stickers/text/code that sit above them. */
+  const thumbImageCache = new Map();
+  function thumbCacheEntry(key, startLoad, onReady) {
+    let entry = thumbImageCache.get(key);
+    if (entry && entry.im) return entry.im;
+    if (!entry) {
+      entry = { im: null, failed: false, waiters: [] };
+      thumbImageCache.set(key, entry);
+      Promise.resolve().then(startLoad).then((im) => {
+        entry.im = im;
+        entry.waiters.splice(0).forEach((fn) => { try { fn(); } catch (e) {} });
+      }).catch(() => { entry.failed = true; entry.waiters.length = 0; });
+    }
+    if (!entry.failed && onReady) entry.waiters.push(onReady);
+    return null;
+  }
+  function thumbImageFor(img, onReady) {
+    if (img.dataUrl) {
+      return thumbCacheEntry(img.dataUrl, () => loadImageSrc(img.dataUrl), onReady);
+    }
+    if (img.src && state.currentNb && state.currentNb.meta) {
+      const bc = state.currentBc, nbId = state.currentNb.meta.id, src = img.src;
+      return thumbCacheEntry('asset:' + nbId + ':' + src, async () => {
+        const b64 = await Store.readAsset(bc, nbId, src);
+        return loadImageSrc('data:' + mimeFromName(src) + ';base64,' + b64);
+      }, onReady);
+    }
+    return null;
+  }
+  function drawStickerTo(ctx, st, im) {
+    ctx.save();
+    ctx.translate(st.x + st.w / 2, st.y + st.h / 2);
+    ctx.rotate((st.rotation || 0) * Math.PI / 180);
+    if (st.kind === 'washi') {
+      ctx.globalAlpha = 0.62; ctx.fillStyle = st.color || '#EFA8BE';
+      ctx.fillRect(-st.w / 2, -st.h / 2, st.w, st.h);
+    } else if (typeof st.content === 'string' && st.content.indexOf('data:image/') === 0) {
+      if (im) ctx.drawImage(im, -st.w / 2, -st.h / 2, st.w, st.h);
+    } else {
+      ctx.font = Math.min(st.w, st.h) * 0.92 + 'px sans-serif';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(st.content || '\u{1F338}', 0, 0);
+    }
+    ctx.restore();
+  }
+  function drawTextsAndCodeTo(ctx, page) {
+    if (window.MacNotesTextBox) {
+      for (const t of page.texts || []) window.MacNotesTextBox.drawTextBox(ctx, t);
+    }
+    if (window.MacNotesCodeBox) {
+      for (const c of page.codeBoxes || []) window.MacNotesCodeBox.drawCodeBox(ctx, c);
+    }
+  }
+  /* Paint one thumbnail canvas in page layer order: paper, ink,
+     inserted images, stickers, text boxes, code boxes — all at
+     their page coordinates. Async image/font loads repaint the
+     whole thumbnail (never just the late layer) to keep that order. */
+  function paintPageThumb(cv, page, big, fontsReady) {
     const thumbH = pageHOf(page);
     cv.width = big ? 236 : 208;
     cv.height = Math.round(cv.width * thumbH / PAGE_W);
@@ -4430,11 +4486,38 @@
     ctx.scale(cv.width / PAGE_W, cv.width / PAGE_W);
     if (page.kind === 'pdf') {
       ctx.fillStyle = '#FFF4E8'; ctx.fillRect(0, 0, PAGE_W, thumbH);
-      ctx.fillStyle = '#C65D7B'; ctx.font = '120px sans-serif'; ctx.fillText('', PAGE_W / 2 - 70, thumbH / 2);
     } else {
       window.Paper.draw(ctx, PAGE_W, thumbH, pagePaper(page));
     }
     renderStrokesTo(ctx, page.strokes || [], 1);
+    const repaint = () => paintPageThumb(cv, page, big, fontsReady);
+    for (const img of page.images || []) {
+      const im = thumbImageFor(img, repaint);
+      if (im) ctx.drawImage(im, img.x, img.y, img.w, img.h);
+    }
+    for (const st of page.stickers || []) {
+      let im = null;
+      if (st.kind !== 'washi' && typeof st.content === 'string' &&
+          st.content.indexOf('data:image/') === 0) {
+        im = thumbCacheEntry(st.content, () => loadImageSrc(st.content), repaint);
+      }
+      drawStickerTo(ctx, st, im);
+    }
+    drawTextsAndCodeTo(ctx, page);
+    if (!fontsReady && (page.texts || []).length && window.MacNotesTextBox &&
+        window.MacNotesTextBox.ensureFontsLoaded) {
+      window.MacNotesTextBox.ensureFontsLoaded(page.texts || [])
+        .then(() => paintPageThumb(cv, page, big, true)).catch(() => {});
+    }
+    return cv;
+  }
+  function pageThumb(page, idx, big) {
+    const inSpread = state.spread && idx !== state.currentPageIdx &&
+      visiblePages().some((v) => v.idx === idx);
+    const wrap = el('div', 'page-thumb' + (idx === state.currentPageIdx ? ' active' : '') +
+      (inSpread ? ' in-spread' : ''));
+    const cv = document.createElement('canvas');
+    paintPageThumb(cv, page, big, false);
     wrap.appendChild(cv);
     if (page.bookmark) {
       const tab = el('span', 'bookmark-tab'); tab.style.background = page.bookmark;
@@ -6313,13 +6396,34 @@
     return pdfDocCache.get(page.pdf.file);
   }
 
-  /* Composite one page (paper/PDF + strokes + images + stickers +
-     texts) onto a fresh canvas. opts: {footer, scale} or a bare
-     scale number; scale 1 = 794x1123 (PNG/PDF export), presentation
-     renders at 2. Visible spread sheets are synced from their
-     engines first, so any page can be composited. The profile
-     footer is opt-in (exports only, never AI/presentation). */
-  async function compositePageCanvas(page, opts) {
+  /* Load every inserted image on a page at its stored (original)
+     resolution, keeping the exact source data URL so PDF export can
+     embed that data unchanged instead of a downscaled flattening.
+     Missing/broken images are skipped, as before. */
+  async function loadInsertedImages(page) {
+    const out = [];
+    for (const img of page.images || []) {
+      try {
+        const src = img.dataUrl || ('data:' + mimeFromName(img.src) + ';base64,' +
+          await Store.readAsset(state.currentBc, state.currentNb.meta.id, img.src));
+        const im = await loadImageSrc(src);
+        out.push({ img, src, im, x: img.x, y: img.y, w: img.w, h: img.h,
+          naturalWidth: im.naturalWidth, naturalHeight: im.naturalHeight });
+      } catch (e) { /* skip missing image */ }
+    }
+    return out;
+  }
+
+  /* Composite one page in layers at opts.scale (default 1 = 794px
+     wide): `bottom` is paper/PDF + ink, `images` are the inserted
+     pictures (original data + natural size + page rect), `top` is
+     stickers + text + code (+ the opt-in export footer) on
+     transparency. Keeping inserted images out of the flattened
+     layers is what lets export give ONLY them their original
+     resolution while ink/everything else stays exactly as rendered
+     at scale 1. Visible spread sheets are synced from their engines
+     first, so any page can be composited. */
+  async function compositePageLayers(page, opts) {
     if (typeof opts === 'number') opts = { scale: opts };
     opts = opts || {};
     const k = opts.scale || 1;
@@ -6347,56 +6451,114 @@
         }
       } catch (e) { pdfTmp = null; /* fall through to paper */ }
     }
-    const out = document.createElement('canvas');
-    out.width = PAGE_W * k; out.height = pageH * k;
-    const ctx = out.getContext('2d');
-    ctx.scale(k, k);
+    const bottom = document.createElement('canvas');
+    bottom.width = Math.round(PAGE_W * k); bottom.height = Math.round(pageH * k);
+    const bctx = bottom.getContext('2d');
+    bctx.scale(k, k);
     let drewPdf = false;
     if (pdfTmp) {
-      ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, PAGE_W, pageH);
-      ctx.drawImage(pdfTmp, 0, 0, PAGE_W, pageH);
+      bctx.fillStyle = '#ffffff'; bctx.fillRect(0, 0, PAGE_W, pageH);
+      bctx.drawImage(pdfTmp, 0, 0, PAGE_W, pageH);
       drewPdf = true;
     }
-    if (!drewPdf) window.Paper.draw(ctx, PAGE_W, pageH, pagePaper(page));
-    ctx.save();
-    if (legacyScaleY !== 1) ctx.scale(1, legacyScaleY);
-    renderStrokesTo(ctx, page.strokes || [], 1);
-    for (const img of page.images || []) {
-      try {
-        const src = img.dataUrl || ('data:' + mimeFromName(img.src) + ';base64,' +
-          await Store.readAsset(state.currentBc, state.currentNb.meta.id, img.src));
-        const im = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; });
-        ctx.drawImage(im, img.x, img.y, img.w, img.h);
-      } catch (e) { /* skip missing image */ }
+    if (!drewPdf) window.Paper.draw(bctx, PAGE_W, pageH, pagePaper(page));
+    bctx.save();
+    if (legacyScaleY !== 1) bctx.scale(1, legacyScaleY);
+    renderStrokesTo(bctx, page.strokes || [], 1);
+    bctx.restore();
+
+    const images = await loadInsertedImages(page);
+    if (legacyScaleY !== 1) {
+      images.forEach((it) => { it.y *= legacyScaleY; it.h *= legacyScaleY; });
     }
+
+    const top = document.createElement('canvas');
+    top.width = bottom.width; top.height = bottom.height;
+    const tctx = top.getContext('2d');
+    tctx.scale(k, k);
+    tctx.save();
+    if (legacyScaleY !== 1) tctx.scale(1, legacyScaleY);
     for (const st of page.stickers || []) {
-      ctx.save();
-      ctx.translate(st.x + st.w / 2, st.y + st.h / 2);
-      ctx.rotate((st.rotation || 0) * Math.PI / 180);
-      if (st.kind === 'washi') {
-        ctx.globalAlpha = 0.62; ctx.fillStyle = st.color || '#EFA8BE';
-        ctx.fillRect(-st.w / 2, -st.h / 2, st.w, st.h);
-      } else if (typeof st.content === 'string' && st.content.indexOf('data:image/') === 0) {
-        try {
-          const im = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = st.content; });
-          ctx.drawImage(im, -st.w / 2, -st.h / 2, st.w, st.h);
-        } catch (e) { /* skip broken sticker */ }
-      } else {
-        ctx.font = Math.min(st.w, st.h) * 0.92 + 'px sans-serif';
-        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-        ctx.fillText(st.content || '🌸', 0, 0);
+      let im = null;
+      if (st.kind !== 'washi' && typeof st.content === 'string' &&
+          st.content.indexOf('data:image/') === 0) {
+        try { im = await loadImageSrc(st.content); } catch (e) { im = null; }
       }
-      ctx.restore();
+      drawStickerTo(tctx, st, im);
     }
     if (window.MacNotesTextBox) {
       await window.MacNotesTextBox.ensureFontsLoaded(page.texts || []);
-      for (const t of page.texts || []) window.MacNotesTextBox.drawTextBox(ctx, t);
     }
-    if (window.MacNotesCodeBox) {
-      for (const c of page.codeBoxes || []) window.MacNotesCodeBox.drawCodeBox(ctx, c);
+    drawTextsAndCodeTo(tctx, page);
+    tctx.restore();
+    if (opts.footer) drawExportFooter(tctx, opts.footerName, pageH);
+    return { bottom, top, images, pageH, scale: k };
+  }
+
+  /* Flatten layers onto one canvas. `baseScale` is how much the
+     bottom/top layers are enlarged from their rendered size: 1 for
+     the normal composite, >1 only for hi-res-image PNG export,
+     where the base layers are nearest-neighbour enlarged (their
+     pixels replicated, never re-rendered or smoothed) and inserted
+     images are drawn from their original data at that scale. */
+  function flattenPageLayers(layers, baseScale) {
+    const k = layers.scale * baseScale;
+    const out = document.createElement('canvas');
+    out.width = Math.round(PAGE_W * k);
+    out.height = Math.round(layers.pageH * k);
+    const ctx = out.getContext('2d');
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(layers.bottom, 0, 0, out.width, out.height);
+    ctx.imageSmoothingEnabled = true;
+    if (ctx.imageSmoothingQuality) ctx.imageSmoothingQuality = 'high';
+    for (const it of layers.images) {
+      ctx.drawImage(it.im, it.x * k, it.y * k, it.w * k, it.h * k);
     }
-    ctx.restore();
-    if (opts && opts.footer) drawExportFooter(ctx, opts.footerName, pageH);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(layers.top, 0, 0, out.width, out.height);
+    return out;
+  }
+
+  /* Composite one page onto a fresh canvas. opts: {footer, scale}
+     or a bare scale number; scale 1 = 794x1123, presentation
+     renders at 2. The profile footer is opt-in (exports only,
+     never AI/presentation). */
+  async function compositePageCanvas(page, opts) {
+    const layers = await compositePageLayers(page, opts);
+    return flattenPageLayers(layers, 1);
+  }
+
+  /* Scale at which every inserted image is drawn at (at least) its
+     natural pixel size. Capped so a tiny-placed huge photo cannot
+     allocate an unbounded canvas: at most 16384px on a side and
+     ~64M pixels total (still >=8x on A4, far beyond the old 1x). */
+  function exportImageScale(images, pageH) {
+    let k = 1;
+    for (const it of images || []) {
+      if (it.w > 0 && it.naturalWidth) k = Math.max(k, it.naturalWidth / it.w);
+      if (it.h > 0 && it.naturalHeight) k = Math.max(k, it.naturalHeight / it.h);
+    }
+    k = Math.min(k, 16384 / PAGE_W, 16384 / Math.max(1, pageH || PAGE_H),
+      Math.sqrt(64e6 / (PAGE_W * Math.max(1, pageH || PAGE_H))));
+    return Math.max(1, k);
+  }
+
+  /* PNG export canvas: paper/ink/stickers/text/code/footer are the
+     exact scale-1 render (nearest-neighbour enlarged only), while
+     inserted images are drawn from their original data at native
+     resolution — no pixelation when zooming into them, and ink is
+     unchanged. Pages without a hi-res inserted image export at the
+     same 794px width as before. */
+  async function exportPagePngCanvas(page, opts) {
+    const layers = await compositePageLayers(page,
+      Object.assign({}, opts, { scale: 1 }));
+    const k = exportImageScale(layers.images, layers.pageH);
+    const out = flattenPageLayers(layers, k);
+    out._exportScale = k;
+    out._exportImages = layers.images.map((it) => ({
+      x: it.x, y: it.y, w: it.w, h: it.h,
+      naturalWidth: it.naturalWidth, naturalHeight: it.naturalHeight,
+    }));
     return out;
   }
 
@@ -6491,11 +6653,48 @@
   async function exportCurrentPagePng() {
     await saveCurrentPage();
     const footerName = await resolveExportProfileName();
-    const canvas = await compositePageCanvas(currentPage(),
+    const canvas = await exportPagePngCanvas(currentPage(),
       { footer: true, footerName });
     const name = (state.currentNb.meta.title + '-page-' + (state.currentPageIdx + 1) + '.png').replace(/[\\/:*?"<>|]/g, '_');
     await window.macNotes.export.savePng(canvas.toDataURL('image/png'), name);
     toast('PNG exported');
+  }
+  /* Print DOM for PDF export: one layered A4 sheet per page
+     (bottom paper/ink, inserted images at original data, top
+     stickers/text/code/footer). See exportNotebookPdf. */
+  function buildExportPrintRoot(sheets) {
+    const printRoot = el('div'); printRoot.id = 'print-root';
+    sheets.forEach((sheet, i) => {
+      /* One A4 sheet per page, sized in mm (px sizing let
+         Chromium's print layout scale/crop the sheet). The sheet
+         keeps its own aspect ratio — PDF pages are not stretched
+         to A4; a long page fits the sheet height instead. No break
+         after the last page (would add a blank page). */
+      const mmH = Math.min(297, 210 * sheet.pageH / PAGE_W);
+      const mmW = mmH * PAGE_W / sheet.pageH;
+      const pageEl = el('div', 'print-page');
+      pageEl.style.cssText = 'position:relative;overflow:hidden;' +
+        'width:' + mmW + 'mm;height:' + mmH + 'mm;' +
+        (i < sheets.length - 1 ? 'page-break-after:always;' : '');
+      const layerImg = (src, css) => {
+        const im = document.createElement('img');
+        im.style.cssText = 'position:absolute;display:block;' + css;
+        im.src = src;
+        pageEl.appendChild(im);
+        return im;
+      };
+      layerImg(sheet.bottom, 'left:0;top:0;width:100%;height:100%;');
+      for (const it of sheet.images) {
+        layerImg(it.src,
+          'left:' + (it.x / PAGE_W * 100) + '%;' +
+          'top:' + (it.y / sheet.pageH * 100) + '%;' +
+          'width:' + (it.w / PAGE_W * 100) + '%;' +
+          'height:' + (it.h / sheet.pageH * 100) + '%;');
+      }
+      layerImg(sheet.top, 'left:0;top:0;width:100%;height:100%;');
+      printRoot.appendChild(pageEl);
+    });
+    return printRoot;
   }
   async function exportNotebookPdf() {
     await saveCurrentPage();
@@ -6508,30 +6707,26 @@
       toast('No profile yet — this PDF will not be signed. ' +
         'Create a profile in Settings to sign exported notebooks.');
     }
-    const imgs = [];
+    /* Layered sheets: bottom (paper/ink) and top (stickers/text/
+       code/footer) are the exact scale-1 renders, while each
+       inserted image is placed as its own <img> carrying its
+       ORIGINAL data at its page rect — Chromium embeds it at
+       native pixel size in the PDF, so zooming into it does not
+       pixelate, and ink/everything else is unchanged. */
+    const sheets = [];
     for (let i = 0; i < pages.length; i++) {
       await selectPage(i, true);
-      const cv = await compositePageCanvas(pages[i],
-        { footer: true, footerName });
-      imgs.push({ src: cv.toDataURL('image/png'), w: cv.width, h: cv.height });
+      const layers = await compositePageLayers(pages[i],
+        { footer: true, footerName, scale: 1 });
+      sheets.push({
+        bottom: layers.bottom.toDataURL('image/png'),
+        top: layers.top.toDataURL('image/png'),
+        images: layers.images, pageH: layers.pageH,
+      });
     }
     await selectPage(keepIdx, true);
     if (wasSpread) await setSpread(true);
-    const printRoot = el('div'); printRoot.id = 'print-root';
-    imgs.forEach((img, i) => {
-      const im = document.createElement('img');
-      /* One A4 sheet per page image, sized in mm (px sizing let
-         Chromium's print layout scale/crop the sheet). The image
-         keeps its own aspect ratio — PDF pages are not stretched
-         to A4; a long page fits the sheet height instead. No break
-         after the last page (would add a blank page). */
-      const mmH = Math.min(297, 210 * img.h / img.w);
-      const mmW = mmH * img.w / img.h;
-      im.style.cssText = 'width:' + mmW + 'mm;height:' + mmH + 'mm;display:block;' +
-        (i < imgs.length - 1 ? 'page-break-after:always;' : '');
-      im.src = img.src;
-      printRoot.appendChild(im);
-    });
+    const printRoot = buildExportPrintRoot(sheets);
     document.body.classList.add('printing');
     document.body.appendChild(printRoot);
     /* printToPDF must not race image decoding, or a page can print
@@ -8288,6 +8483,12 @@
     _exportFooterText: exportFooterText,
     _drawExportFooter: drawExportFooter,
     _resolveExportProfileName: resolveExportProfileName,
+    _paintPageThumb: paintPageThumb,
+    _compositePageCanvas: compositePageCanvas,
+    _compositePageLayers: compositePageLayers,
+    _exportPagePngCanvas: exportPagePngCanvas,
+    _exportImageScale: exportImageScale,
+    _buildExportPrintRoot: buildExportPrintRoot,
   };
   document.addEventListener('DOMContentLoaded', () => {
     init().catch((e) => { setStatus('Startup error: ' + e.message); toast(e.message); });
