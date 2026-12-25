@@ -86,7 +86,9 @@
     dirtyPages: new Set(), // page indexes edited since last save (column-safe)
     lastInkSurface: 'page', // 'page' | 'scratch': Cmd+Z target
     selectedText: null, // {t, page, slot} while a text box is selected
+    textEditing: false, // frame + format bar show only while editing (1.5)
     selectedCode: null, // {c, page, slot} while a code box is selected
+    pageHistories: new Map(), // unified undo per page id (page-history.js)
     textClipboard: null, // copied text-box snapshot for Cmd+V paste
   };
 
@@ -105,7 +107,6 @@
     pagesRef: null,
     scrollRaf: 0,
     endAddBusy: false,
-    historyByPageId: new Map(), // undo stacks of unmounted pages
   };
   let zoomFinishGesture = () => {}; // wired in wireZoombox
   let scratchFinishGesture = () => {}; // wired in wireScratch
@@ -3185,6 +3186,178 @@
     clearTimeout(state.saveTimer);
     state.saveTimer = setTimeout(saveCurrentPage, 800);
   }
+  /* ---- unified per-page undo/redo (1.5 Issue 2) ----
+     One snapshot history per page (renderer/page-history.js)
+     covering strokes + texts + codeBoxes + images + stickers, so
+     Cmd/Ctrl+Z undoes EVERYTHING on the page in the order it
+     happened — not just ink, as the old engine-only history did.
+     Histories live in state.pageHistories keyed by page id, so
+     they survive continuous-scroll sheet recycling and spread <->
+     column switches; they are dropped when another notebook opens.
+     Every mutation site calls commitPageHistory(page, slot) after
+     the change (ink arrives via the engine's onCommit); identical
+     snapshots push nothing, so no-ops never eat an undo press or
+     truncate redo. */
+  const pageHistoryFallbackKeys = new WeakMap();
+  let pageHistoryFallbackSeq = 0;
+  function pageHistoryKey(page) {
+    if (page && page.id) {
+      const nbId = state.currentNb && state.currentNb.meta
+        ? state.currentNb.meta.id : '';
+      return nbId + '/' + page.id;
+    }
+    if (!pageHistoryFallbackKeys.has(page)) {
+      pageHistoryFallbackKeys.set(page, 'anon-' + (++pageHistoryFallbackSeq));
+    }
+    return pageHistoryFallbackKeys.get(page);
+  }
+  function capturePageSnapshot(page, slot) {
+    if (!page) return null;
+    const idx = state.currentNb ? state.currentNb.pages.indexOf(page) : -1;
+    if (!slot && idx >= 0) {
+      const sh = sheetForIdx(idx);
+      slot = sh ? sh.key : (state.spread ? slotOfIdx(idx) : null);
+    }
+    let strokes;
+    if (slot) {
+      const eng = engineForSlot(slot);
+      // Only trust the engine when its sheet really shows this page
+      // (a pooled sheet may already have been recycled).
+      if (eng && slotIdx(slot) === idx) strokes = eng.getStrokes();
+      if (slotIdx(slot) === idx) collectOverlayIntoPage(page, slot);
+    }
+    (page.texts || []).forEach((t) => tbNormalize(t, page));
+    (page.codeBoxes || []).forEach((c) => cbNormalize(c, page));
+    return window.PageHistory
+      ? window.PageHistory.snapshotPage(page, strokes)
+      : null;
+  }
+  /* Seed a page's history from its loaded state (mount/select), or
+     sync an existing one if the page changed behind our back
+     (version-history restore, reload): that change becomes one
+     undoable step instead of silently desyncing history. */
+  function seedPageHistory(page, slot) {
+    if (!page || !window.PageHistory) return null;
+    const snap = capturePageSnapshot(page, slot);
+    const key = pageHistoryKey(page);
+    let hist = state.pageHistories.get(key);
+    if (!hist) {
+      hist = new window.PageHistory.PageHistory(snap);
+      state.pageHistories.set(key, hist);
+    } else if (!window.PageHistory.snapshotsEqual(snap, hist.current())) {
+      hist.push(snap);
+    }
+    return hist;
+  }
+  function commitPageHistory(page, slot, opts) {
+    if (!page || !window.PageHistory) return false;
+    let hist = state.pageHistories.get(pageHistoryKey(page));
+    if (!hist) {
+      // Mutation before any mount-seed (should not happen): the
+      // pre-mutation state is unknowable, so start from here rather
+      // than inventing a step.
+      seedPageHistory(page, slot);
+      return false;
+    }
+    return hist.push(capturePageSnapshot(page, slot), opts);
+  }
+  function amendPageHistory(page, slot) {
+    const hist = page && state.pageHistories.get(pageHistoryKey(page));
+    if (hist) hist.amendCurrent(capturePageSnapshot(page, slot));
+  }
+  /* Focus an editor without scrolling the page (1.5 Issue 6). */
+  function focusEditorNoScroll(el) {
+    if (!el) return;
+    const scrollers = [$('stage'), document.scrollingElement];
+    if (window.MacNotesTextBox && window.MacNotesTextBox.focusNoScroll) {
+      window.MacNotesTextBox.focusNoScroll(el, scrollers);
+    } else {
+      try { el.focus({ preventScroll: true }); } catch (e) { el.focus(); }
+    }
+  }
+  function restorePageSnapshot(page, idx, slot, snap) {
+    // Remember the box being edited so undo while typing keeps the
+    // caret in the restored box instead of dropping the edit session.
+    const editTextId = state.selectedText && state.selectedText.page === page
+      ? state.selectedText.t.id : null;
+    const editCodeId = state.selectedCode && state.selectedCode.page === page
+      ? state.selectedCode.c.id : null;
+    state.selectedText = null; state.textEditing = false;
+    state.selectedCode = null;
+    window.PageHistory.applySnapshot(page, snap);
+    const eng = slot ? engineForSlot(slot) : null;
+    if (eng && slotIdx(slot) === idx) eng.loadStrokes(page.strokes || []);
+    if (slot) renderOverlay(page, slot);
+    syncTextFormatBar(); syncCodeFormatBar();
+    if (editTextId) {
+      const t = (page.texts || []).find((x) => x.id === editTextId);
+      if (t && slot) {
+        selectTextBox(t, page, slot);
+        state.textEditing = true;
+        const { box, content } = selectedTextEls();
+        if (box) box.classList.add('editing');
+        if (content) {
+          focusEditorNoScroll(content);
+          placeCaretAtEnd(content);
+        }
+        syncTextFormatBar();
+      }
+    } else if (editCodeId) {
+      const c = (page.codeBoxes || []).find((x) => x.id === editCodeId);
+      if (c && slot) {
+        selectCodeBox(c, page, slot);
+        const { input } = selectedCodeEls();
+        if (input) {
+          focusEditorNoScroll(input);
+          input.selectionStart = input.selectionEnd = input.value.length;
+        }
+      }
+    }
+    markDirty(idx);
+    drawZoombox();
+  }
+  function placeCaretAtEnd(content) {
+    try {
+      const range = document.createRange();
+      range.selectNodeContents(content);
+      range.collapse(false);
+      const sel = window.getSelection();
+      sel.removeAllRanges(); sel.addRange(range);
+    } catch (e) { /* caret placement is best-effort */ }
+  }
+  /* Undo/redo the ACTIVE page (spread right page and column pages
+     included). Open gestures are closed first so they become their
+     own step, then exactly that step is undone. */
+  function pageUndoRedo(action) {
+    if (state.view !== 'notebook' || !state.currentNb ||
+        !window.PageHistory) return false;
+    zoomFinishGesture();
+    const idx = state.currentPageIdx;
+    const page = state.currentNb.pages[idx];
+    if (!page) return false;
+    const sh = sheetForIdx(idx);
+    const slot = sh ? sh.key : slotOfIdx(idx);
+    const eng = engineForSlot(slot);
+    if (eng && eng._erasing) eng.endEraseGesture(); // commits via onCommit
+    const hist = seedPageHistory(page, slot); // syncs any uncommitted edit
+    if (!hist) return false;
+    const snap = action === 'redo' ? hist.redo() : hist.undo();
+    if (!snap) return false;
+    restorePageSnapshot(page, idx, slot, snap);
+    return true;
+  }
+  function engineCommit(slotOfEngine) {
+    return (eng) => {
+      const slot = slotOfEngine();
+      if (!slot || !state.currentNb) return;
+      const idx = slotIdx(slot);
+      const page = state.currentNb.pages[idx];
+      if (page && engineForSlot(slot) === eng) {
+        commitPageHistory(page, slot);
+      }
+    };
+  }
+
   /* ---- page sheets/slots: spread view uses the fixed 'l'/'r'
      sheets; single-page view mounts pooled column sheets ('c0'...)
      into the joined page column. state.currentPageIdx is always
@@ -3369,15 +3542,13 @@
           state.selectedCode && state.selectedCode.c === c;
         const keptCode = (page.codeBoxes || []).filter((c) =>
           String(c.code || '').trim() || isSelectedCode(c));
-        if (kept.length !== (page.texts || []).length ||
-            keptCode.length !== (page.codeBoxes || []).length) {
-          page.texts = kept;
-          page.codeBoxes = keptCode;
-          if (slotByIdx[idx]) renderOverlay(page, slot);
-        }
-        // A selected-but-still-empty box is excluded from disk (so
-        // closing the app now leaves no invisible box) but kept in
-        // memory, so typing into it still saves on the next pass.
+        // Empty boxes are excluded from disk only (toSave below),
+        // never removed from the in-memory page here: deselecting
+        // already removes a never-typed box as its own undoable
+        // step, and an empty box restored by undo must survive the
+        // save it triggers or redo/undo would desync (1.5).
+        // A selected-but-still-empty box is kept in memory, so
+        // typing into it still saves on the next pass.
         const toSave = Object.assign({}, page, {
           texts: kept.filter((t) => String(t.text || '').trim()),
           codeBoxes: keptCode.filter((c) => String(c.code || '').trim()),
@@ -3522,6 +3693,7 @@
       state.engine = new DrawEngine($('draw-canvas'), {
         beautify: beautifyOn,
         onChange: () => { markDirty(slotIdx('l')); drawZoombox(); },
+        onCommit: engineCommit(() => 'l'),
         penSettings: currentPenSettings(),
       });
       state.engine.resize(PAGE_W, PAGE_H);
@@ -3530,6 +3702,7 @@
       state.engineR = new DrawEngine($('draw-canvas-r'), {
         beautify: beautifyOn,
         onChange: () => { markDirty(slotIdx('r')); drawZoombox(); },
+        onCommit: engineCommit(() => 'r'),
         penSettings: currentPenSettings(),
       });
       state.engineR.resize(PAGE_W, PAGE_H);
@@ -3573,6 +3746,7 @@
     sh.engine = new DrawEngine(draw, {
       beautify: beautifyOn,
       onChange: () => { if (sh.idx >= 0) markDirty(sh.idx); drawZoombox(); },
+      onCommit: engineCommit(() => (sh.idx >= 0 ? sh.key : null)),
       penSettings: currentPenSettings(),
     });
     sh.engine.resize(PAGE_W, PAGE_H);
@@ -3633,10 +3807,12 @@
       sh.draw.style.pointerEvents = overlayTool ? 'none' : 'auto';
       sh.overlay.style.pointerEvents = overlayTool ? 'auto' : 'none';
       sh.engine.loadStrokes(page.strokes || []);
-      const hist = page.id && column.historyByPageId.get(page.id);
-      if (hist) sh.engine.importHistory(hist);
       renderPaper(sh.key);
       renderOverlay(page, sh.key);
+      // Unified history is keyed by page id and survives recycling;
+      // seeding here (after load + overlay normalisation) is what
+      // makes the first edit on this mount undoable.
+      seedPageHistory(page, sh.key);
       if (column.layout) {
         sh.scaler.style.top = column.layout.offsets[idx] + 'px';
         sh.scaler.classList.remove('hidden');
@@ -3687,15 +3863,11 @@
       if (state.selectedText && state.selectedText.slot === sh.key) deselectTextBox();
       if (state.selectedCode && state.selectedCode.slot === sh.key) deselectCodeBox();
       if (hadSelection) state.dirtyPages.add(idx);
+      // Close an open erase first: it commits to unified history
+      // while this sheet still shows the page.
+      if (sh.engine._erasing) sh.engine.endEraseGesture();
       page.strokes = sh.engine.getStrokes();
       collectOverlayIntoPage(page, sh.key);
-      if (page.id) {
-        column.historyByPageId.set(page.id, sh.engine.exportHistory());
-        while (column.historyByPageId.size > 24) {
-          column.historyByPageId.delete(
-            column.historyByPageId.keys().next().value);
-        }
-      }
     }
     sh.token++;
     sh.idx = -1;
@@ -3799,7 +3971,7 @@
       column.pagesRef !== state.currentNb.pages;
     if (pagesReplaced) {
       unmountAllColumn(false);
-      if (column.nbKey !== nbKey) column.historyByPageId.clear();
+      if (column.nbKey !== nbKey) state.pageHistories.clear();
       state.dirtyPages.clear();
       column.nbKey = nbKey;
       column.pagesRef = state.currentNb.pages;
@@ -3849,6 +4021,7 @@
       engineForSlot(slot).loadStrokes(page.strokes || []);
       renderPaper(slot);
       renderOverlay(page, slot);
+      seedPageHistory(page, slot);
       await renderPdfBackground(page, slot);
     }
     setTool(state.tool);
@@ -4665,9 +4838,12 @@
   }
   function syncTextFormatBar() {
     const sel = state.selectedText;
+    // Frame + format bar only while typing/editing (1.5 Issue 6):
+    // a merely-selected (blurred) box shows neither.
+    const editing = !!sel && state.textEditing;
     const group = $('text-format-group'), middle = $('page-tools-group');
-    if (group) group.classList.toggle('hidden', !sel);
-    if (middle) middle.classList.toggle('hidden', !!sel || !!state.selectedCode);
+    if (group) group.classList.toggle('hidden', !editing);
+    if (middle) middle.classList.toggle('hidden', editing || !!state.selectedCode);
     if (!sel) { closeTextSpacing(); syncSwatches(state.color); return; }
     const t = tbNormalize(sel.t);
     const fontSel = $('text-font-select');
@@ -4699,20 +4875,27 @@
     if (idx >= 0 && idx !== state.currentPageIdx) setActivePage(idx);
     state.selectedText = { t, page, slot };
     document.querySelectorAll('.text-box.selected')
-      .forEach((b) => b.classList.remove('selected'));
+      .forEach((b) => b.classList.remove('selected', 'editing'));
     const { box, content } = selectedTextEls();
-    if (box) box.classList.add('selected');
+    if (box) {
+      box.classList.add('selected');
+      if (state.textEditing) box.classList.add('editing');
+    }
     // Deselecting an empty box re-renders the overlay, replacing the
-    // element that was just clicked — restore focus so typing works.
-    if (content && document.activeElement === document.body) content.focus();
+    // element that was just clicked — restore focus so typing works,
+    // without scrolling the page to it (1.5 Issue 6).
+    if (content && document.activeElement === document.body) {
+      focusEditorNoScroll(content);
+    }
     syncTextFormatBar();
   }
   function deselectTextBox() {
     const sel = state.selectedText;
-    if (!sel) { syncTextFormatBar(); return; }
+    if (!sel) { state.textEditing = false; syncTextFormatBar(); return; }
     state.selectedText = null;
+    state.textEditing = false;
     document.querySelectorAll('.text-box.selected')
-      .forEach((b) => b.classList.remove('selected'));
+      .forEach((b) => b.classList.remove('selected', 'editing'));
     // An empty box left behind (clicked, never typed in) is removed
     // rather than persisted as an invisible box.
     const box = slotEls(sel.slot).overlay
@@ -4722,11 +4905,12 @@
         (sel.page.texts || []).some((x) => x.id === sel.t.id)) {
       sel.page.texts = sel.page.texts.filter((x) => x.id !== sel.t.id);
       renderOverlay(sel.page, sel.slot);
+      commitPageHistory(sel.page, sel.slot);
       markDirty();
     }
     syncTextFormatBar();
   }
-  function updateSelectedText(patch) {
+  function updateSelectedText(patch, coalesceKey) {
     const sel = state.selectedText;
     if (!sel) return;
     patch(sel.t);
@@ -4734,6 +4918,8 @@
     const { content } = selectedTextEls();
     if (content) applyTextStyle(content, sel.t);
     syncTextFormatBar();
+    commitPageHistory(sel.page, sel.slot,
+      coalesceKey ? { coalesceKey: coalesceKey + ':' + sel.t.id } : undefined);
     markDirty();
   }
   /* ---- duplicate / copy / paste text boxes (1.1) ---- */
@@ -4756,11 +4942,13 @@
     page.texts = page.texts || [];
     page.texts.push(copy);
     renderOverlay(page, slot);
+    state.textEditing = true;
     selectTextBox(copy, page, slot);
     // Selected immediately for editing: focus the new box even though
     // focus was in the source box / on the Duplicate button.
     const { content } = selectedTextEls();
-    if (content) content.focus();
+    if (content) focusEditorNoScroll(content);
+    commitPageHistory(page, slot);
     markDirty();
     return copy;
   }
@@ -4807,14 +4995,15 @@
       fontSel.onchange = () => {
         updateSelectedText((t) => { t.font = fontSel.value; });
         const { content } = selectedTextEls();
-        if (content) content.focus();
+        if (content) focusEditorNoScroll(content);
       };
     }
     const stepSize = (d) => updateSelectedText((t) => { t.fontSize += d; });
     $('text-size-down').onclick = () => stepSize(-1);
     $('text-size-up').onclick = () => stepSize(1);
     $('text-size-range').oninput = (e) =>
-      updateSelectedText((t) => { t.fontSize = parseInt(e.target.value, 10); });
+      updateSelectedText((t) => { t.fontSize = parseInt(e.target.value, 10); },
+        'text-size');
     document.querySelectorAll('.text-align-btn').forEach((b) => {
       b.onclick = () => updateSelectedText((t) => { t.align = b.dataset.align; });
     });
@@ -4826,13 +5015,15 @@
       $('text-spacing-btn').setAttribute('aria-expanded', String(open));
     };
     $('text-line-range').oninput = (e) =>
-      updateSelectedText((t) => { t.lineSpacing = parseFloat(e.target.value); });
+      updateSelectedText((t) => { t.lineSpacing = parseFloat(e.target.value); },
+        'text-line-spacing');
     $('text-letter-range').oninput = (e) =>
-      updateSelectedText((t) => { t.letterSpacing = parseFloat(e.target.value); });
+      updateSelectedText((t) => { t.letterSpacing = parseFloat(e.target.value); },
+        'text-letter-spacing');
     ['text-size-range', 'text-line-range', 'text-letter-range'].forEach((id) => {
       $(id).addEventListener('change', () => {
         const { content } = selectedTextEls();
-        if (content) content.focus();
+        if (content) focusEditorNoScroll(content);
       });
     });
     $('text-duplicate-btn').onclick = () => duplicateSelectedText();
@@ -4883,13 +5074,66 @@
     const box = el('div', 'text-box');
     box.style.left = t.x + 'px'; box.style.top = t.y + 'px'; box.style.width = t.w + 'px';
     box.dataset.id = t.id;
-    if (state.selectedText && state.selectedText.t === t) box.classList.add('selected');
+    if (state.selectedText && state.selectedText.t === t) {
+      box.classList.add('selected');
+      if (state.textEditing) box.classList.add('editing');
+    }
     const content = el('div', 'text-content');
     content.contentEditable = 'true';
     applyTextStyle(content, t);
     content.innerText = t.text || '';
-    content.addEventListener('pointerdown', () => selectTextBox(t, page, slot));
-    content.addEventListener('input', () => { t.text = content.innerText; markDirty(); });
+    // Click-to-edit must not jump/scroll the page (1.5 Issue 6):
+    // remember the stage scroll, enter editing, then undo any
+    // scroll-into-view the browser's focus default action performs.
+    let clickScroll = null;
+    content.addEventListener('pointerdown', () => {
+      const stage = $('stage');
+      clickScroll = { top: stage.scrollTop, left: stage.scrollLeft };
+      state.textEditing = true;
+      selectTextBox(t, page, slot);
+      requestAnimationFrame(() => {
+        if (!clickScroll) return;
+        if (stage.scrollTop !== clickScroll.top) {
+          stage.scrollTop = clickScroll.top;
+        }
+        if (stage.scrollLeft !== clickScroll.left) {
+          stage.scrollLeft = clickScroll.left;
+        }
+      });
+    });
+    content.addEventListener('focus', () => {
+      state.textEditing = true;
+      if (!state.selectedText || state.selectedText.t !== t) {
+        selectTextBox(t, page, slot);
+      }
+      box.classList.add('selected', 'editing');
+      if (clickScroll) {
+        const stage = $('stage');
+        stage.scrollTop = clickScroll.top;
+        stage.scrollLeft = clickScroll.left;
+      }
+      syncTextFormatBar();
+    });
+    content.addEventListener('blur', (e) => {
+      // Focus moving into the format bar / palette / this box's own
+      // handles is still editing; anything else ends the edit
+      // session visually (frame + bar hide, selection is kept so
+      // the palette still recolours this box).
+      const next = e.relatedTarget;
+      if (next && next.closest &&
+          (next.closest('#text-format-group,#color-swatches') ||
+           box.contains(next))) return;
+      if (state.selectedText && state.selectedText.t === t) {
+        state.textEditing = false;
+        box.classList.remove('editing');
+        syncTextFormatBar();
+      }
+    });
+    content.addEventListener('input', () => {
+      t.text = content.innerText;
+      commitPageHistory(page, slot, { coalesceKey: 'text-type:' + t.id });
+      markDirty();
+    });
     content.addEventListener('paste', (e) => {
       // Plain text only, so pasted formatting never overrides the box font.
       e.preventDefault();
@@ -4901,8 +5145,9 @@
     drag.title = 'Drag to move';
     drag.addEventListener('pointerdown', (e) => {
       e.preventDefault(); e.stopPropagation();
-      selectTextBox(t, page, slot);
       if (document.activeElement === content) content.blur();
+      state.textEditing = true; // frame shows while dragging
+      selectTextBox(t, page, slot);
       const startX = e.clientX, startY = e.clientY, ox = t.x, oy = t.y;
       const move = (ev) => {
         t.x = Math.max(0, Math.min(PAGE_W - t.w, ox + (ev.clientX - startX) / state.zoom));
@@ -4912,18 +5157,25 @@
       const up = () => {
         window.removeEventListener('pointermove', move);
         window.removeEventListener('pointerup', up);
+        window.removeEventListener('pointercancel', up);
+        state.textEditing = false;
+        box.classList.remove('editing');
+        syncTextFormatBar();
+        commitPageHistory(page, slot); // no-op drag pushes nothing
         markDirty();
       };
       window.addEventListener('pointermove', move);
       window.addEventListener('pointerup', up);
+      window.addEventListener('pointercancel', up);
     });
     box.appendChild(drag);
     const resize = el('span', 'text-resize', '⤡');
     resize.title = 'Drag to change width';
     resize.addEventListener('pointerdown', (e) => {
       e.preventDefault(); e.stopPropagation();
-      selectTextBox(t, page, slot);
       if (document.activeElement === content) content.blur();
+      state.textEditing = true; // frame shows while resizing
+      selectTextBox(t, page, slot);
       const startX = e.clientX, ow = t.w;
       const minW = window.MacNotesTextBox ? window.MacNotesTextBox.WIDTH_MIN : 60;
       const move = (ev) => {
@@ -4934,10 +5186,16 @@
       const up = () => {
         window.removeEventListener('pointermove', move);
         window.removeEventListener('pointerup', up);
+        window.removeEventListener('pointercancel', up);
+        state.textEditing = false;
+        box.classList.remove('editing');
+        syncTextFormatBar();
+        commitPageHistory(page, slot);
         markDirty();
       };
       window.addEventListener('pointermove', move);
       window.addEventListener('pointerup', up);
+      window.addEventListener('pointercancel', up);
     });
     box.appendChild(resize);
     const del = el('button', 'box-del', '×');
@@ -4945,10 +5203,13 @@
     del.onclick = (e) => {
       e.stopPropagation();
       if (state.selectedText && state.selectedText.t === t) {
-        state.selectedText = null; syncTextFormatBar();
+        state.selectedText = null; state.textEditing = false;
+        syncTextFormatBar();
       }
       page.texts = page.texts.filter((x) => x.id !== t.id);
-      renderOverlay(page, slot); markDirty();
+      renderOverlay(page, slot);
+      commitPageHistory(page, slot);
+      markDirty();
     };
     box.appendChild(del);
     return box;
@@ -4971,7 +5232,8 @@
     const sel = state.selectedCode;
     const group = $('code-format-group'), middle = $('page-tools-group');
     if (group) group.classList.toggle('hidden', !sel);
-    if (middle) middle.classList.toggle('hidden', !!sel || !!state.selectedText);
+    if (middle) middle.classList.toggle('hidden',
+      !!sel || (!!state.selectedText && state.textEditing));
     if (!sel) return;
     const c = cbNormalize(sel.c);
     const langSel = $('code-language-select');
@@ -4988,7 +5250,9 @@
       .forEach((b) => b.classList.remove('selected'));
     const { box, input } = selectedCodeEls();
     if (box) box.classList.add('selected');
-    if (input && document.activeElement === document.body) input.focus();
+    if (input && document.activeElement === document.body) {
+      focusEditorNoScroll(input);
+    }
     syncCodeFormatBar();
   }
   function deselectCodeBox() {
@@ -5005,12 +5269,13 @@
         (sel.page.codeBoxes || []).some((x) => x.id === sel.c.id)) {
       sel.page.codeBoxes = sel.page.codeBoxes.filter((x) => x.id !== sel.c.id);
       renderOverlay(sel.page, sel.slot);
+      commitPageHistory(sel.page, sel.slot);
       markDirty();
     }
     syncCodeFormatBar();
     syncTextFormatBar();
   }
-  function updateSelectedCode(patch) {
+  function updateSelectedCode(patch, coalesceKey) {
     const sel = state.selectedCode;
     if (!sel) return;
     patch(sel.c);
@@ -5018,11 +5283,13 @@
     renderOverlay(sel.page, sel.slot);
     const { box, input } = selectedCodeEls();
     if (box) box.classList.add('selected');
-    if (input) input.focus();
+    if (input) focusEditorNoScroll(input);
     syncCodeFormatBar();
+    commitPageHistory(sel.page, sel.slot,
+      coalesceKey ? { coalesceKey: coalesceKey + ':' + sel.c.id } : undefined);
     markDirty();
   }
-  function setCodeOutput(c, page, slot, kind, text) {
+  function setCodeOutput(c, page, slot, kind, text, commit) {
     c.outputKind = kind;
     c.output = text || '';
     renderOverlay(page, slot);
@@ -5031,6 +5298,9 @@
       if (box) box.classList.add('selected');
       syncCodeFormatBar();
     }
+    // The transient "Running…" state is not an undo step; the
+    // finished output is (one step per run).
+    if (commit !== false) commitPageHistory(page, slot);
     markDirty();
   }
   async function runSelectedCode() {
@@ -5042,7 +5312,7 @@
     cbNormalize(c);
     const runBtn = $('code-run-btn');
     if (runBtn) { runBtn.disabled = true; runBtn.textContent = 'Running…'; }
-    setCodeOutput(c, page, slot, 'ok', 'Running…');
+    setCodeOutput(c, page, slot, 'ok', 'Running…', false);
     try {
       let res;
       if (c.language === 'javascript') {
@@ -5071,7 +5341,7 @@
     } finally {
       if (runBtn) { runBtn.disabled = false; runBtn.textContent = '▶ Run'; }
       const els = selectedCodeEls();
-      if (els.input) els.input.focus();
+      if (els.input) focusEditorNoScroll(els.input);
     }
   }
   async function copySelectedCode() {
@@ -5089,7 +5359,7 @@
     } catch (e) {
       toast('Could not copy the code: ' + (e.message || e));
     }
-    if (input) input.focus();
+    if (input) focusEditorNoScroll(input);
   }
   function wireCodeFormat() {
     const langSel = $('code-language-select');
@@ -5164,15 +5434,31 @@
         'translateX(' + (-input.scrollLeft) + 'px)';
     };
     paint();
-    input.addEventListener('pointerdown', () => selectCodeBox(c, page, slot));
+    let clickScroll = null;
+    input.addEventListener('pointerdown', () => {
+      const stage = $('stage');
+      clickScroll = { top: stage.scrollTop, left: stage.scrollLeft };
+      selectCodeBox(c, page, slot);
+      requestAnimationFrame(() => {
+        if (!clickScroll) return;
+        stage.scrollTop = clickScroll.top;
+        stage.scrollLeft = clickScroll.left;
+      });
+    });
     input.addEventListener('focus', () => {
       if (!state.selectedCode || state.selectedCode.c !== c) {
         selectCodeBox(c, page, slot);
+      }
+      if (clickScroll) {
+        const stage = $('stage');
+        stage.scrollTop = clickScroll.top;
+        stage.scrollLeft = clickScroll.left;
       }
     });
     input.addEventListener('input', () => {
       c.code = input.value;
       paint();
+      commitPageHistory(page, slot, { coalesceKey: 'code-type:' + c.id });
       markDirty();
     });
     input.addEventListener('scroll', paint);
@@ -5193,6 +5479,7 @@
       input.selectionEnd = edit.end;
       c.code = input.value;
       paint();
+      commitPageHistory(page, slot, { coalesceKey: 'code-type:' + c.id });
       markDirty();
     });
     scroll.appendChild(highlight);
@@ -5234,10 +5521,13 @@
       const up = () => {
         window.removeEventListener('pointermove', move);
         window.removeEventListener('pointerup', up);
+        window.removeEventListener('pointercancel', up);
+        commitPageHistory(page, slot);
         markDirty();
       };
       window.addEventListener('pointermove', move);
       window.addEventListener('pointerup', up);
+      window.addEventListener('pointercancel', up);
     });
     box.appendChild(drag);
     const resize = el('span', 'code-resize', '⤡');
@@ -5256,10 +5546,13 @@
       const up = () => {
         window.removeEventListener('pointermove', move);
         window.removeEventListener('pointerup', up);
+        window.removeEventListener('pointercancel', up);
+        commitPageHistory(page, slot);
         markDirty();
       };
       window.addEventListener('pointermove', move);
       window.addEventListener('pointerup', up);
+      window.addEventListener('pointercancel', up);
     });
     box.appendChild(resize);
     const del = el('button', 'box-del', '×');
@@ -5270,7 +5563,9 @@
         state.selectedCode = null; syncCodeFormatBar(); syncTextFormatBar();
       }
       page.codeBoxes = page.codeBoxes.filter((x) => x.id !== c.id);
-      renderOverlay(page, slot); markDirty();
+      renderOverlay(page, slot);
+      commitPageHistory(page, slot);
+      markDirty();
     };
     box.appendChild(del);
     return box;
@@ -5297,6 +5592,7 @@
       if (h > availH && availH > 40) { img.w *= availH / h; h = availH; }
       img.h = h;
       box.style.width = img.w + 'px'; box.style.height = h + 'px';
+      amendPageHistory(page, slot); // automatic fix, not an undo step
       markDirty();
     };
     if (img.dataUrl) tag.src = img.dataUrl;
@@ -5310,12 +5606,15 @@
     del.onclick = (e) => {
       e.stopPropagation();
       page.images = page.images.filter((x) => x.id !== img.id);
-      renderOverlay(page, slot); markDirty();
+      renderOverlay(page, slot);
+      commitPageHistory(page, slot);
+      markDirty();
     };
     box.appendChild(del);
     const resize = el('span', 'handle resize', '⤡'); resize.title = 'Drag to resize';
     box.appendChild(resize);
-    makeDraggable(box, img, (e) => e.target.closest('.handle,.box-del'));
+    makeDraggable(box, img, (e) => e.target.closest('.handle,.box-del'),
+      null, page, slot);
     resize.addEventListener('pointerdown', (e) => {
       e.preventDefault(); e.stopPropagation();
       const startX = e.clientX, ow = img.w, oh = img.h;
@@ -5330,8 +5629,16 @@
         img.w = size.w; img.h = size.h;
         box.style.width = img.w + 'px'; box.style.height = img.h + 'px';
       };
-      const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); markDirty(); };
-      window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
+      const up = () => {
+        window.removeEventListener('pointermove', move);
+        window.removeEventListener('pointerup', up);
+        window.removeEventListener('pointercancel', up);
+        commitPageHistory(page, slot);
+        markDirty();
+      };
+      window.addEventListener('pointermove', move);
+      window.addEventListener('pointerup', up);
+      window.addEventListener('pointercancel', up);
     });
     return box;
   }
@@ -5372,13 +5679,16 @@
     del.onclick = (e) => {
       e.stopPropagation();
       page.stickers = (page.stickers || []).filter((x) => x.id !== st.id);
-      renderOverlay(page, slot); markDirty();
+      renderOverlay(page, slot);
+      commitPageHistory(page, slot);
+      markDirty();
     };
     box.appendChild(del);
     const rotate = el('span', 'handle rotate', '↻'); rotate.title = 'Drag to rotate';
     const resize = el('span', 'handle resize', '⤡'); resize.title = 'Drag to resize';
     box.append(rotate, resize);
-    makeDraggable(box, st, (e) => e.target.closest('.handle,.box-del'), place);
+    makeDraggable(box, st, (e) => e.target.closest('.handle,.box-del'),
+      place, page, slot);
     rotate.addEventListener('pointerdown', (e) => {
       e.preventDefault(); e.stopPropagation();
       const r = slotEls(slot || 'l').wrap.getBoundingClientRect();
@@ -5388,8 +5698,16 @@
         st.rotation = Math.round(Math.atan2(ev.clientY - cy, ev.clientX - cx) * 180 / Math.PI + 90);
         place();
       };
-      const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); markDirty(); };
-      window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
+      const up = () => {
+        window.removeEventListener('pointermove', move);
+        window.removeEventListener('pointerup', up);
+        window.removeEventListener('pointercancel', up);
+        commitPageHistory(page, slot);
+        markDirty();
+      };
+      window.addEventListener('pointermove', move);
+      window.addEventListener('pointerup', up);
+      window.addEventListener('pointercancel', up);
     });
     resize.addEventListener('pointerdown', (e) => {
       e.preventDefault(); e.stopPropagation();
@@ -5403,12 +5721,20 @@
         const emoji = box.querySelector('.sticker-emoji');
         if (emoji) emoji.style.fontSize = Math.min(st.w, st.h) * 0.92 + 'px';
       };
-      const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); markDirty(); };
-      window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
+      const up = () => {
+        window.removeEventListener('pointermove', move);
+        window.removeEventListener('pointerup', up);
+        window.removeEventListener('pointercancel', up);
+        commitPageHistory(page, slot);
+        markDirty();
+      };
+      window.addEventListener('pointermove', move);
+      window.addEventListener('pointerup', up);
+      window.addEventListener('pointercancel', up);
     });
     return box;
   }
-  function makeDraggable(boxEl, obj, ignore, onPlace) {
+  function makeDraggable(boxEl, obj, ignore, onPlace, page, slot) {
     boxEl.addEventListener('pointerdown', (e) => {
       if (e.target.classList.contains('box-del') || (ignore && ignore(e))) return;
       e.preventDefault();
@@ -5421,8 +5747,16 @@
         if (onPlace) onPlace();
         else { boxEl.style.left = obj.x + 'px'; boxEl.style.top = obj.y + 'px'; }
       };
-      const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); markDirty(); };
-      window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
+      const up = () => {
+        window.removeEventListener('pointermove', move);
+        window.removeEventListener('pointerup', up);
+        window.removeEventListener('pointercancel', up);
+        commitPageHistory(page, slot);
+        markDirty();
+      };
+      window.addEventListener('pointermove', move);
+      window.addEventListener('pointerup', up);
+      window.addEventListener('pointercancel', up);
     });
   }
   function stickerModal() {
@@ -5435,7 +5769,8 @@
         page.stickers = page.stickers || [];
         page.stickers.push({ id: crypto.randomUUID(), kind: 'sticker', content: emoji,
           x: PAGE_W / 2 - 40, y: 240, w: 84, h: 84, rotation: 0, color: null });
-        closeModal(); renderOverlay(page); markDirty();
+        closeModal(); renderOverlay(page);
+        commitPageHistory(page); markDirty();
       };
       grid.appendChild(b);
     });
@@ -5449,7 +5784,8 @@
         page.stickers = page.stickers || [];
         page.stickers.push({ id: crypto.randomUUID(), kind: 'washi', content: w.pattern, pattern: w.pattern,
           x: PAGE_W / 2 - 110, y: 200, w: 220, h: 46, rotation: -4, color: w.color });
-        closeModal(); renderOverlay(page); markDirty();
+        closeModal(); renderOverlay(page);
+        commitPageHistory(page); markDirty();
       };
       washiRow.appendChild(b);
     });
@@ -5516,7 +5852,8 @@
       page.stickers.push({ id: crypto.randomUUID(), kind: 'sticker', content: sticker.dataUrl,
         name: sticker.name, custom: true, aspect,
         x: PAGE_W / 2 - fit.w / 2, y: 250, w: fit.w, h: fit.h, rotation: 0, color: null });
-      renderOverlay(page); markDirty();
+      renderOverlay(page);
+      commitPageHistory(page); markDirty();
       toast('Sticker placed — drag to move, ↻ rotate, ⤡ resize');
     };
     img.onerror = () => toast('That sticker picture could not be loaded');
@@ -5928,6 +6265,7 @@
       page.images.push({ id: crypto.randomUUID(), x: place.x, y: place.y, w, h,
         dataUrl: processed.dataUrl, pasted: true });
       renderOverlay(page);
+      commitPageHistory(page);
       setTool('image'); // overlay interactive: drag to move, ⤡ to resize
       markDirty();
       toast(processed.trimmed
@@ -5968,7 +6306,8 @@
       page.images.push({ id: crypto.randomUUID(), x: 80, y: 80, w: size.w, h: size.h,
         dataUrl });
     }
-    renderOverlay(page); markDirty();
+    renderOverlay(page);
+    commitPageHistory(page); markDirty();
   }
   /* One click with the Text/Code tool places a box on the sheet
      under the pointer and starts typing; clicking an existing box
@@ -6007,7 +6346,8 @@
       selectCodeBox(c, page, slot);
       const input = els.overlay
         .querySelector('.code-box[data-id="' + c.id + '"] .code-input');
-      if (input) input.focus();
+      if (input) focusEditorNoScroll(input);
+      commitPageHistory(page, slot);
       markDirty();
       return;
     }
@@ -6020,9 +6360,11 @@
     t.id = crypto.randomUUID(); t.w = Math.round(w);
     page.texts.push(t);
     renderOverlay(page, slot);
+    state.textEditing = true;
     selectTextBox(t, page, slot);
     const box = els.overlay.querySelector('[data-id="' + t.id + '"] .text-content');
-    if (box) box.focus();
+    if (box) focusEditorNoScroll(box);
+    commitPageHistory(page, slot);
     markDirty();
   }
   function wireToolbar() {
@@ -6057,16 +6399,19 @@
     const custom = el('input', 'swatch-input'); custom.type = 'color'; custom.value = '#C65D7B';
     custom.title = 'Custom colour';
     custom.oninput = () => {
-      if (state.selectedText) { updateSelectedText((t) => { t.color = custom.value; }); return; }
+      if (state.selectedText) {
+        updateSelectedText((t) => { t.color = custom.value; }, 'text-color');
+        return;
+      }
       state.color = custom.value;
       allEngines().forEach((eng) => eng.setColor(custom.value));
     };
     colors.appendChild(custom);
 
-    // Undo/redo act on the ACTIVE page's engine (spread right page
-    // and column pages included) — wired exactly once.
-    $('btn-undo').onclick = () => { const eng = activeEngine(); if (eng) { eng.undo(); markDirty(); } };
-    $('btn-redo').onclick = () => { const eng = activeEngine(); if (eng) { eng.redo(); markDirty(); } };
+    // Undo/redo act on the ACTIVE page's unified history (spread
+    // right page and column pages included) — wired exactly once.
+    $('btn-undo').onclick = () => pageUndoRedo('undo');
+    $('btn-redo').onclick = () => pageUndoRedo('redo');
     const nibSelect = $('nib-select');
     if (nibSelect && window.DrawEngine && DrawEngine.CALLIGRAPHY_NIBS) {
       DrawEngine.CALLIGRAPHY_NIBS.forEach((nib) => {
@@ -7224,13 +7569,13 @@
         if (state.view === 'whiteboard') wbUndo();
         else if (state.view === 'notebook' && state.scratch.on &&
             state.lastInkSurface === 'scratch') scratchUndo();
-        else if (state.view === 'notebook' && activeEngine()) { activeEngine().undo(); markDirty(); }
+        else pageUndoRedo('undo');
         break;
       case 'redo':
         if (state.view === 'whiteboard') wbRedo();
         else if (state.view === 'notebook' && state.scratch.on &&
             state.lastInkSurface === 'scratch') scratchRedo();
-        else if (state.view === 'notebook' && activeEngine()) { activeEngine().redo(); markDirty(); }
+        else pageUndoRedo('redo');
         break;
       case 'new-page': if (state.view === 'notebook') insertPageAt(state.currentNb.pages.length); break;
       case 'prev-page': navPage(-1); break;
@@ -7255,6 +7600,20 @@
       if (state.reading.on) return; // reading mode owns the keyboard
       const typing = e.target.closest('input,textarea,select,[contenteditable="true"]');
       const mod = e.ctrlKey || e.metaKey;
+      // Unified undo (1.5): Cmd/Ctrl+Z (+Shift, Ctrl+Y) inside a
+      // page text/code box undoes the PAGE, not just the native
+      // text edit — otherwise text/code edits could never be undone
+      // from the keyboard while editing them. Other fields (search,
+      // dialogs, settings) keep native text undo.
+      const undoAction = window.PageHistory
+        ? window.PageHistory.undoActionForKey(e) : null;
+      if (undoAction && state.view === 'notebook' &&
+          !$('modal-root').firstChild &&
+          e.target.closest && e.target.closest('.text-box,.code-box')) {
+        e.preventDefault();
+        pageUndoRedo(undoAction);
+        return;
+      }
       if (typing) return;
       /* Assigned Deco combos win over the built-in keys below, so a
          hardware key mapped to e.g. Cmd+Z or a tool key does
@@ -7268,22 +7627,22 @@
           if (hit) { e.preventDefault(); runShortcutAction(hit.action); return; }
         }
       }
-      if (mod && e.key.toLowerCase() === 'z' && !$('modal-root').firstChild) {
+      if (undoAction && !$('modal-root').firstChild) {
         if (state.view === 'whiteboard') {
           e.preventDefault();
-          if (e.shiftKey) wbRedo(); else wbUndo();
+          if (undoAction === 'redo') wbRedo(); else wbUndo();
           return;
         }
         if (state.view === 'notebook' && state.scratch.on &&
             state.lastInkSurface === 'scratch') {
           e.preventDefault();
-          if (e.shiftKey) scratchRedo(); else scratchUndo();
+          if (undoAction === 'redo') scratchRedo(); else scratchUndo();
           return;
         }
-        if (state.view === 'notebook' && activeEngine()) {
+        if (state.view === 'notebook') {
           e.preventDefault();
-          if (e.shiftKey) activeEngine().redo(); else activeEngine().undo();
-          markDirty(); return;
+          pageUndoRedo(undoAction);
+          return;
         }
       }
       if (mod && e.key === '\\' && state.view === 'notebook') {
@@ -8171,6 +8530,7 @@
             text, fontSize: 16, color: '#2B2135', font: 'sans', align: 'left',
             lineSpacing: 1.45, letterSpacing: 0 });
           renderOverlay(page);
+          commitPageHistory(page);
           markDirty();
         },
       });

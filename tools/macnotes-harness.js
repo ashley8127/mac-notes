@@ -786,13 +786,16 @@ function drawChecks() {
   check('eraser undo: every surface wired to its own history (static)', () => {
     const app = readRepo('renderer/app.js');
     const html = readRepo('renderer/index.html');
-    // Notebook undo/redo wired exactly once, on the active engine.
+    // Notebook undo/redo wired exactly once, on the active page's
+    // unified history (1.5: strokes + text/code/sticker/image).
     assert((app.match(/\$\('btn-undo'\)\.onclick/g) || []).length === 1,
       'btn-undo wired more than once (duplicate wiring bug)');
     assert((app.match(/\$\('btn-redo'\)\.onclick/g) || []).length === 1,
       'btn-redo wired more than once');
-    assert(app.includes('const eng = activeEngine(); if (eng) { eng.undo()'),
-      'undo button must act on the active page engine');
+    assert(app.includes("$('btn-undo').onclick = () => pageUndoRedo('undo')") &&
+           app.includes('function pageUndoRedo') &&
+           app.includes('onCommit: engineCommit'),
+      'undo button must act on the active page unified history');
     assert(!app.includes('state.engine.undo()') && !app.includes('state.engine.redo()'),
       'undo must never hard-code the left sheet engine');
     // Zoom box: captured engine + addStroke, never loadStrokes.
@@ -5293,7 +5296,8 @@ function pagesChecks() {
     for (const frag of ['function mountColumnWindow', 'function onStageScroll',
         'function scrollColumnToPage', 'columnLayout(heights, state.zoom)',
         'pageAtOffset(column.layout, centreY)',
-        'visibleRange(column.layout', 'historyByPageId',
+        'visibleRange(column.layout', 'state.pageHistories',
+        'seedPageHistory(page, sh.key)',
         'state.dirtyPages', 'function addPageAtColumnEnd',
         'atColumnEnd(', 'createColumnEndGate()', 'columnEndGate.feed(']) {
       assert(app.includes(frag), 'continuous wiring missing: ' + frag);

@@ -156,7 +156,8 @@
  *   engine.setStickers(page.stickers) when a page opens (or pass stickers
  *   as loadStrokes(strokes, stickers)) and after sticker edits; drag /
  *   rotate / resize interaction stays in the frontend. Stickers are not
- *   erasable/lassoable (ink only) and are not part of undo history.
+ *   erasable/lassoable (ink only); page-level undo in app.js covers
+ *   them (this engine's own history is strokes only).
  *
  * ------------------------------------------------------------- zoom box
  * Magnified writing box (GoodNotes-style) hook for the frontend:
@@ -176,7 +177,13 @@
  * renderZoomBox(). Existing setZoom()/resize() behaviour is untouched.
  *
  * Optional callbacks: opts.onChange (debounced, v1), opts.onPaint,
- * opts.onToolChange(tool), opts.onSelectionChange(count).
+ * opts.onToolChange(tool), opts.onSelectionChange(count),
+ * opts.onCommit(engine) — fired SYNCHRONOUSLY every time a finished
+ * gesture becomes a history step (stroke/shape/erase/lasso move,
+ * delete, duplicate, addStroke, clear), so a host running unified
+ * page-level undo (app.js, 1.5) can snapshot the whole page at once
+ * instead of waiting for the debounced onChange. Engine undo/redo
+ * themselves do not fire it.
  */
 (function () {
   'use strict';
@@ -1581,6 +1588,9 @@
       this._history.shift();
     }
     this._historyIndex = this._history.length - 1;
+    if (typeof this.opts.onCommit === 'function') {
+      try { this.opts.onCommit(this); } catch (err) { /* host error */ }
+    }
   };
 
   /* History export/import so a host that unmounts a page (the

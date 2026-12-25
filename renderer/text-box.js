@@ -203,8 +203,30 @@
     try { await document.fonts.ready; } catch (e) { /* noop */ }
   }
 
+  /* Focus an editor WITHOUT scrolling the page to it (1.5 Issue 6:
+     clicking a text box used to jump/scroll the joined column,
+     because a plain .focus() scrolls the focused element into view
+     inside the transformed sheet). preventScroll stops the browser
+     doing it; restoring the scrollers' offsets afterwards covers
+     engines that ignore the option. scrollers = elements whose
+     scrollTop/scrollLeft must survive the focus (stage, window
+     scrolling element…). Returns true when focus was called. */
+  function focusNoScroll(el, scrollers) {
+    if (!el || typeof el.focus !== 'function') return false;
+    const saved = (scrollers || []).filter(Boolean).map((sc) => ({
+      sc, top: sc.scrollTop, left: sc.scrollLeft,
+    }));
+    try { el.focus({ preventScroll: true }); }
+    catch (e) { el.focus(); }
+    saved.forEach(({ sc, top, left }) => {
+      if (sc.scrollTop !== top) sc.scrollTop = top;
+      if (sc.scrollLeft !== left) sc.scrollLeft = left;
+    });
+    return true;
+  }
+
   return { FONTS, fontOf, normalize, defaults, duplicateBox, fontCss, lineWidth,
-    wrapLines, drawTextBox, ensureFontsLoaded,
+    wrapLines, drawTextBox, ensureFontsLoaded, focusNoScroll,
     SIZE_MIN, SIZE_MAX, LINE_MIN, LINE_MAX, LETTER_MIN, LETTER_MAX,
     WIDTH_MIN, PAD_X, PAD_Y };
 });
