@@ -107,31 +107,78 @@ function runProcess(cmd, args, opts) {
   });
 }
 
-function result(r, label) {
-  const parts = [];
-  if (r.stdout) parts.push(r.stdout.replace(/\n$/, ''));
-  if (r.stderr) parts.push(r.stderr.replace(/\n$/, ''));
-  let output = parts.join('\n');
-  if (r.capped) output += '\n… (output truncated)';
+/* Turn raw compiler/interpreter output into a short, friendly
+   message: no temp-file paths, no caret/note dumps, at most the
+   first couple of real problems, each with its line number. */
+function cleanProblem(line) {
+  return String(line || '')
+    .replace(/^(?:[A-Za-z]:)?[\/][^:]*[\/](?:main|Main|[A-Za-z_$][\w$]*)\.(?:cpp|java|py):(\d+)(?::\d+)?:\s*/i, 'Line $1: ')
+    .replace(/^(?:main|Main|[A-Za-z_$][\w$]*)\.(?:cpp|java|py):(\d+)(?::\d+)?:\s*/i, 'Line $1: ')
+    .replace(/\s*\[[^\]]*\]\s*$/, '')
+    .trim().slice(0, 240);
+}
+function summarizeError(raw, languageLabel, phase) {
+  const text = String(raw || '');
+  const lines = text.split('\n').map((l) => l.trim()).filter(Boolean);
+  if (languageLabel === 'Python') {
+    const at = /File "[^"]*", line (\d+)/.exec(text);
+    const last = lines.filter((l) => !/^File "/.test(l) &&
+      !/^[~^| ]+$/.test(l)).pop() || 'Something went wrong.';
+    return 'Python stopped' + (at ? ' on line ' + at[1] : '') + ': ' +
+      cleanProblem(last) + '\nCheck that line, fix it, then press Run again.';
+  }
+  if (phase === 'compile') {
+    const problems = lines.filter((l) => /\berror\b/i.test(l) &&
+      !/^\d+ errors? generated/i.test(l))
+      .map((l) => cleanProblem(l.replace(/\berror:\s*/i, '')))
+      .filter((l, i, a) => l && a.indexOf(l) === i).slice(0, 2);
+    const head = "Your " + languageLabel + " code didn't compile yet. " +
+      'Fix ' + (problems.length > 1 ? 'these first:' : 'this first:');
+    return problems.length
+      ? head + '\n' + problems.map((l) => '• ' + l).join('\n')
+      : head + '\nCheck the code for a typo or a missing semicolon/bracket.';
+  }
+  const exc = lines.find((l) => /Exception|Error/.test(l) &&
+    !/^Exception in thread/.test(l)) ||
+    (lines.find((l) => /^Exception in thread/.test(l)) || '')
+      .replace(/^Exception in thread "[^"]*"\s*/, '');
+  const first = cleanProblem(exc || lines.find((l) =>
+    !/^(at\s|Traceback|\^|~)/.test(l)) || '');
+  return 'Your ' + languageLabel + (languageLabel === 'SQL' ? '' : ' program') +
+    ' stopped with an error' +
+    (first ? ': ' + first : '.') +
+    '\nCheck the code, fix it, then press Run again.';
+}
+
+function result(r, label, opts) {
+  opts = opts || {};
+  const languageLabel = opts.languageLabel || label;
+  let output = r.stdout ? r.stdout.replace(/\n$/, '') : '';
+  if (r.capped && output) output += '\n… (output truncated)';
   if (r.timedOut) {
     return { ok: false, timedOut: true, output,
       error: 'Timed out after ' + Math.round(TIMEOUT_MS / 1000) +
         's — check for an endless loop.' };
   }
   if (r.spawnError) {
-    return { ok: false, output,
-      error: 'Could not run ' + label + ': ' + r.spawnError.message };
+    return { ok: false, output: '',
+      error: 'Could not start ' + label + ' on this computer. ' +
+        'It may not be installed — install it, then press Run again.' };
   }
   if (r.code !== 0) {
+    // Never dump raw stderr: stdout (what the program printed) stays,
+    // the failure itself is summarised in plain language.
+    if (opts.phase === 'compile') output = '';
     return { ok: false, output, exitCode: r.code,
-      error: output ? '' : label + ' exited with code ' + r.code + '.' };
+      error: summarizeError(r.stderr || (opts.phase === 'compile' ? r.stdout : ''),
+        languageLabel, opts.phase) };
   }
   return { ok: true, output, exitCode: 0 };
 }
 
 function missing(toolLabel, hint) {
   return { ok: false, output: '',
-    error: toolLabel + ' was not found on this computer. ' + hint };
+    error: toolLabel + ' is not installed on this computer. ' + hint };
 }
 
 /* Java: run the public class the user wrote; a bare snippet with no
@@ -162,15 +209,17 @@ async function runCode(baseDir, input) {
   try {
     if (language === 'python') {
       const python = findTool(IS_WIN ? ['py', 'python', 'python3'] : ['python3', 'python']);
-      if (!python) return missing('Python 3', 'Install it from python.org' + (IS_WIN ? ' (tick "Add python.exe to PATH")' : '') + ', then try again.');
+      if (!python) return missing('Python 3 (python3)', 'Install it from python.org' + (IS_WIN ? ' (tick "Add python.exe to PATH")' : '') + ', then try again.');
       const file = path.join(dir, 'main.py');
       fs.writeFileSync(file, code);
-      return result(await runProcess(python, ['-u', file], { cwd: dir }), 'Python');
+      return result(await runProcess(python, ['-u', file], { cwd: dir }), 'Python 3',
+        { languageLabel: 'Python', phase: 'run' });
     }
     if (language === 'cpp') {
       const compiler = findTool(IS_WIN ? ['g++', 'clang++', 'c++'] : ['clang++', 'g++', 'c++']);
       if (!compiler) {
-        return missing('A C++ compiler (' + (IS_WIN ? 'g++' : 'clang++') + ')',
+        return missing('A C++ compiler (looked for ' +
+          (IS_WIN ? 'g++, clang++' : 'clang++, g++') + ')',
           IS_WIN ? 'Install MinGW-w64 or LLVM and add its bin folder to PATH, then try again.'
                  : 'Install the Xcode Command Line Tools (xcode-select --install), then try again.');
       }
@@ -180,17 +229,17 @@ async function runCode(baseDir, input) {
       const built = await runProcess(compiler,
         ['-std=c++17', '-O0', '-o', bin, src], { cwd: dir });
       if (built.timedOut || built.spawnError || built.code !== 0) {
-        const r = result(built, 'The C++ compiler');
-        if (!r.error && !r.output) r.error = 'The C++ compiler failed.';
-        return r;
+        return result(built, 'the C++ compiler',
+          { languageLabel: 'C++', phase: 'compile' });
       }
-      return result(await runProcess(bin, [], { cwd: dir }), 'Your program');
+      return result(await runProcess(bin, [], { cwd: dir }), 'your C++ program',
+        { languageLabel: 'C++', phase: 'run' });
     }
     if (language === 'java') {
       const javac = findTool(['javac']);
       const java = findTool(['java']);
       if (!javac || !java) {
-        return missing('Java (javac)',
+        return missing('Java (the javac compiler)',
           'Install a JDK (e.g. from adoptium.net), then try again.');
       }
       const { className, source } = javaSource(code);
@@ -198,29 +247,31 @@ async function runCode(baseDir, input) {
       fs.writeFileSync(src, source);
       const built = await runProcess(javac, [src], { cwd: dir });
       if (built.timedOut || built.spawnError || built.code !== 0) {
-        const r = result(built, 'The Java compiler');
-        if (!r.error && !r.output) r.error = 'The Java compiler failed.';
-        return r;
+        return result(built, 'the Java compiler (javac)',
+          { languageLabel: 'Java', phase: 'compile' });
       }
       return result(await runProcess(java, ['-cp', dir, className], { cwd: dir }),
-        'Your program');
+        'your Java program', { languageLabel: 'Java', phase: 'run' });
     }
     if (language === 'sql') {
       const sqlite = findTool(['sqlite3']);
       if (!sqlite) {
-        return { ok: false, output: '',
-          error: 'Run is not supported for SQL here — sqlite3 was not found on this computer.' };
+        return missing('SQLite (sqlite3), which SQL needs to run here',
+          'Install sqlite3, then try again — or pick another language ' +
+          'from the picker on the code box.');
       }
       // Fresh in-memory database each run; code arrives on stdin.
       return result(await runProcess(sqlite,
         ['-batch', '-header', '-column', ':memory:'],
-        { cwd: dir, input: code.endsWith('\n') ? code : code + '\n' }), 'SQLite');
+        { cwd: dir, input: code.endsWith('\n') ? code : code + '\n' }),
+        'SQLite (sqlite3)', { languageLabel: 'SQL', phase: 'run' });
     }
     return { ok: false, output: '',
-      error: 'Run is not supported for ' + String(language || 'that language') + '.' };
+      error: 'Pick a language from the picker on the code box ' +
+        '(C++, Python, Java, JavaScript, HTML, CSS or SQL), then press Run.' };
   } finally {
     try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) { /* noop */ }
   }
 }
 
-module.exports = { runCode, findTool, javaSource, toolNames, IS_WIN, TIMEOUT_MS, OUTPUT_CAP };
+module.exports = { runCode, findTool, javaSource, toolNames, summarizeError, IS_WIN, TIMEOUT_MS, OUTPUT_CAP };
