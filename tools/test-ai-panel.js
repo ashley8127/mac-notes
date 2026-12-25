@@ -5,9 +5,18 @@
  * row + ONE scope row (This page / Whole notebook / Page range
  * From-to) + ONE bottom area (chat log for Ask / Study advisor with
  * the shared input + Send, result for the other tools).
- * Asserts: no duplicated tools/tabs, range text actually reaches
- * Summarize/Flashcards/Mind map/Ask/Advisor, multi-turn chat
- * history, results survive tool switches, range clamping.
+ * Asserts: streamed answers paint progressively (chunked bridge),
+ * no duplicated tools/tabs, range text actually reaches
+ * Summarize/Flashcards/Mind map/Ask/Advisor, This-page text (and
+ * only this page) reaches Ask/Advisor with a matching scope hint
+ * and placeholder, multi-turn chat history, results survive tool
+ * switches, range clamping. Chat history + greeting are partitioned
+ * per scope: switching scope mid-chat sends no prior-scope Q&A, the
+ * greeting matches the new scope, switching back restores that
+ * scope's conversation, and whole-notebook Ask/advisor payloads
+ * carry every page. Switching to a textless scope disables the
+ * shared input + Send and drops the old send handler, so a typed
+ * question is neither fired into the detached log nor lost.
  * Screenshot: docs/shots/ai-panel.png
  * Usage: node tools/test-ai-panel.js */
 'use strict';
@@ -25,19 +34,36 @@ const page = `<!doctype html><html lang="en" data-theme="dark"><head><meta chars
 <body><button id="btn-ai" class="pill-btn">AI</button><div id="modal-root"></div>
 <script>
 window.__calls = [];
+window.__partial = [];
+/* Chunked bridge: emit half the answer, record what the streaming
+   bubble shows at that moment, then emit the rest. */
+function streamify(name, full, onChunk) {
+  return (async () => {
+    if (onChunk) {
+      var mid = Math.ceil(full.length / 2);
+      onChunk(full.slice(0, mid));
+      var live = document.querySelector('.ai-streaming');
+      window.__partial.push({ name: name, dom: live ? live.textContent : '' });
+      await new Promise(r => setTimeout(r, 30));
+      onChunk(full.slice(mid));
+    }
+    return { text: full };
+  })();
+}
 function rec(name, arg) { window.__calls.push({ name, arg: JSON.parse(JSON.stringify(arg == null ? null : arg)) }); }
 window.macNotes = { ai: {
   status: async () => ({ configured: true, model: 'gemini-3.5-flash', providerLabel: 'Gemini' }),
   recognize: async (a) => { rec('recognize', typeof a); return { text: 'Recognized page text.' }; },
-  summarize: async (a) => { rec('summarize', a); return { text: 'Summary body.\\n- **Key** point' }; },
-  chat: async (a) => { rec('chat', a); return { text: 'Answer to: ' + a.question }; },
+  summarize: async (a, onChunk) => { rec('summarize', a); return streamify('summarize', 'Summary body.\\n- **Key** point', onChunk); },
+  chat: async (a, onChunk) => { rec('chat', a); return streamify('chat', 'Answer to: ' + a.question, onChunk); },
   flashcards: async (a) => { rec('flashcards', a); return { cards: [{ front: 'Q1', back: 'A1' }], quiz: [{ question: 'Pick', choices: ['x', 'y'], answerIndex: 0, explanation: 'x' }] }; },
   mindmap: async (a) => { rec('mindmap', a); return { map: { title: 'Topic', children: [{ label: 'Branch', children: [] }] } }; },
-  advisor: async (a) => { rec('advisor', a); return { text: 'Plan: revise pages 3-8 today.' }; },
+  advisor: async (a, onChunk) => { rec('advisor', a); return streamify('advisor', 'Plan: revise pages 3-8 today.', onChunk); },
 } };
 var pages = [];
 for (var i = 1; i <= 8; i++) pages.push({ id: 'p' + i, strokes: [], texts: [{ text: 'Content of page ' + i }], aiText: '' });
 var notebook = { meta: { id: 'nb1', title: 'DSA' }, pages: pages };
+window.__notebook = notebook;
 function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
 function openModal(title, sub, wide) {
   var root = document.getElementById('modal-root'); root.innerHTML = '';
@@ -99,8 +125,10 @@ app.whenReady().then(async () => {
     const send = document.querySelector('.ai-send');
     const resultOf = (id) => document.querySelector('[data-ai-result="' + id + '"]');
     ok('initialAskSelected', byTool('ask').classList.contains('selected'));
-    ok('initialPlaceholder', input.placeholder === 'Ask about this notebook…', input.placeholder);
-    ok('greeting', resultOf('ask').textContent.includes('Ask me anything'));
+    ok('initialPlaceholder', input.placeholder === 'Ask about the whole notebook…', input.placeholder);
+    ok('initialHint', document.querySelector('.ai-scope-hint').textContent ===
+      'This chat uses the whole notebook.', document.querySelector('.ai-scope-hint').textContent);
+    ok('greeting', resultOf('ask').textContent.includes('Ask me anything about the whole notebook'));
     // page range 3-8
     byScope('range').click();
     const [fromI, toI] = document.querySelectorAll('.ai-range-input');
@@ -110,7 +138,11 @@ app.whenReady().then(async () => {
     toI.dispatchEvent(new Event('change', { bubbles: true }));
     await sleep(30);
     ok('rangePlaceholder', input.placeholder === 'Ask about pages 3–8…', input.placeholder);
-    ok('rangeHint', document.querySelector('.ai-scope-hint').textContent.includes('pages 3–8'));
+    ok('rangeHint', document.querySelector('.ai-scope-hint').textContent ===
+      'This chat uses pages 3–8 only.', document.querySelector('.ai-scope-hint').textContent);
+    ok('rangeGreeting', resultOf('ask').textContent.includes('Ask me anything about pages 3–8') &&
+      !resultOf('ask').textContent.includes('whole notebook'),
+      resultOf('ask').textContent.slice(0, 80));
     // chat turn 1 + 2 (multi-turn history)
     input.value = 'What are the key ideas on pages 3-8?'; send.click(); await sleep(120);
     input.value = 'And the formulas?'; send.click(); await sleep(120);
@@ -147,10 +179,116 @@ app.whenReady().then(async () => {
     // advisor chat in range
     byTool('advisor').click(); await sleep(150);
     ok('advisorSuggestions', resultOf('advisor').querySelectorAll('.ai-suggestion').length > 0);
+    ok('advisorRangeGreeting', resultOf('advisor').textContent.includes('revision plan from pages 3–8'),
+      resultOf('advisor').textContent.slice(0, 80));
     input.value = 'Make me a plan'; send.click(); await sleep(150);
     let adv = window.__calls.filter(c => c.name === 'advisor');
     ok('advisorRange', adv.length === 1 && adv[0].arg.text.includes('## Page 3') &&
       !adv[0].arg.text.includes('Content of page 2'));
+    // this-page scope: Ask + advisor chat about the current page only
+    byScope('page').click(); byTool('ask').click(); await sleep(30);
+    ok('pageHint', document.querySelector('.ai-scope-hint').textContent ===
+      'This chat uses this page only.', document.querySelector('.ai-scope-hint').textContent);
+    ok('pagePlaceholder', input.placeholder === 'Ask about this page…', input.placeholder);
+    ok('pageGreetingNoLeak', resultOf('ask').textContent.includes('Ask me anything about this page') &&
+      !resultOf('ask').textContent.includes('key ideas') &&
+      !resultOf('ask').textContent.includes('pages 3–8'),
+      resultOf('ask').textContent.slice(0, 80));
+    input.value = 'What is on this page?'; send.click(); await sleep(120);
+    chats = window.__calls.filter(c => c.name === 'chat');
+    ok('chatThisPageText', chats.length === 3 &&
+      chats[2].arg.text.includes('Content of page 1') &&
+      !chats[2].arg.text.includes('Content of page 2') &&
+      !chats[2].arg.text.includes('## Page'), chats[2] && chats[2].arg.text);
+    ok('chatPageHistoryNoLeak', chats[2].arg.history.length === 0 &&
+      !JSON.stringify(chats[2].arg.history).includes('key ideas'),
+      JSON.stringify(chats[2].arg.history));
+    byTool('advisor').click(); await sleep(60);
+    ok('advisorPageHint', document.querySelector('.ai-scope-hint').textContent ===
+      'This chat uses this page only.', document.querySelector('.ai-scope-hint').textContent);
+    ok('advisorPagePlaceholder', input.placeholder ===
+      'Ask for a revision plan from this page, or what to study next…', input.placeholder);
+    ok('advisorPageGreetingNoLeak',
+      resultOf('advisor').textContent.includes('revision plan from this page') &&
+      !resultOf('advisor').textContent.includes('Make me a plan'),
+      resultOf('advisor').textContent.slice(0, 80));
+    input.value = 'Plan from this page'; send.click(); await sleep(150);
+    adv = window.__calls.filter(c => c.name === 'advisor');
+    ok('advisorThisPageText', adv.length === 2 &&
+      adv[1].arg.text.includes('Content of page 1') &&
+      !adv[1].arg.text.includes('Content of page 2') &&
+      !adv[1].arg.text.includes('## Page'), adv[1] && adv[1].arg.text);
+    ok('advisorPageHistoryNoLeak', adv[1].arg.history.length === 0 &&
+      !JSON.stringify(adv[1].arg.history).includes('Make me a plan'),
+      JSON.stringify(adv[1].arg.history));
+    // whole-notebook scope label again
+    byScope('notebook').click(); byTool('ask').click(); await sleep(30);
+    ok('notebookHint', document.querySelector('.ai-scope-hint').textContent ===
+      'This chat uses the whole notebook.', document.querySelector('.ai-scope-hint').textContent);
+    ok('notebookPlaceholder', input.placeholder === 'Ask about the whole notebook…', input.placeholder);
+    ok('notebookGreetingNoLeak',
+      resultOf('ask').textContent.includes('Ask me anything about the whole notebook') &&
+      !resultOf('ask').textContent.includes('What is on this page?') &&
+      !resultOf('ask').textContent.includes('key ideas'),
+      resultOf('ask').textContent.slice(0, 80));
+    input.value = 'Summarize everything briefly'; send.click(); await sleep(120);
+    chats = window.__calls.filter(c => c.name === 'chat');
+    ok('chatWholeNotebookText', chats.length === 4 &&
+      chats[3].arg.text.includes('## Page 1') &&
+      chats[3].arg.text.includes('Content of page 1') &&
+      chats[3].arg.text.includes('## Page 8') &&
+      chats[3].arg.text.includes('Content of page 8'),
+      chats[3] && chats[3].arg.text.slice(0, 80));
+    ok('chatNotebookHistoryNoLeak', chats[3].arg.history.length === 0,
+      JSON.stringify(chats[3].arg.history));
+    byTool('advisor').click(); await sleep(60);
+    ok('advisorNotebookGreetingNoLeak',
+      resultOf('advisor').textContent.includes('revision plan from the whole notebook') &&
+      !resultOf('advisor').textContent.includes('Plan from this page') &&
+      !resultOf('advisor').textContent.includes('Make me a plan'),
+      resultOf('advisor').textContent.slice(0, 80));
+    input.value = 'Plan for the whole notebook'; send.click(); await sleep(150);
+    adv = window.__calls.filter(c => c.name === 'advisor');
+    ok('advisorWholeNotebookText', adv.length === 3 &&
+      adv[2].arg.text.includes('## Page 1') &&
+      adv[2].arg.text.includes('Content of page 1') &&
+      adv[2].arg.text.includes('## Page 8') &&
+      adv[2].arg.text.includes('Content of page 8'),
+      adv[2] && adv[2].arg.text.slice(0, 80));
+    ok('advisorNotebookHistoryNoLeak', adv[2].arg.history.length === 0,
+      JSON.stringify(adv[2].arg.history));
+    // back to range 3-8: that scope's conversation is restored, and
+    // its sent history holds only the range Q&A (multi-turn intact)
+    byScope('range').click();
+    fromI.value = '3'; fromI.dispatchEvent(new Event('change', { bubbles: true }));
+    toI.value = '8'; toI.dispatchEvent(new Event('change', { bubbles: true }));
+    byTool('ask').click(); await sleep(60);
+    ok('rangeChatRestored', resultOf('ask').textContent.includes('key ideas') &&
+      resultOf('ask').textContent.includes('And the formulas?') &&
+      !resultOf('ask').textContent.includes('What is on this page?') &&
+      !resultOf('ask').textContent.includes('Summarize everything'),
+      resultOf('ask').textContent.slice(0, 120));
+    input.value = 'One more range question'; send.click(); await sleep(120);
+    chats = window.__calls.filter(c => c.name === 'chat');
+    ok('chatRangeHistoryOnlyRange', chats.length === 5 &&
+      chats[4].arg.history.length === 4 &&
+      JSON.stringify(chats[4].arg.history).includes('key ideas') &&
+      !JSON.stringify(chats[4].arg.history).includes('this page') &&
+      !JSON.stringify(chats[4].arg.history).includes('everything'),
+      JSON.stringify(chats[4] && chats[4].arg.history));
+    byTool('advisor').click(); await sleep(60);
+    ok('advisorRangeChatRestored', resultOf('advisor').textContent.includes('Make me a plan') &&
+      !resultOf('advisor').textContent.includes('Plan from this page') &&
+      !resultOf('advisor').textContent.includes('whole notebook'),
+      resultOf('advisor').textContent.slice(0, 120));
+    input.value = 'Extend the range plan'; send.click(); await sleep(150);
+    adv = window.__calls.filter(c => c.name === 'advisor');
+    ok('advisorRangeHistoryOnlyRange', adv.length === 4 &&
+      adv[3].arg.history.length === 2 &&
+      JSON.stringify(adv[3].arg.history).includes('Make me a plan') &&
+      !JSON.stringify(adv[3].arg.history).includes('this page') &&
+      !JSON.stringify(adv[3].arg.history).includes('whole notebook'),
+      JSON.stringify(adv[3] && adv[3].arg.history));
     // recognize current page
     byTool('recognize').click(); await sleep(150);
     ok('recognizeRan', window.__calls.filter(c => c.name === 'recognize').length === 1 &&
@@ -166,6 +304,64 @@ app.whenReady().then(async () => {
     toI.value = '99'; toI.dispatchEvent(new Event('change', { bubbles: true }));
     await sleep(30);
     ok('rangeClamped', toI.value === '8', fromI.value + '-' + toI.value);
+    // textless current page: whole-notebook Ask works, then switching
+    // to This page cannot start a chat there. The shared input + Send
+    // must disable and the old scope's send handler must be dropped,
+    // so Send/Enter fire nothing and the typed question is not lost
+    // into the detached whole-notebook log.
+    window.__notebook.pages[0].texts = [];
+    window.__notebook.pages[0].aiText = '';
+    byScope('notebook').click(); byTool('ask').click(); await sleep(30);
+    ok('textlessWholeStillChats', !input.disabled && !send.disabled &&
+      document.querySelector('.ai-scope-hint').textContent ===
+        'This chat uses the whole notebook.',
+      resultOf('ask').textContent.slice(0, 80));
+    input.value = 'Question typed before the scope switch';
+    const chatsBeforeTextless = window.__calls.filter(c => c.name === 'chat').length;
+    byScope('page').click(); await sleep(30);
+    ok('textlessPageShowsNoText', resultOf('ask').textContent.includes('no text to work with yet'),
+      resultOf('ask').textContent.slice(0, 120));
+    ok('textlessPageDisablesChatChrome', input.disabled && send.disabled);
+    ok('textlessPageKeepsQuestion', input.value === 'Question typed before the scope switch',
+      input.value);
+    send.click();
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await sleep(60);
+    ok('textlessPageSendFiresNothing',
+      window.__calls.filter(c => c.name === 'chat').length === chatsBeforeTextless &&
+      input.value === 'Question typed before the scope switch' &&
+      !resultOf('ask').textContent.includes('Question typed before the scope switch'),
+      'chat calls=' + window.__calls.filter(c => c.name === 'chat').length +
+        ' value=' + input.value);
+    // switching back re-enables the chrome with the question intact,
+    // and Send now fires exactly once for the whole notebook
+    byScope('notebook').click(); await sleep(30);
+    ok('textlessBackReenablesChatChrome', !input.disabled && !send.disabled &&
+      input.value === 'Question typed before the scope switch', input.value);
+    send.click(); await sleep(120);
+    chats = window.__calls.filter(c => c.name === 'chat');
+    ok('textlessBackSendFiresOnce', chats.length === chatsBeforeTextless + 1 &&
+      chats[chats.length - 1].arg.question === 'Question typed before the scope switch' &&
+      chats[chats.length - 1].arg.text.includes('Content of page 8') &&
+      input.value === '',
+      JSON.stringify(chats[chats.length - 1] && chats[chats.length - 1].arg.question));
+    // streaming: the bubble showed a partial answer before the
+    // bridge resolved, for Ask, Summarize and Study advisor; the
+    // final bubbles/history above are the full text, no leftovers
+    const partialOf = (name) => window.__partial.find(p => p.name === name);
+    ok('streamChatPartial', !!partialOf('chat') &&
+      partialOf('chat').dom.includes('Answer to:') &&
+      !partialOf('chat').dom.includes('pages 3-8?'),
+      JSON.stringify(window.__partial));
+    ok('streamSummarizePartial', !!partialOf('summarize') &&
+      partialOf('summarize').dom.includes('Summary body') &&
+      !partialOf('summarize').dom.includes('Key'),
+      JSON.stringify(window.__partial));
+    ok('streamAdvisorPartial', !!partialOf('advisor') &&
+      partialOf('advisor').dom.includes('Plan: revise') &&
+      !partialOf('advisor').dom.includes('today'),
+      JSON.stringify(window.__partial));
+    ok('streamNoLeftoverBubble', !document.querySelector('.ai-streaming'));
     R.fails = fails;
     return R;
   })()\`);

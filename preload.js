@@ -3,6 +3,23 @@
 // No Node access leaks into the renderer (contextIsolation on, nodeIntegration off).
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
+/* Streaming bridge helper: when the renderer passes a callback,
+   main pushes progress events on `eventChannel` tagged with a
+   per-call id while the invoke runs (AI text deltas, music search
+   results found so far); the invoke still resolves with the final
+   result exactly as before. No callback = plain invoke. */
+let streamSeq = 0;
+function invokeStreaming(channel, eventChannel, input, onEvent) {
+  if (typeof onEvent !== 'function') return ipcRenderer.invoke(channel, input);
+  const streamId = 's' + (++streamSeq).toString(36) + '-' + Date.now().toString(36);
+  const listener = (e, payload) => {
+    if (payload && payload.streamId === streamId) onEvent(payload);
+  };
+  ipcRenderer.on(eventChannel, listener);
+  return ipcRenderer.invoke(channel, { ...(input || {}), streamId })
+    .finally(() => ipcRenderer.removeListener(eventChannel, listener));
+}
+
 contextBridge.exposeInMainWorld('macNotes', {
   platform: process.platform,
   storage: {
@@ -104,11 +121,17 @@ contextBridge.exposeInMainWorld('macNotes', {
     setKey: (key) => ipcRenderer.invoke('ai:set-key', key),
     setSettings: (settings) => ipcRenderer.invoke('ai:set-settings', settings),
     recognize: (imageBase64) => ipcRenderer.invoke('ai:recognize', imageBase64),
-    summarize: (input) => ipcRenderer.invoke('ai:summarize', input),
-    chat: (input) => ipcRenderer.invoke('ai:chat', input),
+    // summarize/chat/advisor stream: onChunk(delta) fires per text
+    // delta while the answer generates; the promise still resolves
+    // with the full { text } (or { error }) as before.
+    summarize: (input, onChunk) => invokeStreaming('ai:summarize', 'ai:chunk', input,
+      typeof onChunk === 'function' ? (p) => onChunk(p.delta) : null),
+    chat: (input, onChunk) => invokeStreaming('ai:chat', 'ai:chunk', input,
+      typeof onChunk === 'function' ? (p) => onChunk(p.delta) : null),
     flashcards: (input) => ipcRenderer.invoke('ai:flashcards', input),
     mindmap: (input) => ipcRenderer.invoke('ai:mindmap', input),
-    advisor: (input) => ipcRenderer.invoke('ai:advisor', input),
+    advisor: (input, onChunk) => invokeStreaming('ai:advisor', 'ai:chunk', input,
+      typeof onChunk === 'function' ? (p) => onChunk(p.delta) : null),
   },
   wellness: {
     summary: () => ipcRenderer.invoke('wellness:summary'),
@@ -171,7 +194,10 @@ contextBridge.exposeInMainWorld('macNotes', {
   },
   music: {
     getState: () => ipcRenderer.invoke('music:get-state'),
-    search: (input) => ipcRenderer.invoke('music:search', input),
+    // onResults(resultsSoFar) fires as yt-dlp finds each song, so
+    // the list fills in progressively; resolves with the full set.
+    search: (input, onResults) => invokeStreaming('music:search', 'music:search-results', input,
+      typeof onResults === 'function' ? (p) => onResults(p.results) : null),
     streamUrl: (input) => ipcRenderer.invoke('music:stream-url', input),
     download: (track) => ipcRenderer.invoke('music:download', track),
     importPick: () => ipcRenderer.invoke('music:import-pick'),

@@ -28,8 +28,15 @@
   var rangeTo = null;
   var busy = false;
   var panelCtx = null; // open dialog: selectTool/resultOf/isConfigured
-  var chatByNotebook = {}; // nbId -> [{role:'user'|'model', text}]
-  var advisorByNotebook = {}; // nbId -> [{role:'user'|'model', text}]
+  /* Chat history is partitioned by scope as well as notebook
+     (nbId -> scopeKey -> [{role:'user'|'model', text}]): switching
+     scope mid-chat must never send the previous scope's Q&A along
+     with the new scope's notes — the hint promises "This chat uses
+     X only", so history, greeting and note text all stay in scope.
+     Switching back to a scope restores its own conversation. */
+  var chatByNotebook = {};
+  var advisorByNotebook = {};
+  var panelScopeControls = []; // scope buttons + range inputs of the open panel
 
   /* ---------------- bridge ---------------- */
   function bridge() {
@@ -43,6 +50,46 @@
     var res = await bridge()[method](arg);
     if (res && typeof res === 'object' && res.error) throw new Error(res.error);
     return res;
+  }
+  /* Streaming variant (Ask / Study advisor / Summarize): onChunk
+     receives each text delta as the provider generates it, so the
+     first words appear immediately instead of after the whole
+     answer. The promise still resolves with the full text, which
+     is what history/copy use. An older bridge that ignores the
+     callback simply never calls it and the final text renders. */
+  async function callAiStream(method, arg, onChunk) {
+    var res = await bridge()[method](arg, onChunk);
+    if (res && typeof res === 'object' && res.error) throw new Error(res.error);
+    return res;
+  }
+  /* Accumulate streamed deltas and re-render at most every 40 ms
+     (the first delta renders at once). apply(partialText) paints
+     the bubble/body; stop() cancels a pending paint. */
+  function makeStreamView(apply) {
+    var text = '';
+    var lastPaint = 0;
+    var timer = null;
+    function flush() {
+      timer = null;
+      lastPaint = Date.now();
+      apply(text);
+    }
+    return {
+      push: function (delta) {
+        if (!delta) return;
+        text += delta;
+        var wait = 40 - (Date.now() - lastPaint);
+        if (wait <= 0) {
+          if (timer) { clearTimeout(timer); timer = null; }
+          flush();
+        } else if (!timer) {
+          timer = setTimeout(flush, wait);
+        }
+      },
+      stop: function () {
+        if (timer) { clearTimeout(timer); timer = null; }
+      },
+    };
   }
 
   /* ---------------- note text collection ----------------
@@ -93,10 +140,10 @@
     }
     return chunks.join('\n\n');
   }
-  /* Summarize / Flashcards / Mind map honour all three scopes.
-     Ask / Study advisor chat about the whole notebook, or about the
-     picked page range when one is selected ('This page' is too
-     narrow for a chat, so it also means the whole notebook there).
+  /* Every scope-aware tool honours all three scopes exactly:
+     Summarize / Flashcards / Mind map, and the Ask / Study advisor
+     chats ('This page' chats about the current page only, 'Whole
+     notebook' about every page, 'Page range' about From-to).
      Recognize always works on the current page. */
   function collectScopeText(nb, pageIdx) {
     if (scope === 'page') return collectPageText(nb.pages[pageIdx]);
@@ -104,8 +151,8 @@
     return collectNotebookText(nb);
   }
   function collectChatText(nb) {
-    if (scope === 'range') return collectRangeText(nb);
-    return collectNotebookText(nb);
+    if (!nb || !Array.isArray(nb.pages)) return '';
+    return collectScopeText(nb, deps.getPageIndex());
   }
   function scopeLabel(nb) {
     if (scope === 'page') return 'this page';
@@ -117,8 +164,27 @@
     }
     return 'the whole notebook';
   }
+  /* Chat labels name the same scope collectChatText collects. */
   function chatScopeLabel(nb) {
-    return scope === 'range' ? scopeLabel(nb) : 'this notebook';
+    return scopeLabel(nb);
+  }
+  /* Identity of the exact scope a chat is about: the page index for
+     This page, the normalized bounds for Page range, the notebook
+     itself for Whole notebook. */
+  function chatScopeKey(nb) {
+    if (scope === 'page') return 'page:' + deps.getPageIndex();
+    if (scope === 'range') {
+      var range = normalizedRange(nb);
+      return 'range:' + range[0] + '-' + range[1];
+    }
+    return 'notebook';
+  }
+  function chatHistory(store, nb) {
+    var nbId = nb.meta.id;
+    if (!store[nbId]) store[nbId] = {};
+    var key = chatScopeKey(nb);
+    if (!store[nbId][key]) store[nbId][key] = [];
+    return store[nbId][key];
   }
 
   /* ---------------- saved flashcard sets + folders ----------------
@@ -866,6 +932,9 @@
   function setBusy(on, actionBtns) {
     busy = on;
     (actionBtns || []).forEach(function (b) { b.disabled = on; });
+    /* Scope controls too: switching scope mid-stream would rebuild
+       the chat under the streaming bubble. They unlock with the rest. */
+    panelScopeControls.forEach(function (b) { b.disabled = on; });
   }
 
   /* No text in the picked scope yet: explain in the bottom area
@@ -959,8 +1028,20 @@
     var label = scopeLabel(nb);
     setBusy(true, actionBtns);
     showLoading(result, 'Summarizing ' + label + '\u2026');
+    var streamBody = null;
+    var streamView = makeStreamView(function (partial) {
+      if (!streamBody) {
+        result.innerHTML = '';
+        result.appendChild(el('h4', 'ai-heading', 'Summary \u2014 ' + label));
+        streamBody = el('div', 'ai-rich ai-streaming');
+        result.appendChild(streamBody);
+      }
+      renderRichText(streamBody, partial);
+    });
     try {
-      var out = await callAi('summarize', { scope: scope, title: notebookTitle(nb), text: text });
+      var out = await callAiStream('summarize',
+        { scope: scope, title: notebookTitle(nb), text: text }, streamView.push);
+      streamView.stop();
       result.innerHTML = '';
       result.appendChild(el('h4', 'ai-heading', 'Summary \u2014 ' + label));
       var body = el('div', 'ai-rich');
@@ -972,6 +1053,7 @@
       row.appendChild(copyBtn);
       result.appendChild(row);
     } catch (err) {
+      streamView.stop();
       showError(result, err, function () { runSummarize(result, actionBtns); });
     } finally {
       setBusy(false, actionBtns);
@@ -1004,9 +1086,10 @@
   }
 
   /* ---------------- b2. Q&A chat ----------------
-     Multi-turn chat about the whole notebook, or the picked page
-     range. Returns true when the chat is up (false = no text yet,
-     the recognize-first prompt is showing instead). */
+     Multi-turn chat about exactly the picked scope (this page /
+     whole notebook / page range). Returns true when the chat is up
+     (false = no text in that scope yet, the recognize-first prompt
+     is showing instead). */
   function runChat(result, actionBtns, chat) {
     var nb = notebook(); if (!nb) return false;
     deps.syncCurrentPage();
@@ -1015,9 +1098,7 @@
         function () { runChat(result, actionBtns, chat); }, 'ask');
       return false;
     }
-    var nbId = nb.meta.id;
-    if (!chatByNotebook[nbId]) chatByNotebook[nbId] = [];
-    var history = chatByNotebook[nbId];
+    var history = chatHistory(chatByNotebook, nb);
 
     result.innerHTML = '';
     var log = el('div', 'ai-chat-log');
@@ -1054,20 +1135,34 @@
       log.scrollTop = log.scrollHeight;
       setBusy(true, actionBtns.concat([sendBtn]));
       input.disabled = true;
+      var streamBubble = null;
+      var streamView = makeStreamView(function (partial) {
+        if (!streamBubble) {
+          thinking.remove();
+          streamBubble = el('div', 'ai-bubble model ai-streaming');
+          log.appendChild(streamBubble);
+        }
+        renderRichText(streamBubble, partial);
+        log.scrollTop = log.scrollHeight;
+      });
       try {
         deps.syncCurrentPage();
-        var out = await callAi('chat', {
+        var out = await callAiStream('chat', {
           title: notebookTitle(nb),
           text: collectChatText(nb),
           history: history.slice(-10),
           question: q,
-        });
+        }, streamView.push);
+        streamView.stop();
         thinking.remove();
+        if (streamBubble) streamBubble.remove();
         history.push({ role: 'user', text: q }, { role: 'model', text: out.text });
         if (history.length > 40) history.splice(0, history.length - 40);
         bubble('model', out.text);
       } catch (err) {
+        streamView.stop();
         thinking.remove();
+        if (streamBubble) streamBubble.remove();
         var errBubble = bubble('model', ' ' + (err.message || String(err)));
         var retryBtn = el('button', 'pill-btn', 'Try again');
         retryBtn.onclick = function () { errBubble.remove(); send(q); };
@@ -2824,13 +2919,12 @@
   }
 
   /* Multi-turn study-advisor chat; same shared input + Send as Ask,
-     notes from the whole notebook or the picked page range. */
+     notes from exactly the picked scope (this page / whole notebook
+     / page range). */
   function runAdvisor(result, actionBtns, chat) {
     var nb = notebook(); if (!nb) return false;
     deps.syncCurrentPage();
-    var nbId = nb.meta.id;
-    if (!advisorByNotebook[nbId]) advisorByNotebook[nbId] = [];
-    var history = advisorByNotebook[nbId];
+    var history = chatHistory(advisorByNotebook, nb);
     var context = null;
 
     result.innerHTML = '';
@@ -2841,7 +2935,8 @@
     var log = el('div', 'ai-chat-log');
     result.appendChild(log);
     var chrome = chatChrome(result, 'advisor', chat,
-      'Ask for a revision plan, or what to study next\u2026');
+      'Ask for a revision plan from ' + chatScopeLabel(nb) +
+      ', or what to study next\u2026');
     var input = chrome.input;
     var sendBtn = chrome.sendBtn;
 
@@ -2885,8 +2980,9 @@
       return b;
     }
     if (!history.length) {
-      bubble('model', 'Hi! I can build you a revision plan from this notebook, ' +
-'your exam dates and your flashcards. Tap a suggestion below or ask your own question.');
+      bubble('model', 'Hi! I can build you a revision plan from ' +
+        chatScopeLabel(nb) + ', your exam dates and your flashcards. ' +
+        'Tap a suggestion below or ask your own question.');
     } else {
       history.forEach(function (h) { bubble(h.role, h.text); });
     }
@@ -2916,22 +3012,36 @@
       var chips = Array.prototype.slice.call(suggestions.children);
       setBusy(true, actionBtns.concat([sendBtn], chips));
       input.disabled = true;
+      var streamBubble = null;
+      var streamView = makeStreamView(function (partial) {
+        if (!streamBubble) {
+          thinking.remove();
+          streamBubble = el('div', 'ai-bubble model ai-streaming');
+          log.appendChild(streamBubble);
+        }
+        renderRichText(streamBubble, partial);
+        log.scrollTop = log.scrollHeight;
+      });
       try {
         deps.syncCurrentPage();
         if (!context) context = await fetchAdvisorContext(nb);
-        var out = await callAi('advisor', {
+        var out = await callAiStream('advisor', {
           title: notebookTitle(nb),
           text: collectChatText(nb),
           context: context,
           history: history.slice(-10),
           question: q,
-        });
+        }, streamView.push);
+        streamView.stop();
         thinking.remove();
+        if (streamBubble) streamBubble.remove();
         history.push({ role: 'user', text: q }, { role: 'model', text: out.text });
         if (history.length > 40) history.splice(0, history.length - 40);
         bubble('model', out.text);
       } catch (err) {
+        streamView.stop();
         thinking.remove();
+        if (streamBubble) streamBubble.remove();
         var errBubble = el('div', 'ai-bubble model');
  errBubble.appendChild(el('p','ai-para',''+ (err.message || String(err))));
         var retryBtn = el('button', 'pill-btn', 'Try again');
@@ -2958,10 +3068,9 @@
          Study advisor. Clicking a run-tool runs it; clicking Ask or
          Study advisor opens its chat. The picked tool stays lit.
        - Scope: This page / Whole notebook / Page range (From-to).
-         Summarize, Flashcards and Mind map use the picked scope;
-         Recognize always uses the current page; Ask and Study
-         advisor use the whole notebook, or the page range when one
-         is picked. Changing scope never sends anything by itself —
+         Summarize, Flashcards, Mind map, Ask and Study advisor all
+         use exactly the picked scope; Recognize always uses the
+         current page. Changing scope never sends anything by itself —
          notes leave only when a tool button (or Send) is pressed.
        - Bottom area: each tool keeps its own result there (switching
          tools and back does not lose it or re-call the AI); Ask and
@@ -2985,7 +3094,7 @@
         title: 'Summarize the picked scope',
         run: function (result, btns) { runSummarize(result, btns); } },
       { id: 'ask', label: 'Ask a question', chat: true,
-        title: 'Chat about this notebook (or the picked page range)',
+        title: 'Chat about the picked scope',
         run: function (result, btns, chat) { return runChat(result, btns, chat); } },
       { id: 'flashcards', label: 'Flashcards & quiz',
         title: 'Flashcards and a quiz from the picked scope',
@@ -3008,6 +3117,7 @@
     var containers = {}; // tool id -> result element in the bottom area
     var toolBtns = [];
     var chatStarted = {}; // chat tool id -> chat log is built
+    var chatScopeBuilt = {}; // chat tool id -> scope key its log was built for
     var sendHandlers = {}; // chat tool id -> send()
     var drafts = {}; // chat tool id -> half-typed question
 
@@ -3040,7 +3150,7 @@
       btn.type = 'button';
       btn.dataset.aiScope = pair[0];
       btn.setAttribute('aria-pressed', 'false');
-      btn.onclick = function () { scope = pair[0]; paintScope(); };
+      btn.onclick = function () { scope = pair[0]; paintScope(); refreshChatForScope(); };
       scopeBtns[pair[0]] = btn;
       scopeRow.appendChild(btn);
     });
@@ -3053,7 +3163,7 @@
       input.setAttribute('aria-label', label);
       /* Typing a page number is picking the range. */
       input.addEventListener('focus', function () {
-        if (scope !== 'range') { scope = 'range'; paintScope(); }
+        if (scope !== 'range') { scope = 'range'; paintScope(); refreshChatForScope(); }
       });
       return input;
     }
@@ -3067,14 +3177,14 @@
     }
     fromInput.addEventListener('input', function () {
       var v = Math.floor(Number(fromInput.value));
-      if (isFinite(v) && v >= 1) { rangeFrom = v; paintScopeHint(); }
+      if (isFinite(v) && v >= 1) { rangeFrom = v; paintScopeHint(); refreshChatForScope(); }
     });
     toInput.addEventListener('input', function () {
       var v = Math.floor(Number(toInput.value));
-      if (isFinite(v) && v >= 1) { rangeTo = v; paintScopeHint(); }
+      if (isFinite(v) && v >= 1) { rangeTo = v; paintScopeHint(); refreshChatForScope(); }
     });
-    fromInput.addEventListener('change', function () { syncRangeInputs(); paintScope(); });
-    toInput.addEventListener('change', function () { syncRangeInputs(); paintScope(); });
+    fromInput.addEventListener('change', function () { syncRangeInputs(); paintScope(); refreshChatForScope(); });
+    toInput.addEventListener('change', function () { syncRangeInputs(); paintScope(); refreshChatForScope(); });
     syncRangeInputs();
     scopeRow.appendChild(el('span', 'ai-range-word', 'From'));
     scopeRow.appendChild(fromInput);
@@ -3083,6 +3193,9 @@
     modal.body.appendChild(scopeRow);
     var scopeHint = el('p', 'muted small ai-scope-hint');
     modal.body.appendChild(scopeHint);
+    panelScopeControls = Object.keys(scopeBtns).map(function (id) {
+      return scopeBtns[id];
+    }).concat([fromInput, toInput]);
 
     /* ---- the one bottom area + shared chat input ---- */
     modal.body.appendChild(el('div', 'ai-divider'));
@@ -3112,7 +3225,11 @@
       register: function (id, send) { sendHandlers[id] = send; },
     };
     function dispatchSend() {
-      var send = sendHandlers[activeTool];
+      /* Only a chat that actually started for the current scope may
+         send: a failed ensureChat (no text in the new scope) must
+         never fire the previous scope's closure into its detached
+         log and swallow the question. */
+      var send = chatStarted[activeTool] ? sendHandlers[activeTool] : null;
       if (send && !busy) send();
     }
     sendBtn.onclick = dispatchSend;
@@ -3130,16 +3247,17 @@
       if (def.id === 'recognize') {
         scopeHint.textContent = 'Recognize always uses the current page.';
       } else if (def.chat) {
-        scopeHint.textContent = scope === 'range'
-          ? 'This chat uses ' + scopeLabel(nb) + ' only.'
-          : 'This chat uses the whole notebook. Pick Page range to narrow it.';
+        scopeHint.textContent = scope === 'notebook'
+          ? 'This chat uses the whole notebook.'
+          : 'This chat uses ' + scopeLabel(nb) + ' only.';
       } else {
         scopeHint.textContent = def.label + ' will use ' + scopeLabel(nb) + '.';
       }
       if (def.id === 'ask') {
         chatInput.placeholder = 'Ask about ' + chatScopeLabel(nb) + '\u2026';
       } else if (def.id === 'advisor') {
-        chatInput.placeholder = 'Ask for a revision plan, or what to study next\u2026';
+        chatInput.placeholder = 'Ask for a revision plan from ' +
+          chatScopeLabel(nb) + ', or what to study next\u2026';
       } else {
         chatInput.placeholder = 'Pick Ask a question or Study advisor to chat\u2026';
       }
@@ -3155,7 +3273,12 @@
     }
     function paintChatChrome() {
       var def = toolDef(activeTool);
-      var chatOn = !!(def && def.chat && configured !== false);
+      /* A chat tool whose log could not start for the picked scope
+         (no text there yet) keeps the shared input + Send disabled,
+         so a typed question stays put instead of being sent into
+         the previous scope's detached log. */
+      var chatOn = !!(def && def.chat && configured !== false &&
+        chatStarted[def.id]);
       chatInput.disabled = !chatOn;
       sendBtn.disabled = !chatOn;
     }
@@ -3166,6 +3289,33 @@
         'Once Mie has set AI up on this computer, this tool works right away ' +
         '\u2014 you don\u2019t need to enter anything yourself. ' +
         'You can also add an API key in Settings > AI.'));
+    }
+
+    /* Build a chat log for the current scope, or rebuild it when the
+       scope changed since it was built (greeting + bubbles then match
+       the picked scope; each scope keeps its own history partition,
+       so switching back restores that conversation). A chat that
+       could not start (no text in this scope yet) retries on the
+       next pick or scope change, so recognizing a page unblocks it
+       without reopening the panel. */
+    function ensureChat(def) {
+      if (chatStarted[def.id] && chatScopeBuilt[def.id] === chatScopeKey(nb)) return;
+      chatStarted[def.id] = !!def.run(containers[def.id], toolBtns, chat);
+      if (chatStarted[def.id]) {
+        chatScopeBuilt[def.id] = chatScopeKey(nb);
+      } else {
+        /* The new scope has no text to chat about: drop the previous
+           scope's send handler so Send/Enter cannot fire its stale
+           closure (paintChatChrome disables the chrome to match). */
+        delete sendHandlers[def.id];
+        delete chatScopeBuilt[def.id];
+      }
+    }
+    function refreshChatForScope() {
+      var def = toolDef(activeTool);
+      if (!def || !def.chat || busy) return;
+      ensureChat(def);
+      paintChatChrome();
     }
 
     function selectTool(id, run) {
@@ -3186,13 +3336,11 @@
       paintScope();
       paintChatChrome();
       if (def.chat) {
-        /* Build the chat once; switching away and back keeps the
-           log (and history) instead of rebuilding it. A chat that
-           could not start (no text yet) retries on the next pick,
-           so recognizing a page unblocks it without reopening. */
-        if (!chatStarted[id]) {
-          chatStarted[id] = !!def.run(containers[id], toolBtns, chat);
-        }
+        /* Switching away and back within one scope keeps the log;
+           a scope change since it was built rebuilds it (see
+           ensureChat), so the visible chat always matches the hint. */
+        ensureChat(def);
+        paintChatChrome();
         if (chatStarted[id] && configured !== false) chatInput.focus();
       } else if (run) {
         if (configured === false) showSetup(containers[id]);

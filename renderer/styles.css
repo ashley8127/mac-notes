@@ -1112,6 +1112,10 @@ html[data-theme="dark"] .ai-bubble.user{color:#2A1830}
 .ai-bubble.model{align-self:flex-start;background:var(--accent-soft);border-bottom-left-radius:6px;white-space:normal}
 .ai-bubble.model .ai-para:last-child,.ai-bubble.model .ai-list:last-child{margin-bottom:0}
 .ai-thinking{display:flex;align-items:center;color:var(--muted);font-weight:700}
+/* answer still streaming in: soft blinking caret after the last line */
+.ai-streaming .ai-para:last-child::after,.ai-streaming .ai-list li:last-child::after{
+  content:"▍";margin-left:2px;opacity:.55;animation:ai-caret 1s steps(1) infinite}
+@keyframes ai-caret{50%{opacity:0}}
 .ai-chat-form{display:flex;gap:10px;align-items:center;margin-top:12px}
 .ai-chat-input{flex:1 1 auto;min-width:0;border-radius:999px;min-height:44px;padding:10px 18px}
 .ai-chat-input:disabled{opacity:.55}
