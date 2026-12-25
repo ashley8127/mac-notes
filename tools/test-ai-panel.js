@@ -5,7 +5,8 @@
  * row + ONE scope row (This page / Whole notebook / Page range
  * From-to) + ONE bottom area (chat log for Ask / Study advisor with
  * the shared input + Send, result for the other tools).
- * Asserts: no duplicated tools/tabs, range text actually reaches
+ * Asserts: streamed answers paint progressively (chunked bridge),
+ * no duplicated tools/tabs, range text actually reaches
  * Summarize/Flashcards/Mind map/Ask/Advisor, This-page text (and
  * only this page) reaches Ask/Advisor with a matching scope hint
  * and placeholder, multi-turn chat history, results survive tool
@@ -27,15 +28,31 @@ const page = `<!doctype html><html lang="en" data-theme="dark"><head><meta chars
 <body><button id="btn-ai" class="pill-btn">AI</button><div id="modal-root"></div>
 <script>
 window.__calls = [];
+window.__partial = [];
+/* Chunked bridge: emit half the answer, record what the streaming
+   bubble shows at that moment, then emit the rest. */
+function streamify(name, full, onChunk) {
+  return (async () => {
+    if (onChunk) {
+      var mid = Math.ceil(full.length / 2);
+      onChunk(full.slice(0, mid));
+      var live = document.querySelector('.ai-streaming');
+      window.__partial.push({ name: name, dom: live ? live.textContent : '' });
+      await new Promise(r => setTimeout(r, 30));
+      onChunk(full.slice(mid));
+    }
+    return { text: full };
+  })();
+}
 function rec(name, arg) { window.__calls.push({ name, arg: JSON.parse(JSON.stringify(arg == null ? null : arg)) }); }
 window.macNotes = { ai: {
   status: async () => ({ configured: true, model: 'gemini-3.5-flash', providerLabel: 'Gemini' }),
   recognize: async (a) => { rec('recognize', typeof a); return { text: 'Recognized page text.' }; },
-  summarize: async (a) => { rec('summarize', a); return { text: 'Summary body.\\n- **Key** point' }; },
-  chat: async (a) => { rec('chat', a); return { text: 'Answer to: ' + a.question }; },
+  summarize: async (a, onChunk) => { rec('summarize', a); return streamify('summarize', 'Summary body.\\n- **Key** point', onChunk); },
+  chat: async (a, onChunk) => { rec('chat', a); return streamify('chat', 'Answer to: ' + a.question, onChunk); },
   flashcards: async (a) => { rec('flashcards', a); return { cards: [{ front: 'Q1', back: 'A1' }], quiz: [{ question: 'Pick', choices: ['x', 'y'], answerIndex: 0, explanation: 'x' }] }; },
   mindmap: async (a) => { rec('mindmap', a); return { map: { title: 'Topic', children: [{ label: 'Branch', children: [] }] } }; },
-  advisor: async (a) => { rec('advisor', a); return { text: 'Plan: revise pages 3-8 today.' }; },
+  advisor: async (a, onChunk) => { rec('advisor', a); return streamify('advisor', 'Plan: revise pages 3-8 today.', onChunk); },
 } };
 var pages = [];
 for (var i = 1; i <= 8; i++) pages.push({ id: 'p' + i, strokes: [], texts: [{ text: 'Content of page ' + i }], aiText: '' });
@@ -198,6 +215,23 @@ app.whenReady().then(async () => {
     toI.value = '99'; toI.dispatchEvent(new Event('change', { bubbles: true }));
     await sleep(30);
     ok('rangeClamped', toI.value === '8', fromI.value + '-' + toI.value);
+    // streaming: the bubble showed a partial answer before the
+    // bridge resolved, for Ask, Summarize and Study advisor; the
+    // final bubbles/history above are the full text, no leftovers
+    const partialOf = (name) => window.__partial.find(p => p.name === name);
+    ok('streamChatPartial', !!partialOf('chat') &&
+      partialOf('chat').dom.includes('Answer to:') &&
+      !partialOf('chat').dom.includes('pages 3-8?'),
+      JSON.stringify(window.__partial));
+    ok('streamSummarizePartial', !!partialOf('summarize') &&
+      partialOf('summarize').dom.includes('Summary body') &&
+      !partialOf('summarize').dom.includes('Key'),
+      JSON.stringify(window.__partial));
+    ok('streamAdvisorPartial', !!partialOf('advisor') &&
+      partialOf('advisor').dom.includes('Plan: revise') &&
+      !partialOf('advisor').dom.includes('today'),
+      JSON.stringify(window.__partial));
+    ok('streamNoLeftoverBubble', !document.querySelector('.ai-streaming'));
     R.fails = fails;
     return R;
   })()\`);

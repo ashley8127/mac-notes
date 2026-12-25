@@ -44,6 +44,46 @@
     if (res && typeof res === 'object' && res.error) throw new Error(res.error);
     return res;
   }
+  /* Streaming variant (Ask / Study advisor / Summarize): onChunk
+     receives each text delta as the provider generates it, so the
+     first words appear immediately instead of after the whole
+     answer. The promise still resolves with the full text, which
+     is what history/copy use. An older bridge that ignores the
+     callback simply never calls it and the final text renders. */
+  async function callAiStream(method, arg, onChunk) {
+    var res = await bridge()[method](arg, onChunk);
+    if (res && typeof res === 'object' && res.error) throw new Error(res.error);
+    return res;
+  }
+  /* Accumulate streamed deltas and re-render at most every 40 ms
+     (the first delta renders at once). apply(partialText) paints
+     the bubble/body; stop() cancels a pending paint. */
+  function makeStreamView(apply) {
+    var text = '';
+    var lastPaint = 0;
+    var timer = null;
+    function flush() {
+      timer = null;
+      lastPaint = Date.now();
+      apply(text);
+    }
+    return {
+      push: function (delta) {
+        if (!delta) return;
+        text += delta;
+        var wait = 40 - (Date.now() - lastPaint);
+        if (wait <= 0) {
+          if (timer) { clearTimeout(timer); timer = null; }
+          flush();
+        } else if (!timer) {
+          timer = setTimeout(flush, wait);
+        }
+      },
+      stop: function () {
+        if (timer) { clearTimeout(timer); timer = null; }
+      },
+    };
+  }
 
   /* ---------------- note text collection ----------------
      Text boxes + previously recognized handwriting (page.aiText).
@@ -960,8 +1000,20 @@
     var label = scopeLabel(nb);
     setBusy(true, actionBtns);
     showLoading(result, 'Summarizing ' + label + '\u2026');
+    var streamBody = null;
+    var streamView = makeStreamView(function (partial) {
+      if (!streamBody) {
+        result.innerHTML = '';
+        result.appendChild(el('h4', 'ai-heading', 'Summary \u2014 ' + label));
+        streamBody = el('div', 'ai-rich ai-streaming');
+        result.appendChild(streamBody);
+      }
+      renderRichText(streamBody, partial);
+    });
     try {
-      var out = await callAi('summarize', { scope: scope, title: notebookTitle(nb), text: text });
+      var out = await callAiStream('summarize',
+        { scope: scope, title: notebookTitle(nb), text: text }, streamView.push);
+      streamView.stop();
       result.innerHTML = '';
       result.appendChild(el('h4', 'ai-heading', 'Summary \u2014 ' + label));
       var body = el('div', 'ai-rich');
@@ -973,6 +1025,7 @@
       row.appendChild(copyBtn);
       result.appendChild(row);
     } catch (err) {
+      streamView.stop();
       showError(result, err, function () { runSummarize(result, actionBtns); });
     } finally {
       setBusy(false, actionBtns);
@@ -1056,20 +1109,34 @@
       log.scrollTop = log.scrollHeight;
       setBusy(true, actionBtns.concat([sendBtn]));
       input.disabled = true;
+      var streamBubble = null;
+      var streamView = makeStreamView(function (partial) {
+        if (!streamBubble) {
+          thinking.remove();
+          streamBubble = el('div', 'ai-bubble model ai-streaming');
+          log.appendChild(streamBubble);
+        }
+        renderRichText(streamBubble, partial);
+        log.scrollTop = log.scrollHeight;
+      });
       try {
         deps.syncCurrentPage();
-        var out = await callAi('chat', {
+        var out = await callAiStream('chat', {
           title: notebookTitle(nb),
           text: collectChatText(nb),
           history: history.slice(-10),
           question: q,
-        });
+        }, streamView.push);
+        streamView.stop();
         thinking.remove();
+        if (streamBubble) streamBubble.remove();
         history.push({ role: 'user', text: q }, { role: 'model', text: out.text });
         if (history.length > 40) history.splice(0, history.length - 40);
         bubble('model', out.text);
       } catch (err) {
+        streamView.stop();
         thinking.remove();
+        if (streamBubble) streamBubble.remove();
         var errBubble = bubble('model', ' ' + (err.message || String(err)));
         var retryBtn = el('button', 'pill-btn', 'Try again');
         retryBtn.onclick = function () { errBubble.remove(); send(q); };
@@ -2921,22 +2988,36 @@
       var chips = Array.prototype.slice.call(suggestions.children);
       setBusy(true, actionBtns.concat([sendBtn], chips));
       input.disabled = true;
+      var streamBubble = null;
+      var streamView = makeStreamView(function (partial) {
+        if (!streamBubble) {
+          thinking.remove();
+          streamBubble = el('div', 'ai-bubble model ai-streaming');
+          log.appendChild(streamBubble);
+        }
+        renderRichText(streamBubble, partial);
+        log.scrollTop = log.scrollHeight;
+      });
       try {
         deps.syncCurrentPage();
         if (!context) context = await fetchAdvisorContext(nb);
-        var out = await callAi('advisor', {
+        var out = await callAiStream('advisor', {
           title: notebookTitle(nb),
           text: collectChatText(nb),
           context: context,
           history: history.slice(-10),
           question: q,
-        });
+        }, streamView.push);
+        streamView.stop();
         thinking.remove();
+        if (streamBubble) streamBubble.remove();
         history.push({ role: 'user', text: q }, { role: 'model', text: out.text });
         if (history.length > 40) history.splice(0, history.length - 40);
         bubble('model', out.text);
       } catch (err) {
+        streamView.stop();
         thinking.remove();
+        if (streamBubble) streamBubble.remove();
         var errBubble = el('div', 'ai-bubble model');
  errBubble.appendChild(el('p','ai-para',''+ (err.message || String(err))));
         var retryBtn = el('button', 'pill-btn', 'Try again');

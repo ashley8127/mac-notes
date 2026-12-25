@@ -692,8 +692,25 @@ function runYtDlp(args, opts, action) {
       return;
     }
     let stdout = '';
+    let stdoutLineBuf = '';
     let stderr = '';
     let settled = false;
+    // Progressive stdout lines (search results as yt-dlp finds
+    // them); the full stdout is still collected and returned.
+    const emitLines = (flush) => {
+      if (typeof o.onStdoutLine !== 'function') return;
+      let nl;
+      while ((nl = stdoutLineBuf.indexOf('\n')) >= 0) {
+        const line = stdoutLineBuf.slice(0, nl);
+        stdoutLineBuf = stdoutLineBuf.slice(nl + 1);
+        try { o.onStdoutLine(line); } catch (e) { /* listener must not kill yt-dlp */ }
+      }
+      if (flush && stdoutLineBuf) {
+        const line = stdoutLineBuf;
+        stdoutLineBuf = '';
+        try { o.onStdoutLine(line); } catch (e) { /* as above */ }
+      }
+    };
     const timer = setTimeout(() => {
       try { child.kill('SIGTERM'); } catch (e) { /* already gone */ }
       finish(new Error('YouTube took too long to answer. Check the connection and try again.'));
@@ -708,6 +725,8 @@ function runYtDlp(args, opts, action) {
       child.stdout.setEncoding('utf8');
       child.stdout.on('data', (chunk) => {
         stdout += chunk;
+        stdoutLineBuf += chunk;
+        emitLines(false);
         if (stdout.length > 4 * 1024 * 1024) {
           try { child.kill('SIGTERM'); } catch (e) { /* noop */ }
           finish(new Error(friendlyYtDlpError('', action)));
@@ -721,16 +740,75 @@ function runYtDlp(args, opts, action) {
     child.on('error', (err) => finish(new Error(friendlyYtDlpError(
       String(stderr || (err && err.message) || ''), action))));
     child.on('close', (code) => {
+      emitLines(true);
       if (code === 0) finish(null, stdout);
       else finish(new Error(friendlyYtDlpError(stderr, action)));
     });
   });
 }
 
+// Recent searches are cached (10 minutes, LRU 30) so repeating a
+// search — or pasting the same link again — answers instantly
+// instead of respawning yt-dlp, and identical searches already in
+// flight share one yt-dlp process. Only non-empty successes are
+// cached; failures and "no matches" always retry for real.
+const SEARCH_CACHE_TTL_MS = 10 * 60 * 1000;
+const SEARCH_CACHE_MAX = 30;
+const searchCache = new Map(); // key -> { results, at }
+const searchInflight = new Map(); // key -> { promise, listeners }
+function clearSearchCache() { searchCache.clear(); }
+function searchCacheKey(query, limit) {
+  const normalized = /^https?:\/\//i.test(query)
+    ? query
+    : query.toLowerCase().replace(/\s+/g, ' ');
+  return limit + ':' + normalized;
+}
+
+async function searchYouTubeOnce(query, limit, opts, onResults) {
+  if (/^https?:\/\//i.test(query)) {
+    const videoId = youtubeVideoId(query);
+    const out = await runYtDlp(ytDlpMetaArgs(query), opts, 'stream');
+    const meta = { title: '', duration: null, channel: '' };
+    for (const line of String(out || '').split('\n')) {
+      const parsed = parseYtDlpMetaLine(line);
+      if (parsed && parsed.key in meta) meta[parsed.key] = parsed.value;
+    }
+    const results = [searchResultFromEntry({
+      id: videoId,
+      title: typeof meta.title === 'string' ? meta.title : '',
+      duration: typeof meta.duration === 'number' ? meta.duration : null,
+      channel: typeof meta.channel === 'string' ? meta.channel : '',
+    })].filter(Boolean);
+    if (onResults && results.length) onResults(results.slice());
+    return results;
+  }
+  // Progressive: yt-dlp prints one JSON entry per line as it finds
+  // them, so forward the growing list; the final parse of the full
+  // output stays authoritative (same dedupe/order/limit).
+  const found = [];
+  const seen = new Set();
+  const out = await runYtDlp(ytDlpSearchArgs(query, limit), {
+    ...(opts || {}),
+    onStdoutLine: onResults ? (line) => {
+      let entry = null;
+      try { entry = JSON.parse(String(line || '').trim()); } catch (e) { return; }
+      const result = searchResultFromEntry(entry);
+      if (!result || seen.has(result.videoId) || found.length >= limit) return;
+      seen.add(result.videoId);
+      found.push(result);
+      onResults(found.slice());
+    } : null,
+  }, 'search');
+  return parseYtDlpSearchOutput(out, limit);
+}
+
 // Search YouTube by song name, or describe one pasted YouTube
 // link. Returns track results (possibly empty for no matches);
 // direct audio links are the renderer's job and are rejected here.
+// opts.onResults(resultsSoFar) fires progressively as songs are
+// found (and once, immediately, on a cache hit).
 async function searchYouTube(input, opts) {
+  const o = opts || {};
   const raw = typeof input === 'string' ? input
     : String((input && input.query) || '');
   const query = raw.trim().slice(0, 300);
@@ -744,24 +822,51 @@ async function searchYouTube(input, opts) {
     if (!videoId) {
       throw new Error('That link is not a YouTube video. Paste a YouTube link, a direct audio URL, or type a song name.');
     }
-    const out = await runYtDlp(ytDlpMetaArgs(query), opts, 'stream');
-    const meta = { title: '', duration: null, channel: '' };
-    for (const line of String(out || '').split('\n')) {
-      const parsed = parseYtDlpMetaLine(line);
-      if (parsed && parsed.key in meta) meta[parsed.key] = parsed.value;
-    }
-    return [searchResultFromEntry({
-      id: videoId,
-      title: typeof meta.title === 'string' ? meta.title : '',
-      duration: typeof meta.duration === 'number' ? meta.duration : null,
-      channel: typeof meta.channel === 'string' ? meta.channel : '',
-    })];
   }
-  const out = await runYtDlp(ytDlpSearchArgs(query, limit), opts, 'search');
-  return parseYtDlpSearchOutput(out, limit);
+  const key = searchCacheKey(query, limit);
+  const now = typeof o.now === 'number' ? o.now : Date.now();
+  const hit = searchCache.get(key);
+  if (hit && now - hit.at < SEARCH_CACHE_TTL_MS) {
+    searchCache.delete(key); // LRU touch
+    searchCache.set(key, hit);
+    if (typeof o.onResults === 'function') o.onResults(hit.results.slice());
+    return hit.results.slice();
+  }
+  if (hit) searchCache.delete(key);
+  const inflight = searchInflight.get(key);
+  if (inflight) {
+    if (typeof o.onResults === 'function') inflight.listeners.push(o.onResults);
+    return (await inflight.promise).slice();
+  }
+  const entry = { listeners: [], promise: null };
+  if (typeof o.onResults === 'function') entry.listeners.push(o.onResults);
+  entry.promise = (async () => {
+    const results = await searchYouTubeOnce(query, limit, o, (partial) => {
+      for (const listener of entry.listeners) {
+        try { listener(partial); } catch (e) { /* renderer gone */ }
+      }
+    });
+    if (results.length) {
+      searchCache.set(key, { results: results.slice(), at: now });
+      while (searchCache.size > SEARCH_CACHE_MAX) {
+        searchCache.delete(searchCache.keys().next().value);
+      }
+    }
+    return results;
+  })();
+  searchInflight.set(key, entry);
+  try {
+    return (await entry.promise).slice();
+  } finally {
+    if (searchInflight.get(key) === entry) searchInflight.delete(key);
+  }
 }
 
 const streamCache = new Map(); // videoId -> { streamUrl, expiresAt, resolvedAt }
+// Resolves already running, so a hover prewarm and the click that
+// follows it (or a double-click) share ONE yt-dlp process instead
+// of spawning two and racing.
+const streamInflight = new Map(); // videoId[:refresh] -> promise
 
 function clearStreamCache() { streamCache.clear(); }
 
@@ -797,17 +902,32 @@ async function resolveStreamUrl(input, opts) {
       streamCache.delete(videoId);
     }
   }
-  const out = await runYtDlp(ytDlpStreamArgs(url), o, 'stream');
-  const streamUrl = parseStreamUrlOutput(out);
-  if (!streamUrl) {
-    throw new Error('YouTube did not give CozyInk a stream for that video. Try again in a few minutes.');
+  // Join a resolve already in flight for this video. A refresh
+  // joins only a refresh (it needs a NEW signed URL); a plain
+  // resolve may join either, the refresh result is fresher.
+  const inflightKey = videoId + (refresh ? ':refresh' : '');
+  const joinable = streamInflight.get(inflightKey) ||
+    (!refresh ? streamInflight.get(videoId + ':refresh') : null);
+  if (joinable) return { ...(await joinable) };
+  const promise = (async () => {
+    const out = await runYtDlp(ytDlpStreamArgs(url), o, 'stream');
+    const streamUrl = parseStreamUrlOutput(out);
+    if (!streamUrl) {
+      throw new Error('YouTube did not give CozyInk a stream for that video. Try again in a few minutes.');
+    }
+    if (isHlsStreamUrl(streamUrl)) {
+      throw new Error('That is a live stream, which CozyInk cannot stream yet. Pick a regular video instead.');
+    }
+    const entry = { streamUrl, expiresAt: streamExpiry(streamUrl), resolvedAt: now };
+    streamCache.set(videoId, entry);
+    return { ...entry, videoId, direct: false, cached: false };
+  })();
+  streamInflight.set(inflightKey, promise);
+  try {
+    return { ...(await promise) };
+  } finally {
+    if (streamInflight.get(inflightKey) === promise) streamInflight.delete(inflightKey);
   }
-  if (isHlsStreamUrl(streamUrl)) {
-    throw new Error('That is a live stream, which CozyInk cannot stream yet. Pick a regular video instead.');
-  }
-  const entry = { streamUrl, expiresAt: streamExpiry(streamUrl), resolvedAt: now };
-  streamCache.set(videoId, entry);
-  return { ...entry, videoId, direct: false, cached: false };
 }
 
 // Download one pasted link. Returns { id, title, duration, file,
@@ -895,6 +1015,7 @@ module.exports = {
   searchYouTube,
   resolveStreamUrl,
   clearStreamCache,
+  clearSearchCache,
   IMPORT_EXTS,
   titleFromFilename,
   importFiles,

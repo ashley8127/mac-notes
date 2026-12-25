@@ -585,11 +585,34 @@ async function downloadMusicTrack(input) {
   }
 }
 
-async function searchMusic(input) {
+/* Per-call progress channel for streaming invokes (preload's
+   invokeStreaming): returns a sender tagged with the call's
+   streamId, or null when the renderer did not ask for progress. */
+function progressSender(e, input, channel) {
+  const streamId = input && typeof input.streamId === 'string' &&
+    input.streamId.length <= 80 ? input.streamId : null;
+  if (!streamId || !e || !e.sender) return null;
+  return (payload) => {
+    if (!e.sender.isDestroyed()) e.sender.send(channel, { streamId, ...payload });
+  };
+}
+
+/* Ask / Study advisor / Summarize with token streaming: deltas go
+   to the renderer on 'ai:chunk' as they arrive; the invoke still
+   resolves with the full answer. streamId never reaches the
+   provider prompt. */
+function aiStreamCall(e, input, run) {
+  const send = progressSender(e, input, 'ai:chunk');
+  const clean = { ...(input || {}) };
+  delete clean.streamId;
+  return run(clean, send ? { onChunk: (delta) => send({ delta }) } : {});
+}
+
+async function searchMusic(input, onResults) {
   try {
     const results = await UserMusic.searchYouTube(
       { query: input && input.query, limit: input && input.limit },
-      { ytDlpPath: bundledYtDlpPath() });
+      { ytDlpPath: bundledYtDlpPath(), onResults: onResults || null });
     return { status: 'ok', results };
   } catch (err) {
     return { status: 'error', message: err.message || String(err), results: [] };
@@ -866,7 +889,10 @@ function registerIpc() {
   ipcMain.handle('updater:check', safe(() => runUpdateCheck(false)));
   ipcMain.handle('updater:install', safe(() => installUpdate()));
   ipcMain.handle('music:get-state', safe(() => musicState()));
-  ipcMain.handle('music:search', safe((e, input) => searchMusic(input)));
+  ipcMain.handle('music:search', safe((e, input) => {
+    const send = progressSender(e, input, 'music:search-results');
+    return searchMusic(input, send ? (results) => send({ results }) : null);
+  }));
   ipcMain.handle('music:stream-url', safe((e, input) => streamMusicUrl(input)));
   ipcMain.handle('music:download', safe((e, input) => downloadMusicTrack(input)));
   ipcMain.handle('music:remove', safe((e, id) => UserMusic.removeTrack(getBaseDir(), id)));
@@ -910,8 +936,8 @@ function registerIpc() {
   ipcMain.handle('ai:set-key', safe((e, key) => Ai.setAiKey(baseDir, key)));
   ipcMain.handle('ai:set-settings', safe((e, settings) => Ai.setAiSettings(baseDir, settings)));
   ipcMain.handle('ai:recognize', safe((e, imageBase64) => Ai.recognizeHandwriting(baseDir, imageBase64)));
-  ipcMain.handle('ai:summarize', safe((e, input) => Ai.summarize(baseDir, input)));
-  ipcMain.handle('ai:chat', safe((e, input) => Ai.chatAboutNotebook(baseDir, input)));
+  ipcMain.handle('ai:summarize', safe((e, input) => aiStreamCall(e, input, (clean, opts) => Ai.summarize(baseDir, clean, opts))));
+  ipcMain.handle('ai:chat', safe((e, input) => aiStreamCall(e, input, (clean, opts) => Ai.chatAboutNotebook(baseDir, clean, opts))));
   ipcMain.handle('ai:flashcards', safe(async (e, input) => {
     const out = await Ai.makeFlashcards(baseDir, input);
     // Coffee-cup stats count flashcard sets made (decks are not stored).
@@ -1007,7 +1033,7 @@ function registerIpc() {
   ipcMain.handle('wellness:water-plant', safe((e, decorId) => Wellness.waterPlant(baseDir, decorId)));
   ipcMain.handle('wellness:set-wall-art', safe((e, dataUrl) => Wellness.setWallArt(baseDir, dataUrl)));
   ipcMain.handle('wellness:clear-wall-art', safe(() => Wellness.clearWallArt(baseDir)));
-  ipcMain.handle('ai:advisor', safe((e, input) => Ai.adviseStudy(baseDir, input)));
+  ipcMain.handle('ai:advisor', safe((e, input) => aiStreamCall(e, input, (clean, opts) => Ai.adviseStudy(baseDir, clean, opts))));
 
   ipcMain.handle('code:run', safe((e, input) => CodeRunner.runCode(baseDir, input)));
   ipcMain.handle('dialog:open-pdf', safe(async () => {

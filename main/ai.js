@@ -485,9 +485,175 @@ function errorDetail(data) {
   return '';
 }
 
-/* Gemini native generateContent, with the default-model fallback
-   chain on 404 (see MODELS note). */
-async function generateGemini(settings, opts, fetchImpl) {
+/* ---------- streaming (Ask / Study advisor / Summarize) ----------
+   When opts.onChunk is a function (and the request is plain text —
+   JSON tools and handwriting recognition keep the one-shot path),
+   the provider's SSE stream is read token-by-token and each text
+   delta is handed to onChunk immediately, so the first words reach
+   the bubble while the rest is still generating. The full text is
+   still returned exactly like generate() always has.
+   Graceful fallback: if the endpoint rejects/ignores streaming
+   BEFORE any text arrives (400/404/405/501, a non-SSE body, or an
+   empty stream — e.g. an OpenAI-compatible server without stream
+   support), the error is tagged streamFallback and generate()
+   retries once on the plain non-streaming path. Once text has
+   streamed, a failure is reported as-is (retrying would silently
+   regenerate a different answer); auth/rate-limit/server errors
+   are never retried either. */
+function streamFallbackError(err) {
+  err.streamFallback = true;
+  return err;
+}
+
+/* POST and return the raw response for SSE reading. The abort
+   timer is an IDLE timeout: reset on every chunk read (see
+   readSse), so a long answer may take longer than
+   REQUEST_TIMEOUT_MS in total but a stalled stream still fails. */
+async function fetchStream(settings, fetchImpl, url, init, timeoutMs) {
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  const idleMs = timeoutMs || REQUEST_TIMEOUT_MS;
+  let timer = null;
+  const arm = () => {
+    if (!controller) return;
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(() => controller.abort(), idleMs);
+  };
+  const disarm = () => { if (timer) clearTimeout(timer); timer = null; };
+  arm();
+  let res;
+  try {
+    res = await fetchImpl(url, { ...init, signal: controller ? controller.signal : undefined });
+  } catch (err) {
+    disarm();
+    if (err && err.name === 'AbortError') {
+      throw new Error(settings.label + ' took too long to answer — check your connection and try again.');
+    }
+    throw new Error('Could not reach ' + settings.label + ' (' + settings.endpoint +
+      ') — check your internet connection and the endpoint in Settings → AI. (' +
+      redact(err && err.message ? err.message : err, settings.apiKey).slice(0, 200) + ')');
+  }
+  return { res, arm, disarm, signal: controller ? controller.signal : null };
+}
+
+/* Read an SSE body event by event. Handles events split across
+   network chunks, CRLF, multi-line data: fields and [DONE].
+   onEvent(parsedJson) may throw to abort with that error. */
+async function readSse(settings, stream, onEvent) {
+  const { res, arm, disarm } = stream;
+  const decoder = new TextDecoder();
+  let buffer = '';
+  const dispatch = (rawEvent) => {
+    const dataLines = [];
+    for (const line of rawEvent.split(/\r?\n/)) {
+      if (line.startsWith('data:')) dataLines.push(line.slice(5).replace(/^ /, ''));
+    }
+    if (!dataLines.length) return;
+    const data = dataLines.join('\n').trim();
+    if (!data || data === '[DONE]') return;
+    let parsed = null;
+    try { parsed = JSON.parse(data); } catch { return; } // keep-alive junk
+    onEvent(parsed);
+  };
+  const feed = (text) => {
+    buffer += text;
+    let m;
+    while ((m = /\r?\n\r?\n/.exec(buffer)) !== null) {
+      dispatch(buffer.slice(0, m.index));
+      buffer = buffer.slice(m.index + m[0].length);
+    }
+  };
+  let reader = null;
+  try {
+    const body = res.body;
+    if (body && typeof body.getReader === 'function') {
+      reader = body.getReader();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        arm();
+        feed(decoder.decode(value, { stream: true }));
+      }
+    } else if (body && typeof body[Symbol.asyncIterator] === 'function') {
+      for await (const chunk of body) {
+        arm();
+        feed(typeof chunk === 'string' ? chunk : decoder.decode(chunk, { stream: true }));
+      }
+    } else if (typeof res.text === 'function') {
+      feed(await res.text());
+    } else {
+      throw streamFallbackError(new Error(settings.label + ' returned no readable stream.'));
+    }
+    feed(decoder.decode());
+    if (buffer.trim()) dispatch(buffer);
+  } catch (err) {
+    if (reader) { try { await reader.cancel(); } catch { /* already closed */ } }
+    if (err && err.name === 'AbortError') {
+      throw new Error(settings.label + ' took too long to answer — check your connection and try again.');
+    }
+    throw err;
+  } finally {
+    disarm();
+  }
+}
+
+/* Error body of a failed streaming request (JSON if it parses). */
+async function streamErrorData(res) {
+  try { return await res.json(); } catch { /* not JSON */ }
+  try { const t = await res.text(); return t ? { message: t.slice(0, 300) } : null; }
+  catch { return null; }
+}
+
+/* Shared streaming driver: POST, check status, then either read
+   SSE deltas via extract(event) or — when the server ignored the
+   stream flag and answered plain JSON — emit that whole answer as
+   one chunk via extractFinal(data). Returns {text, model}. */
+async function streamRequest(settings, opts, fetchImpl, spec) {
+  const stream = await fetchStream(settings, fetchImpl, spec.url, {
+    method: 'POST', headers: spec.headers, body: JSON.stringify(spec.body),
+  }, opts.timeoutMs);
+  const { res } = stream;
+  if (!res.ok) {
+    stream.disarm();
+    const err = friendlyHttpError({ ...settings, model: spec.model || settings.model },
+      res.status, errorDetail(await streamErrorData(res)));
+    // The endpoint may simply not do streaming; let generate()
+    // retry non-streaming. 401/403/429/5xx would fail the same
+    // way there, so they are reported directly (Gemini's model
+    // chain handles its own 403/429/404 before this point).
+    if ([400, 404, 405, 501].includes(res.status)) throw streamFallbackError(err);
+    throw err;
+  }
+  const contentType = res.headers && typeof res.headers.get === 'function'
+    ? String(res.headers.get('content-type') || '') : '';
+  let text = '';
+  let model = spec.model || settings.model;
+  const emit = (delta) => {
+    if (!delta) return;
+    text += delta;
+    opts.onChunk(delta);
+  };
+  if (/application\/json/i.test(contentType) && typeof res.json === 'function') {
+    stream.disarm();
+    const data = await res.json().catch(() => null);
+    const whole = data ? spec.extractFinal(data) : '';
+    if (data && data.model) model = data.model;
+    if (!whole) throw streamFallbackError(new Error(settings.label + ' returned an empty answer. Try again.'));
+    emit(whole);
+    return { text: text.trim(), model };
+  }
+  await readSse(settings, stream, (event) => {
+    const out = spec.extract(event) || {};
+    if (out.model) model = out.model;
+    if (out.error) throw out.error;
+    emit(out.delta || '');
+  });
+  if (!text.trim()) {
+    throw streamFallbackError(new Error(settings.label + ' returned an empty answer. Try again.'));
+  }
+  return { text: text.trim(), model };
+}
+
+function geminiBody(opts) {
   const parts = [];
   if (opts.prompt) parts.push({ text: String(opts.prompt) });
   if (opts.imageBase64) {
@@ -496,6 +662,19 @@ async function generateGemini(settings, opts, fetchImpl) {
   if (!parts.length) throw new Error('Nothing to send to Gemini (empty prompt).');
   const body = { contents: [{ role: 'user', parts }] };
   if (opts.json) body.generationConfig = { responseMimeType: 'application/json' };
+  return body;
+}
+function geminiText(data) {
+  const candidate = data && Array.isArray(data.candidates) ? data.candidates[0] : null;
+  const parts = candidate && candidate.content && Array.isArray(candidate.content.parts)
+    ? candidate.content.parts : [];
+  return parts.map((p) => (p && typeof p.text === 'string' ? p.text : '')).join('');
+}
+
+/* Gemini native generateContent, with the default-model fallback
+   chain on 404 (see MODELS note). */
+async function generateGemini(settings, opts, fetchImpl) {
+  const body = geminiBody(opts);
 
   const chain = settings.model === MODELS[0] ? MODELS.slice() : [settings.model];
   let lastError = null;
@@ -515,11 +694,7 @@ async function generateGemini(settings, opts, fetchImpl) {
       }
       throw lastError;
     }
-    const candidate = data && Array.isArray(data.candidates) ? data.candidates[0] : null;
-    const textParts = candidate && candidate.content && Array.isArray(candidate.content.parts)
-      ? candidate.content.parts.map((p) => (p && typeof p.text === 'string' ? p.text : ''))
-      : [];
-    const text = textParts.join('').trim();
+    const text = geminiText(data).trim();
     if (!text) {
       const blocked = data && data.promptFeedback && data.promptFeedback.blockReason;
       throw new Error(blocked
@@ -531,26 +706,80 @@ async function generateGemini(settings, opts, fetchImpl) {
   throw lastError || new Error('No Gemini model in the fallback chain answered.');
 }
 
+/* Gemini streaming: :streamGenerateContent?alt=sse, same model
+   fallback chain as generateGemini (a model that is unavailable
+   fails before any text, so the next model can still stream). */
+async function streamGemini(settings, opts, fetchImpl) {
+  const body = geminiBody(opts);
+  const chain = settings.model === MODELS[0] ? MODELS.slice() : [settings.model];
+  let lastError = null;
+  for (const model of chain) {
+    try {
+      const out = await streamRequest(settings, opts, fetchImpl, {
+        model,
+        url: settings.endpoint + '/models/' + encodeURIComponent(model) +
+          ':streamGenerateContent?alt=sse',
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': settings.apiKey },
+        body,
+        extract: (event) => {
+          const blocked = event && event.promptFeedback && event.promptFeedback.blockReason;
+          if (blocked) {
+            return { error: new Error('Gemini declined to answer this one (' + blocked +
+              '). Try a different page or question.') };
+          }
+          return { delta: geminiText(event) };
+        },
+        extractFinal: (data) => geminiText(data).trim(),
+      });
+      return { text: out.text, model, provider: 'gemini' };
+    } catch (err) {
+      lastError = err;
+      const unavailable = err.status === 404 || err.status === 403 || err.status === 429;
+      if (unavailable && chain.length > 1 && model !== chain[chain.length - 1]) continue;
+      if (chain.length > 1 && unavailable) {
+        err.message += ' (tried ' + chain.join(' → ') + ')';
+      }
+      throw err;
+    }
+  }
+  throw lastError || new Error('No Gemini model in the fallback chain answered.');
+}
+
 /* OpenAI-compatible /chat/completions (OpenAI, OpenRouter, Ollama,
    LM Studio, ...). Vision via image_url data URI. Some compatible
    servers reject response_format, so a 400 on a JSON request is
    retried once without it (the prompt already demands JSON). */
-async function generateOpenAi(settings, opts, fetchImpl) {
-  let content;
+function openAiContent(opts) {
   if (opts.imageBase64) {
-    content = [];
+    const content = [];
     if (opts.prompt) content.push({ type: 'text', text: String(opts.prompt) });
     content.push({
       type: 'image_url',
       image_url: { url: 'data:' + (opts.mimeType || 'image/png') + ';base64,' + String(opts.imageBase64) },
     });
-  } else if (opts.prompt) {
-    content = String(opts.prompt);
-  } else {
-    throw new Error('Nothing to send to the AI provider (empty prompt).');
+    return content;
   }
+  if (opts.prompt) return String(opts.prompt);
+  throw new Error('Nothing to send to the AI provider (empty prompt).');
+}
+function openAiHeaders(settings) {
   const headers = { 'Content-Type': 'application/json' };
   if (settings.apiKey) headers.Authorization = 'Bearer ' + settings.apiKey;
+  return headers;
+}
+function openAiMessageText(data) {
+  const choice = data && Array.isArray(data.choices) ? data.choices[0] : null;
+  const message = choice && choice.message ? choice.message : {};
+  if (typeof message.content === 'string') return message.content;
+  if (Array.isArray(message.content)) {
+    return message.content.map((p) => (p && typeof p.text === 'string' ? p.text : '')).join('');
+  }
+  return '';
+}
+
+async function generateOpenAi(settings, opts, fetchImpl) {
+  const content = openAiContent(opts);
+  const headers = openAiHeaders(settings);
 
   for (let attempt = 0; attempt < 2; attempt++) {
     const body = { model: settings.model, messages: [{ role: 'user', content }] };
@@ -563,14 +792,7 @@ async function generateOpenAi(settings, opts, fetchImpl) {
       if (opts.json && attempt === 0 && (res.status === 400 || res.status === 422)) continue;
       throw friendlyHttpError(settings, res.status, errorDetail(data));
     }
-    const choice = data && Array.isArray(data.choices) ? data.choices[0] : null;
-    const message = choice && choice.message ? choice.message : {};
-    let text = '';
-    if (typeof message.content === 'string') text = message.content;
-    else if (Array.isArray(message.content)) {
-      text = message.content.map((p) => (p && typeof p.text === 'string' ? p.text : '')).join('');
-    }
-    text = text.trim();
+    const text = openAiMessageText(data).trim();
     if (!text) {
       throw new Error(settings.label + ' returned an empty answer. ' +
         (opts.imageBase64
@@ -582,6 +804,36 @@ async function generateOpenAi(settings, opts, fetchImpl) {
   throw new Error(settings.label + ' request failed.');
 }
 
+/* OpenAI-compatible streaming: stream:true, SSE deltas at
+   choices[0].delta.content. Servers that reject/ignore the flag
+   fall back via streamRequest/streamFallback. */
+async function streamOpenAi(settings, opts, fetchImpl) {
+  const out = await streamRequest(settings, opts, fetchImpl, {
+    url: settings.endpoint + '/chat/completions',
+    headers: openAiHeaders(settings),
+    body: {
+      model: settings.model, stream: true,
+      messages: [{ role: 'user', content: openAiContent(opts) }],
+    },
+    extract: (event) => {
+      if (event && event.error) {
+        return { error: new Error(settings.label + ' request failed. Details: ' +
+          redact(errorDetail(event), settings.apiKey).slice(0, 300)) };
+      }
+      const choice = event && Array.isArray(event.choices) ? event.choices[0] : null;
+      const delta = choice && (choice.delta || choice.message) ? (choice.delta || choice.message) : {};
+      let text = '';
+      if (typeof delta.content === 'string') text = delta.content;
+      else if (Array.isArray(delta.content)) {
+        text = delta.content.map((p) => (p && typeof p.text === 'string' ? p.text : '')).join('');
+      }
+      return { delta: text, model: event && event.model };
+    },
+    extractFinal: (data) => openAiMessageText(data).trim(),
+  });
+  return { text: out.text, model: out.model, provider: 'openai' };
+}
+
 /* Claude (Anthropic) Messages API: POST {endpoint}/messages with
    x-api-key + anthropic-version headers. Vision via a base64 image
    content block (image first, then the text prompt, as Anthropic
@@ -591,7 +843,7 @@ async function generateOpenAi(settings, opts, fetchImpl) {
    and parseFlashcards tolerates fences), like the other providers. */
 const ANTHROPIC_VERSION = '2023-06-01';
 const CLAUDE_MAX_TOKENS = 8192;
-async function generateClaude(settings, opts, fetchImpl) {
+function claudeBody(settings, opts, stream) {
   const content = [];
   if (opts.imageBase64) {
     content.push({
@@ -601,9 +853,25 @@ async function generateClaude(settings, opts, fetchImpl) {
   }
   if (opts.prompt) content.push({ type: 'text', text: String(opts.prompt) });
   if (!content.length) throw new Error('Nothing to send to Claude (empty prompt).');
+  const body = { model: settings.model, max_tokens: CLAUDE_MAX_TOKENS, messages: [{ role: 'user', content }] };
+  if (stream) body.stream = true;
+  return body;
+}
+function claudeHeaders(settings) {
   const headers = { 'Content-Type': 'application/json', 'anthropic-version': ANTHROPIC_VERSION };
   if (settings.apiKey) headers['x-api-key'] = settings.apiKey;
-  const body = { model: settings.model, max_tokens: CLAUDE_MAX_TOKENS, messages: [{ role: 'user', content }] };
+  return headers;
+}
+function claudeText(data) {
+  const blocks = data && Array.isArray(data.content) ? data.content : [];
+  return blocks
+    .map((b) => (b && b.type === 'text' && typeof b.text === 'string' ? b.text : ''))
+    .join('');
+}
+
+async function generateClaude(settings, opts, fetchImpl) {
+  const headers = claudeHeaders(settings);
+  const body = claudeBody(settings, opts, false);
   const { res, data } = await fetchJson(settings, fetchImpl,
     settings.endpoint + '/messages', {
       method: 'POST', headers, body: JSON.stringify(body),
@@ -612,10 +880,7 @@ async function generateClaude(settings, opts, fetchImpl) {
   if (data && data.stop_reason === 'refusal') {
     throw new Error('Claude declined to answer this one. Try a different page or question.');
   }
-  const blocks = data && Array.isArray(data.content) ? data.content : [];
-  const text = blocks
-    .map((b) => (b && b.type === 'text' && typeof b.text === 'string' ? b.text : ''))
-    .join('').trim();
+  const text = claudeText(data).trim();
   if (!text) {
     throw new Error('Claude returned an empty answer. ' +
       (opts.imageBase64
@@ -625,9 +890,43 @@ async function generateClaude(settings, opts, fetchImpl) {
   return { text, model: (data && data.model) || settings.model, provider: 'claude' };
 }
 
+/* Claude streaming: stream:true, SSE content_block_delta events
+   carrying delta.text; a refusal stop_reason or an error event
+   mid-stream is reported, never silently retried. */
+async function streamClaude(settings, opts, fetchImpl) {
+  const out = await streamRequest(settings, opts, fetchImpl, {
+    url: settings.endpoint + '/messages',
+    headers: claudeHeaders(settings),
+    body: claudeBody(settings, opts, true),
+    extract: (event) => {
+      if (!event || typeof event !== 'object') return {};
+      if (event.type === 'error') {
+        return { error: new Error('Claude request failed. Details: ' +
+          redact(errorDetail(event), settings.apiKey).slice(0, 300)) };
+      }
+      if (event.type === 'message_start' && event.message) {
+        return { model: event.message.model };
+      }
+      if (event.type === 'message_delta' && event.delta &&
+          event.delta.stop_reason === 'refusal') {
+        return { error: new Error('Claude declined to answer this one. Try a different page or question.') };
+      }
+      if (event.type === 'content_block_delta' && event.delta &&
+          event.delta.type === 'text_delta' && typeof event.delta.text === 'string') {
+        return { delta: event.delta.text };
+      }
+      return {};
+    },
+    extractFinal: (data) => (data && data.stop_reason === 'refusal' ? '' : claudeText(data).trim()),
+  });
+  return { text: out.text, model: out.model, provider: 'claude' };
+}
+
 /* One AI call through the configured provider.
-   opts: {prompt, imageBase64, mimeType, json, fetchImpl, timeoutMs}
-   Returns {text, model, provider}. */
+   opts: {prompt, imageBase64, mimeType, json, fetchImpl, timeoutMs,
+          onChunk} — onChunk(delta) streams plain-text answers
+   token-by-token (see streaming note above); JSON and image
+   requests stay one-shot. Returns {text, model, provider}. */
 async function generate(baseDir, opts) {
   opts = opts || {};
   const settings = resolveAiSettings(baseDir);
@@ -636,9 +935,32 @@ async function generate(baseDir, opts) {
   if (typeof fetchImpl !== 'function') {
     throw new Error('This build of CozyInk has no network fetch available for AI.');
   }
-  if (settings.provider === 'claude') return generateClaude(settings, opts, fetchImpl);
-  if (settings.provider === 'openai') return generateOpenAi(settings, opts, fetchImpl);
-  return generateGemini(settings, opts, fetchImpl);
+  const oneShot = () => settings.provider === 'claude'
+    ? generateClaude(settings, opts, fetchImpl)
+    : settings.provider === 'openai'
+      ? generateOpenAi(settings, opts, fetchImpl)
+      : generateGemini(settings, opts, fetchImpl);
+  if (typeof opts.onChunk !== 'function' || opts.json || opts.imageBase64) {
+    return oneShot();
+  }
+  let streamedChars = 0;
+  const countingOpts = {
+    ...opts,
+    onChunk: (delta) => { streamedChars += delta.length; opts.onChunk(delta); },
+  };
+  try {
+    if (settings.provider === 'claude') return await streamClaude(settings, countingOpts, fetchImpl);
+    if (settings.provider === 'openai') return await streamOpenAi(settings, countingOpts, fetchImpl);
+    return await streamGemini(settings, countingOpts, fetchImpl);
+  } catch (err) {
+    // Endpoint does not stream and nothing was shown yet: one
+    // plain retry, whose answer is emitted as a single chunk so
+    // the bubble still fills in. Anything else is a real error.
+    if (!err || !err.streamFallback || streamedChars > 0) throw err;
+    const out = await oneShot();
+    opts.onChunk(out.text);
+    return out;
+  }
 }
 
 function clipText(text) {

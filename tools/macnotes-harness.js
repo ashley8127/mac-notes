@@ -974,7 +974,7 @@ function ipcChecks() {
   let m;
   while ((m = areaRe.exec(preloadSrc)) !== null) {
     const area = m[1]; const body = m[2];
-    const methRe = /(\w+):\s*\([^)]*\)\s*=>\s*ipcRenderer\.invoke\('([^']+)'/g;
+    const methRe = /(\w+):\s*\([^)]*\)\s*=>\s*(?:ipcRenderer\.invoke|invokeStreaming)\('([^']+)'/g;
     let mm;
     while ((mm = methRe.exec(body)) !== null) exposed[`${area}.${mm[1]}`] = mm[2];
   }
@@ -986,7 +986,7 @@ function ipcChecks() {
   for (const x of appSrc.matchAll(/(?<![\w$.])Organizer\.(\w+)/g)) called.add(`organizer.${x[1]}`);
   for (const x of storeSrc.matchAll(/bridge\(\)\.(\w+)/g)) called.add(`storage.${x[1]}`);
   for (const x of storeSrc.matchAll(/orgBridge\(\)\.(\w+)/g)) called.add(`organizer.${x[1]}`);
-  for (const x of appSrc.matchAll(/callAi\('(\w+)'/g)) called.add(`ai.${x[1]}`);
+  for (const x of appSrc.matchAll(/callAi(?:Stream)?\('(\w+)'/g)) called.add(`ai.${x[1]}`);
 
   check('ipc: every renderer call has preload exposure + main handler', () => {
     const bad = [];
@@ -1534,6 +1534,83 @@ async function aiChecks() {
       assert(threw && /Recognize the handwriting first/.test(threw.message),
         'empty notebook should steer to recognition: ' + (threw && threw.message));
       return 'prompts verified; empty-text guard steers to recognition';
+    });
+    await check('ai: streaming deltas arrive progressively; fallback when unsupported (mocked)', async () => {
+      const sse = (events, delayMs) => {
+        const enc = new TextEncoder();
+        let i = 0;
+        const body = new ReadableStream({
+          async pull(controller) {
+            if (i >= events.length) { controller.close(); return; }
+            await new Promise((r) => setTimeout(r, delayMs));
+            const line = 'data: ' + JSON.stringify(events[i++]) + '\n\n';
+            controller.enqueue(enc.encode(line.slice(0, 7))); // split mid-event
+            controller.enqueue(enc.encode(line.slice(7)));
+          },
+        });
+        return { ok: true, status: 200,
+          headers: { get: () => 'text/event-stream' }, body,
+          json: async () => null };
+      };
+      const geminiEvent = (text) => ({ candidates: [{ content: { parts: [{ text }] } }] });
+      const chunks = [];
+      const t0 = Date.now();
+      let ttft = null;
+      const urls = [];
+      const out = await ai.chatAboutNotebook(tmp,
+        { text: 'Paging notes', question: 'What is paging?' }, {
+          fetchImpl: async (url) => {
+            urls.push(url);
+            return sse([geminiEvent('Pag'), geminiEvent('ing is **virtual** memory.')], 25);
+          },
+          onChunk: (d) => { if (ttft === null) ttft = Date.now() - t0; chunks.push(d); },
+        });
+      const total = Date.now() - t0;
+      assert(urls[0].includes(':streamGenerateContent?alt=sse'), 'stream url = ' + urls[0]);
+      assert(chunks.join('') === 'Paging is **virtual** memory.' && chunks.length === 2,
+        'chunks wrong: ' + JSON.stringify(chunks));
+      assert(out.text === 'Paging is **virtual** memory.' && out.model === 'gemini-3.5-flash',
+        'streamed result wrong: ' + JSON.stringify(out));
+      assert(ttft !== null && ttft < total, 'first token must precede completion');
+      // Summarize streams on the same path.
+      const sumChunks = [];
+      const sum = await ai.summarize(tmp, { text: 'Paging notes' }, {
+        fetchImpl: async () => sse([geminiEvent('- **Paging**')], 1),
+        onChunk: (d) => sumChunks.push(d),
+      });
+      assert(sum.text === '- **Paging**' && sumChunks.length === 1, 'summarize stream wrong');
+      // OpenAI-compatible server that rejects stream:true -> one
+      // plain retry, answer emitted as a single chunk.
+      const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-ai-oai-'));
+      try {
+        fs.writeFileSync(path.join(dir2, 'ai-config.json'),
+          JSON.stringify({ provider: 'openai', apiKey: 'sk-test-1234567890' }));
+        let calls = 0;
+        const fbChunks = [];
+        const fb = await ai.chatAboutNotebook(dir2,
+          { text: 'notes', question: 'q?' }, {
+            fetchImpl: async (url, opts) => {
+              calls++;
+              if (JSON.parse(opts.body).stream) {
+                return { ok: false, status: 400,
+                  headers: { get: () => 'application/json' },
+                  json: async () => ({ error: { message: 'stream unsupported' } }) };
+              }
+              return { ok: true, status: 200,
+                headers: { get: () => 'application/json' },
+                json: async () => ({ model: 'm',
+                  choices: [{ message: { content: 'plain answer' } }] }) };
+            },
+            onChunk: (d) => fbChunks.push(d),
+          });
+        assert(calls === 2 && fb.text === 'plain answer' &&
+          fbChunks.join('') === 'plain answer',
+          'fallback wrong: calls=' + calls + ' ' + JSON.stringify(fb));
+      } finally {
+        fs.rmSync(dir2, { recursive: true, force: true });
+      }
+      return 'gemini SSE chunks, ttft ' + ttft + 'ms of ' + total +
+        'ms total; summarize streams; stream-rejecting endpoint falls back';
     });
     await check('ai: flashcards JSON parsed + validated, quiz shape kept (mocked)', async () => {
       const payload = '```json\n' + JSON.stringify({
@@ -2329,7 +2406,8 @@ function musicChecks() {
       'streaming (no download) copy missing');
     const musicSrc = readRepo('renderer/music.js');
     assert(musicSrc.includes('b.streamUrl') && musicSrc.includes('b.search') &&
-      musicSrc.includes('isStreamExpired') && musicSrc.includes('refresh: !!o.force') &&
+      musicSrc.includes('isStreamExpired') && musicSrc.includes('refresh: !!force') &&
+      musicSrc.includes('prewarmStream') && musicSrc.includes('attachPrewarm') &&
       musicSrc.includes('enqueue(result, { playNow: true })') &&
       musicSrc.includes('removeFromQueue') && musicSrc.includes('clearQueue'),
       'renderer search/stream/queue logic missing');
@@ -2337,7 +2415,8 @@ function musicChecks() {
     assert(mainSrc.includes("'music:search'") && mainSrc.includes("'music:stream-url'"),
       'main.js does not wire music search/stream IPC');
     const preloadSrc = readRepo('preload.js');
-    assert(preloadSrc.includes("ipcRenderer.invoke('music:search'") &&
+    assert(preloadSrc.includes("invokeStreaming('music:search'") &&
+      preloadSrc.includes("invokeStreaming('ai:chat'") &&
       preloadSrc.includes("ipcRenderer.invoke('music:stream-url'"),
       'preload search/stream bridge missing');
     // Search-box classification: names search, links play.
@@ -4898,6 +4977,7 @@ async function updaterChecks() {
     const opts = { spawnImpl: fakeSpawn, ytDlpPath: bundled,
       existsImpl: (f) => f === bundled, pathEnv: '' };
     UserMusic.clearStreamCache();
+    UserMusic.clearSearchCache();
     const results = await UserMusic.searchYouTube({ query: 'harness song', limit: 99 }, opts);
     assert(results.length === 2 && results[0].id === 'yt-dQw4w9WgXcQ' &&
       results[0].duration === 214 && results[0].channel === 'Harness Channel' &&
@@ -4952,6 +5032,82 @@ async function updaterChecks() {
       1999999999000, 'HLS path expiry not parsed');
     UserMusic.clearStreamCache();
     return 'ytsearch parse/dedupe, pasted-link meta, -g bestaudio, cache + refresh, expiry parsed';
+  });
+
+  await check('user music: search cache, progressive results, resolve dedupe (mock spawn)', async () => {
+    const UserMusic = require(path.join(repoRoot, 'main', 'user-music.js'));
+    const { EventEmitter } = require('events');
+    const bundled = '/Apps/MacNotes.app/Contents/Resources/bin/yt-dlp';
+    let searchSpawns = 0;
+    let streamSpawns = 0;
+    const fakeSpawn = (bin, args) => {
+      const child = new EventEmitter();
+      child.stdout = new EventEmitter();
+      child.stdout.setEncoding = () => {};
+      child.stderr = new EventEmitter();
+      child.stderr.setEncoding = () => {};
+      child.kill = () => {};
+      if (args.some((a) => a.startsWith('ytsearch'))) {
+        searchSpawns++;
+        const entry = (id, title) => JSON.stringify({ id, title, duration: 100 }) + '\n';
+        setTimeout(() => child.stdout.emit('data', entry('aaaaaaaaaa1', 'First')), 15);
+        setTimeout(() => child.stdout.emit('data', entry('bbbbbbbbbb2', 'Second')), 40);
+        setTimeout(() => child.emit('close', 0), 60);
+      } else if (args.includes('-g')) {
+        streamSpawns++;
+        setTimeout(() => {
+          child.stdout.emit('data',
+            'https://rr.example.googlevideo.com/videoplayback?expire=1999999999\n');
+          child.emit('close', 0);
+        }, 30);
+      } else {
+        setImmediate(() => child.emit('close', 0));
+      }
+      return child;
+    };
+    const opts = { spawnImpl: fakeSpawn, ytDlpPath: bundled,
+      existsImpl: (f) => f === bundled, pathEnv: '' };
+    UserMusic.clearStreamCache();
+    UserMusic.clearSearchCache();
+    const partials = [];
+    const t0 = Date.now();
+    let firstAt = null;
+    const results = await UserMusic.searchYouTube({ query: 'cache song', limit: 8 }, {
+      ...opts,
+      onResults: (partial) => {
+        if (firstAt === null) firstAt = Date.now() - t0;
+        partials.push(partial.length);
+      },
+    });
+    const searchMs = Date.now() - t0;
+    assert(results.length === 2 && partials.join(',') === '1,2',
+      'progressive results wrong: ' + partials.join(','));
+    assert(firstAt !== null && firstAt < searchMs,
+      'first result must arrive before search completes');
+    // Repeat (case/spacing differ): cache hit, no spawn, instant.
+    const t1 = Date.now();
+    const repeat = await UserMusic.searchYouTube({ query: '  Cache   Song ', limit: 8 }, opts);
+    const repeatMs = Date.now() - t1;
+    assert(repeat.length === 2 && searchSpawns === 1 && repeatMs < 25,
+      'cached repeat wrong: spawns=' + searchSpawns + ' ms=' + repeatMs);
+    // Identical concurrent searches share one yt-dlp.
+    const [a, b] = await Promise.all([
+      UserMusic.searchYouTube({ query: 'other song', limit: 8 }, opts),
+      UserMusic.searchYouTube({ query: 'other song', limit: 8 }, opts),
+    ]);
+    assert(a.length === 2 && b.length === 2 && searchSpawns === 2,
+      'concurrent search not deduped: spawns=' + searchSpawns);
+    // Hover prewarm + click: concurrent stream resolves share one.
+    const [s1, s2] = await Promise.all([
+      UserMusic.resolveStreamUrl({ url: 'https://youtu.be/aaaaaaaaaa1' }, opts),
+      UserMusic.resolveStreamUrl({ url: 'https://youtu.be/aaaaaaaaaa1' }, opts),
+    ]);
+    assert(s1.streamUrl === s2.streamUrl && streamSpawns === 1,
+      'concurrent stream resolve not deduped: spawns=' + streamSpawns);
+    UserMusic.clearStreamCache();
+    UserMusic.clearSearchCache();
+    return 'progressive 1->2 (first ' + firstAt + 'ms of ' + searchMs +
+      'ms), cached repeat ' + repeatMs + 'ms no spawn, search+stream deduped';
   });
 
   check('music: bundled yt-dlp packaging wiring (0.9)', () => {

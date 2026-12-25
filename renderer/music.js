@@ -238,6 +238,13 @@
   var currentTrack = null;
   var searchResults = [];
   var searching = false;
+  var searchSeq = 0; // drops progressive results of a stale search
+  /* Recent searches (10 min): repeating one shows results
+     instantly, no yt-dlp round trip. Main caches too; this layer
+     also skips the IPC. Key -> { results, at }, oldest first. */
+  var searchCache = {};
+  var searchCacheOrder = [];
+  var prewarming = {}; // track id -> stream-resolve promise (hover/queue)
   /* Resolved stream URLs by track id: { streamUrl, expiresAt }.
      Refreshed through main when expired or when playback errors. */
   var streamCache = {};
@@ -467,10 +474,73 @@
       });
     }
     persist(); render();
+    /* Prewarm the next queue track shortly after this one starts,
+       so skip / auto-advance plays without the resolve wait. */
+    var qIdx = queueIndex();
+    if (qIdx >= 0 && queue.length > 1) {
+      var nextItem = queue[qIdx + 1] ||
+        (settings.loop === 'all' ? queue[0] : null);
+      if (nextItem && nextItem.track.id !== track.id) {
+        var nextTrack = nextItem.track;
+        setTimeout(function () {
+          if (loadedId === track.id) prewarmStream(nextTrack);
+        }, 1200);
+      }
+    }
   }
+  function fetchStreamUrl(track, force) {
+    var b = bridge();
+    return b.streamUrl({ url: track.url, refresh: !!force }).then(function (res) {
+      if (!res || res.status === 'error' || !res.streamUrl) {
+        throw new Error((res && res.message) || 'YouTube did not give a stream for that video.');
+      }
+      streamCache[track.id] = { streamUrl: res.streamUrl, expiresAt: res.expiresAt || null };
+      if (res.title && !track.title) track.title = res.title;
+      return res;
+    });
+  }
+  /* Resolve a track's stream URL ahead of the click (hovering a
+     row, queueing it, or it being next up) so Play starts at once.
+     Silent on failure — pressing Play retries and reports. Main
+     dedupes a prewarm and the click into one yt-dlp process. */
+  function prewarmStream(track) {
+    if (!track || track.live || isImported(track) || downloadedFile(track)) return null;
+    if (classifySource(track.url).kind !== 'youtube') return null;
+    var cached = streamCache[track.id];
+    if (cached && cached.streamUrl && !isStreamExpired(cached.expiresAt)) return null;
+    if (prewarming[track.id]) return prewarming[track.id];
+    var b = bridge();
+    if (!b || typeof b.streamUrl !== 'function') return null;
+    var promise = fetchStreamUrl(track, false)
+      .catch(function () { return null; })
+      .then(function (res) {
+        if (prewarming[track.id] === promise) delete prewarming[track.id];
+        return res;
+      });
+    prewarming[track.id] = promise;
+    return promise;
+  }
+  /* Hover/focus intent (120 ms, so sweeping the mouse down the
+     list does not spawn yt-dlp for every row) prewarms the row. */
+  function attachPrewarm(row, track) {
+    var timer = null;
+    function arm() {
+      if (timer) return;
+      timer = setTimeout(function () { timer = null; prewarmStream(track); }, 120);
+    }
+    function disarm() {
+      if (timer) { clearTimeout(timer); timer = null; }
+    }
+    row.addEventListener('mouseenter', arm);
+    row.addEventListener('mouseleave', disarm);
+    row.addEventListener('focusin', arm);
+    row.addEventListener('focusout', disarm);
+  }
+
   /* Resolve (or reuse) the YouTube stream URL, then play it.
      Cached URLs are reused until they expire; force asks main for
-     a fresh signed URL. */
+     a fresh signed URL. A hover prewarm already in flight is
+     awaited instead of starting a second resolve. */
   async function streamYouTube(track, seq, opts) {
     var o = opts || {};
     var cached = streamCache[track.id];
@@ -491,13 +561,11 @@
     setStatus('Finding the stream for "' + displayTitle(track) + '"...');
     render();
     try {
-      var res = await b.streamUrl({ url: track.url, refresh: !!o.force });
+      var res = null;
+      if (!o.force && prewarming[track.id]) res = await prewarming[track.id];
       if (seq !== playSeq) return; // user skipped/stopped meanwhile
-      if (!res || res.status === 'error' || !res.streamUrl) {
-        throw new Error((res && res.message) || 'YouTube did not give a stream for that video.');
-      }
-      streamCache[track.id] = { streamUrl: res.streamUrl, expiresAt: res.expiresAt || null };
-      if (res.title && !track.title) track.title = res.title;
+      if (!res) res = await fetchStreamUrl(track, !!o.force);
+      if (seq !== playSeq) return;
       resolvingId = null;
       playUrl(track, res.streamUrl, seq, o.resumeAt || 0);
     } catch (e) {
@@ -637,6 +705,7 @@
       return item;
     }
     queue.push(item);
+    prewarmStream(track);
     if (!currentTrack) setCurrent(track, item.queueId);
     if (!o.silent) {
       setStatus('Added to queue: "' + displayTitle(track) + '" (' +
@@ -689,21 +758,56 @@
       render();
       return;
     }
+    var cacheKey = input.kind === 'youtube'
+      ? 'url:' + input.url
+      : 'q:' + input.query.toLowerCase().replace(/\s+/g, ' ');
+    var cachedSearch = searchCache[cacheKey];
+    if (cachedSearch && Date.now() - cachedSearch.at < 10 * 60 * 1000) {
+      searchResults = cachedSearch.results.slice();
+      setStatus('Found ' + searchResults.length +
+        (searchResults.length === 1 ? ' song' : ' songs') +
+        ' — Play streams it now, + Queue lines it up.');
+      render();
+      return;
+    }
     var b = bridge();
     if (!b || typeof b.search !== 'function') {
       setStatus('Searching YouTube needs the CozyInk app.');
       return;
     }
     searching = true;
+    var seq = ++searchSeq;
     setStatus(input.kind === 'youtube' ? 'Loading that link...'
       : 'Searching YouTube for "' + input.query + '"...');
     render();
     try {
-      var res = await b.search({ query: input.kind === 'youtube' ? input.url : input.query, limit: 8 });
+      /* Progressive: results appear as yt-dlp finds them (main
+         pushes each partial list); the invoke resolves with the
+         full set. An older bridge ignores the callback. */
+      var res = await b.search(
+        { query: input.kind === 'youtube' ? input.url : input.query, limit: 8 },
+        function (partial) {
+          if (seq !== searchSeq || !searching) return;
+          var found = (partial || []).map(normalizeQueueTrack).filter(Boolean);
+          if (!found.length) return;
+          searchResults = found;
+          if (input.kind !== 'youtube') {
+            setStatus('Searching YouTube for "' + input.query + '"... found ' +
+              found.length + ' so far');
+          }
+          render();
+        });
       if (!res || res.status === 'error') {
         throw new Error((res && res.message) || 'the search failed.');
       }
       searchResults = (res.results || []).map(normalizeQueueTrack).filter(Boolean);
+      if (searchResults.length) {
+        if (!searchCache[cacheKey]) searchCacheOrder.push(cacheKey);
+        searchCache[cacheKey] = { results: searchResults.slice(), at: Date.now() };
+        while (searchCacheOrder.length > 20) {
+          delete searchCache[searchCacheOrder.shift()];
+        }
+      }
       setStatus(searchResults.length
         ? 'Found ' + searchResults.length + (searchResults.length === 1 ? ' song' : ' songs') +
           ' — Play streams it now, + Queue lines it up.'
@@ -817,6 +921,7 @@
           : 'Download for offline play (adds it to Your music)',
         function () { downloadSearchResult(result); }));
       row.onclick = function () { enqueue(result, { playNow: true }); };
+      attachPrewarm(row, result);
       els.searchResults.appendChild(row);
     });
   }
@@ -864,6 +969,7 @@
         if (isCurrent && loadedId === item.track.id && !stopped) togglePlay();
         else playQueueItem(item.queueId);
       };
+      attachPrewarm(row, item.track);
       els.queueList.appendChild(row);
     });
   }
@@ -985,6 +1091,7 @@
         if (source.id === currentId && loadedId === source.id && !stopped) togglePlay();
         else playTrack(source.id);
       };
+      attachPrewarm(row, source);
       els.list.appendChild(row);
     });
     // mini bar: visible while a track is loaded (playing or paused),
@@ -1307,6 +1414,8 @@
     _enqueue: enqueue,
     _removeFromQueue: removeFromQueue,
     _clearQueue: clearQueue,
+    _prewarmStream: prewarmStream,
+    _searchCacheSize: function () { return searchCacheOrder.length; },
     _queueState: function () {
       return {
         queue: queue.map(function (item) {
