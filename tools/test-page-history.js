@@ -245,6 +245,127 @@ check('amendCurrent: automatic fix is not a step', () => {
   assert.strictEqual(hist.current().images[0].h, 180);
 });
 
+/* Regression (1.5 reviewer blocker): a page with a 2MB image and a
+   2MB custom sticker must not deep-clone both dataUrls into every
+   one of the 60 snapshots — that was ~240MB of stack JSON and
+   ~75-119ms per coalesced typing keystroke. Large dataUrl/content
+   strings are interned in a side store (one copy per distinct
+   string); stack snapshots hold only small tokens. */
+check('interning: 2MB image+sticker, 60 pushes + typing stay small/fast',
+  () => {
+    const img = 'data:image/png;base64,' + 'A'.repeat(2 * 1024 * 1024);
+    const stk = 'data:image/png;base64,' + 'B'.repeat(2 * 1024 * 1024);
+    const page = emptyPage();
+    page.texts.push({ id: 't1', text: '' });
+    page.images.push({ id: 'i1', x: 80, y: 80, w: 320, h: 220, dataUrl: img });
+    page.stickers.push({ id: 's1', kind: 'sticker', content: stk,
+      x: 10, y: 10, w: 84, h: 84, rotation: 0 });
+    const hist = new PH.PageHistory(PH.snapshotPage(page));
+    const started = Date.now();
+    for (let i = 1; i <= 60; i++) {
+      page.texts[0].text = 'x'.repeat(i);
+      assert.strictEqual(hist.push(PH.snapshotPage(page)), true);
+    }
+    // Coalesced typing burst on the same heavy page = one step.
+    const sizeBeforeTyping = hist.size;
+    for (let i = 1; i <= 50; i++) {
+      page.texts[0].text = 'y'.repeat(i);
+      hist.push(PH.snapshotPage(page),
+        { coalesceKey: 'text-type:t1', now: 1000 + i * 10 });
+    }
+    const elapsed = Date.now() - started;
+    assert.strictEqual(hist.size, sizeBeforeTyping,
+      'typing burst coalesced at cap');
+    assert(elapsed < 1500,
+      '60 pushes + 50 keystrokes took ' + elapsed + 'ms (was ~7s)');
+    // Tokenized stack is tiny; the side store holds one copy each.
+    const stackJson = JSON.stringify(hist.stack);
+    assert(stackJson.length < 100 * 1024,
+      'tokenized stack JSON is ' + stackJson.length + ' bytes');
+    assert(!stackJson.includes('AAAAAAAA'), 'dataUrl leaked into stack');
+    const exported = hist.exportState();
+    assert.strictEqual(Object.keys(exported.blobs).length, 2,
+      'side store holds exactly the image + sticker');
+    assert(JSON.stringify(exported).length <
+      img.length + stk.length + 100 * 1024,
+      'export carries each large string once, not per snapshot');
+    // Exactness: restore, undo/redo and equality see real strings.
+    assert.strictEqual(hist.current().images[0].dataUrl, img);
+    assert.strictEqual(hist.current().stickers[0].content, stk);
+    assert.strictEqual(
+      PH.snapshotsEqual(PH.snapshotPage(page), hist.current()), true);
+    const changed = PH.snapshotPage(page);
+    changed.images[0].dataUrl = img + 'C';
+    assert.strictEqual(PH.snapshotsEqual(changed, hist.current()), false);
+    let snap = null;
+    while (hist.canUndo()) snap = hist.undo();
+    assert.strictEqual(snap.images[0].dataUrl, img, 'undo to oldest exact');
+    assert.strictEqual(snap.stickers[0].content, stk);
+    while (hist.canRedo()) snap = hist.redo();
+    assert.strictEqual(snap.texts[0].text, 'y'.repeat(50));
+    // No-op push on the heavy page: no step, redo tail preserved.
+    hist.undo();
+    const atUndo = hist.current();
+    PH.applySnapshot(page, atUndo);
+    assert.strictEqual(page.images[0].dataUrl, img, 'applySnapshot exact');
+    assert.strictEqual(hist.push(PH.snapshotPage(page)), false);
+    assert.strictEqual(hist.canRedo(), true);
+    hist.redo();
+    // A second image with an equal-but-distinct copy of the same
+    // dataUrl dedupes to the same single stored copy.
+    page.images.push({ id: 'i2', x: 0, y: 0, w: 10, h: 10,
+      dataUrl: ['data:image/png;base64,', 'A'.repeat(2 * 1024 * 1024)].join('') });
+    hist.push(PH.snapshotPage(page));
+    assert.strictEqual(Object.keys(hist.exportState().blobs).length, 2,
+      'equal dataUrl copy interned once');
+    // Resetting to an empty page prunes the side store.
+    hist.reset(emptyPage());
+    assert.strictEqual(Object.keys(hist.exportState().blobs).length, 0,
+      'unreferenced blobs pruned');
+  });
+
+check('interning: export/import round-trip + old plain format', () => {
+  const img = 'data:image/png;base64,' + 'C'.repeat(64 * 1024);
+  const page = emptyPage();
+  page.images.push({ id: 'i1', x: 1, y: 2, w: 3, h: 4, dataUrl: img });
+  const hist = new PH.PageHistory(PH.snapshotPage(page));
+  page.images[0].x = 99;
+  hist.push(PH.snapshotPage(page));
+  hist.undo();
+  // Through real JSON, as a persisted/recycled history would travel.
+  const revived = new PH.PageHistory(emptyPage());
+  const exported = JSON.parse(JSON.stringify(hist.exportState()));
+  assert.strictEqual(revived.importState(exported), true);
+  assert.strictEqual(revived.current().images[0].dataUrl, img);
+  assert.strictEqual(revived.current().images[0].x, 1);
+  assert.strictEqual(revived.redo().images[0].x, 99);
+  assert.strictEqual(revived.redo(), null);
+  // A tokenized stack entry restores via applySnapshot + blobs.
+  const restored = emptyPage();
+  PH.applySnapshot(restored, exported.stack[1], exported.blobs);
+  assert.strictEqual(restored.images[0].dataUrl, img);
+  assert.strictEqual(restored.images[0].x, 99);
+  // Missing blob: import refuses and leaves the history untouched.
+  const broken = JSON.parse(JSON.stringify(hist.exportState()));
+  broken.blobs = {};
+  assert.strictEqual(revived.importState(broken), false);
+  assert.strictEqual(revived.current().images[0].dataUrl, img);
+  // Old format (plain stack, dataUrl inline in every snapshot)
+  // still imports, and dedupes to one stored copy.
+  const oldStyle = { index: 1, stack: [
+    Object.assign(emptyPage(),
+      { images: [{ id: 'i1', x: 1, dataUrl: img }] }),
+    Object.assign(emptyPage(),
+      { images: [{ id: 'i1', x: 2, dataUrl: img }] }),
+  ] };
+  const fromOld = new PH.PageHistory(emptyPage());
+  assert.strictEqual(fromOld.importState(oldStyle), true);
+  assert.strictEqual(fromOld.current().images[0].x, 2);
+  assert.strictEqual(fromOld.current().images[0].dataUrl, img);
+  assert.strictEqual(fromOld.undo().images[0].x, 1);
+  assert.strictEqual(Object.keys(fromOld.exportState().blobs).length, 1);
+});
+
 check('shortcut spelling: Cmd/Ctrl+Z, Shift redo, Ctrl+Y', () => {
   const k = PH.undoActionForKey;
   assert.strictEqual(k({ key: 'z', metaKey: true }), 'undo');
