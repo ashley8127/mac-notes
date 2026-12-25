@@ -5609,6 +5609,7 @@
         (CB ? CB.languageOf(c.language).label : '') + ' code here…';
       paint();
       syncCodeFormatBar();
+      commitPageHistory(page, slot);
       markDirty();
     });
     const boxRun = el('button', 'code-box-run', '▶ Run');

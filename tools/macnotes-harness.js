@@ -4948,7 +4948,7 @@ async function updaterChecks() {
 
   check('music: bundled yt-dlp packaging wiring (0.9)', () => {
     const pkg = JSON.parse(readRepo('package.json'));
-    assert(pkg.version === '1.4.1', 'package.json version not 1.4.1: ' + pkg.version);
+    assert(pkg.version === '1.5.0', 'package.json version not 1.5.0: ' + pkg.version);
     const extraMac = (pkg.build && pkg.build.mac && pkg.build.mac.extraResources) || [];
     const extraWin = (pkg.build && pkg.build.win && pkg.build.win.extraResources) || [];
     assert(extraMac.some((e) => e.from === 'build-resources/bin-mac/yt-dlp' &&
@@ -5750,7 +5750,7 @@ function integrationChecks() {
     return 'engine+engineR, scratch, zoombox all pen-aware';
   });
 
-  check('integration: room zones + AI tabs/providers coexist', () => {
+  check('integration: room zones + AI tools/providers coexist', () => {
     const pixel = readRepo('renderer/pixel-home.js');
     for (const id of ['vinyl', 'flashcards', 'pen-settings', 'calendar', 'reminds', 'coffee', 'exam-badge']) {
       assert(pixel.includes("id: '" + id + "'"), 'room zone missing: ' + id);
@@ -5765,13 +5765,13 @@ function integrationChecks() {
       'room-hint CSS must stay removed');
     const ai = readRepo('renderer/ai.js');
     assert(ai.includes('openFlashcardLibrary'), 'flashcard library missing from ai.js');
-    assert(ai.includes('data-ai-tab') || ai.includes('ai-tabs') || ai.includes('selectTab'),
-      'AI dialog tabs missing');
+    assert(!ai.includes('data-ai-tab') && ai.includes('ai-tools'),
+      'AI tools panel must be de-duplicated (1.5): one tool row, no tabs');
     assert(ai.includes('Current model') && ai.includes('ai-banner-model'),
       'AI provider/model display missing');
     assert(ai.includes('configured = true') && ai.includes('configured = false'),
       'AI dialog configured flag (tab actions) missing');
-    return 'vinyl/flashcards/pen zones; tabs + providers + library in ai.js';
+    return 'vinyl/flashcards/pen zones; AI tools + providers + library in ai.js';
   });
 }
 
