@@ -18,7 +18,7 @@
 <div id="view-home" class="view">
   <div class="room-stage" id="room-stage">
     <canvas id="pixel-canvas" width="1920" height="1200" tabindex="0" role="img"
-         aria-label="A cozy pixel-art library room. Click the window for weather, the bookshelves, desk calendar, book stack, pen cup, coffee cup, standing whiteboard, pinboard, clock or vinyl record crate to explore. Tab through the room objects and press Enter to open one."></canvas>
+         aria-label="A cozy pixel-art library room. Click the window for weather, the bookshelves, desk calendar, book stack, pen cup, coffee cup, mind map board, pinboard, clock or vinyl record crate to explore. Tab through the room objects and press Enter to open one."></canvas>
 
     <!-- floating controls -->
     <header class="room-header">
@@ -509,16 +509,19 @@
   </div>
 </div>
 
-<!-- ================= WHITEBOARD (infinite canvas) ================= -->
+<!-- ================= MIND MAP BOARD (ex-whiteboard, infinite canvas) ================= -->
 <div id="view-whiteboard" class="view hidden">
   <header class="nb-header">
     <button id="btn-wb-back" class="pill-btn">← Library</button>
-    <div class="titles"><h1><span class="mn-ic" data-icon="palette"></span> Whiteboard</h1><span class="muted">infinite canvas · scroll to zoom · pan with the hand tool / hold Space</span></div>
+    <div class="titles"><h1><span class="mn-ic" data-icon="share"></span> Mind map board</h1><span class="muted">double-click to add an idea · drag a node's dot to connect · scroll to zoom · pan with the hand tool / hold Space</span></div>
     <span id="wb-status" class="status">Saved</span>
   </header>
   <div class="toolbar">
     <div class="tool-group" id="wb-tool-buttons">
-      <button class="tool-btn active" data-wb-tool="pen" title="Pen"><span class="mn-ic" data-icon="pen"></span><span>Pen</span></button>
+      <button class="tool-btn active" data-wb-tool="select" title="Select — drag ideas to move them, drag a dot to connect, double-click empty space to add an idea"><span class="mn-ic" data-icon="share"></span><span>Select</span></button>
+      <button id="btn-wb-add-node" class="tool-btn" title="Add an idea node in the middle of the board"><span class="mn-ic" data-icon="plus"></span><span>Add idea</span></button>
+      <button id="btn-wb-delete-node" class="tool-btn" title="Delete the selected idea or branch (Delete key)" disabled><span>Delete idea</span></button>
+      <button class="tool-btn" data-wb-tool="pen" title="Pen"><span class="mn-ic" data-icon="pen"></span><span>Pen</span></button>
       <button class="tool-btn" data-wb-tool="highlighter" title="Highlight"><span class="mn-ic" data-icon="highlight"></span><span>Highlight</span></button>
       <button class="tool-btn" data-wb-tool="eraser" title="Eraser"><span class="mn-ic" data-icon="eraser"></span><span>Eraser</span></button>
       <button class="tool-btn" data-wb-tool="pan" title="Pan the canvas"><span class="mn-ic" data-icon="hand"></span><span>Pan</span></button>
@@ -608,6 +611,7 @@
 <script src="room-life.js"></script>
 <script src="study-helpers.js"></script>
 <script src="page-history.js"></script>
+<script src="mindmap-board.js"></script>
 <script src="text-box.js"></script>
 <script src="code-box.js"></script>
 <script src="ai.js"></script>

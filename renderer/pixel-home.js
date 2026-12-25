@@ -504,7 +504,7 @@
         tip: '“' + bc.title + '” — bookcase options',
         action: function () { cb.onBookcase && cb.onBookcase(bc); } });
     });
-    zones.push({ id: 'whiteboard', x: 34, y: 52, w: 76, h: 168, tip: 'Whiteboard',
+    zones.push({ id: 'whiteboard', x: 34, y: 52, w: 76, h: 168, tip: 'Mind map board',
       action: function () { cb.onZone && cb.onZone('whiteboard'); } });
     zones.push({ id: 'vinyl', x: 4, y: 172, w: 122, h: 112, tip: 'Focus music',
       action: function () { cb.onZone && cb.onZone('vinyl'); } });
