@@ -2883,23 +2883,74 @@
     openNotebook, refreshPinboard,
   };
 
-  /* ---------------- whiteboard (infinite canvas) ---------------- */
+  /* ---------------- mind map board (ex-whiteboard) ----------------
+     Infinite pan/zoom canvas: idea nodes + branch edges
+     (renderer/mindmap-board.js) over the old whiteboard's freehand
+     ink / texts / images, which load and persist untouched in the
+     same whiteboard.json — upgrading deletes nothing. Internal ids
+     keep the wb/whiteboard names for data compatibility; the UI
+     says "Mind map board" (the AI tool keeps plain "Mind map"). */
+  const MM = window.MindMapBoard;
   const wb = {
-    data: { strokes: [], texts: [], images: [], camera: { x: 0, y: 0, zoom: 1 } },
-    tool: 'pen', color: INK_COLORS[0], size: 4, drawing: null, panning: null,
+    data: { strokes: [], texts: [], images: [], nodes: [], edges: [],
+      camera: { x: 0, y: 0, zoom: 1 } },
+    tool: 'select', color: INK_COLORS[0], size: 4, drawing: null, panning: null,
     erasing: false, eraseLast: null, eraseChanged: false,
+    selectedNodeId: null, selectedEdgeId: null,
+    draggingNode: null, connecting: null, // {fromId, x, y} draft branch
     history: [], historyIdx: -1, saveTimer: null, imgCache: {},
   };
   function wbSnapshot() {
     wb.history = wb.history.slice(0, wb.historyIdx + 1);
-    wb.history.push(JSON.stringify({ strokes: wb.data.strokes, texts: wb.data.texts, images: wb.data.images }));
+    wb.history.push(JSON.stringify({ strokes: wb.data.strokes, texts: wb.data.texts,
+      images: wb.data.images, nodes: wb.data.nodes, edges: wb.data.edges }));
     if (wb.history.length > 60) wb.history.shift();
     wb.historyIdx = wb.history.length - 1;
   }
   function wbRestore(json) {
     const d = JSON.parse(json);
     wb.data.strokes = d.strokes; wb.data.texts = d.texts; wb.data.images = d.images;
+    wb.data.nodes = d.nodes || []; wb.data.edges = d.edges || [];
+    if (!MM.findNode(wb.data, wb.selectedNodeId)) wb.selectedNodeId = null;
+    if (!wb.data.edges.some((e) => e.id === wb.selectedEdgeId)) wb.selectedEdgeId = null;
+    wbSyncDeleteBtn();
     drawWhiteboard(); wbMarkDirty();
+  }
+  function wbSyncDeleteBtn() {
+    const b = $('btn-wb-delete-node');
+    if (b) b.disabled = !(wb.selectedNodeId || wb.selectedEdgeId);
+  }
+  function wbSelect(nodeId, edgeId) {
+    wb.selectedNodeId = nodeId || null;
+    wb.selectedEdgeId = edgeId || null;
+    wbSyncDeleteBtn();
+  }
+  function wbDeleteSelected() {
+    let changed = false;
+    if (wb.selectedNodeId) changed = MM.deleteNode(wb.data, wb.selectedNodeId);
+    else if (wb.selectedEdgeId) changed = MM.deleteEdge(wb.data, wb.selectedEdgeId);
+    if (!changed) return;
+    wbSelect(null, null);
+    wbSnapshot(); drawWhiteboard(); wbMarkDirty();
+  }
+  async function wbEditNode(node) {
+    const text = await textPromptModal({
+      title: 'Edit idea', label: 'Idea', okLabel: 'Save idea',
+      placeholder: 'Type your idea…', initial: node.text, multiline: true,
+    });
+    if (text == null || text.trim() === node.text) return;
+    MM.setNodeText(wb.data, node.id, text.trim());
+    wbSnapshot(); drawWhiteboard(); wbMarkDirty();
+  }
+  /* Create an idea centred on a world point, select it, open its
+     editor. Cancelling the editor keeps the "New idea" node. */
+  function wbAddNodeAt(cx, cy) {
+    const node = MM.addNode(wb.data,
+      MM.createNode(cx, cy, 'New idea', wb.color === '#FFFFFF' ? INK_COLORS[1] : wb.color));
+    wbSelect(node.id, null);
+    wbSnapshot(); drawWhiteboard(); wbMarkDirty();
+    wbEditNode(node);
+    return node;
   }
   let wbFinishGesture = () => {}; // wired in wireWhiteboard
   function wbUndo() {
@@ -2925,11 +2976,12 @@
   async function loadWhiteboard() {
     try {
       const d = await Organizer.getWhiteboard();
-      wb.data = {
-        strokes: d.strokes || [], texts: d.texts || [], images: d.images || [],
-        camera: d.camera && isFinite(d.camera.zoom) ? d.camera : { x: 0, y: 0, zoom: 1 },
-      };
+      // Legacy whiteboard data (strokes/texts/images/camera, plus any
+      // unknown fields) is preserved verbatim; nodes/edges default
+      // to empty on a pre-1.5 board.
+      wb.data = MM.normalizeBoard(d);
     } catch (e) { /* keep blank */ }
+    wbSelect(null, null);
     wb.history = []; wb.historyIdx = -1; wbSnapshot();
   }
   function resizeWhiteboard() {
@@ -2944,6 +2996,14 @@
     const ctx = cv.getContext('2d');
     const dpr = window.devicePixelRatio || 1;
     const cam = wb.data.camera;
+    // Dot grid pans/zooms with the board so the canvas reads infinite.
+    const stage = $('wb-stage');
+    if (stage) {
+      const gap = Math.max(8, 26 * cam.zoom);
+      stage.style.backgroundSize = gap + 'px ' + gap + 'px, auto';
+      stage.style.backgroundPosition =
+        (cam.x % gap) + 'px ' + (cam.y % gap) + 'px, 0 0';
+    }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, cv.width / dpr, cv.height / dpr);
     ctx.translate(cam.x, cam.y); ctx.scale(cam.zoom, cam.zoom);
@@ -2962,12 +3022,86 @@
       ctx.font = (t.fontSize || 22) + 'px sans-serif';
       String(t.text || '').split('\n').forEach((line, i) => ctx.fillText(line, t.x, t.y + i * (t.fontSize || 22) * 1.35));
     });
+    // Branches under the nodes, curves recomputed from live node
+    // positions so they follow every drag.
+    const drawCurve = (c, style, width, dashed) => {
+      ctx.beginPath();
+      ctx.moveTo(c.p0.x, c.p0.y);
+      ctx.bezierCurveTo(c.p1.x, c.p1.y, c.p2.x, c.p2.y, c.p3.x, c.p3.y);
+      ctx.strokeStyle = style; ctx.lineWidth = width;
+      ctx.lineCap = 'round';
+      ctx.setLineDash(dashed || []);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    };
+    (wb.data.edges || []).forEach((edge) => {
+      const a = MM.findNode(wb.data, edge.from);
+      const b = MM.findNode(wb.data, edge.to);
+      if (!a || !b) return;
+      const selected = edge.id === wb.selectedEdgeId;
+      drawCurve(MM.edgeCurve(a, b), selected ? '#C65D7B' : 'rgba(198,93,123,.55)',
+        selected ? 4 : 3);
+    });
+    if (wb.connecting) {
+      const from = MM.findNode(wb.data, wb.connecting.fromId);
+      if (from) {
+        const target = MM.nodeAt(wb.data, wb.connecting.x, wb.connecting.y);
+        const ghost = target && target.id !== from.id ? target
+          : { x: wb.connecting.x, y: wb.connecting.y, w: 0, h: 0 };
+        drawCurve(MM.edgeCurve(from, ghost), '#C65D7B', 3, [7, 6]);
+      }
+    }
+    (wb.data.nodes || []).forEach((node) => {
+      const selected = node.id === wb.selectedNodeId;
+      const isTarget = wb.connecting && wb.connecting.fromId !== node.id &&
+        MM.nodeAt(wb.data, wb.connecting.x, wb.connecting.y) === node;
+      ctx.save();
+      ctx.shadowColor = 'rgba(74,43,58,.18)';
+      ctx.shadowBlur = selected ? 16 : 8;
+      ctx.shadowOffsetY = 3;
+      ctx.beginPath();
+      if (ctx.roundRect) ctx.roundRect(node.x, node.y, node.w, node.h, 16);
+      else ctx.rect(node.x, node.y, node.w, node.h);
+      ctx.fillStyle = '#FFFDF8';
+      ctx.fill();
+      ctx.shadowColor = 'transparent';
+      ctx.lineWidth = selected || isTarget ? 3.5 : 2;
+      ctx.strokeStyle = selected || isTarget ? '#C65D7B' : (node.color || '#C65D7B');
+      ctx.stroke();
+      // Wrapped, centred label.
+      ctx.fillStyle = '#2B2135';
+      ctx.font = '600 16px sans-serif';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      const lines = [];
+      String(node.text || '').split('\n').forEach((part) => {
+        let line = '';
+        part.split(/\s+/).filter(Boolean).forEach((word) => {
+          const trial = line ? line + ' ' + word : word;
+          if (ctx.measureText(trial).width > node.w - 28 && line) {
+            lines.push(line); line = word;
+          } else line = trial;
+        });
+        lines.push(line);
+      });
+      const shown = lines.slice(0, Math.max(1, Math.floor((node.h - 14) / 21)));
+      shown.forEach((line, i) => {
+        ctx.fillText(line, node.x + node.w / 2,
+          node.y + node.h / 2 + (i - (shown.length - 1) / 2) * 21);
+      });
+      ctx.restore();
+      // Connect handles (drag a dot onto another idea).
+      MM.handlesOf(node).forEach((h) => {
+        ctx.beginPath();
+        ctx.arc(h.x, h.y, selected ? 8 : 6, 0, Math.PI * 2);
+        ctx.fillStyle = '#C65D7B'; ctx.fill();
+        ctx.lineWidth = 2; ctx.strokeStyle = '#FFFDF8'; ctx.stroke();
+      });
+    });
     $('wb-zoom-label').textContent = Math.round(cam.zoom * 100) + '%';
   }
   function wbToWorld(e) {
     const r = $('wb-canvas').getBoundingClientRect();
-    const cam = wb.data.camera;
-    return { x: (e.clientX - r.left - cam.x) / cam.zoom, y: (e.clientY - r.top - cam.y) / cam.zoom };
+    return MM.screenToWorld(wb.data.camera, e.clientX - r.left, e.clientY - r.top);
   }
   function wbEraseAt(pos) {
     // Normal area eraser: split strokes where the disc passes (shared
@@ -2991,7 +3125,8 @@
         wbFinishGesture(); // tool switch closes any open erase/stroke
         wb.tool = b.dataset.wbTool;
         document.querySelectorAll('[data-wb-tool]').forEach((x) => x.classList.toggle('active', x === b));
-        $('wb-canvas').style.cursor = wb.tool === 'pan' ? 'grab' : 'crosshair';
+        $('wb-canvas').style.cursor = wb.tool === 'pan' ? 'grab'
+          : wb.tool === 'select' ? 'default' : 'crosshair';
       };
     });
     const colors = $('wb-colors');
@@ -3005,10 +3140,20 @@
     $('wb-undo').onclick = wbUndo;
     $('wb-redo').onclick = wbRedo;
     $('wb-clear').onclick = () => {
-      if (!window.confirm('Clear the whole whiteboard?')) return;
+      if (!window.confirm('Clear the whole mind map board (ideas, branches, ink, text and images)?')) return;
       wb.data.strokes = []; wb.data.texts = []; wb.data.images = [];
+      wb.data.nodes = []; wb.data.edges = [];
+      wbSelect(null, null);
       wbSnapshot(); drawWhiteboard(); wbMarkDirty();
     };
+    $('btn-wb-add-node').onclick = () => {
+      const r = $('wb-canvas').getBoundingClientRect();
+      const centre = MM.screenToWorld(wb.data.camera, r.width / 2, r.height / 2);
+      // Cascade slightly so repeated adds do not stack invisibly.
+      const n = wb.data.nodes.length % 5;
+      wbAddNodeAt(centre.x + n * 28, centre.y + n * 28);
+    };
+    $('btn-wb-delete-node').onclick = wbDeleteSelected;
     const zoomBy = (f) => {
       const cam = wb.data.camera;
       cam.zoom = Math.max(0.15, Math.min(4, cam.zoom * f));
@@ -3040,30 +3185,69 @@
     document.addEventListener('keyup', (e) => { if (e.code === 'Space') spaceDown = false; });
     cv.addEventListener('wheel', (e) => {
       e.preventDefault();
-      const cam = wb.data.camera;
       const r = cv.getBoundingClientRect();
-      const mx = e.clientX - r.left, my = e.clientY - r.top;
-      const before = { x: (mx - cam.x) / cam.zoom, y: (my - cam.y) / cam.zoom };
-      cam.zoom = Math.max(0.15, Math.min(4, cam.zoom * (e.deltaY < 0 ? 1.1 : 0.9)));
-      cam.x = mx - before.x * cam.zoom; cam.y = my - before.y * cam.zoom;
+      // Zoom to cursor: the world point under the pointer stays put.
+      wb.data.camera = MM.zoomAt(wb.data.camera,
+        e.clientX - r.left, e.clientY - r.top, e.deltaY < 0 ? 1.1 : 0.9);
       drawWhiteboard(); wbMarkDirty();
     }, { passive: false });
+    cv.addEventListener('dblclick', (e) => {
+      if (wb.tool === 'eraser' || wb.tool === 'highlighter') return;
+      const pos = wbToWorld(e);
+      const node = MM.nodeAt(wb.data, pos.x, pos.y);
+      if (node) { wbSelect(node.id, null); drawWhiteboard(); wbEditNode(node); return; }
+      // Double-click empty space adds an idea there (pen dots from the
+      // two clicks are under the new node; Select is the clean path).
+      wbAddNodeAt(pos.x, pos.y);
+    });
     cv.addEventListener('pointerdown', (e) => {
       if (penHoverDown(e)) return; // hovering pen: cursor only, no ink/pan/text
       // Lost pointerup: close the old stroke/erase/pan first, so an
       // erase is snapshotted as its own undo step instead of being
       // merged into (or lost under) the next gesture.
-      if (wb.drawing || wb.erasing || wb.panning) finish();
+      if (wb.drawing || wb.erasing || wb.panning ||
+          wb.draggingNode || wb.connecting) finish();
       cv.setPointerCapture(e.pointerId);
       const pos = wbToWorld(e);
       if (wb.tool === 'pan' || spaceDown || e.button === 1) {
         wb.panning = { startX: e.clientX, startY: e.clientY, camX: wb.data.camera.x, camY: wb.data.camera.y };
         return;
       }
+      const zoom = wb.data.camera.zoom;
+      // Idea nodes sit on top of the ink: a handle dot starts a
+      // branch drag, the body drags the node (Select/Pen/Highlight),
+      // Text edits it. Eraser still only erases ink.
+      if (wb.tool !== 'eraser') {
+        const handle = MM.handleAt(wb.data, pos.x, pos.y, 13 / zoom);
+        if (handle) {
+          wbSelect(handle.node.id, null);
+          wb.connecting = { fromId: handle.node.id, x: pos.x, y: pos.y };
+          drawWhiteboard();
+          return;
+        }
+        const node = MM.nodeAt(wb.data, pos.x, pos.y);
+        if (node) {
+          wbSelect(node.id, null);
+          if (wb.tool === 'text') { drawWhiteboard(); wbEditNode(node); return; }
+          wb.draggingNode = { id: node.id, dx: pos.x - node.x, dy: pos.y - node.y,
+            startX: node.x, startY: node.y, moved: false };
+          drawWhiteboard();
+          return;
+        }
+      }
+      if (wb.tool === 'select') {
+        const edge = MM.edgeAt(wb.data, pos.x, pos.y, 9 / zoom);
+        if (edge) { wbSelect(null, edge.id); drawWhiteboard(); return; }
+        // Empty space with Select: deselect and pan the infinite canvas.
+        wbSelect(null, null);
+        wb.panning = { startX: e.clientX, startY: e.clientY, camX: wb.data.camera.x, camY: wb.data.camera.y };
+        drawWhiteboard();
+        return;
+      }
       if (wb.tool === 'text') {
         const at = { x: pos.x, y: pos.y };
         textPromptModal({
-          title: 'Text for the whiteboard', label: 'Text', okLabel: 'Add text',
+          title: 'Text for the mind map board', label: 'Text', okLabel: 'Add text',
           placeholder: 'Type something…',
         }).then((text) => {
           if (text && text.trim()) {
@@ -3087,6 +3271,19 @@
     });
     cv.addEventListener('pointermove', (e) => {
       if (penHover(e)) return; // hover never pans, erases or continues ink
+      if (wb.connecting) {
+        const pos = wbToWorld(e);
+        wb.connecting.x = pos.x; wb.connecting.y = pos.y;
+        drawWhiteboard(); return;
+      }
+      if (wb.draggingNode) {
+        const pos = wbToWorld(e);
+        const node = MM.moveNode(wb.data, wb.draggingNode.id,
+          pos.x - wb.draggingNode.dx, pos.y - wb.draggingNode.dy);
+        if (node && (node.x !== wb.draggingNode.startX ||
+            node.y !== wb.draggingNode.startY)) wb.draggingNode.moved = true;
+        drawWhiteboard(); return;
+      }
       if (wb.panning) {
         wb.data.camera.x = wb.panning.camX + e.clientX - wb.panning.startX;
         wb.data.camera.y = wb.panning.camY + e.clientY - wb.panning.startY;
@@ -3096,7 +3293,16 @@
         coalesced(e).forEach((ce) => { if (!penHover(ce)) wbEraseAt(wbToWorld(ce)); });
         return;
       }
-      if (!wb.drawing) return;
+      if (!wb.drawing) {
+        if (wb.tool === 'select' && e.pointerType !== 'pen') {
+          const pos = wbToWorld(e);
+          const zoom = wb.data.camera.zoom;
+          cv.style.cursor = MM.handleAt(wb.data, pos.x, pos.y, 13 / zoom)
+            ? 'crosshair'
+            : MM.nodeAt(wb.data, pos.x, pos.y) ? 'move' : 'default';
+        }
+        return;
+      }
       // Full-rate coalesced samples + interpolation: fast strokes and
       // light touches are not missed.
       coalesced(e).forEach((ce) => {
@@ -3117,7 +3323,25 @@
       });
       drawWhiteboard();
     });
-    const finish = () => {
+    const finish = (e) => {
+      if (wb.connecting) {
+        const draft = wb.connecting; wb.connecting = null;
+        // Drop on another idea to branch to it; empty space cancels.
+        // No event (lost pointerup / tool switch) also cancels.
+        const target = e && e.clientX != null
+          ? MM.nodeAt(wb.data, wbToWorld(e).x, wbToWorld(e).y) : null;
+        if (target && MM.connect(wb.data, draft.fromId, target.id)) {
+          wbSelect(target.id, null);
+          wbSnapshot(); wbMarkDirty();
+        }
+        drawWhiteboard();
+      }
+      if (wb.draggingNode) {
+        const drag = wb.draggingNode; wb.draggingNode = null;
+        // One undo step per drag, only if the node actually moved.
+        if (drag.moved) { wbSnapshot(); wbMarkDirty(); }
+        drawWhiteboard();
+      }
       if (wb.panning) { wb.panning = null; wbMarkDirty(); }
       if (wb.erasing) {
         wb.erasing = false; wb.eraseLast = null;
@@ -3143,9 +3367,18 @@
       }
     };
     cv.addEventListener('pointerup', finish);
-    cv.addEventListener('pointercancel', finish);
+    cv.addEventListener('pointercancel', () => finish());
     cv.addEventListener('pointerleave', finish); // double-end is a no-op
     wbFinishGesture = finish;
+    document.addEventListener('keydown', (e) => {
+      if (state.view !== 'whiteboard' || $('modal-root').firstChild) return;
+      if (e.target.closest && e.target.closest('input,textarea,select,[contenteditable="true"]')) return;
+      if ((e.key === 'Delete' || e.key === 'Backspace') &&
+          (wb.selectedNodeId || wb.selectedEdgeId)) {
+        e.preventDefault();
+        wbDeleteSelected();
+      }
+    });
   }
 
   /* ---------------- notebook: open / pages ---------------- */
@@ -8367,7 +8600,7 @@
     const backupRow = el('div', 'settings-row');
     const backupText = el('div', 'grow');
     backupText.appendChild(el('b', null, 'Export library (.zip)'));
-    backupText.appendChild(el('div', 'muted small', 'Packages all bookcases, notebooks, calendar, whiteboard, reminders, and pinboard.'));
+    backupText.appendChild(el('div', 'muted small', 'Packages all bookcases, notebooks, calendar, mind map board, reminders, and pinboard.'));
     const exportBtn = el('button', 'pill-btn solid', ' Export zip');
     exportBtn.onclick = async () => {
       try {
@@ -8524,7 +8757,7 @@
     const shapeText = el('div', 'grow');
     shapeText.appendChild(el('b', null, 'Shape recognition'));
     shapeText.appendChild(el('div', 'muted small',
-      'When on, a rough circle, line, rectangle, triangle, arrow, star or heart drawn with the pen snaps to a clean shape. Off by default so handwriting like “o” and “i” stays exactly as drawn. Applies right away; also in the notebook and whiteboard toolbars.'));
+      'When on, a rough circle, line, rectangle, triangle, arrow, star or heart drawn with the pen snaps to a clean shape. Off by default so handwriting like “o” and “i” stays exactly as drawn. Applies right away; also in the notebook and mind map board toolbars.'));
     const shapeCheck = el('input'); shapeCheck.type = 'checkbox';
     shapeCheck.id = 'settings-shape-recognition';
     shapeCheck.checked = beautifyOn;

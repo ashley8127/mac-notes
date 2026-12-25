@@ -304,9 +304,17 @@ function organizerChecks() {
       assert(threw, 'expected bad-date error');
     });
     check('organizer: whiteboard save/get round-trip', () => {
-      const wb = { strokes: [{ tool: 'pen', color: '#111', size: 2, points: [{ x: 1, y: 2, p: 0.5 }] }], texts: [{ x: 5, y: 5, text: 'hi' }], images: [] };
+      const wb = { strokes: [{ tool: 'pen', color: '#111', size: 2, points: [{ x: 1, y: 2, p: 0.5 }] }], texts: [{ x: 5, y: 5, text: 'hi' }], images: [],
+        nodes: [{ id: 'n1', x: 0, y: 0, w: 190, h: 56, text: 'Idea', color: '#C65D7B' },
+          { id: 'n2', x: 400, y: 0, w: 190, h: 56, text: 'Branch', color: '#1971C2' }],
+        edges: [{ id: 'e1', from: 'n1', to: 'n2' }, { id: 'bad', from: 'n1', to: 'ghost' }] };
       org.saveWhiteboard(baseDir, wb);
       const got = org.getWhiteboard(baseDir);
+      // Mind map board (1.5 Issue 8): nodes persist, dangling edges pruned,
+      // legacy strokes/texts/images above survive alongside.
+      assert(JSON.stringify(got.nodes) === JSON.stringify(wb.nodes), 'mind map nodes mismatch');
+      assert(JSON.stringify(got.edges) === JSON.stringify([{ id: 'e1', from: 'n1', to: 'n2' }]),
+        'mind map edges mismatch: ' + JSON.stringify(got.edges));
       // saveWhiteboard stamps updatedAt, so compare content fields only.
       assert(JSON.stringify(got.strokes) === JSON.stringify(wb.strokes), 'whiteboard strokes mismatch');
       assert(JSON.stringify(got.texts) === JSON.stringify(wb.texts), 'whiteboard texts mismatch');
@@ -2397,11 +2405,11 @@ function roomPolishChecks() {
   check('room: no zone caption pills, hover tooltips remain', () => {
     assert(!/function tag\(/.test(pixelSrc) && !/\btag\(P,/.test(pixelSrc),
       'zone caption pill (tag) still drawn in pixel-home.js');
-    for (const tip of ["tip: 'Whiteboard'", "tip: 'Reminders", "tip: 'Pinboard",
+    for (const tip of ["tip: 'Mind map board'", "tip: 'Reminders", "tip: 'Pinboard",
       "'Calendar — desk calendar'", "'Coffee — study stats & timer'"]) {
       assert(pixelSrc.includes(tip), 'hover tooltip missing: ' + tip);
     }
-    return 'Calendar/Whiteboard/Pinboard/Reminders pills gone; zone tooltips kept';
+    return 'Calendar/Mind map board/Pinboard/Reminders pills gone; zone tooltips kept';
   });
 
   check('room: top bar has no "+ Bookcase" button, Ready pill + uniform size stay', () => {

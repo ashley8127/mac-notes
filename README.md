@@ -18,7 +18,7 @@ Run the installer. If SmartScreen warns, click **More info → Run anyway**.
 
 ## Features
 
-- 📚 Pixel-art library room: bookcases, notebooks, calendar, whiteboard, pinboard, reminders
+- 📚 Pixel-art library room: bookcases, notebooks, calendar, mind map board, pinboard, reminders
 - ✍️ Handwriting with pen-tablet pressure, per-tool sizes, shapes, stickers, text & code boxes (with Run)
 - 📄 PDF annotation at original page size, continuous scroll, spread view with page-flip
 - 🃏 Flashcards with Know / Still learning, study timer, subject stats & leaderboard

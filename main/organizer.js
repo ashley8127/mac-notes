@@ -3,7 +3,9 @@
    (app.getPath('userData') = ~/Library/Application Support/mac-notes):
      calendar/<yyyy-mm-dd>.json  {date, text, updatedAt}
      calendar/events.json        [{id, title, date, start, end, createdAt}]
-     whiteboard.json             {strokes, texts, images, camera:{x,y,zoom}, updatedAt}
+     whiteboard.json             Mind map board (ex-whiteboard, same file so old
+                                ink/texts/images survive): {strokes, texts,
+                                images, nodes, edges, camera:{x,y,zoom}, updatedAt}
      reminders.json              {reminders: [{id, text, due, done, createdAt, notifiedAt}]}
      pinboard.json               {notes: [{id, text, color, x, y, w, h, strokes, image, createdAt}], updatedAt}
      study.json prefs.subjects   [{name, color, weeklyGoalAchieved, weeklyGoalWeekKey}]
@@ -173,14 +175,36 @@ function normalizeCamera(camera) {
   };
 }
 
+/* Mind map board nodes/edges (1.5 Issue 8). Old whiteboard files have
+   neither: they load as empty arrays while strokes/texts/images pass
+   through untouched — upgrading never deletes the old board. Edges
+   whose endpoints are gone (or self-loops/duplicates) are dropped. */
+function normalizeBoardGraph(data) {
+  const nodes = (Array.isArray(data.nodes) ? data.nodes : [])
+    .filter((n) => n && typeof n === 'object' && n.id);
+  const ids = new Set(nodes.map((n) => String(n.id)));
+  const seen = new Set();
+  const edges = [];
+  (Array.isArray(data.edges) ? data.edges : []).forEach((e) => {
+    if (!e || !ids.has(String(e.from)) || !ids.has(String(e.to))) return;
+    if (String(e.from) === String(e.to)) return;
+    const key = [String(e.from), String(e.to)].sort().join('|');
+    if (seen.has(key)) return;
+    seen.add(key);
+    edges.push(e);
+  });
+  return { nodes, edges };
+}
+
 function getWhiteboard(baseDir) {
   const data = readJson(whiteboardFile(baseDir), null);
-  if (!data) return { strokes: [], texts: [], images: [], camera: { x: 0, y: 0, zoom: 1 }, updatedAt: null };
+  if (!data) return { strokes: [], texts: [], images: [], nodes: [], edges: [], camera: { x: 0, y: 0, zoom: 1 }, updatedAt: null };
   return {
     ...data, // no field stripping: keep anything the frontend stored
     strokes: Array.isArray(data.strokes) ? data.strokes : [],
     texts: Array.isArray(data.texts) ? data.texts : [],
     images: Array.isArray(data.images) ? data.images : [],
+    ...normalizeBoardGraph(data),
     camera: normalizeCamera(data.camera),
     updatedAt: data.updatedAt || null,
   };
@@ -193,6 +217,7 @@ function saveWhiteboard(baseDir, data) {
     strokes: Array.isArray(data.strokes) ? data.strokes : [],
     texts: Array.isArray(data.texts) ? data.texts : [],
     images: Array.isArray(data.images) ? data.images : [],
+    ...normalizeBoardGraph(data),
     camera: normalizeCamera(data.camera),
     updatedAt: nowIso(),
   };
