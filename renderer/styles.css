@@ -568,8 +568,11 @@ html[data-theme="dark"] .pill-btn.active{color:#2A1830}
   background-size:24px 24px}
 .text-box{position:absolute;min-width:60px}
 .text-box .text-content{outline:none;padding:5px 7px;border-radius:10px;line-height:1.45;white-space:pre-wrap;min-height:1.45em;cursor:text}
-.text-box:hover .text-content{background:rgba(243,198,211,.16);box-shadow:inset 0 0 0 1.5px var(--card-pink2)}
-.text-box.selected .text-content{background:rgba(243,198,211,.20);box-shadow:inset 0 0 0 1.5px var(--accent)}
+/* 1.5 Issue 6: hover shows no frame at all; the frame (and the
+   drag/resize/delete handles below) appear only while the box is
+   being edited (.editing = caret in it, format bar in use, or a
+   drag/resize in flight), never for a merely selected box. */
+.text-box.selected.editing .text-content{background:rgba(243,198,211,.20);box-shadow:inset 0 0 0 1.5px var(--accent)}
 .text-box .text-drag{position:absolute;top:-13px;left:50%;transform:translateX(-50%);z-index:6;
   display:none;align-items:center;justify-content:center;min-width:42px;height:20px;padding:0 10px;
   border:none;border-radius:999px;background:var(--accent);color:#fff;font-size:11px;line-height:1;
@@ -579,8 +582,8 @@ html[data-theme="dark"] .pill-btn.active{color:#2A1830}
   display:none;align-items:center;justify-content:center;border-radius:50%;background:var(--card);
   border:1.5px solid var(--accent);color:var(--accent-strong);font-size:11px;line-height:1;
   cursor:nwse-resize;user-select:none;touch-action:none}
-.text-box.selected .text-drag,.text-box.selected .text-resize{display:inline-flex}
-.text-box.selected .box-del{display:inline-flex}
+.text-box.selected.editing .text-drag,.text-box.selected.editing .text-resize{display:inline-flex}
+.text-box.selected.editing .box-del{display:inline-flex}
 /* Text formatting cluster: replaces the Sticker/Paper/Zoom box/
    History/Scratch group on the zoom row while a text box is
    selected (colour swatches stay left, page zoom stays right). */
@@ -674,7 +677,7 @@ html[data-theme="dark"] .pill-btn.active{color:#2A1830}
 .box-del{position:absolute;top:-11px;right:-11px;width:22px;height:22px;border:none;border-radius:50%;
   background:var(--danger);color:#fff;font-size:14px;line-height:1;display:none;z-index:5;padding:0;
   align-items:center;justify-content:center}
-.text-box:hover .box-del,.img-box:hover .box-del,.sticker-box:hover .box-del{display:inline-flex}
+.img-box:hover .box-del,.sticker-box:hover .box-del{display:inline-flex}
 .sticker-box{position:absolute;cursor:grab;user-select:none;transform-origin:center}
 .sticker-box .sticker-emoji{font-size:52px;line-height:1;display:block;text-align:center;pointer-events:none;
   filter:drop-shadow(0 3px 4px rgba(0,0,0,.22))}
