@@ -10,7 +10,11 @@
  * Summarize/Flashcards/Mind map/Ask/Advisor, This-page text (and
  * only this page) reaches Ask/Advisor with a matching scope hint
  * and placeholder, multi-turn chat history, results survive tool
- * switches, range clamping.
+ * switches, range clamping. Chat history + greeting are partitioned
+ * per scope: switching scope mid-chat sends no prior-scope Q&A, the
+ * greeting matches the new scope, switching back restores that
+ * scope's conversation, and whole-notebook Ask/advisor payloads
+ * carry every page.
  * Screenshot: docs/shots/ai-panel.png
  * Usage: node tools/test-ai-panel.js */
 'use strict';
@@ -133,6 +137,9 @@ app.whenReady().then(async () => {
     ok('rangePlaceholder', input.placeholder === 'Ask about pages 3–8…', input.placeholder);
     ok('rangeHint', document.querySelector('.ai-scope-hint').textContent ===
       'This chat uses pages 3–8 only.', document.querySelector('.ai-scope-hint').textContent);
+    ok('rangeGreeting', resultOf('ask').textContent.includes('Ask me anything about pages 3–8') &&
+      !resultOf('ask').textContent.includes('whole notebook'),
+      resultOf('ask').textContent.slice(0, 80));
     // chat turn 1 + 2 (multi-turn history)
     input.value = 'What are the key ideas on pages 3-8?'; send.click(); await sleep(120);
     input.value = 'And the formulas?'; send.click(); await sleep(120);
@@ -169,6 +176,8 @@ app.whenReady().then(async () => {
     // advisor chat in range
     byTool('advisor').click(); await sleep(150);
     ok('advisorSuggestions', resultOf('advisor').querySelectorAll('.ai-suggestion').length > 0);
+    ok('advisorRangeGreeting', resultOf('advisor').textContent.includes('revision plan from pages 3–8'),
+      resultOf('advisor').textContent.slice(0, 80));
     input.value = 'Make me a plan'; send.click(); await sleep(150);
     let adv = window.__calls.filter(c => c.name === 'advisor');
     ok('advisorRange', adv.length === 1 && adv[0].arg.text.includes('## Page 3') &&
@@ -178,28 +187,105 @@ app.whenReady().then(async () => {
     ok('pageHint', document.querySelector('.ai-scope-hint').textContent ===
       'This chat uses this page only.', document.querySelector('.ai-scope-hint').textContent);
     ok('pagePlaceholder', input.placeholder === 'Ask about this page…', input.placeholder);
+    ok('pageGreetingNoLeak', resultOf('ask').textContent.includes('Ask me anything about this page') &&
+      !resultOf('ask').textContent.includes('key ideas') &&
+      !resultOf('ask').textContent.includes('pages 3–8'),
+      resultOf('ask').textContent.slice(0, 80));
     input.value = 'What is on this page?'; send.click(); await sleep(120);
     chats = window.__calls.filter(c => c.name === 'chat');
     ok('chatThisPageText', chats.length === 3 &&
       chats[2].arg.text.includes('Content of page 1') &&
       !chats[2].arg.text.includes('Content of page 2') &&
       !chats[2].arg.text.includes('## Page'), chats[2] && chats[2].arg.text);
+    ok('chatPageHistoryNoLeak', chats[2].arg.history.length === 0 &&
+      !JSON.stringify(chats[2].arg.history).includes('key ideas'),
+      JSON.stringify(chats[2].arg.history));
     byTool('advisor').click(); await sleep(60);
     ok('advisorPageHint', document.querySelector('.ai-scope-hint').textContent ===
       'This chat uses this page only.', document.querySelector('.ai-scope-hint').textContent);
     ok('advisorPagePlaceholder', input.placeholder ===
       'Ask for a revision plan from this page, or what to study next…', input.placeholder);
+    ok('advisorPageGreetingNoLeak',
+      resultOf('advisor').textContent.includes('revision plan from this page') &&
+      !resultOf('advisor').textContent.includes('Make me a plan'),
+      resultOf('advisor').textContent.slice(0, 80));
     input.value = 'Plan from this page'; send.click(); await sleep(150);
     adv = window.__calls.filter(c => c.name === 'advisor');
     ok('advisorThisPageText', adv.length === 2 &&
       adv[1].arg.text.includes('Content of page 1') &&
       !adv[1].arg.text.includes('Content of page 2') &&
       !adv[1].arg.text.includes('## Page'), adv[1] && adv[1].arg.text);
+    ok('advisorPageHistoryNoLeak', adv[1].arg.history.length === 0 &&
+      !JSON.stringify(adv[1].arg.history).includes('Make me a plan'),
+      JSON.stringify(adv[1].arg.history));
     // whole-notebook scope label again
     byScope('notebook').click(); byTool('ask').click(); await sleep(30);
     ok('notebookHint', document.querySelector('.ai-scope-hint').textContent ===
       'This chat uses the whole notebook.', document.querySelector('.ai-scope-hint').textContent);
     ok('notebookPlaceholder', input.placeholder === 'Ask about the whole notebook…', input.placeholder);
+    ok('notebookGreetingNoLeak',
+      resultOf('ask').textContent.includes('Ask me anything about the whole notebook') &&
+      !resultOf('ask').textContent.includes('What is on this page?') &&
+      !resultOf('ask').textContent.includes('key ideas'),
+      resultOf('ask').textContent.slice(0, 80));
+    input.value = 'Summarize everything briefly'; send.click(); await sleep(120);
+    chats = window.__calls.filter(c => c.name === 'chat');
+    ok('chatWholeNotebookText', chats.length === 4 &&
+      chats[3].arg.text.includes('## Page 1') &&
+      chats[3].arg.text.includes('Content of page 1') &&
+      chats[3].arg.text.includes('## Page 8') &&
+      chats[3].arg.text.includes('Content of page 8'),
+      chats[3] && chats[3].arg.text.slice(0, 80));
+    ok('chatNotebookHistoryNoLeak', chats[3].arg.history.length === 0,
+      JSON.stringify(chats[3].arg.history));
+    byTool('advisor').click(); await sleep(60);
+    ok('advisorNotebookGreetingNoLeak',
+      resultOf('advisor').textContent.includes('revision plan from the whole notebook') &&
+      !resultOf('advisor').textContent.includes('Plan from this page') &&
+      !resultOf('advisor').textContent.includes('Make me a plan'),
+      resultOf('advisor').textContent.slice(0, 80));
+    input.value = 'Plan for the whole notebook'; send.click(); await sleep(150);
+    adv = window.__calls.filter(c => c.name === 'advisor');
+    ok('advisorWholeNotebookText', adv.length === 3 &&
+      adv[2].arg.text.includes('## Page 1') &&
+      adv[2].arg.text.includes('Content of page 1') &&
+      adv[2].arg.text.includes('## Page 8') &&
+      adv[2].arg.text.includes('Content of page 8'),
+      adv[2] && adv[2].arg.text.slice(0, 80));
+    ok('advisorNotebookHistoryNoLeak', adv[2].arg.history.length === 0,
+      JSON.stringify(adv[2].arg.history));
+    // back to range 3-8: that scope's conversation is restored, and
+    // its sent history holds only the range Q&A (multi-turn intact)
+    byScope('range').click();
+    fromI.value = '3'; fromI.dispatchEvent(new Event('change', { bubbles: true }));
+    toI.value = '8'; toI.dispatchEvent(new Event('change', { bubbles: true }));
+    byTool('ask').click(); await sleep(60);
+    ok('rangeChatRestored', resultOf('ask').textContent.includes('key ideas') &&
+      resultOf('ask').textContent.includes('And the formulas?') &&
+      !resultOf('ask').textContent.includes('What is on this page?') &&
+      !resultOf('ask').textContent.includes('Summarize everything'),
+      resultOf('ask').textContent.slice(0, 120));
+    input.value = 'One more range question'; send.click(); await sleep(120);
+    chats = window.__calls.filter(c => c.name === 'chat');
+    ok('chatRangeHistoryOnlyRange', chats.length === 5 &&
+      chats[4].arg.history.length === 4 &&
+      JSON.stringify(chats[4].arg.history).includes('key ideas') &&
+      !JSON.stringify(chats[4].arg.history).includes('this page') &&
+      !JSON.stringify(chats[4].arg.history).includes('everything'),
+      JSON.stringify(chats[4] && chats[4].arg.history));
+    byTool('advisor').click(); await sleep(60);
+    ok('advisorRangeChatRestored', resultOf('advisor').textContent.includes('Make me a plan') &&
+      !resultOf('advisor').textContent.includes('Plan from this page') &&
+      !resultOf('advisor').textContent.includes('whole notebook'),
+      resultOf('advisor').textContent.slice(0, 120));
+    input.value = 'Extend the range plan'; send.click(); await sleep(150);
+    adv = window.__calls.filter(c => c.name === 'advisor');
+    ok('advisorRangeHistoryOnlyRange', adv.length === 4 &&
+      adv[3].arg.history.length === 2 &&
+      JSON.stringify(adv[3].arg.history).includes('Make me a plan') &&
+      !JSON.stringify(adv[3].arg.history).includes('this page') &&
+      !JSON.stringify(adv[3].arg.history).includes('whole notebook'),
+      JSON.stringify(adv[3] && adv[3].arg.history));
     // recognize current page
     byTool('recognize').click(); await sleep(150);
     ok('recognizeRan', window.__calls.filter(c => c.name === 'recognize').length === 1 &&

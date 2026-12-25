@@ -28,8 +28,15 @@
   var rangeTo = null;
   var busy = false;
   var panelCtx = null; // open dialog: selectTool/resultOf/isConfigured
-  var chatByNotebook = {}; // nbId -> [{role:'user'|'model', text}]
-  var advisorByNotebook = {}; // nbId -> [{role:'user'|'model', text}]
+  /* Chat history is partitioned by scope as well as notebook
+     (nbId -> scopeKey -> [{role:'user'|'model', text}]): switching
+     scope mid-chat must never send the previous scope's Q&A along
+     with the new scope's notes — the hint promises "This chat uses
+     X only", so history, greeting and note text all stay in scope.
+     Switching back to a scope restores its own conversation. */
+  var chatByNotebook = {};
+  var advisorByNotebook = {};
+  var panelScopeControls = []; // scope buttons + range inputs of the open panel
 
   /* ---------------- bridge ---------------- */
   function bridge() {
@@ -160,6 +167,24 @@
   /* Chat labels name the same scope collectChatText collects. */
   function chatScopeLabel(nb) {
     return scopeLabel(nb);
+  }
+  /* Identity of the exact scope a chat is about: the page index for
+     This page, the normalized bounds for Page range, the notebook
+     itself for Whole notebook. */
+  function chatScopeKey(nb) {
+    if (scope === 'page') return 'page:' + deps.getPageIndex();
+    if (scope === 'range') {
+      var range = normalizedRange(nb);
+      return 'range:' + range[0] + '-' + range[1];
+    }
+    return 'notebook';
+  }
+  function chatHistory(store, nb) {
+    var nbId = nb.meta.id;
+    if (!store[nbId]) store[nbId] = {};
+    var key = chatScopeKey(nb);
+    if (!store[nbId][key]) store[nbId][key] = [];
+    return store[nbId][key];
   }
 
   /* ---------------- saved flashcard sets + folders ----------------
@@ -907,6 +932,9 @@
   function setBusy(on, actionBtns) {
     busy = on;
     (actionBtns || []).forEach(function (b) { b.disabled = on; });
+    /* Scope controls too: switching scope mid-stream would rebuild
+       the chat under the streaming bubble. They unlock with the rest. */
+    panelScopeControls.forEach(function (b) { b.disabled = on; });
   }
 
   /* No text in the picked scope yet: explain in the bottom area
@@ -1070,9 +1098,7 @@
         function () { runChat(result, actionBtns, chat); }, 'ask');
       return false;
     }
-    var nbId = nb.meta.id;
-    if (!chatByNotebook[nbId]) chatByNotebook[nbId] = [];
-    var history = chatByNotebook[nbId];
+    var history = chatHistory(chatByNotebook, nb);
 
     result.innerHTML = '';
     var log = el('div', 'ai-chat-log');
@@ -2898,9 +2924,7 @@
   function runAdvisor(result, actionBtns, chat) {
     var nb = notebook(); if (!nb) return false;
     deps.syncCurrentPage();
-    var nbId = nb.meta.id;
-    if (!advisorByNotebook[nbId]) advisorByNotebook[nbId] = [];
-    var history = advisorByNotebook[nbId];
+    var history = chatHistory(advisorByNotebook, nb);
     var context = null;
 
     result.innerHTML = '';
@@ -3093,6 +3117,7 @@
     var containers = {}; // tool id -> result element in the bottom area
     var toolBtns = [];
     var chatStarted = {}; // chat tool id -> chat log is built
+    var chatScopeBuilt = {}; // chat tool id -> scope key its log was built for
     var sendHandlers = {}; // chat tool id -> send()
     var drafts = {}; // chat tool id -> half-typed question
 
@@ -3125,7 +3150,7 @@
       btn.type = 'button';
       btn.dataset.aiScope = pair[0];
       btn.setAttribute('aria-pressed', 'false');
-      btn.onclick = function () { scope = pair[0]; paintScope(); };
+      btn.onclick = function () { scope = pair[0]; paintScope(); refreshChatForScope(); };
       scopeBtns[pair[0]] = btn;
       scopeRow.appendChild(btn);
     });
@@ -3138,7 +3163,7 @@
       input.setAttribute('aria-label', label);
       /* Typing a page number is picking the range. */
       input.addEventListener('focus', function () {
-        if (scope !== 'range') { scope = 'range'; paintScope(); }
+        if (scope !== 'range') { scope = 'range'; paintScope(); refreshChatForScope(); }
       });
       return input;
     }
@@ -3152,14 +3177,14 @@
     }
     fromInput.addEventListener('input', function () {
       var v = Math.floor(Number(fromInput.value));
-      if (isFinite(v) && v >= 1) { rangeFrom = v; paintScopeHint(); }
+      if (isFinite(v) && v >= 1) { rangeFrom = v; paintScopeHint(); refreshChatForScope(); }
     });
     toInput.addEventListener('input', function () {
       var v = Math.floor(Number(toInput.value));
-      if (isFinite(v) && v >= 1) { rangeTo = v; paintScopeHint(); }
+      if (isFinite(v) && v >= 1) { rangeTo = v; paintScopeHint(); refreshChatForScope(); }
     });
-    fromInput.addEventListener('change', function () { syncRangeInputs(); paintScope(); });
-    toInput.addEventListener('change', function () { syncRangeInputs(); paintScope(); });
+    fromInput.addEventListener('change', function () { syncRangeInputs(); paintScope(); refreshChatForScope(); });
+    toInput.addEventListener('change', function () { syncRangeInputs(); paintScope(); refreshChatForScope(); });
     syncRangeInputs();
     scopeRow.appendChild(el('span', 'ai-range-word', 'From'));
     scopeRow.appendChild(fromInput);
@@ -3168,6 +3193,9 @@
     modal.body.appendChild(scopeRow);
     var scopeHint = el('p', 'muted small ai-scope-hint');
     modal.body.appendChild(scopeHint);
+    panelScopeControls = Object.keys(scopeBtns).map(function (id) {
+      return scopeBtns[id];
+    }).concat([fromInput, toInput]);
 
     /* ---- the one bottom area + shared chat input ---- */
     modal.body.appendChild(el('div', 'ai-divider'));
@@ -3254,6 +3282,25 @@
         'You can also add an API key in Settings > AI.'));
     }
 
+    /* Build a chat log for the current scope, or rebuild it when the
+       scope changed since it was built (greeting + bubbles then match
+       the picked scope; each scope keeps its own history partition,
+       so switching back restores that conversation). A chat that
+       could not start (no text in this scope yet) retries on the
+       next pick or scope change, so recognizing a page unblocks it
+       without reopening the panel. */
+    function ensureChat(def) {
+      if (chatStarted[def.id] && chatScopeBuilt[def.id] === chatScopeKey(nb)) return;
+      chatStarted[def.id] = !!def.run(containers[def.id], toolBtns, chat);
+      if (chatStarted[def.id]) chatScopeBuilt[def.id] = chatScopeKey(nb);
+    }
+    function refreshChatForScope() {
+      var def = toolDef(activeTool);
+      if (!def || !def.chat || busy) return;
+      ensureChat(def);
+      paintChatChrome();
+    }
+
     function selectTool(id, run) {
       var def = toolDef(id);
       if (!def) return;
@@ -3272,13 +3319,10 @@
       paintScope();
       paintChatChrome();
       if (def.chat) {
-        /* Build the chat once; switching away and back keeps the
-           log (and history) instead of rebuilding it. A chat that
-           could not start (no text yet) retries on the next pick,
-           so recognizing a page unblocks it without reopening. */
-        if (!chatStarted[id]) {
-          chatStarted[id] = !!def.run(containers[id], toolBtns, chat);
-        }
+        /* Switching away and back within one scope keeps the log;
+           a scope change since it was built rebuilds it (see
+           ensureChat), so the visible chat always matches the hint. */
+        ensureChat(def);
         if (chatStarted[id] && configured !== false) chatInput.focus();
       } else if (run) {
         if (configured === false) showSetup(containers[id]);

@@ -5112,7 +5112,7 @@ async function updaterChecks() {
 
   check('music: bundled yt-dlp packaging wiring (0.9)', () => {
     const pkg = JSON.parse(readRepo('package.json'));
-    assert(pkg.version === '1.5.0', 'package.json version not 1.5.0: ' + pkg.version);
+    assert(pkg.version === '1.5.1', 'package.json version not 1.5.1: ' + pkg.version);
     const extraMac = (pkg.build && pkg.build.mac && pkg.build.mac.extraResources) || [];
     const extraWin = (pkg.build && pkg.build.win && pkg.build.win.extraResources) || [];
     assert(extraMac.some((e) => e.from === 'build-resources/bin-mac/yt-dlp' &&
