@@ -5035,13 +5035,17 @@
   }
   async function runSelectedCode() {
     const sel = state.selectedCode;
-    if (!sel || !window.MacNotesCodeBox) return;
+    if (!sel || !window.MacNotesCodeBox || state.codeRunning) return;
+    state.codeRunning = true;
     const { c, page, slot } = sel;
     const { input } = selectedCodeEls();
     if (input) c.code = input.value;
     cbNormalize(c);
     const runBtn = $('code-run-btn');
     if (runBtn) { runBtn.disabled = true; runBtn.textContent = 'Running…'; }
+    document.querySelectorAll('.code-box-run').forEach((b) => {
+      b.disabled = true; b.textContent = 'Running…';
+    });
     setCodeOutput(c, page, slot, 'ok', 'Running…');
     try {
       let res;
@@ -5067,9 +5071,16 @@
         setCodeOutput(c, page, slot, res.ok ? 'ok' : 'error', text);
       }
     } catch (e) {
-      setCodeOutput(c, page, slot, 'error', String((e && e.message) || e));
+      setCodeOutput(c, page, slot, 'error',
+        'Could not run this ' +
+        window.MacNotesCodeBox.languageOf(c.language).label +
+        ' code. Check the language picker on the code box, then try again.');
     } finally {
+      state.codeRunning = false;
       if (runBtn) { runBtn.disabled = false; runBtn.textContent = '▶ Run'; }
+      document.querySelectorAll('.code-box-run').forEach((b) => {
+        b.disabled = false; b.textContent = '▶ Run';
+      });
       const els = selectedCodeEls();
       if (els.input) els.input.focus();
     }
@@ -5148,7 +5159,8 @@
     input.spellcheck = false;
     input.setAttribute('aria-label',
       'Code box (' + (CB ? CB.languageOf(c.language).label : c.language) + ')');
-    input.placeholder = 'Write code here…';
+    input.placeholder = 'Write ' +
+      (CB ? CB.languageOf(c.language).label : '') + ' code here…';
     const paint = () => {
       const lines = CB ? CB.lineCount(input.value) : 1;
       gutter.textContent = Array.from({ length: lines },
@@ -5199,11 +5211,58 @@
     scroll.appendChild(input);
     editor.appendChild(gutter);
     editor.appendChild(scroll);
+    /* Header ON the box (1.5): the language picker and Run live here,
+       always visible — not only in the top toolbar, which was too
+       easy to miss. Changing it persists on the box (page.codeBoxes)
+       and Run below uses exactly this selected language. */
+    const head = el('div', 'code-head');
+    const langPick = el('select', 'code-lang-select');
+    langPick.title = 'Code language';
+    langPick.setAttribute('aria-label', 'Code language');
+    (CB ? CB.LANGUAGES : [{ id: c.language, label: c.language }])
+      .forEach((l) => {
+        const opt = el('option', null, l.label);
+        opt.value = l.id;
+        langPick.appendChild(opt);
+      });
+    langPick.value = c.language;
+    langPick.addEventListener('pointerdown', (e) => e.stopPropagation());
+    langPick.addEventListener('change', () => {
+      selectCodeBox(c, page, slot);
+      c.code = input.value;
+      c.language = langPick.value;
+      cbNormalize(c, page);
+      langPick.value = c.language;
+      input.setAttribute('aria-label', 'Code box (' +
+        (CB ? CB.languageOf(c.language).label : c.language) + ')');
+      input.placeholder = 'Write ' +
+        (CB ? CB.languageOf(c.language).label : '') + ' code here…';
+      paint();
+      syncCodeFormatBar();
+      markDirty();
+    });
+    const boxRun = el('button', 'code-box-run', '▶ Run');
+    boxRun.type = 'button';
+    boxRun.title = 'Run this code';
+    boxRun.setAttribute('aria-label', 'Run this code');
+    boxRun.disabled = !!state.codeRunning;
+    if (state.codeRunning) boxRun.textContent = 'Running…';
+    boxRun.addEventListener('pointerdown', (e) => e.stopPropagation());
+    boxRun.addEventListener('click', (e) => {
+      e.stopPropagation();
+      c.code = input.value;
+      selectCodeBox(c, page, slot);
+      runSelectedCode();
+    });
+    head.appendChild(langPick);
+    head.appendChild(boxRun);
+    box.appendChild(head);
     box.appendChild(editor);
     if (c.outputKind) {
       const out = el('div', 'code-output' +
         (c.outputKind === 'error' ? ' error' : ''));
-      out.appendChild(el('div', 'code-output-head', 'Output'));
+      out.appendChild(el('div', 'code-output-head', 'Output' +
+        (CB ? ' · ' + CB.languageOf(c.language).label : '')));
       if (c.outputKind === 'preview-html' || c.outputKind === 'preview-css') {
         const frame = document.createElement('iframe');
         frame.className = 'code-preview';

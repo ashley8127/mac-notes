@@ -7947,7 +7947,33 @@ async function codeBoxChecks() {
       'storage page shape missing codeBoxes');
     assert(readRepo('renderer/styles.css').includes('.code-box'),
       'styles.css code box styles missing');
-    return 'spawn-args runner runs python/cpp/sql, java wrap, full UI/IPC wiring';
+    // 1.5: picker + Run ON the box, always visible; friendly errors.
+    for (const needle of ['code-head', 'code-lang-select', 'code-box-run',
+        'langPick.value = c.language', 'c.language = langPick.value']) {
+      assert(app.includes(needle), 'app.js on-box picker missing: ' + needle);
+    }
+    const css = readRepo('renderer/styles.css');
+    assert(css.includes('.code-head') && css.includes('.code-lang-select') &&
+      !/\.code-head\{[^}]*display:none/.test(css),
+      'on-box language picker must always be visible');
+    const cppErr = await Runner.runCode(tmp, { language: 'cpp',
+      code: 'int main() { return missing_name; }' });
+    if (Runner.findTool(['clang++', 'g++', 'c++'])) {
+      assert(!cppErr.ok && cppErr.error.includes("didn't compile") &&
+        !cppErr.error.includes(tmp) && !cppErr.output.includes('error:'),
+        'cpp compile error must be friendly, no raw dump: ' +
+        JSON.stringify(cppErr));
+    }
+    const unknown = await Runner.runCode(tmp,
+      { language: 'rust', code: 'fn main() {}' });
+    assert(!unknown.ok && unknown.error.includes('picker on the code box'),
+      'unknown language must point at the picker');
+    const switched = CB.normalize(JSON.parse(JSON.stringify(
+      Object.assign(CB.defaults(10, 10), { language: 'python',
+        code: 'print(1)' }))));
+    assert(switched.language === 'python',
+      'switched language must persist through save/load');
+    return 'spawn-args runner runs python/cpp/sql, java wrap, on-box picker, friendly errors';
   });
 }
 

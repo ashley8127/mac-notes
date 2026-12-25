@@ -329,7 +329,8 @@
     '    self.postMessage({ ok: true, output: lines.join("\\n") });',
     '  } catch (err) {',
     '    self.postMessage({ ok: false, output: lines.join("\\n"),',
-    '      error: String((err && err.message) || err) });',
+    '      error: "JavaScript error: " + String((err && err.message) || err) +',
+    '        "\\nCheck the code, fix it, then press Run again." });',
     '  }',
     '};',
   ].join('\n');
@@ -405,7 +406,8 @@
           error: timedOut
             ? 'Timed out after ' + Math.max(1, Math.round(timeout / 1000)) +
               's — check for an endless loop.'
-            : String((err && err.message) || err) };
+            : 'JavaScript error: ' + String((err && err.message) || err) +
+              '\nCheck the code, fix it, then press Run again.' };
       }
     })();
   }
