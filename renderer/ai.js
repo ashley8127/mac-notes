@@ -93,10 +93,10 @@
     }
     return chunks.join('\n\n');
   }
-  /* Summarize / Flashcards / Mind map honour all three scopes.
-     Ask / Study advisor chat about the whole notebook, or about the
-     picked page range when one is selected ('This page' is too
-     narrow for a chat, so it also means the whole notebook there).
+  /* Every scope-aware tool honours all three scopes exactly:
+     Summarize / Flashcards / Mind map, and the Ask / Study advisor
+     chats ('This page' chats about the current page only, 'Whole
+     notebook' about every page, 'Page range' about From-to).
      Recognize always works on the current page. */
   function collectScopeText(nb, pageIdx) {
     if (scope === 'page') return collectPageText(nb.pages[pageIdx]);
@@ -104,8 +104,8 @@
     return collectNotebookText(nb);
   }
   function collectChatText(nb) {
-    if (scope === 'range') return collectRangeText(nb);
-    return collectNotebookText(nb);
+    if (!nb || !Array.isArray(nb.pages)) return '';
+    return collectScopeText(nb, deps.getPageIndex());
   }
   function scopeLabel(nb) {
     if (scope === 'page') return 'this page';
@@ -117,8 +117,9 @@
     }
     return 'the whole notebook';
   }
+  /* Chat labels name the same scope collectChatText collects. */
   function chatScopeLabel(nb) {
-    return scope === 'range' ? scopeLabel(nb) : 'this notebook';
+    return scopeLabel(nb);
   }
 
   /* ---------------- saved flashcard sets + folders ----------------
@@ -1004,9 +1005,10 @@
   }
 
   /* ---------------- b2. Q&A chat ----------------
-     Multi-turn chat about the whole notebook, or the picked page
-     range. Returns true when the chat is up (false = no text yet,
-     the recognize-first prompt is showing instead). */
+     Multi-turn chat about exactly the picked scope (this page /
+     whole notebook / page range). Returns true when the chat is up
+     (false = no text in that scope yet, the recognize-first prompt
+     is showing instead). */
   function runChat(result, actionBtns, chat) {
     var nb = notebook(); if (!nb) return false;
     deps.syncCurrentPage();
@@ -2824,7 +2826,8 @@
   }
 
   /* Multi-turn study-advisor chat; same shared input + Send as Ask,
-     notes from the whole notebook or the picked page range. */
+     notes from exactly the picked scope (this page / whole notebook
+     / page range). */
   function runAdvisor(result, actionBtns, chat) {
     var nb = notebook(); if (!nb) return false;
     deps.syncCurrentPage();
@@ -2841,7 +2844,8 @@
     var log = el('div', 'ai-chat-log');
     result.appendChild(log);
     var chrome = chatChrome(result, 'advisor', chat,
-      'Ask for a revision plan, or what to study next\u2026');
+      'Ask for a revision plan from ' + chatScopeLabel(nb) +
+      ', or what to study next\u2026');
     var input = chrome.input;
     var sendBtn = chrome.sendBtn;
 
@@ -2885,8 +2889,9 @@
       return b;
     }
     if (!history.length) {
-      bubble('model', 'Hi! I can build you a revision plan from this notebook, ' +
-'your exam dates and your flashcards. Tap a suggestion below or ask your own question.');
+      bubble('model', 'Hi! I can build you a revision plan from ' +
+        chatScopeLabel(nb) + ', your exam dates and your flashcards. ' +
+        'Tap a suggestion below or ask your own question.');
     } else {
       history.forEach(function (h) { bubble(h.role, h.text); });
     }
@@ -2958,10 +2963,9 @@
          Study advisor. Clicking a run-tool runs it; clicking Ask or
          Study advisor opens its chat. The picked tool stays lit.
        - Scope: This page / Whole notebook / Page range (From-to).
-         Summarize, Flashcards and Mind map use the picked scope;
-         Recognize always uses the current page; Ask and Study
-         advisor use the whole notebook, or the page range when one
-         is picked. Changing scope never sends anything by itself —
+         Summarize, Flashcards, Mind map, Ask and Study advisor all
+         use exactly the picked scope; Recognize always uses the
+         current page. Changing scope never sends anything by itself —
          notes leave only when a tool button (or Send) is pressed.
        - Bottom area: each tool keeps its own result there (switching
          tools and back does not lose it or re-call the AI); Ask and
@@ -2985,7 +2989,7 @@
         title: 'Summarize the picked scope',
         run: function (result, btns) { runSummarize(result, btns); } },
       { id: 'ask', label: 'Ask a question', chat: true,
-        title: 'Chat about this notebook (or the picked page range)',
+        title: 'Chat about the picked scope',
         run: function (result, btns, chat) { return runChat(result, btns, chat); } },
       { id: 'flashcards', label: 'Flashcards & quiz',
         title: 'Flashcards and a quiz from the picked scope',
@@ -3130,16 +3134,17 @@
       if (def.id === 'recognize') {
         scopeHint.textContent = 'Recognize always uses the current page.';
       } else if (def.chat) {
-        scopeHint.textContent = scope === 'range'
-          ? 'This chat uses ' + scopeLabel(nb) + ' only.'
-          : 'This chat uses the whole notebook. Pick Page range to narrow it.';
+        scopeHint.textContent = scope === 'notebook'
+          ? 'This chat uses the whole notebook.'
+          : 'This chat uses ' + scopeLabel(nb) + ' only.';
       } else {
         scopeHint.textContent = def.label + ' will use ' + scopeLabel(nb) + '.';
       }
       if (def.id === 'ask') {
         chatInput.placeholder = 'Ask about ' + chatScopeLabel(nb) + '\u2026';
       } else if (def.id === 'advisor') {
-        chatInput.placeholder = 'Ask for a revision plan, or what to study next\u2026';
+        chatInput.placeholder = 'Ask for a revision plan from ' +
+          chatScopeLabel(nb) + ', or what to study next\u2026';
       } else {
         chatInput.placeholder = 'Pick Ask a question or Study advisor to chat\u2026';
       }

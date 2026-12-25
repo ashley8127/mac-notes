@@ -6,8 +6,10 @@
  * From-to) + ONE bottom area (chat log for Ask / Study advisor with
  * the shared input + Send, result for the other tools).
  * Asserts: no duplicated tools/tabs, range text actually reaches
- * Summarize/Flashcards/Mind map/Ask/Advisor, multi-turn chat
- * history, results survive tool switches, range clamping.
+ * Summarize/Flashcards/Mind map/Ask/Advisor, This-page text (and
+ * only this page) reaches Ask/Advisor with a matching scope hint
+ * and placeholder, multi-turn chat history, results survive tool
+ * switches, range clamping.
  * Screenshot: docs/shots/ai-panel.png
  * Usage: node tools/test-ai-panel.js */
 'use strict';
@@ -99,8 +101,10 @@ app.whenReady().then(async () => {
     const send = document.querySelector('.ai-send');
     const resultOf = (id) => document.querySelector('[data-ai-result="' + id + '"]');
     ok('initialAskSelected', byTool('ask').classList.contains('selected'));
-    ok('initialPlaceholder', input.placeholder === 'Ask about this notebook…', input.placeholder);
-    ok('greeting', resultOf('ask').textContent.includes('Ask me anything'));
+    ok('initialPlaceholder', input.placeholder === 'Ask about the whole notebook…', input.placeholder);
+    ok('initialHint', document.querySelector('.ai-scope-hint').textContent ===
+      'This chat uses the whole notebook.', document.querySelector('.ai-scope-hint').textContent);
+    ok('greeting', resultOf('ask').textContent.includes('Ask me anything about the whole notebook'));
     // page range 3-8
     byScope('range').click();
     const [fromI, toI] = document.querySelectorAll('.ai-range-input');
@@ -110,7 +114,8 @@ app.whenReady().then(async () => {
     toI.dispatchEvent(new Event('change', { bubbles: true }));
     await sleep(30);
     ok('rangePlaceholder', input.placeholder === 'Ask about pages 3–8…', input.placeholder);
-    ok('rangeHint', document.querySelector('.ai-scope-hint').textContent.includes('pages 3–8'));
+    ok('rangeHint', document.querySelector('.ai-scope-hint').textContent ===
+      'This chat uses pages 3–8 only.', document.querySelector('.ai-scope-hint').textContent);
     // chat turn 1 + 2 (multi-turn history)
     input.value = 'What are the key ideas on pages 3-8?'; send.click(); await sleep(120);
     input.value = 'And the formulas?'; send.click(); await sleep(120);
@@ -151,6 +156,33 @@ app.whenReady().then(async () => {
     let adv = window.__calls.filter(c => c.name === 'advisor');
     ok('advisorRange', adv.length === 1 && adv[0].arg.text.includes('## Page 3') &&
       !adv[0].arg.text.includes('Content of page 2'));
+    // this-page scope: Ask + advisor chat about the current page only
+    byScope('page').click(); byTool('ask').click(); await sleep(30);
+    ok('pageHint', document.querySelector('.ai-scope-hint').textContent ===
+      'This chat uses this page only.', document.querySelector('.ai-scope-hint').textContent);
+    ok('pagePlaceholder', input.placeholder === 'Ask about this page…', input.placeholder);
+    input.value = 'What is on this page?'; send.click(); await sleep(120);
+    chats = window.__calls.filter(c => c.name === 'chat');
+    ok('chatThisPageText', chats.length === 3 &&
+      chats[2].arg.text.includes('Content of page 1') &&
+      !chats[2].arg.text.includes('Content of page 2') &&
+      !chats[2].arg.text.includes('## Page'), chats[2] && chats[2].arg.text);
+    byTool('advisor').click(); await sleep(60);
+    ok('advisorPageHint', document.querySelector('.ai-scope-hint').textContent ===
+      'This chat uses this page only.', document.querySelector('.ai-scope-hint').textContent);
+    ok('advisorPagePlaceholder', input.placeholder ===
+      'Ask for a revision plan from this page, or what to study next…', input.placeholder);
+    input.value = 'Plan from this page'; send.click(); await sleep(150);
+    adv = window.__calls.filter(c => c.name === 'advisor');
+    ok('advisorThisPageText', adv.length === 2 &&
+      adv[1].arg.text.includes('Content of page 1') &&
+      !adv[1].arg.text.includes('Content of page 2') &&
+      !adv[1].arg.text.includes('## Page'), adv[1] && adv[1].arg.text);
+    // whole-notebook scope label again
+    byScope('notebook').click(); byTool('ask').click(); await sleep(30);
+    ok('notebookHint', document.querySelector('.ai-scope-hint').textContent ===
+      'This chat uses the whole notebook.', document.querySelector('.ai-scope-hint').textContent);
+    ok('notebookPlaceholder', input.placeholder === 'Ask about the whole notebook…', input.placeholder);
     // recognize current page
     byTool('recognize').click(); await sleep(150);
     ok('recognizeRan', window.__calls.filter(c => c.name === 'recognize').length === 1 &&
