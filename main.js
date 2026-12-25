@@ -707,7 +707,13 @@ function registerIpc() {
   ipcMain.handle('storage:read-asset', safe((e, bcId, notebookId, relPath) => Store.readAsset(baseDir, bcId, notebookId, relPath)));
   ipcMain.handle('storage:insert-page', safe((e, bcId, nbId, index, kind, pdfRef, opts) => Store.insertPage(baseDir, bcId, nbId, index, kind, pdfRef, opts)));
   ipcMain.handle('storage:set-page-bookmark', safe((e, bcId, nbId, pageId, color) => Store.setPageBookmark(baseDir, bcId, nbId, pageId, color)));
-  ipcMain.handle('storage:set-page-template', safe((e, bcId, nbId, pageId, template, custom) => Store.setPageTemplate(baseDir, bcId, nbId, pageId, template, custom)));
+  ipcMain.handle('storage:set-page-template', safe((e, bcId, nbId, pageId, template, custom, image) => Store.setPageTemplate(baseDir, bcId, nbId, pageId, template, custom, image)));
+  ipcMain.handle('storage:apply-paper-scope', safe((e, bcId, nbId, paper, scope, pageId) => Store.applyPaperScope(baseDir, bcId, nbId, paper, scope, pageId)));
+  ipcMain.handle('storage:list-image-papers', safe(() => Store.listImagePapers(baseDir)));
+  ipcMain.handle('storage:import-image-paper', safe((e, input) => Store.importImagePaper(baseDir, input)));
+  ipcMain.handle('storage:update-image-paper', safe((e, spec) => Store.updateImagePaper(baseDir, spec)));
+  ipcMain.handle('storage:delete-image-paper', safe((e, id) => Store.deleteImagePaper(baseDir, id)));
+  ipcMain.handle('storage:get-image-paper-data', safe((e, id) => Store.getImagePaperData(baseDir, id)));
   ipcMain.handle('storage:list-custom-papers', safe(() => Store.listCustomPapers(baseDir)));
   ipcMain.handle('storage:save-custom-paper', safe((e, spec) => Store.saveCustomPaper(baseDir, spec)));
   ipcMain.handle('storage:delete-custom-paper', safe((e, id) => Store.deleteCustomPaper(baseDir, id)));
@@ -1016,7 +1022,7 @@ function registerIpc() {
 
   ipcMain.handle('dialog:open-image', safe(async () => {
     const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
-      filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp'] }],
+      filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif'] }],
       properties: ['openFile'],
     });
     if (canceled || !filePaths.length) return { canceled: true };

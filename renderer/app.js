@@ -65,7 +65,7 @@
     pinNotes: [], settings: { autoBackup: false, backupFolder: '', shortcuts: [] },
     profile: null, profilePromptDismissed: false, settingsLoaded: false,
     updater: { currentVersion: '', lastCheck: null, busy: false, installing: false },
-    customPapers: [],
+    customPapers: [], imagePapers: [],
     drive: { configured: false, clientId: '', hasClientSecret: false, folderName: 'MacNotes Backups',
       autoBackup: false, connected: false, accountEmail: null, lastBackupAt: null,
       lastBackupName: null, lastError: null, busy: false },
@@ -644,36 +644,74 @@
     return state.customPapers;
   }
 
+  async function loadImagePapers() {
+    try {
+      const list = await Store.listImagePapers();
+      state.imagePapers = Array.isArray(list) ? list : [];
+    } catch (e) { state.imagePapers = []; }
+    return state.imagePapers;
+  }
+  /* Image paper bitmaps load lazily through Paper's cache: the
+     loader fetches bytes from userData via IPC, and when one lands
+     every visible sheet + thumbnail repaints (draw() itself is
+     synchronous and paints just the bg colour until then). */
+  let paperImageWired = false;
+  function wirePaperImages() {
+    if (paperImageWired || !window.Paper) return;
+    paperImageWired = true;
+    window.Paper.setImageLoader((id) => Store.getImagePaperData(id));
+    let repaintTimer = null;
+    window.Paper.onImageReady(() => {
+      clearTimeout(repaintTimer);
+      repaintTimer = setTimeout(() => {
+        if (state.view !== 'notebook' || !state.currentNb) return;
+        Object.keys(sheetBySlot).forEach((key) => {
+          if (sheetBySlot[key].idx >= 0) renderPaper(key);
+        });
+        renderPageList();
+        drawZoombox();
+      }, 30);
+    });
+  }
+
   /* Paper picker row. For kind 'template' the tiles are the built-in
      templates plus the owner's saved custom papers (value
-    'custom:<id>', onPick also receives the spec) and a
-    "＋ New custom paper" tile that opens the editor stacked on top;
-     saving there selects the new paper in this row. Custom tiles get
-     a  to edit/delete that template (pages already using it keep
-     their embedded snapshot either way). */
+    'custom:<id>') and imported image papers (value 'image:<id>') —
+    onPick also receives the spec — plus "＋ New custom paper" and
+    "＋ Import image" tiles. Saved tiles get a ✎ to edit/delete that
+     template (pages already using it keep their snapshot either way). */
   function paperChoiceRow(kind, selected, onPick) {
     const wrap = el('div', 'paper-preview-row paper-preview-' + kind);
-    const tile = (value, name, paper, customSpec) => {
+    const tile = (value, name, paper, spec) => {
       const btn = el('button', 'paper-choice' + (value === selected ? ' selected' : ''));
       btn.type = 'button';
       const cv = document.createElement('canvas'); cv.width = 296; cv.height = 416;
-      window.Paper.drawPreview(cv.getContext('2d'), cv.width, cv.height, paper);
+      const paintTile = () =>
+        window.Paper.drawPreview(cv.getContext('2d'), cv.width, cv.height, paper);
+      paintTile();
+      if (paper.template === 'image' && paper.image) {
+        // Bitmap may still be loading: repaint the tile when it lands.
+        window.Paper.ensureImage(paper.image).then((ok) => { if (ok) paintTile(); });
+      }
       btn.append(cv, el('span', null, name));
       btn.onclick = () => {
         wrap.querySelectorAll('.paper-choice').forEach((x) => x.classList.toggle('selected', x === btn));
-        onPick(value, customSpec || null);
+        onPick(value, spec || null);
       };
-      if (customSpec) {
+      if (spec) {
+        const isImage = value.indexOf('image:') === 0;
         const edit = el('span', 'paper-choice-edit'); edit.innerHTML = window.MNIcon('edit');
         edit.title = 'Edit or delete “' + name + '”';
         edit.onclick = (e) => {
           e.stopPropagation();
-          customPaperEditorModal(customSpec, async (saved) => {
-            await loadCustomPapers();
+          const editor = isImage ? imagePaperEditorModal : customPaperEditorModal;
+          editor(spec, async (saved) => {
+            if (isImage) await loadImagePapers(); else await loadCustomPapers();
+            const prefix = isImage ? 'image:' : 'custom:';
             const fresh = paperChoiceRow(kind,
-              saved ? 'custom:' + saved.id : selected, onPick);
+              saved ? prefix + saved.id : selected, onPick);
             wrap.replaceWith(fresh);
-            if (saved) onPick('custom:' + saved.id, saved);
+            if (saved) onPick(prefix + saved.id, saved);
           });
         };
         btn.appendChild(edit);
@@ -691,6 +729,9 @@
     state.customPapers.forEach((spec) =>
       tile('custom:' + spec.id, spec.name,
         { template: 'custom', pattern: null, custom: spec }, spec));
+    state.imagePapers.forEach((spec) =>
+      tile('image:' + spec.id, spec.name,
+        { template: 'image', pattern: null, image: spec }, spec));
     const add = el('button', 'paper-choice paper-choice-new');
     add.type = 'button';
     add.append(el('span', 'paper-choice-plus', '＋'), el('span', null, 'New custom paper'));
@@ -703,6 +744,17 @@
       });
     };
     wrap.appendChild(add);
+    const imp = el('button', 'paper-choice paper-choice-new');
+    imp.type = 'button';
+    imp.append(el('span', 'paper-choice-plus', '＋'), el('span', null, 'Import image'));
+    imp.title = 'Use a picture as notebook paper — saved as a reusable template';
+    imp.onclick = async () => {
+      const saved = await importImagePaperFlow();
+      if (!saved) return;
+      wrap.replaceWith(paperChoiceRow(kind, 'image:' + saved.id, onPick));
+      onPick('image:' + saved.id, saved);
+    };
+    wrap.appendChild(imp);
     return wrap;
   }
 
@@ -800,6 +852,180 @@
     name.select();
   }
 
+
+  /* ---- imported image paper (Issue 9) ---- */
+  /* Decode a picked image, cap it at 1800px on the long side
+     (presentation renders pages at 2x = 1588px wide, so this keeps
+     full quality on screen and in export without storing a 12MP
+     photo per template), sample the edge colour for the leftover
+     paper background, and save it as a reusable template. The
+     original aspect ratio is preserved exactly: the stored
+     width/height are the capped bitmap's, and placement only ever
+     stores x/y/w (height derived). Returns the saved spec or null. */
+  async function importImagePaperFlow() {
+    if (!window.macNotes || !window.macNotes.dialog) {
+      toast('Importing images needs the desktop app'); return null;
+    }
+    const res = await window.macNotes.dialog.openImage();
+    if (!res || res.canceled) return null;
+    if (res.error) { toast('Couldn’t import image: ' + res.error); return null; }
+    try {
+      const srcUrl = 'data:' + mimeFromName(res.name) + ';base64,' + res.dataBase64;
+      const img = await loadImageSrc(srcUrl);
+      const iw = img.naturalWidth, ih = img.naturalHeight;
+      if (!iw || !ih) throw new Error('That image could not be read');
+      const scale = Math.min(1, 1800 / Math.max(iw, ih));
+      const w = Math.max(1, Math.round(iw * scale));
+      const h = Math.max(1, Math.round(ih * scale));
+      const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+      const ctx = cv.getContext('2d');
+      ctx.drawImage(img, 0, 0, w, h);
+      // Edge colour (corners averaged) becomes the paper background,
+      // so the leftover around a fitted image blends with the image.
+      // Any real transparency keeps PNG; opaque photos save as JPEG.
+      let bg = '#fffdfb', hasAlpha = false;
+      try {
+        const px = ctx.getImageData(0, 0, w, h).data;
+        const at = (x, y) => { const i = (y * w + x) * 4; return [px[i], px[i + 1], px[i + 2], px[i + 3]]; };
+        const corners = [at(0, 0), at(w - 1, 0), at(0, h - 1), at(w - 1, h - 1)]
+          .filter((c) => c[3] > 200);
+        if (corners.length) {
+          const avg = [0, 1, 2].map((k) =>
+            Math.round(corners.reduce((a, c) => a + c[k], 0) / corners.length));
+          bg = '#' + avg.map((v) => v.toString(16).padStart(2, '0')).join('');
+        }
+        for (let i = 3; i < px.length; i += 4 * 7) {
+          if (px[i] < 250) { hasAlpha = true; break; }
+        }
+      } catch (e) { /* sampling is best-effort */ }
+      const dataUrl = hasAlpha ? cv.toDataURL('image/png')
+        : cv.toDataURL('image/jpeg', 0.9);
+      const name = String(res.name || 'Image paper').replace(/\.[^.]+$/, '').slice(0, 60) || 'Image paper';
+      const fit = window.Paper.fitRect(w, h, PAGE_W, PAGE_H);
+      const saved = await Store.importImagePaper({
+        name, dataUrl, width: w, height: h, bg,
+        x: fit.x, y: fit.y, w: fit.w,
+      });
+      await loadImagePapers();
+      // Bytes are already here: register so previews paint instantly.
+      window.Paper.registerImageData(saved.id, dataUrl);
+      toast('Image paper saved — drag to position it, scale keeps its shape');
+      return saved;
+    } catch (e) {
+      toast('Couldn’t import image: ' + (e.message || e));
+      return null;
+    }
+  }
+
+  /* Placement editor for an image-paper spec (mutates spec in
+     place): drag the preview to move the image on the page, slider
+     scales it around its centre. Ratio is locked by construction —
+     only x/y/w change, height is always derived. */
+  function imagePlacementEditor(spec) {
+    const wrap = el('div', 'image-paper-editor');
+    const cv = document.createElement('canvas');
+    cv.width = 296; cv.height = 416; cv.className = 'image-paper-preview';
+    cv.title = 'Drag to position the image on the page';
+    const redraw = () => window.Paper.drawPreview(
+      cv.getContext('2d'), cv.width, cv.height,
+      { template: 'image', pattern: null, image: spec });
+    redraw();
+    window.Paper.ensureImage(spec).then((ok) => { if (ok) redraw(); });
+    const clampPos = () => {
+      const r = window.Paper.imageRect(spec);
+      spec.x = Math.max(-(r.w - 40), Math.min(PAGE_W - 40, spec.x));
+      spec.y = Math.max(-(r.h - 40), Math.min(PAGE_H - 40, spec.y));
+    };
+    cv.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      cv.setPointerCapture(e.pointerId);
+      const rect = cv.getBoundingClientRect();
+      const startX = e.clientX, startY = e.clientY, ox = spec.x, oy = spec.y;
+      const move = (ev) => {
+        spec.x = ox + (ev.clientX - startX) / rect.width * PAGE_W;
+        spec.y = oy + (ev.clientY - startY) / rect.height * PAGE_H;
+        clampPos(); redraw();
+      };
+      const up = () => {
+        cv.removeEventListener('pointermove', move);
+        cv.removeEventListener('pointerup', up);
+        cv.removeEventListener('pointercancel', up);
+      };
+      cv.addEventListener('pointermove', move);
+      cv.addEventListener('pointerup', up);
+      cv.addEventListener('pointercancel', up);
+    });
+    const fit = window.Paper.fitRect(spec.width, spec.height, PAGE_W, PAGE_H);
+    const scaleRow = el('div', 'row-gap');
+    const slider = el('input'); slider.type = 'range';
+    slider.min = '10'; slider.max = '300'; slider.step = '1';
+    slider.value = String(Math.round(spec.w / fit.w * 100));
+    slider.setAttribute('aria-label', 'Image size (aspect ratio locked)');
+    const scaleLabel = el('span', 'muted small', slider.value + '%');
+    slider.oninput = () => {
+      const r = window.Paper.imageRect(spec);
+      const cx = spec.x + r.w / 2, cy = spec.y + r.h / 2;
+      spec.w = Math.max(40, Math.min(PAGE_W * 3, fit.w * Number(slider.value) / 100));
+      const nr = window.Paper.imageRect(spec);
+      spec.x = cx - nr.w / 2; spec.y = cy - nr.h / 2;
+      clampPos();
+      scaleLabel.textContent = slider.value + '%';
+      redraw();
+    };
+    const fitBtn = el('button', 'pill-btn', 'Fit to page');
+    fitBtn.type = 'button';
+    fitBtn.onclick = () => {
+      spec.x = fit.x; spec.y = fit.y; spec.w = fit.w;
+      slider.value = '100'; scaleLabel.textContent = '100%';
+      redraw();
+    };
+    scaleRow.append(el('span', 'muted small', 'Size'), slider, scaleLabel, fitBtn);
+    const bgRow = el('div', 'row-gap');
+    const bgInput = el('input', 'swatch-input'); bgInput.type = 'color';
+    bgInput.value = spec.bg; bgInput.title = 'Paper background colour';
+    const bgHex = el('span', 'muted small', spec.bg);
+    bgInput.oninput = () => { spec.bg = bgInput.value; bgHex.textContent = bgInput.value; redraw(); };
+    bgRow.append(el('span', 'muted small', 'Paper background'), bgInput, bgHex);
+    wrap.append(cv, scaleRow, bgRow,
+      el('div', 'muted small',
+        'Drag the image to position it. Scaling always keeps the original shape — ' +
+        'the area around it stays paper, the image is never stretched.'));
+    return wrap;
+  }
+
+  /* Edit/delete a saved image template (name, background, default
+     placement). Pages already using it keep their snapshot. */
+  function imagePaperEditorModal(existing, onDone) {
+    const spec = { ...window.Paper.normalizeImage(existing) };
+    const modal = openModal('Edit image paper',
+      'This template appears in every paper picker. Pages already using it ' +
+      'keep their own position and size if you edit or delete it.',
+      false, { stack: true });
+    const name = el('input'); name.type = 'text'; name.value = spec.name;
+    name.maxLength = 60; name.placeholder = 'Paper name…';
+    modal.body.appendChild(field('Name', name));
+    modal.body.appendChild(imagePlacementEditor(spec));
+    const del = el('button', 'pill-btn danger', 'Delete template');
+    del.onclick = async () => {
+      if (!window.confirm('Delete the image paper “' + spec.name +
+       '”? Pages already using it keep their paper.')) return;
+      try {
+        await Store.deleteImagePaper(existing.id);
+        closeModal(); toast('Image paper deleted');
+        if (onDone) onDone(null);
+      } catch (e) { toast(e.message); }
+    };
+    modal.actions.appendChild(del);
+    modalButtons(modal, 'Save paper', async () => {
+      spec.name = name.value.trim() || 'Image paper';
+      const saved = await Store.updateImagePaper(spec);
+      closeModal();
+      toast('Image paper saved');
+      if (onDone) onDone(saved);
+    });
+    name.focus();
+  }
+
   function notebookModal(bc, existing) {
     const palette = paletteOf(bc);
     const modal = openModal(existing ? 'Edit notebook' : 'New notebook',
@@ -846,11 +1072,17 @@
     renderColors();
 
     let customSpec = (existing && existing.paper && existing.paper.custom) || null;
+    let imageSpec = (existing && existing.paper && existing.paper.image) || null;
     let template = customSpec ? 'custom:' + (customSpec.id || '')
+      : imageSpec ? 'image:' + (imageSpec.id || '')
       : (existing && existing.paper && existing.paper.template) || 'grid';
     let pattern = (existing && existing.paper && existing.paper.pattern) || null;
     modal.body.appendChild(field('Paper type', paperChoiceRow('template', template,
-      (id, spec) => { template = id; customSpec = spec; })));
+      (id, spec) => {
+        template = id;
+        customSpec = id.indexOf('custom:') === 0 ? spec : null;
+        imageSpec = id.indexOf('image:') === 0 ? spec : null;
+      })));
     modal.body.appendChild(field('Page pattern (subtle, keeps handwriting clear)', paperChoiceRow('pattern', pattern, (id) => { pattern = id; })));
 
     modalButtons(modal, existing ? 'Save' : 'Create notebook', async () => {
@@ -858,7 +1090,9 @@
       const cover = { style: coverStyle, color: coverColor };
       const paper = customSpec
         ? { template: 'custom', pattern, custom: customSpec }
-        : { template, pattern };
+        : imageSpec
+          ? { template: 'image', pattern, image: imageSpec }
+          : { template, pattern };
       if (existing) {
         if (title !== existing.title) await Store.renameNotebook(bc.id, existing.id, title);
         let warned = false;
@@ -3397,6 +3631,10 @@
       return { template: 'custom', pattern: base.pattern,
         custom: page.paperCustom || base.custom };
     }
+    if (page && page.template === 'image') {
+      return { template: 'image', pattern: base.pattern,
+        image: page.paperImage || base.image };
+    }
     if (page && page.template) return { template: page.template, pattern: base.pattern };
     return base;
   }
@@ -3404,9 +3642,9 @@
      included so the page keeps its paper on its own). */
   function newPageOpts() {
     const paper = notebookPaper();
-    return paper.template === 'custom'
-      ? { template: 'custom', custom: paper.custom }
-      : { template: paper.template };
+    if (paper.template === 'custom') return { template: 'custom', custom: paper.custom };
+    if (paper.template === 'image') return { template: 'image', image: paper.image };
+    return { template: paper.template };
   }
   function markDirty(pageIdx) {
     if (!state.currentNb) return;
@@ -4893,7 +5131,12 @@
     if (page.kind === 'pdf') {
       ctx.fillStyle = '#FFF4E8'; ctx.fillRect(0, 0, PAGE_W, thumbH);
     } else {
-      window.Paper.draw(ctx, PAGE_W, thumbH, pagePaper(page));
+      const pp = pagePaper(page);
+      window.Paper.draw(ctx, PAGE_W, thumbH, pp);
+      if (pp.template === 'image' && pp.image && !window.Paper.isImageReady(pp.image)) {
+        window.Paper.ensureImage(pp.image)
+          .then((ok) => { if (ok) paintPageThumb(cv, page, big, fontsReady); });
+      }
     }
     renderStrokesTo(ctx, page.strokes || [], 1);
     const repaint = () => paintPageThumb(cv, page, big, fontsReady);
@@ -5031,25 +5274,79 @@
     const close = el('button', 'pill-btn solid', 'Close'); close.onclick = closeModal;
     modal.actions.appendChild(close);
   }
+  /* Paper picker for the open notebook: pick a template (built-in,
+     custom, or imported image), position/scale image paper, then
+     choose the scope — this page only, the whole notebook (every
+     page + new pages), or new pages only (notebook default). */
   function pageTemplateModal() {
     const page = currentPage(); if (!page) return;
-    const modal = openModal('This page’s paper', 'Only this page changes — other pages stay the same.');
-    let pickedSpec = page.template === 'custom'
+    const modal = openModal('Notebook paper',
+      'Pick a paper, then choose where it applies. Image paper keeps its ' +
+      'original shape — drag to position it, scale never stretches it.');
+    let customSpec = page.template === 'custom'
       ? (page.paperCustom || notebookPaper().custom) : null;
-    let picked = pickedSpec ? 'custom:' + (pickedSpec.id || '')
+    let imageSpec = page.template === 'image'
+      ? { ...(page.paperImage || notebookPaper().image) } : null;
+    let picked = customSpec ? 'custom:' + (customSpec.id || '')
+      : imageSpec && imageSpec.id ? 'image:' + imageSpec.id
       : page.template || notebookPaper().template;
+    if (picked === 'image') { imageSpec = null; picked = 'grid'; }
+    let scope = 'page';
+    const placementHost = el('div');
+    const renderPlacement = () => {
+      placementHost.innerHTML = '';
+      if (imageSpec) {
+        placementHost.appendChild(field('Image position & size',
+          imagePlacementEditor(imageSpec)));
+      }
+    };
     modal.body.appendChild(field('Paper type', paperChoiceRow('template', picked,
-      (id, spec) => { picked = id; pickedSpec = spec; })));
+      (id, spec) => {
+        picked = id;
+        customSpec = id.indexOf('custom:') === 0 ? spec : null;
+        // Work on a copy: dragging here must not move the saved
+        // template's default placement.
+        imageSpec = id.indexOf('image:') === 0 && spec ? { ...spec } : null;
+        renderPlacement();
+      })));
+    renderPlacement();
+    modal.body.appendChild(placementHost);
+    const scopeRow = el('div', 'paper-scope-row');
+    [['page', 'This page only'],
+     ['whole', 'Whole notebook'],
+     ['new', 'New pages only']].forEach(([value, label]) => {
+      const lab = el('label', 'paper-scope');
+      const radio = el('input'); radio.type = 'radio';
+      radio.name = 'paper-scope'; radio.value = value;
+      radio.checked = value === scope;
+      radio.onchange = () => { scope = value; };
+      lab.append(radio, el('span', null, label));
+      scopeRow.appendChild(lab);
+    });
+    modal.body.appendChild(field('Apply to', scopeRow));
+    modal.body.appendChild(el('div', 'muted small',
+      'Whole notebook changes every page and becomes the default for new ' +
+      'pages. New pages only leaves existing pages as they are.'));
     modalButtons(modal, 'Apply', async () => {
-      const template = pickedSpec ? 'custom' : picked;
+      const template = customSpec ? 'custom' : imageSpec ? 'image' : picked;
+      const paper = {
+        template,
+        pattern: notebookPaper().pattern,
+        custom: customSpec || null,
+        image: imageSpec || null,
+      };
+      await saveCurrentPage();
+      let result;
       try {
-        await Store.setPageTemplate(state.currentBc, state.currentNb.meta.id,
-          page.id, template, pickedSpec);
+        result = await Store.applyPaperScope(state.currentBc,
+          state.currentNb.meta.id, paper, scope, page.id);
       } catch (e) { toast(e.message); return; }
-      page.template = template;
-      page.paperCustom = pickedSpec;
-      closeModal(); renderPaper(); renderPageList(); markDirty();
-      toast('Page paper updated');
+      closeModal();
+      await reloadNotebookKeepPage(page.id);
+      toast(scope === 'page' ? 'Page paper updated'
+        : scope === 'whole'
+          ? 'Paper applied to the whole notebook (' + result.changed + ' pages)'
+          : 'New pages will use this paper');
     });
   }
   async function versionsModal() {
@@ -7099,7 +7396,11 @@
       bctx.drawImage(pdfTmp, 0, 0, PAGE_W, pageH);
       drewPdf = true;
     }
-    if (!drewPdf) window.Paper.draw(bctx, PAGE_W, pageH, pagePaper(page));
+    if (!drewPdf) {
+      const pp = pagePaper(page);
+      if (pp.template === 'image' && pp.image) await window.Paper.ensureImage(pp.image);
+      window.Paper.draw(bctx, PAGE_W, pageH, pp);
+    }
     bctx.save();
     if (legacyScaleY !== 1) bctx.scale(1, legacyScaleY);
     renderStrokesTo(bctx, page.strokes || [], 1);
@@ -8629,19 +8930,22 @@
 
     const paperRow = el('div', 'settings-row');
     const paperText = el('div', 'grow');
-    paperText.appendChild(el('b', null, 'Custom paper templates'));
+    paperText.appendChild(el('b', null, 'Custom & image paper templates'));
+    const savedNames = [...state.customPapers, ...state.imagePapers]
+      .map((x) => x.name);
     paperText.appendChild(el('div', 'muted small',
-      state.customPapers.length
-        ? state.customPapers.length + ' saved (' +
-          state.customPapers.map((x) => x.name).join(', ') +
+      savedNames.length
+        ? savedNames.length + ' saved (' + savedNames.join(', ') +
          ') — they appear in every paper picker.'
-        : 'Design your own paper (background, ruling, spacing, margins); ' +
-         'it appears in every paper picker.'));
+        : 'Design your own paper or import a picture as paper; ' +
+         'templates appear in every paper picker.'));
     const paperBtn = el('button', 'pill-btn', '＋ New custom paper');
     paperBtn.onclick = () => customPaperEditorModal(null, async () => {
       await loadCustomPapers();
     });
-    paperRow.append(paperText, paperBtn);
+    const importBtn = el('button', 'pill-btn', '＋ Import image');
+    importBtn.onclick = async () => { await importImagePaperFlow(); };
+    paperRow.append(paperText, paperBtn, importBtn);
     modal.body.appendChild(paperRow);
 
     const intervalRow = el('div', 'settings-row');
@@ -9106,7 +9410,9 @@
     wireKeyboard();
     setTool('pen');
     await loadSettings();
+    wirePaperImages();
     await loadCustomPapers();
+    await loadImagePapers();
     await loadDrive();
     await loadUpdater();
     await refreshLibrary();
@@ -9142,6 +9448,8 @@
     _exportPagePngCanvas: exportPagePngCanvas,
     _exportImageScale: exportImageScale,
     _buildExportPrintRoot: buildExportPrintRoot,
+    _pagePaper: pagePaper,
+    _paperChoiceRow: paperChoiceRow,
   };
   document.addEventListener('DOMContentLoaded', () => {
     init().catch((e) => { setStatus('Startup error: ' + e.message); toast(e.message); });

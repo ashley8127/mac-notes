@@ -3,7 +3,15 @@
    paper = {template:'grid'|'line'|'dot'|'blank'|..., pattern:<id>|null},
    or a custom paper the owner designed:
    {template:'custom', pattern, custom:{name, bg, style:'line'|'grid'|
-   'dot'|'blank', spacing, lineColor, marginLeft/Right/Top/Bottom}}.
+   'dot'|'blank', spacing, lineColor, marginLeft/Right/Top/Bottom}},
+   or an imported image paper:
+   {template:'image', pattern, image:{id, name, width, height, bg,
+   x, y, w}} — the image bytes live in userData/paper-templates/
+   (main/storage.js); only the placement snapshot travels with the
+   notebook/page. Placement stores x/y/w ONLY: height is always
+   derived as w * height/width, so the original aspect ratio can
+   never be squeezed or distorted. Default placement is fit-to-page
+   (whole image visible, centred, leftover = bg paper colour).
    Motifs are drawn with canvas paths, very subtle (low alpha pink/gray),
    spaced far apart so handwriting stays readable. The same draw() is used
    for the on-screen page, modal previews, thumbnails and PNG/PDF export
@@ -58,14 +66,156 @@
     };
   }
 
+
+  /* ---- imported image paper ---- */
+  var PAGE_W = 794, PAGE_H = 1123;
+  function clampFloat(v, lo, hi, fallback) {
+    var n = Number(v);
+    if (!isFinite(n)) return fallback;
+    return Math.max(lo, Math.min(hi, Math.round(n * 10) / 10));
+  }
+  /* Fit an iw x ih image inside a pageW x pageH page, ratio locked,
+     centred. This is the default placement for a fresh import. */
+  function fitRect(iw, ih, pageW, pageH) {
+    iw = Number(iw); ih = Number(ih);
+    pageW = Number(pageW) || PAGE_W; pageH = Number(pageH) || PAGE_H;
+    if (!(iw > 0) || !(ih > 0)) return { x: 0, y: 0, w: pageW, h: pageH };
+    var scale = Math.min(pageW / iw, pageH / ih);
+    var w = iw * scale, h = ih * scale;
+    return { x: (pageW - w) / 2, y: (pageH - h) / 2, w: w, h: h };
+  }
+  /* Sanitise an image-paper spec (mirrors main/storage.js
+     validateImagePaper, never throws). Returns null for junk. */
+  function normalizeImage(spec) {
+    if (!spec || typeof spec !== 'object') return null;
+    var width = Math.round(Number(spec.width));
+    var height = Math.round(Number(spec.height));
+    if (!(width > 0) || !(height > 0) || width > 20000 || height > 20000) return null;
+    if (typeof spec.id !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(spec.id)) return null;
+    var fit = fitRect(width, height, PAGE_W, PAGE_H);
+    return {
+      id: spec.id,
+      name: typeof spec.name === 'string' && spec.name.trim() ? spec.name.trim().slice(0, 60) : 'Image paper',
+      width: width, height: height,
+      bg: typeof spec.bg === 'string' && /^#[0-9a-fA-F]{6}$/.test(spec.bg) ? spec.bg : '#fffdfb',
+      x: clampFloat(spec.x, -PAGE_W * 3, PAGE_W * 2, fit.x),
+      y: clampFloat(spec.y, -PAGE_H * 3, PAGE_H * 2, fit.y),
+      w: clampFloat(spec.w, 40, PAGE_W * 3, fit.w),
+    };
+  }
+  /* On-page rect for a spec. h is DERIVED from w and the original
+     ratio — there is no stored h anywhere, so distortion is
+     impossible by construction. */
+  function imageRect(spec) {
+    var c = normalizeImage(spec);
+    if (!c) return null;
+    return { x: c.x, y: c.y, w: c.w, h: c.w * c.height / c.width };
+  }
+
+  /* Decoded-image cache, keyed by template id. draw() is synchronous
+     (screen, thumbnails, export compositing all share it), so a miss
+     paints the bg colour, kicks off the load through the loader the
+     app registers (Store.getImagePaperData), and notifies listeners
+     when the bitmap lands so they can repaint. ensureImage() is the
+     awaitable form export uses before compositing. */
+  var imageCache = {}; // id -> {img, ready, failed, promise}
+  var imageLoader = null;
+  var imageReadyListeners = [];
+  function setImageLoader(fn) { imageLoader = typeof fn === 'function' ? fn : null; }
+  function onImageReady(cb) { if (typeof cb === 'function') imageReadyListeners.push(cb); }
+  function notifyImageReady(id) {
+    imageReadyListeners.slice().forEach(function (cb) { try { cb(id); } catch (e) { /* listener */ } });
+  }
+  function startImageLoad(id, dataUrl) {
+    var entry = imageCache[id];
+    if (entry && (entry.ready || entry.promise)) return entry.promise;
+    entry = imageCache[id] = { img: null, ready: false, failed: false, promise: null };
+    entry.promise = new Promise(function (resolve) {
+      var finish = function (ok) {
+        entry.failed = !ok;
+        entry.failedAt = ok ? 0 : Date.now();
+        if (ok) { entry.ready = true; notifyImageReady(id); }
+        resolve(ok);
+      };
+      var load = function (src) {
+        if (!src || typeof Image === 'undefined') { finish(false); return; }
+        var img = new Image();
+        img.onload = function () { entry.img = img; finish(true); };
+        img.onerror = function () { finish(false); };
+        img.src = src;
+      };
+      if (dataUrl) load(dataUrl);
+      else if (imageLoader) {
+        Promise.resolve().then(function () { return imageLoader(id); })
+          .then(load, function () { finish(false); });
+      } else finish(false);
+    });
+    return entry.promise;
+  }
+  /* Register already-known bytes (fresh import) so previews paint
+     instantly without an IPC round-trip. */
+  function registerImageData(id, dataUrl) {
+    if (!id || !dataUrl) return Promise.resolve(false);
+    var entry = imageCache[id];
+    if (entry && entry.ready) return Promise.resolve(true);
+    if (entry) delete imageCache[id];
+    return startImageLoad(id, dataUrl);
+  }
+  function ensureImage(spec) {
+    var c = normalizeImage(spec);
+    if (!c) return Promise.resolve(false);
+    var entry = imageCache[c.id];
+    if (entry && entry.ready) return Promise.resolve(true);
+    // Retry a failed load at most every 5s (draw() calls this on
+    // every repaint; a missing file must not spam IPC).
+    if (entry && entry.failed && Date.now() - (entry.failedAt || 0) > 5000) {
+      delete imageCache[c.id];
+    } else if (entry && entry.failed) {
+      return Promise.resolve(false);
+    }
+    return startImageLoad(c.id, spec && spec.dataUrl);
+  }
+  function isImageReady(spec) {
+    var c = normalizeImage(spec);
+    return !!(c && imageCache[c.id] && imageCache[c.id].ready);
+  }
+  function cachedImage(spec) {
+    var c = normalizeImage(spec);
+    var entry = c && imageCache[c.id];
+    return entry && entry.ready ? entry.img : null;
+  }
+  /* Paint image paper over a w x h page: bg first (the leftover
+     around a fitted image is paper, never stretched image), then
+     the image at its placement rect, ratio locked. */
+  function drawImagePaper(ctx, w, h, spec) {
+    var c = normalizeImage(spec);
+    if (!c) { ctx.fillStyle = '#fffdfb'; ctx.fillRect(0, 0, w, h); return; }
+    ctx.fillStyle = c.bg;
+    ctx.fillRect(0, 0, w, h);
+    var img = cachedImage(c);
+    if (img) {
+      var r = imageRect(c);
+      // Specs are in A4 page px; scale if the caller paints a
+      // different-sized page (thumbnails scale the ctx instead, so
+      // this is normally 1).
+      // One uniform scale for both axes: ratio locked even if a
+      // caller ever paints a non-A4 box.
+      var s = w / PAGE_W;
+      ctx.drawImage(img, r.x * s, r.y * s, r.w * s, r.h * s);
+    } else {
+      ensureImage(spec);
+    }
+  }
+
   function normalize(paper) {
     paper = paper || {};
     var custom = paper.template === 'custom' ? normalizeCustom(paper.custom) : null;
-    var t = custom ? 'custom'
+    var image = paper.template === 'image' ? normalizeImage(paper.image) : null;
+    var t = custom ? 'custom' : image ? 'image'
       : TEMPLATES.some(function (x) { return x.id === paper.template; }) ? paper.template : 'grid';
     var p = paper.pattern || null;
     if (!PATTERNS.some(function (x) { return x.id === p; })) p = null;
-    return { template: t, pattern: p, custom: custom };
+    return { template: t, pattern: p, custom: custom, image: image };
   }
 
   /* Paint a custom paper over the whole w x h page. Lines/dots live
@@ -177,6 +327,8 @@
     ctx.save();
     if (p.template === 'custom') {
       drawCustom(ctx, w, h, p.custom, 1);
+    } else if (p.template === 'image') {
+      drawImagePaper(ctx, w, h, p.image);
     } else {
       ctx.fillStyle = '#fffdfb';
       ctx.fillRect(0, 0, w, h);
@@ -283,6 +435,13 @@
     var p = normalize(paper);
     var u = w / 100; // 1 unit = 1% of tile width
     ctx.save();
+    if (p.template === 'image') {
+      // Exact placement, scaled from A4 page px (ratio locked).
+      ctx.scale(w / PAGE_W, h / PAGE_H);
+      drawImagePaper(ctx, PAGE_W, PAGE_H, p.image);
+      ctx.restore();
+      return;
+    }
     if (p.template === 'custom') {
       // Exact geometry, scaled from A4 page px; thicker lines so the
       // ruling survives at tile size.
@@ -405,5 +564,13 @@
     ctx.restore();
   }
 
-  window.Paper = { TEMPLATES: TEMPLATES, PATTERNS: PATTERNS, CUSTOM_STYLES: CUSTOM_STYLES, normalize: normalize, normalizeCustom: normalizeCustom, draw: draw, drawPreview: drawPreview, drawCustom: drawCustom };
+  var Paper = { TEMPLATES: TEMPLATES, PATTERNS: PATTERNS, CUSTOM_STYLES: CUSTOM_STYLES,
+    PAGE_W: PAGE_W, PAGE_H: PAGE_H,
+    normalize: normalize, normalizeCustom: normalizeCustom, normalizeImage: normalizeImage,
+    fitRect: fitRect, imageRect: imageRect,
+    draw: draw, drawPreview: drawPreview, drawCustom: drawCustom, drawImagePaper: drawImagePaper,
+    setImageLoader: setImageLoader, onImageReady: onImageReady,
+    registerImageData: registerImageData, ensureImage: ensureImage, isImageReady: isImageReady };
+  if (typeof window !== 'undefined') window.Paper = Paper;
+  if (typeof module !== 'undefined' && module.exports) module.exports = Paper;
 })();

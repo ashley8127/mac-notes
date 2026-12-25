@@ -36,6 +36,18 @@ function buildPackage(baseDir, bcId, nbId, cards) {
       }
     }
   }
+  // Image paper templates referenced by the notebook default or any
+  // page travel with the share file (bytes once, keyed by template
+  // id); without them the imported pages would lose their paper.
+  const paperTemplates = {};
+  const collectPaper = (spec) => {
+    if (spec && typeof spec.id === 'string' && !(spec.id in paperTemplates)) {
+      try { paperTemplates[spec.id] = Store.getImagePaperData(baseDir, spec.id); }
+      catch { /* missing template file: share without it */ }
+    }
+  };
+  collectPaper(meta.paper && meta.paper.image);
+  for (const page of pages) collectPaper(page.paperImage);
   const pkg = {
     format: FORMAT,
     version: FORMAT_VERSION,
@@ -49,6 +61,7 @@ function buildPackage(baseDir, bcId, nbId, cards) {
       pages,
     },
     assets,
+    paperTemplates,
   };
   if (meta.kind === 'book') {
     pkg.bookPdfBase64 = Store.getBookPdf(baseDir, bcId, nbId).dataBase64;
@@ -111,6 +124,21 @@ function parsePackage(text) {
 function importPackage(baseDir, bcId, text) {
   const pkg = parsePackage(text);
   const src = pkg.notebook;
+  // Register shared image paper templates first (original ids kept,
+  // so notebook/page snapshots resolve). Specs come from the
+  // notebook/page snapshots themselves; bytes from paperTemplates.
+  const templateSpecs = {};
+  const noteSpec = (spec) => {
+    if (spec && typeof spec.id === 'string') templateSpecs[spec.id] = spec;
+  };
+  noteSpec(src.paper && src.paper.image);
+  for (const page of src.pages) if (page) noteSpec(page.paperImage);
+  for (const [id, dataUrl] of Object.entries(pkg.paperTemplates || {})) {
+    const spec = templateSpecs[id];
+    if (!spec || typeof dataUrl !== 'string') continue;
+    try { Store.importImagePaper(baseDir, { ...spec, dataUrl }); }
+    catch { /* damaged template entry: pages fall back to plain paper */ }
+  }
   let meta;
   if (src.kind === 'book' && typeof pkg.bookPdfBase64 === 'string' && pkg.bookPdfBase64) {
     meta = Store.importPdfBook(baseDir, bcId, src.title, pkg.bookPdfBase64);

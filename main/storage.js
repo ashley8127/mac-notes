@@ -42,7 +42,7 @@ function touchMeta(metaFile, meta) {
   return meta;
 }
 
-const PAGE_TEMPLATES = ['blank', 'grid', 'line', 'dot', 'cornell', 'timetable', 'todo', 'weekly', 'custom'];
+const PAGE_TEMPLATES = ['blank', 'grid', 'line', 'dot', 'cornell', 'timetable', 'todo', 'weekly', 'custom', 'image'];
 
 function validatePageTemplate(template) {
   if (!PAGE_TEMPLATES.includes(template)) {
@@ -142,6 +142,177 @@ function deleteCustomPaper(baseDir, id) {
   return { ok: true };
 }
 
+/* ---- Imported image paper templates ----
+   An image paper spec is {id, name, width, height, bg, x, y, w}:
+   width/height are the image's original pixels, bg is the paper
+   colour left over around the fitted image, and x/y/w is the
+   placement on the A4 page (794x1123). Height on the page is
+   ALWAYS derived as w * height/width — no stored h anywhere — so
+   the original aspect ratio can never be squeezed. Default
+   placement fits the whole image inside the page, centred.
+   The image bytes live once in paper-templates/<id>.<ext> under
+   userData (never in the repo, never duplicated per page); the
+   library index is paper-templates/index.json. Notebook paper /
+   page.paperImage carry a placement snapshot referencing the id,
+   so editing or deleting the library template never moves paper
+   already applied. Deleting a template removes it from the picker;
+   its file is only removed when no notebook/page references it
+   any more, so applied pages keep their paper either way. */
+const IMAGE_PAPER_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/;
+const IMAGE_PAPER_MAX_DATA_URL = 16 * 1024 * 1024; // chars, ~12MB image
+const IMAGE_PAPER_MIMES = { png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif' };
+function clampFloat(v, lo, hi, fallback) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(lo, Math.min(hi, Math.round(n * 10) / 10));
+}
+function imagePaperFit(width, height) {
+  const scale = Math.min(PAGE_W / width, PAGE_H / height);
+  const w = width * scale, h = height * scale;
+  return { x: (PAGE_W - w) / 2, y: (PAGE_H - h) / 2, w };
+}
+function validateImagePaper(spec) {
+  if (!spec || typeof spec !== 'object' || Array.isArray(spec)) {
+    throw new Error('Invalid image paper (needs an object)');
+  }
+  if (typeof spec.id !== 'string' || !IMAGE_PAPER_ID_RE.test(spec.id)) {
+    throw new Error('Invalid image paper id: ' + spec.id);
+  }
+  const width = Math.round(Number(spec.width));
+  const height = Math.round(Number(spec.height));
+  if (!(width > 0) || !(height > 0) || width > 20000 || height > 20000) {
+    throw new Error('Invalid image paper size (needs original pixel width/height): ' +
+      spec.width + 'x' + spec.height);
+  }
+  if (spec.bg != null && (typeof spec.bg !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(spec.bg))) {
+    throw new Error('Invalid image paper background (needs a #rrggbb color): ' + spec.bg);
+  }
+  const fit = imagePaperFit(width, height);
+  return {
+    id: spec.id,
+    name: (typeof spec.name === 'string' && spec.name.trim() ? spec.name.trim() : 'Image paper').slice(0, 60),
+    width, height,
+    bg: spec.bg || '#fffdfb',
+    x: clampFloat(spec.x, -PAGE_W * 3, PAGE_W * 2, fit.x),
+    y: clampFloat(spec.y, -PAGE_H * 3, PAGE_H * 2, fit.y),
+    w: clampFloat(spec.w, 40, PAGE_W * 3, fit.w),
+  };
+}
+function sanitizeImagePaper(spec) {
+  try { return spec ? validateImagePaper(spec) : null; } catch { return null; }
+}
+function imagePapersDir(baseDir) { return path.join(baseDir, 'paper-templates'); }
+function imagePapersIndex(baseDir) { return path.join(imagePapersDir(baseDir), 'index.json'); }
+function listImagePapers(baseDir) {
+  const data = readJson(imagePapersIndex(baseDir), null);
+  const list = data && Array.isArray(data.papers) ? data.papers : [];
+  return list.map(sanitizeImagePaper).filter(Boolean);
+}
+function writeImagePapersIndex(baseDir, papers) {
+  writeJsonAtomic(imagePapersIndex(baseDir), { papers });
+}
+function imagePaperFile(baseDir, id) {
+  if (typeof id !== 'string' || !IMAGE_PAPER_ID_RE.test(id)) return null;
+  const dir = imagePapersDir(baseDir);
+  if (!fs.existsSync(dir)) return null;
+  const hit = fs.readdirSync(dir).find((n) =>
+    n.startsWith(id + '.') && IMAGE_PAPER_MIMES[n.slice(id.length + 1)]);
+  return hit ? path.join(dir, hit) : null;
+}
+/* Import image bytes as a reusable template. input:
+   {name, dataUrl, width, height, bg?, x?, y?, w?, id?} — id is
+   only for share-file import, which preserves the original id so
+   page snapshots keep pointing at it; a fresh import gets a UUID.
+   Re-importing an existing id keeps the existing file/spec. */
+function importImagePaper(baseDir, input) {
+  input = input || {};
+  const m = /^data:image\/(png|jpeg|webp|gif);base64,([A-Za-z0-9+/=]+)$/
+    .exec(typeof input.dataUrl === 'string' ? input.dataUrl : '');
+  if (!m) throw new Error('Invalid image paper data (needs a PNG/JPEG/WebP/GIF image)');
+  if (input.dataUrl.length > IMAGE_PAPER_MAX_DATA_URL) {
+    throw new Error('That image is too large for a paper template');
+  }
+  const id = typeof input.id === 'string' && IMAGE_PAPER_ID_RE.test(input.id)
+    ? input.id : crypto.randomUUID();
+  const existing = listImagePapers(baseDir).find((x) => x.id === id);
+  if (existing && imagePaperFile(baseDir, id)) return existing;
+  const spec = validateImagePaper({ ...input, id });
+  const ext = m[1] === 'jpeg' ? 'jpg' : m[1];
+  fs.mkdirSync(imagePapersDir(baseDir), { recursive: true });
+  // Drop any stale file for this id (different ext) before writing.
+  const stale = imagePaperFile(baseDir, id);
+  if (stale) fs.rmSync(stale, { force: true });
+  fs.writeFileSync(path.join(imagePapersDir(baseDir), id + '.' + ext),
+    Buffer.from(m[2], 'base64'));
+  const papers = listImagePapers(baseDir).filter((x) => x.id !== id);
+  papers.push(spec);
+  writeImagePapersIndex(baseDir, papers);
+  return spec;
+}
+/* Edit a saved template's name/bg/default placement. Pages already
+   using it keep their own snapshot, exactly like custom papers. */
+function updateImagePaper(baseDir, spec) {
+  const clean = validateImagePaper(spec);
+  const papers = listImagePapers(baseDir);
+  const i = papers.findIndex((x) => x.id === clean.id);
+  if (i === -1) throw new Error('Image paper not found: ' + clean.id);
+  // Original pixels never change on edit.
+  clean.width = papers[i].width; clean.height = papers[i].height;
+  papers[i] = clean;
+  writeImagePapersIndex(baseDir, papers);
+  return clean;
+}
+/* True when any notebook default or page snapshot references id. */
+function imagePaperReferenced(baseDir, id) {
+  const root = path.join(baseDir, 'bookcases');
+  if (!fs.existsSync(root)) return false;
+  for (const bc of fs.readdirSync(root)) {
+    const nbRoot = path.join(root, bc, 'notebooks');
+    if (!fs.existsSync(nbRoot)) continue;
+    for (const nb of fs.readdirSync(nbRoot)) {
+      const meta = readJson(path.join(nbRoot, nb, 'meta.json'), null);
+      if (meta && meta.paper && meta.paper.image && meta.paper.image.id === id) return true;
+      const pagesDir = path.join(nbRoot, nb, 'pages');
+      if (!fs.existsSync(pagesDir)) continue;
+      // Current pages plus version-history snapshots, so restoring
+      // an old version never loses its paper either.
+      const stack = [pagesDir];
+      while (stack.length) {
+        const dir = stack.pop();
+        for (const name of fs.readdirSync(dir)) {
+          const full = path.join(dir, name);
+          if (fs.statSync(full).isDirectory()) { stack.push(full); continue; }
+          if (!name.endsWith('.json')) continue;
+          const page = readJson(full, null);
+          if (page && page.paperImage && page.paperImage.id === id) return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+function deleteImagePaper(baseDir, id) {
+  const papers = listImagePapers(baseDir);
+  const next = papers.filter((x) => x.id !== id);
+  if (next.length === papers.length) throw new Error('Image paper not found: ' + id);
+  writeImagePapersIndex(baseDir, next);
+  // Applied pages keep their paper: the file goes only when the
+  // last reference is gone (checked again on every delete).
+  const keptForPages = imagePaperReferenced(baseDir, id);
+  if (!keptForPages) {
+    const file = imagePaperFile(baseDir, id);
+    if (file) fs.rmSync(file, { force: true });
+  }
+  return { ok: true, keptForPages };
+}
+function getImagePaperData(baseDir, id) {
+  const file = imagePaperFile(baseDir, id);
+  if (!file) throw new Error('Image paper not found: ' + id);
+  const ext = path.extname(file).slice(1);
+  return 'data:' + IMAGE_PAPER_MIMES[ext] + ';base64,' +
+    fs.readFileSync(file).toString('base64');
+}
+
 /* Fill round-2 page fields on read (old page JSON lacks them) without
    stripping any unknown fields the frontend stored. Width/height are
    forced to A4: pages have no size choice, so a legacy/corrupt page (or
@@ -156,6 +327,9 @@ function normalizePage(page, notebookMeta) {
     bookmark: typeof page.bookmark === 'string' ? page.bookmark : null,
     template: PAGE_TEMPLATES.includes(page.template) ? page.template : fallbackTemplate,
     paperCustom: sanitizeCustomPaper(page.paperCustom),
+    paperImage: sanitizeImagePaper(page.paperImage) ||
+      (page.template === 'image' && notebookMeta && notebookMeta.paper
+        ? sanitizeImagePaper(notebookMeta.paper.image) : null),
   };
 }
 
@@ -166,7 +340,7 @@ function normalizePage(page, notebookMeta) {
 const DEFAULT_PALETTE_ID = 'space-cadet';
 const DEFAULT_PALETTE = ['#102B53', '#50698D', '#CEB5D4', '#4E7AB1', '#7D9FC0'];
 const DEFAULT_COVER = { style: 'classic', color: '#CEB5D4' };
-const PAPER_TEMPLATES = ['grid', 'line', 'dot', 'blank', 'cornell', 'timetable', 'todo', 'weekly', 'custom'];
+const PAPER_TEMPLATES = ['grid', 'line', 'dot', 'blank', 'cornell', 'timetable', 'todo', 'weekly', 'custom', 'image'];
 const DEFAULT_PAPER = { template: 'blank', pattern: null };
 const HEX_RE = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
 
@@ -220,6 +394,13 @@ function validatePaper(paper, base) {
     throw new Error('Invalid paper (template "custom" needs a custom paper spec)');
   }
   if (out.template !== 'custom') out.custom = null;
+  if ('image' in paper) {
+    out.image = paper.image == null ? null : validateImagePaper(paper.image);
+  }
+  if (out.template === 'image' && !out.image) {
+    throw new Error('Invalid paper (template "image" needs an image paper spec)');
+  }
+  if (out.template !== 'image') out.image = null;
   if ('pattern' in paper) {
     if (paper.pattern !== null && typeof paper.pattern !== 'string') {
       throw new Error('Invalid paper pattern (needs a string or null): ' + paper.pattern);
@@ -248,10 +429,12 @@ function normalizeNotebookMeta(meta) {
     },
     paper: {
       template: PAPER_TEMPLATES.includes(paper.template) &&
-        (paper.template !== 'custom' || sanitizeCustomPaper(paper.custom))
+        (paper.template !== 'custom' || sanitizeCustomPaper(paper.custom)) &&
+        (paper.template !== 'image' || sanitizeImagePaper(paper.image))
         ? paper.template : DEFAULT_PAPER.template,
       pattern: typeof paper.pattern === 'string' ? paper.pattern : null,
       custom: paper.template === 'custom' ? sanitizeCustomPaper(paper.custom) : null,
+      image: paper.template === 'image' ? sanitizeImagePaper(paper.image) : null,
     },
     kind: meta.kind === 'book' ? 'book' : 'notebook',
     lock: meta.lock && typeof meta.lock.salt === 'string' && typeof meta.lock.hash === 'string'
@@ -547,6 +730,7 @@ function savePage(baseDir, bcId, notebookId, page) {
   }
   if (page.stickers != null && !Array.isArray(page.stickers)) throw new Error('Invalid stickers (needs an array)');
   if (page.paperCustom != null) validateCustomPaper(page.paperCustom);
+  if (page.paperImage != null) validateImagePaper(page.paperImage);
   /* Whole page object is written as-is (no field whitelist): stickers,
      bookmark, template and any unknown fields round-trip. Missing
      round-2 fields get defaults. */
@@ -573,6 +757,10 @@ function createPageAt(baseDir, bcId, notebookId, index, kind, pdfRef, opts) {
   if (template === 'custom') {
     page.paperCustom = sanitizeCustomPaper(
       opts.custom || (meta.paper && meta.paper.custom));
+  }
+  if (template === 'image') {
+    page.paperImage = sanitizeImagePaper(
+      opts.image || (meta.paper && meta.paper.image));
   }
   writeJsonAtomic(pagePath(baseDir, bcId, notebookId, page.id), page);
   const order = [...(meta.pageOrder || [])];
@@ -611,16 +799,60 @@ function setPageBookmark(baseDir, bcId, nbId, pageId, color) {
   return page;
 }
 
-function setPageTemplate(baseDir, bcId, nbId, pageId, template, custom) {
+function setPageTemplate(baseDir, bcId, nbId, pageId, template, custom, image) {
   validatePageTemplate(template);
   const { meta, page } = requirePage(baseDir, bcId, nbId, pageId);
   page.template = template;
   page.paperCustom = template === 'custom'
     ? validateCustomPaper(custom || page.paperCustom || (meta.paper && meta.paper.custom))
     : null;
+  page.paperImage = template === 'image'
+    ? validateImagePaper(image || page.paperImage || (meta.paper && meta.paper.image))
+    : null;
   writeJsonAtomic(pagePath(baseDir, bcId, nbId, pageId), page);
   touchMeta(nbMetaPath(baseDir, bcId, nbId), meta);
   return page;
+}
+
+/* Apply a paper at one of three scopes (Issue 9):
+   'page'  — only pageId changes; notebook default untouched.
+   'new'   — notebook default only: pages created from now on get
+             it, existing pages keep theirs.
+   'whole' — every existing (non-PDF) page AND the notebook
+             default, so new pages match too.
+   paper is a full {template, pattern, custom, image} spec. */
+function applyPaperScope(baseDir, bcId, nbId, paper, scope, pageId) {
+  if (!['page', 'new', 'whole'].includes(scope)) {
+    throw new Error('Invalid paper scope (needs page|new|whole): ' + scope);
+  }
+  const meta = requireNotebook(baseDir, bcId, nbId);
+  requireUnlocked(bcId, nbId, meta);
+  const clean = validatePaper(paper, meta.paper);
+  const applyToPage = (page) => {
+    page.template = clean.template;
+    page.paperCustom = clean.template === 'custom' ? clean.custom : null;
+    page.paperImage = clean.template === 'image' ? clean.image : null;
+    writeJsonAtomic(pagePath(baseDir, bcId, nbId, page.id), page);
+  };
+  let changed = 0;
+  if (scope === 'page') {
+    if (!pageId) throw new Error('Applying paper to one page needs a page id');
+    const { page } = requirePage(baseDir, bcId, nbId, pageId);
+    applyToPage(page);
+    changed = 1;
+  } else {
+    meta.paper = clean;
+    if (scope === 'whole') {
+      for (const pid of meta.pageOrder || []) {
+        const raw = readJson(pagePath(baseDir, bcId, nbId, pid), null);
+        if (!raw || raw.kind === 'pdf') continue; // PDF pages keep their PDF
+        applyToPage(normalizePage(raw, meta));
+        changed++;
+      }
+    }
+  }
+  touchMeta(nbMetaPath(baseDir, bcId, nbId), meta);
+  return { ok: true, scope, changed, meta: publicNotebookMeta(meta) };
 }
 
 function deletePage(baseDir, bcId, notebookId, pageId) {
@@ -1072,7 +1304,9 @@ module.exports = {
   setNotebookPassword, unlockNotebook, lockNotebook,
   getSettings, saveSettings, sanitizeProfile, exportLibraryZip,
   searchLibrary, listCustomPapers, saveCustomPaper, deleteCustomPaper,
-  validateCustomPaper,
+  validateCustomPaper, applyPaperScope,
+  listImagePapers, importImagePaper, updateImagePaper, deleteImagePaper,
+  getImagePaperData, validateImagePaper,
   getSettings, saveSettings, exportLibraryZip, sanitizeCustomStickers, sanitizeWeather,
   searchLibrary,
 };
