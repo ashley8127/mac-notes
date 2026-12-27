@@ -1356,6 +1356,131 @@ html[data-theme="dark"] .ai-bubble.user{color:#2A1830}
 @media(max-width:560px){.study-folder-grid{grid-template-columns:1fr}
   .study-template-lines{grid-template-columns:1fr}}
 .ai-saved-note{margin:0 0 8px;font-weight:700}
+
+/* ---------- Flashcard sets full page (1.6) ----------
+   The desk stack opens a whole screen, not the cramped modal: the
+   dialog fills the window (dark navy/purple + pink in dark theme,
+   the same variables in light), Back to room sits top-right, and
+   studying a set is two columns — a large card with its controls
+   on the left, the card list in its own scrolling column on the
+   right — so nothing is clipped at desktop window sizes. */
+.modal-backdrop.flashcard-page-backdrop{padding:0;background:none;
+  backdrop-filter:none;-webkit-backdrop-filter:none}
+.modal.flashcard-page{position:relative;width:100vw;height:100vh;height:100dvh;
+  max-height:none;border:none;border-radius:0;box-shadow:none;
+  padding:32px clamp(28px,3.5vw,48px) 26px;
+  background:radial-gradient(120% 90% at 50% 0%,var(--bg2) 0%,var(--bg) 62%)}
+.modal.flashcard-page h2{font-size:38px;line-height:1.1;margin-bottom:6px;
+  padding-right:190px}
+.modal.flashcard-page .modal-sub{font-size:14.5px;margin-bottom:18px;
+  padding-right:190px}
+.modal.flashcard-page .modal-body{margin:0;padding:4px 2px;flex:1 1 auto;
+  min-height:0}
+.modal.flashcard-page .modal-actions{position:absolute;top:32px;
+  right:clamp(28px,3.5vw,48px);margin:0;padding:0;border-top:none;z-index:5}
+.modal.flashcard-page .flashcard-back-room{min-height:42px;padding:9px 20px;
+  font-size:14px}
+/* Folder / set / form / edit screens: readable column width, page
+   body scrolls (study screen below locks it instead). */
+.modal.flashcard-page .study-folder-grid{grid-template-columns:
+  repeat(auto-fill,minmax(240px,1fr));gap:14px}
+.modal.flashcard-page .study-folder-card{min-height:84px;border-radius:18px}
+.modal.flashcard-page .study-set-list{max-height:none;overflow:visible}
+.modal.flashcard-page .study-set-row{padding:14px 16px;border-radius:16px}
+.modal.flashcard-page .study-template-input{min-height:220px}
+/* Study screen: no page scroll — the columns fit the window and
+   only the card list (and a long quiz) scrolls inside itself. */
+.modal.flashcard-page .modal-body.flashcard-study-body{overflow:hidden;
+  display:flex;flex-direction:column}
+.study-page-head{flex:0 0 auto;margin:0 0 14px}
+.study-page-head .study-head-title{font-size:17px}
+.study-page-edit{margin-left:auto}
+.study-page-wrap{flex:1 1 auto;min-height:0;display:flex;flex-direction:column}
+.study-page-result{flex:1 1 auto;min-height:0;display:flex;
+  flex-direction:column}
+.study-page-tabs{flex:0 0 auto;margin:0 0 16px;gap:10px}
+.study-page-tabs .choice,.study-page-tabs .pill-btn{border-radius:999px;
+  min-height:42px;padding:9px 20px;font-size:14px}
+.study-page-tabs .choice.selected{border-color:var(--accent);
+  background:var(--accent-soft);color:var(--accent-strong);
+  box-shadow:inset 0 0 0 1px var(--accent)}
+/* Save deck is a quiet outline pill on the page (approved demo),
+   not the solid pink it wears in the AI panel. */
+.study-page-tabs .study-save-deck{background:var(--card);color:var(--text);
+  border-color:var(--border)}
+html[data-theme="dark"] .study-page-tabs .study-save-deck{color:var(--text)}
+.study-page-tabs .study-save-deck:hover{border-color:var(--accent)}
+.study-page-stage{flex:1 1 auto;min-height:0;display:grid;
+  grid-template-columns:minmax(0,1fr) minmax(300px,400px);gap:28px;
+  padding:0}
+.study-page-main{min-width:0;min-height:0;display:flex;flex-direction:column;
+  overflow-y:auto;overflow-x:hidden;padding:2px}
+.study-page-main .study-known-bar{flex:0 0 auto;justify-content:flex-start;
+  flex-wrap:nowrap;margin:0 0 14px;gap:12px}
+.study-page-main .study-known-progress{font-size:14.5px;color:var(--text)}
+.study-page-main .study-known-track{flex:1 1 auto;width:auto;max-width:none;
+  height:7px}
+.study-page-main .ai-flip{flex:1 1 auto;width:100%;height:auto;
+  min-height:240px;margin:0 0 16px}
+.study-page-main .ai-flip-face{border-radius:22px;padding:30px 40px;gap:16px}
+.study-page-main .ai-flip-label{font-size:13px;letter-spacing:.22em}
+.study-page-main .ai-card-word{font-size:clamp(44px,5.5vw,76px)!important;
+  line-height:1.08}
+.study-page-main .ai-card-pron{font-size:clamp(20px,2.2vw,28px);
+  font-style:italic;font-weight:600;color:var(--muted)}
+.study-page-main .ai-flip-face p{font-size:clamp(19px,2vw,25px)}
+.study-page-main .ai-flip-back p{font-size:clamp(17px,1.8vw,22px)}
+.study-page-main .study-mark-row{flex:0 0 auto;margin:0 0 12px;gap:14px}
+.study-page-main .study-mark-btn{min-width:230px;min-height:50px;
+  font-size:15.5px;border-radius:999px}
+.study-page-main .study-mark-still.selected{background:var(--accent-soft)}
+.study-page-main .study-mark-know.selected{background:rgba(47,158,68,.18);
+  border-color:#2F9E44;color:#2F9E44;box-shadow:inset 0 0 0 1px #2F9E44}
+.study-page-main .ai-study-nav{flex:0 0 auto;margin:0;gap:12px}
+.study-page-main .ai-study-nav .pill-btn{min-height:42px;padding:9px 22px;
+  font-size:14px}
+.study-page-main .ai-quiz-question{font-size:20px}
+.study-page-main .ai-quiz-choice{min-height:52px;font-size:15px}
+/* Right column: the set's cards, scrolling on their own. */
+.study-page-stage .study-card-list-wrap{width:auto;margin:0;min-height:0;
+  display:flex;flex-direction:column;background:var(--card-soft);
+  border:1.5px solid var(--border);border-radius:20px;padding:18px}
+.study-page-stage .study-card-list-head{font-size:15px;color:var(--text);
+  margin:0 0 12px;flex:0 0 auto}
+.study-page-stage .study-card-list{flex:1 1 auto;min-height:0;max-height:none;
+  overflow-y:auto;gap:9px;padding:2px}
+.study-page-stage .study-card-row{border-radius:14px;padding:11px 14px;
+  background:var(--card)}
+.study-page-stage .study-card-row-text b{font-size:15px;white-space:nowrap;
+  overflow:hidden;text-overflow:ellipsis}
+.study-page-stage .study-card-row-text small{white-space:nowrap;
+  overflow:hidden;text-overflow:ellipsis}
+.study-page-stage .study-card-state{font-size:10.5px;letter-spacing:.07em}
+/* Shorter windows: tighten the chrome so the card keeps its room. */
+@media(max-height:760px){
+  .modal.flashcard-page{padding-top:22px;padding-bottom:18px}
+  .modal.flashcard-page h2{font-size:30px}
+  .modal.flashcard-page .modal-sub{margin-bottom:12px}
+  .modal.flashcard-page .modal-actions{top:22px}
+  .study-page-head{margin-bottom:10px}
+  .study-page-tabs{margin-bottom:12px}
+  .study-page-main .ai-flip{min-height:200px;margin-bottom:12px}
+  .study-page-main .study-mark-btn{min-height:44px}
+}
+/* Narrow windows: one column, the page scrolls and the list keeps
+   its own bounded scroll under the controls — nothing clipped. */
+@media(max-width:980px){
+  .modal.flashcard-page .modal-body.flashcard-study-body{overflow-y:auto;
+    display:block}
+  .study-page-stage{grid-template-columns:minmax(0,1fr)}
+  .study-page-main{overflow:visible}
+  .study-page-main .ai-flip{flex:0 0 auto;height:320px}
+  .study-page-stage .study-card-list{max-height:320px}
+  .study-page-main .study-mark-btn{min-width:0;flex:1 1 0}
+  .modal.flashcard-page h2,.modal.flashcard-page .modal-sub{padding-right:0}
+  .modal.flashcard-page .modal-actions{position:static;justify-content:flex-end;
+    margin-top:10px}
+}
 /* ---------- exam countdown (calendar panel + desk badge) ---------- */
 .exam-box{margin-top:14px;border-top:1.5px dashed var(--border);padding-top:12px;
   display:flex;flex-direction:column;gap:9px}
