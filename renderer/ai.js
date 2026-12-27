@@ -1207,6 +1207,12 @@
 
   function renderStudy(result, cards, quiz, opts) {
     opts = opts || {};
+    /* Full-page mode (Flashcard sets library, 1.6): the study stage
+       becomes a two-column page — large card + controls on the left,
+       the card list in its own scrolling column on the right. The
+       AI-panel study (no fullPage) keeps the stacked layout. */
+    var fullPage = !!opts.fullPage;
+    if (fullPage) result.classList.add('study-page-result');
     var mode = cards.length ? 'cards' : 'quiz';
     var cardIdx = 0, flipped = false;
     var quizIdx = 0, score = 0, answered = false;
@@ -1231,14 +1237,15 @@
       result.appendChild(el('p', 'muted small ai-saved-note',
        'Saved to Flashcard sets (Loose sets) — find it on the book stack on your desk. '));
     }
-    var tabs = el('div', 'row-gap ai-actions');
+    var tabs = el('div', 'row-gap ai-actions' +
+      (fullPage ? ' study-page-tabs' : ''));
     var cardsTab = el('button', 'choice', ' Flashcards (' + cards.length + ')');
     var quizTab = el('button', 'choice', ' Quiz (' + quiz.length + ')');
     cardsTab.disabled = !cards.length;
     quizTab.disabled = !quiz.length;
     tabs.append(cardsTab, quizTab);
     if (cards.length && window.MacNotesStudy) {
- var saveDeck = el('button','pill-btn solid','Save deck for review');
+ var saveDeck = el('button','pill-btn solid study-save-deck','Save deck for review');
       saveDeck.title = 'Save these cards to this notebook’s flashcard deck (spaced repetition)';
       saveDeck.onclick = async function () {
         saveDeck.disabled = true;
@@ -1258,7 +1265,8 @@
     saveSet.disabled = !cards.length && !quiz.length;
     saveSet.onclick = async function () {
       var title = await new Promise(function (resolve) {
-        var modal = deps.openModal('Save set for mock exam');
+        var modal = deps.openModal('Save set for mock exam', null, false,
+          fullPage ? { stack: true } : null);
         var input = el('input', 'text-input');
         input.type = 'text';
         input.value = notebookTitle(notebook()) + ' set';
@@ -1286,15 +1294,24 @@
     };
     tabs.append(cardsTab, quizTab, saveSet);
     result.appendChild(tabs);
-    var stage = el('div', 'ai-study');
+    var stage = el('div', 'ai-study' + (fullPage ? ' study-page-stage' : ''));
     result.appendChild(stage);
 
     function render() {
       cardsTab.classList.toggle('selected', mode === 'cards');
       quizTab.classList.toggle('selected', mode === 'quiz');
       stage.innerHTML = '';
-      if (mode === 'cards') renderCard();
-      else renderQuiz();
+      /* Full page: main column (card/quiz + controls) beside the
+         card-list column. Stacked (AI panel): main IS the stage and
+         the list follows the controls, exactly as before. */
+      var main = fullPage ? el('div', 'study-page-main') : stage;
+      if (fullPage) stage.appendChild(main);
+      var currentOrig = -1;
+      if (mode === 'cards') currentOrig = renderCard(main);
+      else renderQuiz(main);
+      if (cards.length && (fullPage || mode === 'cards')) {
+        stage.appendChild(renderCardList(currentOrig));
+      }
     }
     cardsTab.onclick = function () { mode = 'cards'; render(); };
     quizTab.onclick = function () { mode = 'quiz'; render(); };
@@ -1414,7 +1431,7 @@
       render();
     }
 
-    function renderCard() {
+    function renderCard(stage) {
       var visible = visibleOrder();
       if (cardIdx > visible.length - 1) {
         cardIdx = Math.max(0, visible.length - 1);
@@ -1436,8 +1453,7 @@
         };
         done.appendChild(showAll);
         stage.appendChild(done);
-        stage.appendChild(renderCardList(-1));
-        return;
+        return -1;
       }
       var origIdx = visible[cardIdx];
       var card = cards[origIdx];
@@ -1527,10 +1543,10 @@
       };
       nav.append(prev, counter, next, shuffle);
       stage.appendChild(nav);
-      stage.appendChild(renderCardList(origIdx));
+      return origIdx;
     }
 
-    function renderQuiz() {
+    function renderQuiz(stage) {
       if (quizIdx >= quiz.length) {
         var done = el('div', 'ai-quiz-done');
         done.appendChild(el('h4', 'ai-heading', ' Quiz finished'));
@@ -1615,13 +1631,30 @@
     var modal = deps.openModal(' Flashcard sets',
      'Folders on your desk, each holding about ' + FLASHCARD_FOLDER_SET_CAP +
      ' sets. Open a folder to study or add a set of your own.', true);
-    var close = el('button', 'pill-btn', '← Back to room');
+    /* 1.6: Flashcard sets is a full-page screen, not a modal window
+       over the room (the cramped dialog clipped the card list).
+       The class turns the dialog into the whole window; Back to
+       room sits top-right (see .flashcard-page in styles.css). */
+    if (modal.box && modal.box.classList) {
+      modal.box.classList.add('flashcard-page');
+      if (modal.box.parentElement) {
+        modal.box.parentElement.classList.add('flashcard-page-backdrop');
+      }
+    }
+    var close = el('button', 'pill-btn flashcard-back-room', '← Back to room');
     close.onclick = deps.closeModal;
     modal.actions.appendChild(close);
     /* Set just saved from "+ New set": its row wears a NEW label
        until the owner leaves this folder view (All folders, Study,
        or + New set again). */
     var highlightSetId = null;
+    /* Only the study screen locks the page scroll (its card list
+       scrolls in its own column); folder / form / edit screens
+       scroll the page body as before. */
+    function setStudyPage(on) {
+      modal.body.classList.toggle('flashcard-study-body', !!on);
+      modal.body.scrollTop = 0;
+    }
 
     function shortLabel(name) {
       return name.length > 26 ? name.slice(0, 25) + '…' : name;
@@ -1649,6 +1682,7 @@
     /* ----- shelf of folders ----- */
     function renderFolders(showNewFolder) {
       highlightSetId = null;
+      setStudyPage(false);
       modal.body.innerHTML = '';
       var folders = listFlashcardFolders();
       var sets = listFlashcardSets();
@@ -1748,6 +1782,7 @@
     /* ----- one folder (folderId null = Loose sets) ----- */
     function renderFolder(folderId) {
       modal.body.innerHTML = '';
+      setStudyPage(false);
       var folder = folderId ? folderById(folderId) : null;
       if (folderId && !folder) { renderFolders(); return; }
       var sets = flashcardSetsInFolder(folderId);
@@ -1901,6 +1936,7 @@
        cards and colour auto-save as a per-folder draft, so Cancel,
        the back button and the modal X never lose work. */
     function renderNewSet(folderId) {
+      setStudyPage(false);
       var folder = folderById(folderId);
       if (!folder) { renderFolders(); return; }
       highlightSetId = null;
@@ -2159,25 +2195,29 @@
          (and their counts / known progress) are what shows here. */
       set = storedFlashcardSet(set.id) || set;
       modal.body.innerHTML = '';
+      setStudyPage(true);
       var folder = folderId ? folderById(folderId) : null;
-      modal.body.appendChild(headRow(
+      var head = headRow(
         folder ? '‹ ' + shortLabel(folder.name) : '‹ Loose sets',
         function () { renderFolder(folderId); },
-        set.title, flashcardSetMeta(set), set.color));
-      var actions = el('div', 'row-gap ai-actions study-edit-actions');
-      var editCards = el('button', 'pill-btn', 'Edit cards');
+        set.title, flashcardSetMeta(set), set.color);
+      head.classList.add('study-page-head');
+      /* Edit cards shares the folder/set row, pushed to the right
+         edge (approved 1.6 demo), instead of its own row. */
+      var editCards = el('button', 'pill-btn study-page-edit', 'Edit cards');
       editCards.type = 'button';
       editCards.title = 'Add, edit or delete cards in this set';
       editCards.onclick = function () {
         renderEditSet(set.id, folderId,
           { fromStudy: true, unknownOnly: !!unknownOnly });
       };
-      actions.appendChild(editCards);
-      modal.body.appendChild(actions);
-      var stage = el('div');
+      head.appendChild(editCards);
+      modal.body.appendChild(head);
+      var stage = el('div', 'study-page-wrap');
       modal.body.appendChild(stage);
       renderStudy(stage, set.cards.slice(), set.quiz.slice(),
-        { color: set.color, setId: set.id, unknownOnly: !!unknownOnly });
+        { color: set.color, setId: set.id, unknownOnly: !!unknownOnly,
+          fullPage: true });
     }
 
     /* ----- edit the cards in one saved set -----
@@ -2188,6 +2228,7 @@
        Still learning marks are shown on each row and are kept —
        including on the card being edited. */
     function renderEditSet(setId, folderId, opts) {
+      setStudyPage(false);
       opts = opts || {};
       highlightSetId = null;
       var set = storedFlashcardSet(setId);
