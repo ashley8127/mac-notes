@@ -7362,6 +7362,46 @@ function studyChecks() {
       'moved = ' + JSON.stringify(moved));
     return '25%/100% cap, 90 particles, 90-min block stays 90 min when dragged';
   });
+  check('timetable proportional: geometry, lanes, bottom-edge resize', () => {
+    // 09:30–12:00 on a 06:00 timeline at 64px/hour spans 2.5 hours.
+    const geo = S.blockGeometry({ start: '09:30', end: '12:00' }, 360, 64);
+    assert(geo.top === 224 && geo.height === 160 && geo.duration === 150,
+      'geometry = ' + JSON.stringify(geo));
+    const short = S.blockGeometry({ start: '12:30', end: '13:00' }, 360, 64);
+    assert(short.top === 416 && short.height === 32, 'short geometry = ' + JSON.stringify(short));
+    // Resize only moves the end, snapped to 5 min, 15-min floor.
+    assert(S.resizedBlock({ start: '09:30', end: '12:00' }, 13 * 60 + 2).end === '13:00',
+      'resize snap');
+    assert(S.resizedBlock({ start: '09:30', end: '12:00' }, 9 * 60).end === '09:45',
+      'resize floor');
+    assert(S.resizedBlock({ start: '22:00', end: '23:00' }, 26 * 60).end === '23:59',
+      'resize day clamp');
+    // A dragged block keeps its duration and stays inside the day.
+    const late = S.movedBlock({ start: '09:30', end: '12:00' }, 4, '23:00');
+    assert(late.start === '21:29' && late.end === '23:59', 'moved clamp = ' + JSON.stringify(late));
+    // Overlapping blocks split the column; a later solo block is full width.
+    const lanes = S.timetableLanes([
+      { id: 'a', start: '09:00', end: '11:00' },
+      { id: 'b', start: '10:00', end: '12:00' },
+      { id: 'c', start: '11:00', end: '12:30' },
+      { id: 'd', start: '14:00', end: '15:00' },
+    ]);
+    assert(lanes.a.lanes === 2 && lanes.b.lanes === 2 && lanes.c.lanes === 2 &&
+      lanes.a.lane !== lanes.b.lane && lanes.c.lane === lanes.a.lane,
+      'lanes = ' + JSON.stringify(lanes));
+    assert(lanes.d.lane === 0 && lanes.d.lanes === 1, 'solo lane = ' + JSON.stringify(lanes.d));
+    // UI wiring for the proportional timeline + resize handle.
+    const appJs = readRepo('renderer/app.js');
+    const css = readRepo('renderer/styles.css');
+    for (const needle of ['blockGeometry', 'timetableLanes', 'resizedBlock', 'tt-resize',
+      'startBlockDrag', 'drag the bottom edge to resize']) {
+      assert(appJs.includes(needle), needle + ' missing from app.js');
+    }
+    for (const sel of ['.tt-day-col{', '.tt-block{', '.tt-block-short{', '.tt-resize{']) {
+      assert(css.includes(sel), sel + ' missing from styles.css');
+    }
+    return '09:30–12:00 = 160px at 64px/h, 30-min = 32px, resize/lanes/clamps ok';
+  });
   check('study UI wiring: pinboard goals, exam, timetable, TOC entry points', () => {
     const html = readRepo('renderer/index.html');
     const appJs = readRepo('renderer/app.js');

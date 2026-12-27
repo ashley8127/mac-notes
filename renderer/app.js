@@ -2675,7 +2675,7 @@
   /* ----- weekly study timetable (drag-and-drop, reminder sync) ----- */
   async function timetableModal() {
  const modal = openModal('Weekly study timetable',
-      'Drag blocks to another day or hour. Every block creates a reminder for its next session — moving or deleting the block moves or deletes that reminder.', true);
+      'Drag blocks to another day or hour. Block height matches its duration — drag the bottom edge to resize. Every block creates a reminder for its next session — moving or deleting the block moves or deletes that reminder.', true);
     modal.box.classList.add('timetable-modal');
     let blocks = [];
     let editing = null;
@@ -2683,6 +2683,7 @@
     const title = el('input'); title.type = 'text'; title.placeholder = 'Study block, e.g. DSA revision';
     const day = el('select');
     Study.DAY_NAMES.forEach((name, i) => { const o = el('option', null, name); o.value = i; day.appendChild(o); });
+    day.value = (new Date().getDay() + 6) % 7; // default to today
     const start = el('input'); start.type = 'time'; start.value = '09:00';
     const end = el('input'); end.type = 'time'; end.value = '10:00';
     const save = el('button', 'pill-btn solid', '＋ Add block');
@@ -2710,57 +2711,196 @@
       catch (e) { blocks = []; toast(e.message); }
       renderGrid();
     }
+    /* Proportional calendar: one column per day on a continuous
+       timeline, so a block's top and height match its start and
+       duration (09:30–12:00 really spans 2.5 hours; a 30-minute block
+       stays compact). Drag a block to another day/hour, or drag its
+       bottom edge to change the end time; both go through
+       updateTimetableBlock, which re-syncs the block's reminder. */
+    const TT_HOUR_PX = 64;       // px per hour on the timeline
+    const TT_MIN_BLOCK_PX = 34;  // floor so short labels stay readable
+    let ttScrolled = false;
+    let suppressClickUntil = 0;
     function renderGrid() {
+      const keepScroll = gridWrap.scrollTop;
       gridWrap.innerHTML = '';
+      /* Timeline is 06:00–24:00, stretching earlier only if a block
+         starts before 06:00 so nothing is ever hidden. */
+      let rangeStart = 6 * 60;
+      blocks.forEach((b) => {
+        const s = Study.timeToMinutes(b.start);
+        if (s != null) rangeStart = Math.min(rangeStart, Math.floor(s / 60) * 60);
+      });
+      const rangeEnd = 24 * 60;
+      const bodyH = (rangeEnd - rangeStart) / 60 * TT_HOUR_PX;
       const grid = el('div', 'tt-grid');
       grid.appendChild(el('div', 'tt-corner', ''));
-      Study.DAY_NAMES.forEach((name) => grid.appendChild(el('div', 'tt-day-head', name)));
-      for (let hour = 6; hour <= 23; hour++) {
-        grid.appendChild(el('div', 'tt-hour', pad(hour) + ':00'));
-        for (let d = 0; d < 7; d++) {
-          const cell = el('div', 'tt-cell');
-          cell.dataset.day = d; cell.dataset.hour = hour;
-          cell.title = 'Click to add a block on ' + Study.DAY_NAMES[d] + ' at ' + pad(hour) + ':00';
-          cell.onclick = (e) => {
-            if (e.target !== cell) return;
-            setEditing(null);
-            day.value = d; start.value = pad(hour) + ':00'; end.value = pad(Math.min(23, hour + 1)) + ':00';
-            title.focus();
-          };
-          cell.ondragover = (e) => { e.preventDefault(); cell.classList.add('tt-drop'); };
-          cell.ondragleave = () => cell.classList.remove('tt-drop');
-          cell.ondrop = async (e) => {
-            e.preventDefault(); cell.classList.remove('tt-drop');
-            const id = e.dataTransfer.getData('text/plain');
-            const block = blocks.find((b) => b.id === id);
-            if (!block) return;
-            const moved = Study.movedBlock(block, d, pad(hour) + ':' + String(block.start).slice(3, 5));
-            try {
-              orgResult(await Organizer.updateTimetableBlock(id, moved));
-              await refreshReminders(); await reload();
- toast('Moved — reminder updated');
-            } catch (err) { toast(err.message); }
-          };
-          blocks.filter((b) => b.day === d && Number(String(b.start).slice(0, 2)) === hour)
-            .forEach((block) => {
-              const node = el('div', 'tt-block');
-              node.draggable = true;
-              node.style.backgroundColor = block.color || '#C5DBF5';
-              node.appendChild(el('b', null, block.title));
- node.appendChild(el('span', null, block.start +'–'+ block.end +''));
-              node.title = 'Drag to move · click to edit';
-              node.ondragstart = (e) => e.dataTransfer.setData('text/plain', block.id);
-              node.onclick = (e) => { e.stopPropagation(); setEditing(block); title.focus(); };
-              cell.appendChild(node);
-            });
-          grid.appendChild(cell);
-        }
+      const todayIdx = (new Date().getDay() + 6) % 7;
+      Study.DAY_NAMES.forEach((name, i) => {
+        const head = el('div', 'tt-day-head' + (i === todayIdx ? ' tt-today' : ''), name);
+        if (i === todayIdx) head.appendChild(el('span', 'tt-today-dot'));
+        grid.appendChild(head);
+      });
+      const gutter = el('div', 'tt-gutter');
+      gutter.style.height = bodyH + 'px';
+      for (let m = rangeStart; m <= rangeEnd; m += 60) {
+        const lab = el('div', 'tt-hour', pad(Math.floor(m / 60)) + ':00');
+        lab.style.top = ((m - rangeStart) / 60 * TT_HOUR_PX) + 'px';
+        gutter.appendChild(lab);
+      }
+      grid.appendChild(gutter);
+      for (let d = 0; d < 7; d++) {
+        const col = el('div', 'tt-day-col');
+        col.dataset.day = d;
+        col.style.height = bodyH + 'px';
+        col.style.backgroundSize = '100% ' + TT_HOUR_PX + 'px, 100% ' + TT_HOUR_PX + 'px';
+        col.style.backgroundPosition = '0 0, 0 ' + (TT_HOUR_PX / 2) + 'px';
+        col.title = 'Click to add a block on ' + Study.DAY_NAMES[d];
+        col.onclick = (e) => {
+          if (e.target !== col) return;
+          const rect = col.getBoundingClientRect();
+          const mins = Study.snapMinutes(rangeStart + (e.clientY - rect.top) / TT_HOUR_PX * 60, 15);
+          setEditing(null);
+          day.value = d;
+          start.value = Study.minutesToTime(mins);
+          end.value = Study.minutesToTime(Math.min(23 * 60 + 59, mins + 60));
+          title.focus();
+        };
+        const dayBlocks = blocks.filter((b) => b.day === d);
+        const lanes = Study.timetableLanes(dayBlocks);
+        dayBlocks.forEach((block) =>
+          col.appendChild(blockNode(block, lanes[block.id] || { lane: 0, lanes: 1 }, rangeStart)));
+        grid.appendChild(col);
       }
       gridWrap.appendChild(grid);
       if (!blocks.length) {
         gridWrap.appendChild(el('p', 'muted small',
-          'No study blocks yet — click any hour cell to add one.'));
+          'No study blocks yet — click anywhere on the timetable to add one.'));
       }
+      /* First open lands on 06:00; later re-renders keep the scroll
+         position so drag/resize saves don't jump the view. */
+      gridWrap.scrollTop = ttScrolled ? keepScroll : (6 * 60 - rangeStart) / 60 * TT_HOUR_PX;
+      ttScrolled = true;
+    }
+    function blockNode(block, laneInfo, rangeStart) {
+      const geo = Study.blockGeometry(block, rangeStart, TT_HOUR_PX);
+      const node = el('div', 'tt-block' + (geo.duration <= 45 ? ' tt-block-short' : ''));
+      node.dataset.blockId = block.id;
+      node.style.backgroundColor = block.color || '#C5DBF5';
+      node.style.top = geo.top + 'px';
+      node.style.height = Math.max(TT_MIN_BLOCK_PX, geo.height) + 'px';
+      const w = 100 / laneInfo.lanes;
+      node.style.left = 'calc(' + (laneInfo.lane * w) + '% + 3px)';
+      node.style.width = 'calc(' + w + '% - 6px)';
+      const timeEl = el('span', 'tt-block-time', block.start + '–' + block.end);
+      const handle = el('div', 'tt-resize');
+      handle.title = 'Drag to change the end time';
+      node.append(el('b', null, block.title), timeEl, handle);
+      node.title = 'Drag to move · drag the bottom edge to resize · click to edit';
+      node.onclick = (e) => {
+        e.stopPropagation();
+        if (Date.now() < suppressClickUntil) return;
+        setEditing(block); title.focus();
+      };
+      node.onpointerdown = (e) => startBlockDrag(e, block, node, false);
+      handle.onpointerdown = (e) => { e.stopPropagation(); startBlockDrag(e, block, node, true); };
+      return node;
+    }
+    function startBlockDrag(e, block, node, resizing) {
+      if (e.button !== undefined && e.button !== 0) return;
+      e.preventDefault();
+      const startX = e.clientX, startY = e.clientY;
+      const startScroll = gridWrap.scrollTop;
+      const startMins = Study.timeToMinutes(block.start);
+      const dur = Study.timeToMinutes(block.end) - startMins;
+      const timeEl = node.querySelector('.tt-block-time');
+      let moved = false;
+      let lastEvent = e;
+      try { node.setPointerCapture(e.pointerId); } catch (err) { /* mouse still works via window */ }
+      const columns = () => Array.from(gridWrap.querySelectorAll('.tt-day-col'));
+      function targetDay(ev) {
+        const cols = columns();
+        for (let i = 0; i < cols.length; i++) {
+          const r = cols[i].getBoundingClientRect();
+          if (ev.clientX >= r.left && ev.clientX < r.right) return i;
+        }
+        if (!cols.length) return block.day;
+        return ev.clientX < cols[0].getBoundingClientRect().left ? 0 : 6;
+      }
+      function dragStartMins(ev) {
+        const dy = (ev.clientY - startY) + (gridWrap.scrollTop - startScroll);
+        const mins = Study.snapMinutes(startMins + dy / TT_HOUR_PX * 60);
+        return Math.max(0, Math.min(23 * 60 + 59 - dur, mins));
+      }
+      function apply(ev) {
+        const dx = ev.clientX - startX;
+        const dy = (ev.clientY - startY) + (gridWrap.scrollTop - startScroll);
+        if (!moved && Math.hypot(dx, dy) < 4) return;
+        moved = true;
+        node.classList.add('tt-dragging');
+        if (resizing) {
+          const res = Study.resizedBlock(block, startMins + dur + dy / TT_HOUR_PX * 60);
+          const newDur = Study.timeToMinutes(res.end) - startMins;
+          node.style.height = Math.max(TT_MIN_BLOCK_PX, newDur / 60 * TT_HOUR_PX) + 'px';
+          node.classList.toggle('tt-block-short', newDur <= 45);
+          node.dataset.pendingEnd = res.end;
+          timeEl.textContent = block.start + '–' + res.end;
+        } else {
+          node.style.transform = 'translate(' + dx + 'px,' + dy + 'px)';
+          const target = targetDay(ev);
+          columns().forEach((col, i) => col.classList.toggle('tt-drop', i === target));
+          const mins = dragStartMins(ev);
+          timeEl.textContent = Study.minutesToTime(mins) + '–' + Study.minutesToTime(mins + dur);
+        }
+      }
+      /* Auto-scroll the timetable when dragging near its top/bottom
+         edge so far-away hours are reachable in one drag. */
+      const scroller = setInterval(() => {
+        if (!moved) return;
+        const r = gridWrap.getBoundingClientRect();
+        if (lastEvent.clientY < r.top + 36) gridWrap.scrollTop -= 14;
+        else if (lastEvent.clientY > r.bottom - 36) gridWrap.scrollTop += 14;
+        else return;
+        apply(lastEvent);
+      }, 50);
+      function onMove(ev) { lastEvent = ev; apply(ev); }
+      function cleanup() {
+        clearInterval(scroller);
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onCancel);
+        node.classList.remove('tt-dragging');
+        node.style.transform = '';
+        columns().forEach((col) => col.classList.remove('tt-drop'));
+      }
+      async function onUp(ev) {
+        cleanup();
+        if (!moved) return; // plain click: onclick edits the block
+        suppressClickUntil = Date.now() + 250;
+        try {
+          if (resizing) {
+            const end = node.dataset.pendingEnd;
+            if (end && end !== block.end) {
+              orgResult(await Organizer.updateTimetableBlock(block.id, { end }));
+              await refreshReminders();
+              toast('Resized — reminder updated');
+            }
+          } else {
+            const patch = Study.movedBlock(block, targetDay(ev),
+              Study.minutesToTime(dragStartMins(ev)));
+            if (patch.day !== block.day || patch.start !== block.start) {
+              orgResult(await Organizer.updateTimetableBlock(block.id, patch));
+              await refreshReminders();
+              toast('Moved — reminder updated');
+            }
+          }
+        } catch (err) { toast(err.message); }
+        await reload();
+      }
+      function onCancel() { cleanup(); if (moved) reload(); }
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onCancel);
     }
     save.onclick = async () => {
       const data = {

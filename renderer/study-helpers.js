@@ -239,12 +239,74 @@
     var m = Math.max(0, Math.min(23 * 60 + 59, Math.round(Number(mins) || 0)));
     return String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
   }
-  /* Move a block to a new day/start, keeping its duration (drag-drop). */
+  /* Drag/resize snap to 5 minutes so class times like 09:35 survive a
+     move; a block is never shorter than 15 minutes. */
+  var TT_SNAP_MIN = 5;
+  var TT_MIN_DURATION = 15;
+  function snapMinutes(mins, step) {
+    var s = step || TT_SNAP_MIN;
+    return Math.round((Number(mins) || 0) / s) * s;
+  }
+  /* Move a block to a new day/start, keeping its duration (drag-drop).
+     The start is clamped so the whole block stays inside the day. */
   function movedBlock(block, day, start) {
-    var dur = Math.max(15, (timeToMinutes(block && block.end) || 0) - (timeToMinutes(block && block.start) || 0) || 60);
+    var dur = Math.max(TT_MIN_DURATION, (timeToMinutes(block && block.end) || 0) - (timeToMinutes(block && block.start) || 0) || 60);
     var startMins = timeToMinutes(start);
     if (startMins == null) startMins = 9 * 60;
+    startMins = Math.max(0, Math.min(23 * 60 + 59 - dur, startMins));
     return { day: day, start: minutesToTime(startMins), end: minutesToTime(startMins + dur) };
+  }
+  /* Resize by dragging the bottom edge: only the end time changes,
+     snapped, at least TT_MIN_DURATION after the start, inside the day. */
+  function resizedBlock(block, endMins) {
+    var startMins = timeToMinutes(block && block.start);
+    if (startMins == null) startMins = 9 * 60;
+    var end = snapMinutes(endMins);
+    end = Math.max(startMins + TT_MIN_DURATION, Math.min(23 * 60 + 59, end));
+    return { end: minutesToTime(end) };
+  }
+  /* Proportional calendar geometry: top/height in px for a block on a
+     timeline that starts at rangeStartMins, pxPerHour tall per hour.
+     Height is exactly duration-proportional (the UI may floor it so a
+     very short block's label stays readable). */
+  function blockGeometry(block, rangeStartMins, pxPerHour) {
+    var startMins = timeToMinutes(block && block.start);
+    var endMins = timeToMinutes(block && block.end);
+    if (startMins == null) startMins = 9 * 60;
+    if (endMins == null || endMins <= startMins) endMins = startMins + 60;
+    var pxPerMin = (Number(pxPerHour) || 60) / 60;
+    return {
+      top: (startMins - (Number(rangeStartMins) || 0)) * pxPerMin,
+      height: (endMins - startMins) * pxPerMin,
+      duration: endMins - startMins,
+    };
+  }
+  /* Side-by-side lanes for overlapping blocks on ONE day, like a real
+     calendar: returns {blockId: {lane, lanes}} so the UI can split the
+     column width. Non-overlapping blocks get the full width. */
+  function timetableLanes(dayBlocks) {
+    var items = (dayBlocks || []).map(function (b) {
+      var s = timeToMinutes(b && b.start), e = timeToMinutes(b && b.end);
+      return { id: b && b.id, start: s == null ? 9 * 60 : s, end: e == null ? (s == null ? 600 : s + 60) : e };
+    }).sort(function (a, b) { return a.start - b.start || a.end - b.end; });
+    var out = {};
+    var cluster = [], clusterEnd = -1, laneEnds = [];
+    function flush() {
+      var lanes = Math.max(1, laneEnds.length);
+      cluster.forEach(function (it) { out[it.id] = { lane: it.lane, lanes: lanes }; });
+      cluster = []; clusterEnd = -1; laneEnds = [];
+    }
+    items.forEach(function (it) {
+      if (cluster.length && it.start >= clusterEnd) flush();
+      var lane = laneEnds.findIndex(function (end) { return end <= it.start; });
+      if (lane < 0) { lane = laneEnds.length; laneEnds.push(it.end); }
+      else laneEnds[lane] = it.end;
+      it.lane = lane;
+      cluster.push(it);
+      clusterEnd = Math.max(clusterEnd, it.end);
+    });
+    if (cluster.length) flush();
+    return out;
   }
 
   window.MacNotesStudyHelpers = {
@@ -258,5 +320,8 @@
     scoreExam: scoreExam, formatClock: formatClock,
     parseQuizSetText: parseQuizSetText,
     timeToMinutes: timeToMinutes, minutesToTime: minutesToTime, movedBlock: movedBlock,
+    snapMinutes: snapMinutes, resizedBlock: resizedBlock,
+    blockGeometry: blockGeometry, timetableLanes: timetableLanes,
+    TT_SNAP_MIN: TT_SNAP_MIN, TT_MIN_DURATION: TT_MIN_DURATION,
   };
 })();
