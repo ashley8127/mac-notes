@@ -157,8 +157,7 @@ function result(r, label, opts) {
   if (r.capped && output) output += '\n… (output truncated)';
   if (r.timedOut) {
     return { ok: false, timedOut: true, output,
-      error: 'Timed out after ' + Math.round(TIMEOUT_MS / 1000) +
-        's — check for an endless loop.' };
+      error: 'Timed out — check for an endless loop.' };
   }
   if (r.spawnError) {
     return { ok: false, output: '',
@@ -274,4 +273,236 @@ async function runCode(baseDir, input) {
   }
 }
 
-module.exports = { runCode, findTool, javaSource, toolNames, summarizeError, IS_WIN, TIMEOUT_MS, OUTPUT_CAP };
+
+/* ---- Interactive sessions (1.7.1) ----------------------------------
+   Run used to close stdin immediately, so input()/cin/Scanner/
+   prompt() could never receive anything. A session keeps the
+   process alive: stdout streams to the renderer as it is printed
+   (prompts included — Python runs -u, JS writes prompts sync),
+   the user types a line in the Output area and it is written to
+   the process stdin, terminal-style. Stderr is collected (not
+   streamed) so failures still get the friendly summary. A long
+   cap (2 min) replaces the old 5s kill so waiting for input is
+   fine; Stop ends the session at once. */
+const SESSION_TIMEOUT_MS = 120 * 1000;
+const COMPILE_TIMEOUT_MS = 20000;
+const sessions = new Map();
+
+function jsSource(code) {
+  // prompt()/input() read one line synchronously from stdin, like
+  // Python input(). Runs under Electron-as-Node (or plain Node in
+  // tests) so stdin is real. Top-level return/await keep working.
+  return [
+    "'use strict';",
+    "const __fs = require('fs');",
+    'function __readLine(promptText) {',
+    "  if (promptText != null && promptText !== '') __fs.writeSync(1, String(promptText));",
+    '  const bytes = []; const buf = Buffer.alloc(1);',
+    '  for (;;) {',
+    '    let n = 0;',
+    '    try { n = __fs.readSync(0, buf, 0, 1, null); } catch (e) { n = 0; }',
+    '    if (!n) break;',
+    '    if (buf[0] === 10) break;',
+    '    if (buf[0] !== 13) bytes.push(buf[0]);',
+    '  }',
+    "  return Buffer.from(bytes).toString('utf8');",
+    '}',
+    'globalThis.prompt = __readLine;',
+    'globalThis.input = __readLine;',
+    '(async () => {',
+    '  try {',
+    '    const __ret = await (async () => {',
+    code,
+    '    })();',
+    "    if (__ret !== undefined) console.log(__ret);",
+    '  } catch (e) {',
+    "    console.error(e && e.message ? e.message : String(e));",
+    '    process.exitCode = 1;',
+    '  }',
+    '})();',
+    '',
+  ].join('\n');
+}
+
+function spawnSession(id, cmd, args, opts, onEvent) {
+  opts = opts || {};
+  let child;
+  try {
+    child = spawn(cmd, args, {
+      cwd: opts.cwd || undefined,
+      shell: false,
+      env: Object.assign({}, process.env, opts.env || {}, {
+        PATH: [...EXTRA_DIRS, process.env.PATH || ''].join(path.delimiter),
+      }),
+    });
+  } catch (e) {
+    return { ok: false, output: '', error: 'Could not start ' + opts.label +
+      ' on this computer. It may not be installed — install it, then press Run again.' };
+  }
+  const s = { id, child, stdout: '', stderr: '', capped: false,
+    timedOut: false, stopped: false, done: false, dir: opts.dir,
+    label: opts.label, languageLabel: opts.languageLabel };
+  sessions.set(id, s);
+  const finish = (code, spawnError) => {
+    if (s.done) return;
+    s.done = true;
+    clearTimeout(s.timer);
+    sessions.delete(id);
+    if (s.dir) { try { fs.rmSync(s.dir, { recursive: true, force: true }); } catch (e) { /* noop */ } }
+    let res;
+    if (s.stopped) {
+      res = { ok: false, stopped: true, output: s.stdout.replace(/\n$/, ''),
+        error: 'Stopped.' };
+    } else if (s.timedOut) {
+      res = { ok: false, timedOut: true, output: s.stdout.replace(/\n$/, ''),
+        error: 'Timed out after ' + Math.round(SESSION_TIMEOUT_MS / 1000) +
+          's — check for an endless loop, then press Run again.' };
+    } else {
+      res = result({ code, stdout: s.stdout, stderr: s.stderr,
+        capped: s.capped, spawnError }, s.label,
+        { languageLabel: s.languageLabel, phase: 'run' });
+    }
+    try { onEvent({ type: 'done', sessionId: id, result: res }); } catch (e) { /* noop */ }
+  };
+  s.timer = setTimeout(() => {
+    s.timedOut = true;
+    try { child.kill('SIGKILL'); } catch (e) { /* gone */ }
+  }, SESSION_TIMEOUT_MS);
+  if (child.stdout) child.stdout.on('data', (chunk) => {
+    const text = chunk.toString('utf8');
+    s.stdout += text;
+    if (s.stdout.length + s.stderr.length > OUTPUT_CAP && !s.capped) {
+      s.capped = true;
+      try { child.kill('SIGKILL'); } catch (e) { /* gone */ }
+    }
+    try { onEvent({ type: 'output', sessionId: id, text }); } catch (e) { /* noop */ }
+  });
+  if (child.stderr) child.stderr.on('data', (chunk) => {
+    s.stderr += chunk.toString('utf8');
+  });
+  child.on('error', (e) => finish(null, e));
+  child.on('close', (code) => finish(code, null));
+  if (child.stdin) child.stdin.on('error', () => { /* exited early */ });
+  if (opts.feedStdin != null && child.stdin) {
+    // SQL: the code itself arrives on stdin, then EOF.
+    child.stdin.end(opts.feedStdin);
+  }
+  return { ok: true, sessionId: id };
+}
+
+/* Start an interactive run. Resolves {ok:true, sessionId} once the
+   program is running (after compiling), or a friendly error result.
+   onEvent receives {type:'output', text} chunks and a final
+   {type:'done', result}. */
+async function startSession(baseDir, input, onEvent) {
+  const language = input && input.language;
+  const code = String((input && input.code) || '');
+  const id = String((input && input.sessionId) || '') ||
+    crypto.randomBytes(6).toString('hex');
+  if (sessions.has(id)) stopSession(id);
+  if (code.length > CODE_CAP) {
+    return { ok: false, output: '', error: 'That code is too long to run (over 200 KB).' };
+  }
+  if (!code.trim()) {
+    return { ok: false, output: '', error: 'Write some code first, then press Run.' };
+  }
+  const tmpRoot = path.join(baseDir, 'tmp');
+  fs.mkdirSync(tmpRoot, { recursive: true });
+  const dir = fs.mkdtempSync(path.join(tmpRoot, 'code-' +
+    crypto.randomBytes(4).toString('hex') + '-'));
+  const fail = (res) => {
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) { /* noop */ }
+    return res;
+  };
+  const compile = async (cmd, args, label, languageLabel) => {
+    const built = await runProcess(cmd, args,
+      { cwd: dir, timeoutMs: COMPILE_TIMEOUT_MS });
+    if (built.timedOut || built.spawnError || built.code !== 0) {
+      return result(built, label, { languageLabel, phase: 'compile' });
+    }
+    return null;
+  };
+  if (language === 'python') {
+    const python = findTool(IS_WIN ? ['py', 'python', 'python3'] : ['python3', 'python']);
+    if (!python) return fail(missing('Python 3 (python3)', 'Install it from python.org' + (IS_WIN ? ' (tick "Add python.exe to PATH")' : '') + ', then try again.'));
+    const file = path.join(dir, 'main.py');
+    fs.writeFileSync(file, code);
+    return spawnSession(id, python, ['-u', file],
+      { cwd: dir, dir, label: 'Python 3', languageLabel: 'Python' }, onEvent);
+  }
+  if (language === 'javascript') {
+    const file = path.join(dir, 'main.js');
+    fs.writeFileSync(file, jsSource(code));
+    return spawnSession(id, process.execPath, [file],
+      { cwd: dir, dir, label: 'JavaScript', languageLabel: 'JavaScript',
+        env: { ELECTRON_RUN_AS_NODE: '1' } }, onEvent);
+  }
+  if (language === 'cpp') {
+    const compiler = findTool(IS_WIN ? ['g++', 'clang++', 'c++'] : ['clang++', 'g++', 'c++']);
+    if (!compiler) {
+      return fail(missing('A C++ compiler (looked for ' +
+        (IS_WIN ? 'g++, clang++' : 'clang++, g++') + ')',
+        IS_WIN ? 'Install MinGW-w64 or LLVM and add its bin folder to PATH, then try again.'
+               : 'Install the Xcode Command Line Tools (xcode-select --install), then try again.'));
+    }
+    const src = path.join(dir, 'main.cpp');
+    const bin = path.join(dir, IS_WIN ? 'main.exe' : 'main');
+    fs.writeFileSync(src, code);
+    const err = await compile(compiler, ['-std=c++17', '-O0', '-o', bin, src],
+      'the C++ compiler', 'C++');
+    if (err) return fail(err);
+    return spawnSession(id, bin, [],
+      { cwd: dir, dir, label: 'your C++ program', languageLabel: 'C++' }, onEvent);
+  }
+  if (language === 'java') {
+    const javac = findTool(['javac']);
+    const java = findTool(['java']);
+    if (!javac || !java) {
+      return fail(missing('Java (the javac compiler)',
+        'Install a JDK (e.g. from adoptium.net), then try again.'));
+    }
+    const { className, source } = javaSource(code);
+    const src = path.join(dir, className + '.java');
+    fs.writeFileSync(src, source);
+    const err = await compile(javac, [src], 'the Java compiler (javac)', 'Java');
+    if (err) return fail(err);
+    return spawnSession(id, java, ['-cp', dir, className],
+      { cwd: dir, dir, label: 'your Java program', languageLabel: 'Java' }, onEvent);
+  }
+  if (language === 'sql') {
+    const sqlite = findTool(['sqlite3']);
+    if (!sqlite) {
+      return fail(missing('SQLite (sqlite3), which SQL needs to run here',
+        'Install sqlite3, then try again — or pick another language ' +
+        'from the picker on the code box.'));
+    }
+    return spawnSession(id, sqlite,
+      ['-batch', '-header', '-column', ':memory:'],
+      { cwd: dir, dir, label: 'SQLite (sqlite3)', languageLabel: 'SQL',
+        feedStdin: code.endsWith('\n') ? code : code + '\n' }, onEvent);
+  }
+  return fail({ ok: false, output: '',
+    error: 'Pick a language from the picker on the code box ' +
+      '(C++, Python, Java, JavaScript, HTML, CSS or SQL), then press Run.' });
+}
+
+function writeSession(id, text) {
+  const s = sessions.get(String(id || ''));
+  if (!s || s.done || !s.child.stdin || s.child.stdin.destroyed) return false;
+  try { s.child.stdin.write(String(text == null ? '' : text)); return true; }
+  catch (e) { return false; }
+}
+function endSessionInput(id) {
+  const s = sessions.get(String(id || ''));
+  if (!s || s.done || !s.child.stdin) return false;
+  try { s.child.stdin.end(); return true; } catch (e) { return false; }
+}
+function stopSession(id) {
+  const s = sessions.get(String(id || ''));
+  if (!s || s.done) return false;
+  s.stopped = true;
+  try { s.child.kill('SIGKILL'); } catch (e) { /* gone */ }
+  return true;
+}
+
+module.exports = { runCode, startSession, writeSession, endSessionInput, stopSession, jsSource, findTool, javaSource, toolNames, summarizeError, IS_WIN, TIMEOUT_MS, SESSION_TIMEOUT_MS, OUTPUT_CAP };

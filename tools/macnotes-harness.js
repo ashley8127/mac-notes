@@ -8505,6 +8505,54 @@ async function codeBoxChecks() {
       { language: 'rust', code: 'fn main() {}' });
     assert(!unknown.ok && unknown.error.includes('picker on the code box'),
       'unknown language must point at the picker');
+    // 1.7.1: interactive stdin — input()/cin/prompt() receive lines.
+    async function interactive(language, code, lines) {
+      return new Promise(async (resolve) => {
+        let out = '';
+        const id = 'harness-' + language;
+        const queue = lines.slice();
+        const started = await Runner.startSession(tmp,
+          { language, code, sessionId: id }, (ev) => {
+            if (ev.type === 'output') {
+              out += ev.text;
+              if (queue.length && /[:?]\s*$/.test(out)) {
+                const line = queue.shift();
+                out += line + '\n';
+                Runner.writeSession(id, line + '\n');
+              }
+            } else if (ev.type === 'done') resolve({ out, result: ev.result });
+          });
+        if (!started.ok) resolve({ out, result: started });
+      });
+    }
+    if (Runner.findTool(['python3', 'python'])) {
+      const py = await interactive('python',
+        'name = input("Your name: ")\nage = int(input("Age: "))\nprint(f"Hi {name}, {age + 1}")',
+        ['An', '20']);
+      assert(py.result.ok && py.out.includes('Your name: An') &&
+        py.out.includes('Hi An, 21'),
+        'python input() session wrong: ' + JSON.stringify(py));
+    }
+    if (Runner.findTool(['clang++', 'g++', 'c++'])) {
+      const cpp = await interactive('cpp',
+        '#include <iostream>\n#include <string>\nint main() { std::string n; int a;' +
+        ' std::cout << "Name: "; std::cin >> n; std::cout << "Age: ";' +
+        ' std::cin >> a; std::cout << "Hi " << n << " " << a + 1; }',
+        ['An', '20']);
+      assert(cpp.result.ok && cpp.out.includes('Hi An 21'),
+        'cpp cin session wrong: ' + JSON.stringify(cpp));
+    }
+    const js = await interactive('javascript',
+      'const n = prompt("Name: "); const a = Number(input("Age: "));' +
+      ' console.log("Hi " + n + " " + (a + 1));', ['An', '20']);
+    assert(js.result.ok && js.out.includes('Hi An 21'),
+      'js prompt() session wrong: ' + JSON.stringify(js));
+    assert(app.includes('code-term-input') && app.includes('sendCodeInput') &&
+      app.includes('Type input here, press Enter') &&
+      readRepo('preload.js').includes("invokeStreaming('code:start'") &&
+      readRepo('main.js').includes("ipcMain.handle('code:start'") &&
+      readRepo('main.js').includes("ipcMain.handle('code:input'"),
+      'interactive terminal wiring missing');
     const switched = CB.normalize(JSON.parse(JSON.stringify(
       Object.assign(CB.defaults(10, 10), { language: 'python',
         code: 'print(1)' }))));
