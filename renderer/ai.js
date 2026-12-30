@@ -227,6 +227,74 @@
     for (var i = 0; i < text.length; i++) hash = (hash * 31 + text.charCodeAt(i)) >>> 0;
     return FLASHCARD_COLORS[hash % FLASHCARD_COLORS.length];
   }
+  /* Spaced repetition lives in study-helpers.js (loaded before this
+     file in the app); the tiny fallback keeps this module working
+     when loaded on its own (QA harness). Schedule per card:
+     srs {level, dueAt, intervalDays, lastReviewedAt}; Know advances
+     1 -> 3 -> 7 days, Still learning resets and returns in 1 day.
+     Old cards migrate in normalizeCards: known = due in 7 days,
+     still learning = due now, and listFlashcardSets writes the
+     migrated schedule back once so the dates stop moving. */
+  function srsDayMs() { return 24 * 60 * 60 * 1000; }
+  function normalizeCardSrs(card, now) {
+    var helpers = typeof window !== 'undefined' &&
+      window.MacNotesStudyHelpers;
+    if (helpers && helpers.normalizeSrs) {
+      return helpers.normalizeSrs(card && card.srs, card && card.known, now);
+    }
+    var at = isFinite(Number(now)) ? Number(now) : Date.now();
+    var raw = card && card.srs;
+    if (raw && isFinite(Number(raw.dueAt)) && Number(raw.dueAt) > 0) {
+      return { level: Math.max(0, Math.min(3, Math.floor(Number(raw.level)) || 0)),
+        dueAt: Number(raw.dueAt),
+        intervalDays: Math.max(0, Math.floor(Number(raw.intervalDays)) || 0),
+        lastReviewedAt: Number(raw.lastReviewedAt) > 0
+          ? Number(raw.lastReviewedAt) : null };
+    }
+    return card && card.known === true
+      ? { level: 3, dueAt: at + 7 * srsDayMs(), intervalDays: 7, lastReviewedAt: null }
+      : { level: 0, dueAt: at, intervalDays: 0, lastReviewedAt: null };
+  }
+  function scheduleCardSrs(card, known, now) {
+    var helpers = typeof window !== 'undefined' &&
+      window.MacNotesStudyHelpers;
+    if (helpers && helpers.scheduleSrs) {
+      return helpers.scheduleSrs(card, known, now);
+    }
+    var at = isFinite(Number(now)) ? Number(now) : Date.now();
+    var current = normalizeCardSrs(card, at);
+    if (!known) {
+      return { level: 0, dueAt: at + srsDayMs(), intervalDays: 1, lastReviewedAt: at };
+    }
+    var interval = [1, 3, 7][Math.min(current.level, 2)];
+    return { level: Math.min(current.level + 1, 3),
+      dueAt: at + interval * srsDayMs(), intervalDays: interval, lastReviewedAt: at };
+  }
+  function isCardDue(card, now) {
+    var at = isFinite(Number(now)) ? Number(now) : Date.now();
+    return normalizeCardSrs(card, at).dueAt <= at;
+  }
+  function flashcardDueCount(set, now) {
+    if (!set || !Array.isArray(set.cards)) return 0;
+    return set.cards.filter(function (c) { return isCardDue(c, now); }).length;
+  }
+  function flashcardNextDueAt(set, now) {
+    var at = isFinite(Number(now)) ? Number(now) : Date.now();
+    var next = null;
+    ((set && set.cards) || []).forEach(function (c) {
+      var dueAt = normalizeCardSrs(c, at).dueAt;
+      if (dueAt > at && (next == null || dueAt < next)) next = dueAt;
+    });
+    return next;
+  }
+  function dueLabelFor(card, now) {
+    var at = isFinite(Number(now)) ? Number(now) : Date.now();
+    var dueAt = normalizeCardSrs(card, at).dueAt;
+    if (dueAt <= at) return 'Due now';
+    var days = Math.ceil((dueAt - at) / srsDayMs());
+    if (days <= 1) return 'Due tomorrow';
+    return 'Due in ' + days + ' days';
+  }
   function normalizeCards(cards) {
     if (!Array.isArray(cards)) return [];
     return cards.map(function (c) {
@@ -254,6 +322,7 @@
       /* Known/unknown mark from studying; only a literal true is
          kept, anything else reads as still learning. */
       if (c && c.known === true) card.known = true;
+      card.srs = normalizeCardSrs(c);
       return card;
     }).filter(function (c) { return c.front || c.back; }).slice(0, FLASHCARD_CARD_CAP);
   }
@@ -341,8 +410,24 @@
   function listFlashcardSets() {
     var store = flashcardStorage();
     if (!store) return [];
-    try { return parseFlashcardSets(store.getItem(FLASHCARD_STORAGE_KEY)); }
-    catch (e) { return []; }
+    try {
+      var raw = store.getItem(FLASHCARD_STORAGE_KEY);
+      var sets = parseFlashcardSets(raw);
+      /* One-time SRS migration: old stored cards have no srs, so
+         normalizeCards just invented due dates relative to now.
+         Write them back once or a known card's "+7 days" would
+         move forward on every read and never come due. */
+      var parsed = null;
+      try { parsed = JSON.parse(raw || '[]'); } catch (e) { parsed = null; }
+      var needsMigration = Array.isArray(parsed) && parsed.some(function (set) {
+        return set && Array.isArray(set.cards) && set.cards.some(function (c) {
+          return c && (c.front || c.back || c.word || c.meaning) &&
+            !(c.srs && isFinite(Number(c.srs.dueAt)) && Number(c.srs.dueAt) > 0);
+        });
+      });
+      if (needsMigration && sets.length) writeFlashcardSets(sets);
+      return sets;
+    } catch (e) { return []; }
   }
   function writeFlashcardSets(sets) {
     var store = flashcardStorage();
@@ -426,18 +511,23 @@
     notifyFlashcardSetsChanged(sets.length);
     return found;
   }
-  function setFlashcardCardKnown(setId, cardIndex, known) {
+  function setFlashcardCardKnown(setId, cardIndex, known, now) {
     var index = Math.floor(Number(cardIndex));
     return updateStoredFlashcardSet(setId, function (set) {
       if (!isFinite(index) || index < 0 || index >= set.cards.length) return false;
+      set.cards[index].srs = scheduleCardSrs(set.cards[index], !!known, now);
       if (known) set.cards[index].known = true;
       else delete set.cards[index].known;
       return true;
     });
   }
-  function resetFlashcardKnown(setId) {
+  function resetFlashcardKnown(setId, now) {
+    var at = isFinite(Number(now)) ? Number(now) : Date.now();
     return updateStoredFlashcardSet(setId, function (set) {
-      set.cards.forEach(function (c) { delete c.known; });
+      set.cards.forEach(function (c) {
+        delete c.known;
+        c.srs = { level: 0, dueAt: at, intervalDays: 0, lastReviewedAt: null };
+      });
       return true;
     });
   }
@@ -512,6 +602,8 @@
       back: example ? back + '\n' + example : back,
     } : { front: front, back: back };
     if (existing && existing.known === true) card.known = true;
+    card.srs = existing ? normalizeCardSrs(existing)
+      : { level: 0, dueAt: Date.now(), intervalDays: 0, lastReviewedAt: null };
     return { card: card };
   }
   function storedFlashcardSet(setId) {
@@ -1222,10 +1314,18 @@
        of those indexes are shown, never the cards themselves. */
     var order = cards.map(function (_, i) { return i; });
     var unknownOnly = !!(opts.unknownOnly && cards.length);
+    var dueOnly = !!(opts.dueOnly && cards.length);
+    if (dueOnly) unknownOnly = false;
     function knownCount() {
       return cards.filter(function (c) { return c && c.known === true; }).length;
     }
+    function dueCount() {
+      return cards.filter(function (c) { return isCardDue(c); }).length;
+    }
     function visibleOrder() {
+      if (dueOnly) {
+        return order.filter(function (i) { return isCardDue(cards[i]); });
+      }
       return unknownOnly
         ? order.filter(function (i) { return !(cards[i] && cards[i].known === true); })
         : order.slice();
@@ -1261,11 +1361,11 @@
       };
       tabs.appendChild(saveDeck);
     }
- var saveSet = el('button','choice','Save set for mock exam');
+ var saveSet = el('button','choice','Save set for mock test');
     saveSet.disabled = !cards.length && !quiz.length;
     saveSet.onclick = async function () {
       var title = await new Promise(function (resolve) {
-        var modal = deps.openModal('Save set for mock exam', null, false,
+        var modal = deps.openModal('Save set for mock test', null, false,
           fullPage ? { stack: true } : null);
         var input = el('input', 'text-input');
         input.type = 'text';
@@ -1289,7 +1389,7 @@
           title: title.trim(), source: 'ai', cards: cards, quiz: quiz,
         });
         if (res && res.error) throw new Error(res.error);
- deps.toast('Set saved — find it under Mock exam');
+ deps.toast('Set saved — find it under Mock test');
       } catch (e) { deps.toast(e.message); }
     };
     tabs.append(cardsTab, quizTab, saveSet);
@@ -1341,6 +1441,7 @@
         var visible = visibleOrder();
         var current = visible[cardIdx];
         unknownOnly = !unknownOnly;
+        if (unknownOnly) dueOnly = false;
         var nextVisible = visibleOrder();
         var pos = nextVisible.indexOf(current);
         cardIdx = pos >= 0 ? pos : 0;
@@ -1348,16 +1449,42 @@
         render();
       };
       bar.appendChild(toggle);
+      var due = dueCount();
+      var dueToggle = el('button',
+        'pill-btn study-due-toggle' + (dueOnly ? ' selected' : ''),
+        dueOnly ? 'Show all cards' : 'Study due (' + due + ')');
+      dueToggle.type = 'button';
+      dueToggle.disabled = !dueOnly && !due;
+      dueToggle.setAttribute('aria-pressed', dueOnly ? 'true' : 'false');
+      dueToggle.title = dueOnly
+        ? 'Back to every card in the set'
+        : (due ? 'Study only the cards due for review now'
+               : 'Nothing is due yet — Know cards return in 1, then 3, then 7 days');
+      dueToggle.onclick = function () {
+        dueOnly = !dueOnly;
+        if (dueOnly) unknownOnly = false;
+        cardIdx = 0;
+        flipped = false;
+        render();
+      };
+      bar.appendChild(dueToggle);
+      bar.appendChild(el('span', 'study-due-count',
+        due ? due + ' due now' : 'Nothing due'));
       var reset = el('button', 'pill-btn study-reset-marks', 'Reset marks');
       reset.type = 'button';
-      reset.disabled = !known;
-      reset.title = 'Clear every known mark in this set';
+      reset.disabled = !known && !cards.some(function (c) {
+        return c.srs && c.srs.level > 0;
+      });
+      reset.title = 'Clear every known mark and review schedule in this set';
       reset.onclick = function () {
-        if (!knownCount()) return;
         if (typeof window !== 'undefined' && window.confirm &&
             !window.confirm('Reset all known marks in this set? ' +
-              'Every card goes back to still learning.')) return;
-        cards.forEach(function (c) { delete c.known; });
+              'Every card goes back to still learning and due now.')) return;
+        cards.forEach(function (c) {
+          delete c.known;
+          c.srs = { level: 0, dueAt: Date.now(), intervalDays: 0,
+            lastReviewedAt: null };
+        });
         if (opts.setId && !resetFlashcardKnown(opts.setId) && deps.toast) {
           deps.toast('Could not save the reset');
         } else if (deps.toast) {
@@ -1382,8 +1509,8 @@
         var row = el('button', 'study-card-row' + (known ? ' known' : '') +
           (i === currentOrig ? ' current' : ''));
         row.type = 'button';
-        row.title = (known ? 'Known' : 'Still learning') +
-          ' — tap to view this card';
+        row.title = (known ? 'Known' : 'Still learning') + ' · ' +
+          dueLabelFor(c) + ' — tap to view this card';
         var tick = el('span', 'study-known-tick', known ? '✓' : '○');
         tick.setAttribute('aria-hidden', 'true');
         var text = el('span', 'study-card-row-text');
@@ -1392,9 +1519,12 @@
         var backText = firstLine(c.meaning || c.back);
         if (backText) text.appendChild(el('small', 'muted', backText));
         row.append(tick, text,
-          el('span', 'study-card-state', known ? 'Known' : 'Still learning'));
+          el('span', 'study-card-state', known ? 'Known' : 'Still learning'),
+          el('span', 'study-due-state' + (isCardDue(c) ? ' due' : ''),
+            dueLabelFor(c)));
         row.onclick = function () {
           if (unknownOnly && known) unknownOnly = false;
+          if (dueOnly && !isCardDue(c)) dueOnly = false;
           var pos = visibleOrder().indexOf(i);
           cardIdx = pos >= 0 ? pos : 0;
           flipped = false;
@@ -1410,6 +1540,7 @@
       var visible = visibleOrder();
       var orig = visible[cardIdx];
       if (orig == null || !cards[orig]) return;
+      cards[orig].srs = scheduleCardSrs(cards[orig], known);
       if (known) cards[orig].known = true;
       else delete cards[orig].known;
       if (opts.setId &&
@@ -1421,7 +1552,7 @@
          marked known drops out, so the next unknown slides into
          this spot; marking still learning steps past it instead. */
       var nextVisible = visibleOrder();
-      if (unknownOnly && known) {
+      if (dueOnly || (unknownOnly && known)) {
         if (cardIdx > nextVisible.length - 1) {
           cardIdx = Math.max(0, nextVisible.length - 1);
         }
@@ -1438,18 +1569,24 @@
       }
       stage.appendChild(renderKnownBar());
       if (!visible.length) {
-        /* Unknown-only with nothing left: every card is known. */
+        /* Filtered view with nothing left: all known, or none due. */
         var done = el('div', 'ai-quiz-done study-all-known');
-        done.appendChild(el('h4', 'ai-heading', '✓ You know every card!'));
-        done.appendChild(el('p', null,
-          'All ' + cards.length + (cards.length === 1 ? ' card' : ' cards') +
-          ' in this set ' + (cards.length === 1 ? 'is' : 'are') +
-          ' marked known. Nice work — show all cards to review them ' +
-          'again, or reset the marks to start over.'));
+        done.appendChild(el('h4', 'ai-heading', dueOnly
+          ? '✓ All caught up — nothing due'
+          : '✓ You know every card!'));
+        done.appendChild(el('p', null, dueOnly
+          ? 'Every card in this set is scheduled for later. Know cards ' +
+            'come back after 1, then 3, then 7 days; still-learning ' +
+            'cards come back tomorrow.'
+          : 'All ' + cards.length + (cards.length === 1 ? ' card' : ' cards') +
+            ' in this set ' + (cards.length === 1 ? 'is' : 'are') +
+            ' marked known. Nice work — show all cards to review them ' +
+            'again, or reset the marks to start over.'));
         var showAll = el('button', 'pill-btn solid', 'Show all cards');
         showAll.type = 'button';
         showAll.onclick = function () {
-          unknownOnly = false; cardIdx = 0; flipped = false; render();
+          unknownOnly = false; dueOnly = false;
+          cardIdx = 0; flipped = false; render();
         };
         done.appendChild(showAll);
         stage.appendChild(done);
@@ -1511,14 +1648,14 @@
       still.type = 'button';
       still.setAttribute('aria-pressed',
         card.known === true ? 'false' : 'true');
-      still.title = 'Keep this card in the unknown pile';
+      still.title = 'Still learning — this card comes back tomorrow';
       still.onclick = function () { markCard(false); };
       var know = el('button', 'pill-btn study-mark-btn study-mark-know' +
         (card.known === true ? ' selected' : ''), '✓ Know');
       know.type = 'button';
       know.setAttribute('aria-pressed',
         card.known === true ? 'true' : 'false');
-      know.title = 'Mark this card known';
+      know.title = 'Know — next review in 1, then 3, then 7 days';
       know.onclick = function () { markCard(true); };
       markRow.append(still, know);
       stage.appendChild(markRow);
@@ -1529,7 +1666,7 @@
       prev.onclick = function () { cardIdx--; flipped = false; render(); };
       var counter = el('span', 'muted',
         (cardIdx + 1) + ' / ' + visible.length +
-        (unknownOnly ? ' unknown' : ''));
+        (unknownOnly ? ' unknown' : dueOnly ? ' due' : ''));
       var next = el('button', 'pill-btn', 'Next ›');
       next.disabled = cardIdx >= visible.length - 1;
       next.onclick = function () { cardIdx++; flipped = false; render(); };
@@ -1611,6 +1748,8 @@
     if (set.cards.length) {
       parts.push(set.cards.length + (set.cards.length === 1 ? ' card' : ' cards'));
       parts.push(flashcardKnownCount(set) + '/' + set.cards.length + ' known');
+      var due = flashcardDueCount(set);
+      parts.push(due ? due + ' due now' : 'nothing due');
     }
     if (set.quiz.length) parts.push(set.quiz.length + (set.quiz.length === 1 ? ' quiz question' : ' quiz questions'));
     parts.push(set.source === 'manual' ? 'added by you' :
@@ -1696,6 +1835,32 @@
         ' · ' + sets.length + (sets.length === 1 ? ' set' : ' sets')));
       modal.body.appendChild(toolbar);
 
+      var totalDue = sets.reduce(function (n, set) {
+        return n + flashcardDueCount(set);
+      }, 0);
+      if (sets.length) {
+        var dueBanner = el('div', 'study-due-banner');
+        dueBanner.appendChild(el('span', null, totalDue
+          ? '⏰ ' + totalDue + (totalDue === 1 ? ' card is' : ' cards are') +
+            ' due for review'
+          : '✓ Nothing due — you are all caught up'));
+        if (totalDue) {
+          var studyDueBtn = el('button', 'pill-btn solid', 'Study due');
+          studyDueBtn.type = 'button';
+          studyDueBtn.title = 'Study the due cards in the first set that has any';
+          studyDueBtn.onclick = function () {
+            var target = sets.filter(function (set) {
+              return flashcardDueCount(set) > 0;
+            })[0];
+            if (target) {
+              renderSet(target, target.folderId || null, { dueOnly: true });
+            }
+          };
+          dueBanner.appendChild(studyDueBtn);
+        }
+        modal.body.appendChild(dueBanner);
+      }
+
       var formSlot = el('div');
       modal.body.appendChild(formSlot);
       function showFolderForm() {
@@ -1748,7 +1913,11 @@
 
       var grid = el('div', 'study-folder-grid');
       folders.forEach(function (folder) {
-        var count = flashcardSetsInFolder(folder.id, sets, folders).length;
+        var folderSets = flashcardSetsInFolder(folder.id, sets, folders);
+        var count = folderSets.length;
+        var folderDue = folderSets.reduce(function (n, set) {
+          return n + flashcardDueCount(set);
+        }, 0);
         var card = el('button', 'study-folder-card');
         card.type = 'button';
         var spine = el('span', 'study-folder-spine');
@@ -1756,7 +1925,8 @@
         var text = el('span', 'study-folder-text');
         text.appendChild(el('b', null, folder.name));
         text.appendChild(el('small', 'muted',
-          count + ' / ' + FLASHCARD_FOLDER_SET_CAP + ' sets'));
+          count + ' / ' + FLASHCARD_FOLDER_SET_CAP + ' sets' +
+          (folderDue ? ' · ' + folderDue + ' due' : '')));
         card.append(spine, text);
         card.onclick = function () { renderFolder(folder.id); };
         grid.appendChild(card);
@@ -1768,8 +1938,12 @@
         looseSpine.style.background = 'var(--border)';
         var looseText = el('span', 'study-folder-text');
         looseText.appendChild(el('b', null, 'Loose sets'));
+        var looseDue = loose.reduce(function (n, set) {
+          return n + flashcardDueCount(set);
+        }, 0);
         looseText.appendChild(el('small', 'muted', loose.length +
           (loose.length === 1 ? ' set' : ' sets') +
+          (looseDue ? ' · ' + looseDue + ' due' : '') +
           ' · AI-made, or from a deleted folder'));
         looseCard.append(looseSpine, looseText);
         looseCard.onclick = function () { renderFolder(null); };
@@ -1901,13 +2075,24 @@
         var study = el('button', 'pill-btn solid', 'Study');
         study.onclick = function () { renderSet(set, folderId); };
         row.append(spine, grow, study);
+        var setDue = flashcardDueCount(set);
+        if (setDue > 0) {
+          var studyDue = el('button', 'pill-btn study-due-btn',
+            'Study due (' + setDue + ')');
+          studyDue.type = 'button';
+          studyDue.title = 'Study only the cards due for review now';
+          studyDue.onclick = function () {
+            renderSet(set, folderId, { dueOnly: true });
+          };
+          row.appendChild(studyDue);
+        }
         if (set.cards.length &&
             flashcardKnownCount(set) < set.cards.length) {
           var studyUnknown = el('button', 'pill-btn', 'Study unknown');
           studyUnknown.title =
             'Study only the cards not marked known yet';
           studyUnknown.onclick = function () {
-            renderSet(set, folderId, true);
+            renderSet(set, folderId, { unknownOnly: true });
           };
           row.appendChild(studyUnknown);
         }
@@ -2189,7 +2374,10 @@
       titleInput.focus();
     }
 
-    function renderSet(set, folderId, unknownOnly) {
+    function renderSet(set, folderId, studyOpts) {
+      var unknownOnly = studyOpts === true ||
+        !!(studyOpts && studyOpts.unknownOnly);
+      var dueOnly = !!(studyOpts && studyOpts.dueOnly);
       highlightSetId = null;
       /* Always study the stored copy, so cards edited a moment ago
          (and their counts / known progress) are what shows here. */
@@ -2209,7 +2397,7 @@
       editCards.title = 'Add, edit or delete cards in this set';
       editCards.onclick = function () {
         renderEditSet(set.id, folderId,
-          { fromStudy: true, unknownOnly: !!unknownOnly });
+          { fromStudy: true, unknownOnly: !!unknownOnly, dueOnly: dueOnly });
       };
       head.appendChild(editCards);
       modal.body.appendChild(head);
@@ -2217,7 +2405,7 @@
       modal.body.appendChild(stage);
       renderStudy(stage, set.cards.slice(), set.quiz.slice(),
         { color: set.color, setId: set.id, unknownOnly: !!unknownOnly,
-          fullPage: true });
+          dueOnly: dueOnly, fullPage: true });
     }
 
     /* ----- edit the cards in one saved set -----
@@ -2239,7 +2427,10 @@
         opts.fromStudy ? '‹ Back to study'
           : (folder ? '‹ ' + shortLabel(folder.name) : '‹ Loose sets'),
         function () {
-          if (opts.fromStudy) renderSet(set, folderId, opts.unknownOnly);
+          if (opts.fromStudy) {
+            renderSet(set, folderId,
+              { unknownOnly: opts.unknownOnly, dueOnly: opts.dueOnly });
+          }
           else renderFolder(folderId);
         },
         set.title, 'Edit cards · ' + flashcardSetMeta(set), set.color));
@@ -2276,6 +2467,7 @@
         renderEditSet(setId, folderId, {
           fromStudy: opts.fromStudy,
           unknownOnly: opts.unknownOnly,
+          dueOnly: opts.dueOnly,
           highlightIndex: highlightIndex,
           scrollTop: modal.body.scrollTop,
         });
@@ -3706,6 +3898,21 @@
     saveFlashcardSet: saveFlashcardSet,
     deleteFlashcardSet: deleteFlashcardSet,
     flashcardKnownCount: flashcardKnownCount,
+    flashcardDueCount: flashcardDueCount,
+    flashcardNextDueAt: flashcardNextDueAt,
+    flashcardDueSummary: function (now) {
+      var sets = listFlashcardSets();
+      var due = 0, total = 0, nextDueAt = null;
+      sets.forEach(function (set) {
+        due += flashcardDueCount(set, now);
+        total += set.cards.length;
+        var next = flashcardNextDueAt(set, now);
+        if (next != null && (nextDueAt == null || next < nextDueAt)) {
+          nextDueAt = next;
+        }
+      });
+      return { due: due, total: total, nextDueAt: nextDueAt, sets: sets.length };
+    },
     setFlashcardCardKnown: setFlashcardCardKnown,
     resetFlashcardKnown: resetFlashcardKnown,
     addFlashcardCard: addFlashcardCard,
@@ -3732,6 +3939,10 @@
       normalizeFlashcardColor: normalizeFlashcardColor,
       flashcardSetMeta: flashcardSetMeta,
       flashcardCardFields: flashcardCardFields,
+      normalizeCardSrs: normalizeCardSrs,
+      scheduleCardSrs: scheduleCardSrs,
+      isCardDue: isCardDue,
+      dueLabelFor: dueLabelFor,
       FLASHCARD_CARD_CAP: FLASHCARD_CARD_CAP,
       FLASHCARD_STORAGE_KEY: FLASHCARD_STORAGE_KEY,
       layoutMindMap: layoutMindMap,

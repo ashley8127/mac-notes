@@ -1156,9 +1156,17 @@ html[data-theme="dark"] .ai-bubble.user{color:#2A1830}
 .study-known-fill{display:block;height:100%;width:0;border-radius:99px;
   background:linear-gradient(90deg,var(--card-pink2),var(--accent));
   transition:width .25s ease}
-.study-unknown-toggle.selected{border-color:var(--accent);
+.study-unknown-toggle.selected,.study-due-toggle.selected{border-color:var(--accent);
   background:var(--accent-soft);color:var(--accent-strong);
   box-shadow:inset 0 0 0 1.5px var(--accent)}
+.study-due-toggle:disabled{opacity:.45;cursor:default;transform:none}
+.study-due-count{font-weight:800;color:var(--accent-strong);white-space:nowrap}
+.study-due-banner{display:flex;gap:12px;align-items:center;flex-wrap:wrap;
+  background:var(--accent-soft);border:1.5px solid var(--border);
+  border-radius:14px;padding:10px 14px;margin:0 0 14px;font-weight:700}
+.study-due-state{flex:0 0 auto;font-size:11.5px;font-weight:800;
+  letter-spacing:.04em;text-transform:uppercase;color:var(--muted)}
+.study-due-state.due{color:var(--accent-strong)}
 .study-reset-marks:disabled{opacity:.45;cursor:default;transform:none}
 .study-known-badge{font-size:11.5px;font-weight:800;letter-spacing:.06em;
   text-transform:uppercase;color:#fff;background:#2F9E44;
@@ -1837,6 +1845,21 @@ h2 .mn-ic-svg,h3 .mn-ic-svg{width:1.05em;height:1.05em}
 .tt-block.tt-dragging{z-index:5;opacity:.94;cursor:grabbing;box-shadow:0 12px 26px rgba(30,12,24,.38)}
 
 .exam-source{width:100%}
+.exam-setup-grid{display:grid;grid-template-columns:1fr 1fr;gap:0 14px}
+.exam-setup-grid select,.exam-setup-grid input{width:100%}
+.exam-setup-hint{margin:-4px 0 12px;line-height:1.45}
+.exam-instruction{margin:0 0 2px}
+.exam-written-input{font-size:16px;padding:12px 14px}
+.exam-matching{display:flex;flex-direction:column;gap:9px}
+.exam-matching-row{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:center;
+  background:var(--input);border:1.5px solid var(--border);
+  border-radius:13px;padding:10px 13px}
+.exam-matching-prompt{font-weight:700;overflow-wrap:anywhere}
+.exam-matching-select{width:100%;min-width:0}
+.exam-review-filter{margin:0 0 12px}
+.exam-review-mode{margin:0 0 4px;font-weight:800}
+.exam-all-correct{font-weight:800;color:#2F9E44}
+@media(max-width:560px){.exam-setup-grid,.exam-matching-row{grid-template-columns:1fr}}
 .exam-check{display:flex;gap:8px;align-items:center;font-weight:700;margin:0 0 14px;cursor:pointer}
 .exam-set-text,.exam-answer{width:100%;resize:vertical;line-height:1.5}
 .exam-history-title{margin:16px 0 7px;color:var(--accent-strong)}

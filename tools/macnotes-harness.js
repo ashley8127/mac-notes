@@ -3656,7 +3656,7 @@ function roomZonesChecks() {
       assert(aiJs.includes(label), 'edit UI missing "' + label + '"');
     }
     assert(aiJs.includes('renderEditSet(set.id, folderId)') &&
-           aiJs.includes('{ fromStudy: true, unknownOnly: !!unknownOnly }') &&
+           aiJs.includes('{ fromStudy: true, unknownOnly: !!unknownOnly, dueOnly: dueOnly }') &&
            aiJs.includes('updateFlashcardCard(setId, index, input)') &&
            aiJs.includes('addFlashcardCard(setId, input)') &&
            aiJs.includes('deleteFlashcardCard(setId, i)'),

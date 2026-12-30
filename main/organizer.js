@@ -1242,15 +1242,29 @@ function saveExamAttempt(baseDir, attempt) {
     throw new Error('Exam score must be between 0 and the question total');
   }
   const data = readStudy(baseDir);
+  const modes = ['multiple', 'truefalse', 'matching', 'written', 'mixed'];
   const saved = {
     id: crypto.randomUUID(),
-    title: String(attempt.title || 'Mock exam').slice(0, 120),
+    title: String(attempt.title || 'Mock test').slice(0, 120),
     source: String(attempt.source || '').slice(0, 60),
+    mode: modes.includes(attempt.mode) ? attempt.mode : null,
+    direction: attempt.direction === 'meaning-term'
+      ? 'meaning-term' : 'term-meaning',
+    timeLimitSec: Number(attempt.timeLimitSec) > 0
+      ? Math.min(180 * 60, Math.round(Number(attempt.timeLimitSec))) : null,
     correct, total,
     percent: Math.round((correct / total) * 100),
     durationSec: Math.max(0, Math.round(Number(attempt.durationSec) || 0)),
     autoSubmitted: !!attempt.autoSubmitted,
-    review: Array.isArray(attempt.review) ? attempt.review.slice(0, 200) : [],
+    review: (Array.isArray(attempt.review) ? attempt.review : [])
+      .slice(0, 200).map((r) => ({
+        question: String((r && r.question) || '').slice(0, 2000),
+        correct: !!(r && r.correct),
+        answered: !!(r && r.answered),
+        mode: modes.includes(r && r.mode) ? r.mode : null,
+        expected: String((r && r.expected) || '').slice(0, 2000),
+        answer: String((r && r.answer) || '').slice(0, 2000),
+      })),
     createdAt: nowIso(),
   };
   data.attempts.push(saved);

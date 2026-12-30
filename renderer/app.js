@@ -189,6 +189,22 @@
       return window.MacNotesAI ? window.MacNotesAI.listFlashcardSets().length : 0;
     } catch (e) { return 0; }
   }
+  /* Once-a-day desktop reminder when flashcard-set cards are due
+     (the in-library due banner covers the rest). Reuses the same
+     Organizer.notify bridge as the study timer. */
+  async function checkFlashcardDueReminder() {
+    try {
+      if (!window.MacNotesAI || !window.MacNotesAI.flashcardDueSummary) return;
+      const summary = window.MacNotesAI.flashcardDueSummary();
+      if (!summary.due) return;
+      const today = dateKey(new Date());
+      if (localStorage.getItem('macnotes-flashcard-due-notified') === today) return;
+      localStorage.setItem('macnotes-flashcard-due-notified', today);
+      await Organizer.notify('CozyInk flashcards',
+        summary.due + (summary.due === 1 ? ' card is' : ' cards are') +
+        ' due for review — open Flashcard sets and tap Study due.');
+    } catch (e) { /* older backend: banner in the library still shows */ }
+  }
 
   /* ---------------- modal ---------------- */
   function openModal(title, sub, wide, opts) {
@@ -2930,44 +2946,156 @@
     await reload();
   }
 
-  /* ----- timed mock exam ----- */
+  /* ----- Quizlet-style mock test (written mock exam included) ----- */
+  const MOCK_MODE_LABELS = {
+    multiple: 'Multiple choice', truefalse: 'True / False',
+    matching: 'Matching', written: 'Written', mixed: 'Mixed',
+  };
   async function examSetupModal() {
     let sets = [];
     try { sets = orgResult(await Organizer.listQuizSets()) || []; } catch (e) { /* older backend */ }
- const modal = openModal('Timed mock exam',
-      'Pick a saved quiz/flashcard set, or a notebook for blank-answer pages. The timer auto-submits when it runs out.', true);
+    let fcSets = [];
+    try {
+      fcSets = window.MacNotesAI ? window.MacNotesAI.listFlashcardSets() : [];
+    } catch (e) { fcSets = []; }
+    const modal = openModal('Mock test',
+      'Pick a flashcard set, a saved quiz set, or a notebook for written blank-answer pages. ' +
+      'Choose the question type, how many, the direction and the time limit.', true);
     const source = el('select'); source.className = 'exam-source';
+    fcSets.forEach((set) => {
+      const due = window.MacNotesAI.flashcardDueCount(set);
+      const o = el('option', null, set.title + ' — flashcards (' +
+        ((set.cards || []).length
+          ? (set.cards || []).length + ' cards' + (due ? ' · ' + due + ' due' : '')
+          : (set.quiz || []).length + ' quiz questions') + ')');
+      o.value = 'fc:' + set.id;
+      source.appendChild(o);
+    });
     sets.forEach((set) => {
- const o = el('option', null,''+ set.title +'('+
-        ((set.quiz || []).length ? set.quiz.length + ' quiz questions' : (set.cards || []).length + ' flashcards') + ')');
+      const o = el('option', null, set.title + ' — quiz set (' +
+        ((set.cards || []).length
+          ? (set.cards || []).length + ' flashcards'
+          : (set.quiz || []).length + ' quiz questions') + ')');
       o.value = 'set:' + set.id;
       source.appendChild(o);
     });
     state.bookcases.forEach((bc) => {
       (state.notebooksByBc[bc.id] || []).forEach((nb) => {
- const o = el('option', null,''+ nb.title +'— blank answer pages ('+ bc.title +')');
+        const o = el('option', null, nb.title + ' — blank answer pages (' + bc.title + ')');
         o.value = 'nb:' + bc.id + ':' + nb.id;
         source.appendChild(o);
       });
     });
-    if (state.currentNb) source.value = 'nb:' + state.currentBc + ':' + state.currentNb.meta.id;
-    const minutes = el('input'); minutes.type = 'number'; minutes.min = '1'; minutes.max = '180'; minutes.value = 30;
+    if (!fcSets.length && !sets.length && state.currentNb) {
+      source.value = 'nb:' + state.currentBc + ':' + state.currentNb.meta.id;
+    }
+    const mode = el('select'); mode.className = 'exam-mode';
+    Object.keys(MOCK_MODE_LABELS).forEach((id) => {
+      const o = el('option', null, MOCK_MODE_LABELS[id]);
+      o.value = id;
+      mode.appendChild(o);
+    });
+    mode.value = 'mixed';
+    const direction = el('select'); direction.className = 'exam-direction';
+    [['term-meaning', 'Term → meaning'], ['meaning-term', 'Meaning → term']]
+      .forEach(([value, label]) => {
+        const o = el('option', null, label);
+        o.value = value;
+        direction.appendChild(o);
+      });
+    const count = el('input');
+    count.type = 'number'; count.min = '1'; count.step = '1';
+    const minutes = el('input');
+    minutes.type = 'number'; minutes.min = '1'; minutes.max = '180'; minutes.value = 15;
+    const noLimitRow = el('label', 'exam-check');
+    const noLimit = el('input'); noLimit.type = 'checkbox';
+    noLimitRow.append(noLimit, document.createTextNode(' No time limit'));
     const shuffleRow = el('label', 'exam-check');
     const shuffle = el('input'); shuffle.type = 'checkbox'; shuffle.checked = true;
     shuffleRow.append(shuffle, document.createTextNode(' Shuffle questions'));
-    modal.body.append(field('Exam source', source), field('Time limit (minutes)', minutes), shuffleRow);
+    const hint = el('p', 'muted small exam-setup-hint');
+    const grid = el('div', 'exam-setup-grid');
+    grid.append(
+      field('Question type', mode),
+      field('Direction', direction),
+      field('Questions', count),
+      field('Time limit (minutes)', minutes));
+    modal.body.append(field('Test source', source), grid, hint, noLimitRow, shuffleRow);
     if (!source.options.length) {
       modal.body.appendChild(el('p', 'muted',
-'No notebooks or saved sets yet. Create a quiz set below, or make flashcards with AI in a notebook and save the set.'));
+        'No notebooks or saved sets yet. Create a quiz set below, or make flashcards with AI in a notebook and save the set.'));
     }
+    function sourceInfo() {
+      const value = source.value || '';
+      if (value.startsWith('fc:')) {
+        const set = fcSets.find((s) => s.id === value.slice(3));
+        if (set && (set.cards || []).length) {
+          return { kind: 'cards', available: set.cards.length };
+        }
+        return { kind: 'quiz', available: set ? (set.quiz || []).length : 0 };
+      }
+      if (value.startsWith('set:')) {
+        const set = sets.find((s) => s.id === value.slice(4));
+        if (set && (set.cards || []).length) {
+          return { kind: 'cards', available: set.cards.length };
+        }
+        return { kind: 'quiz', available: set ? (set.quiz || []).length : 0 };
+      }
+      return { kind: 'notebook', available: 0 };
+    }
+    function refreshSetup(resetCount) {
+      const info = sourceInfo();
+      const isNotebook = info.kind === 'notebook';
+      const isQuizOnly = info.kind === 'quiz';
+      mode.disabled = isNotebook;
+      direction.disabled = isNotebook || isQuizOnly;
+      [...mode.options].forEach((o) => {
+        o.disabled = isQuizOnly && (o.value === 'truefalse' || o.value === 'matching');
+      });
+      if (isQuizOnly && (mode.value === 'truefalse' || mode.value === 'matching')) {
+        mode.value = 'mixed';
+      }
+      minutes.disabled = noLimit.checked;
+      if (info.available > 0) {
+        count.max = String(info.available);
+        if (resetCount || !Number(count.value)) {
+          count.value = String(Math.min(20, info.available));
+        } else {
+          count.value = String(Math.max(1, Math.min(info.available, Number(count.value) || 1)));
+        }
+      } else {
+        count.removeAttribute('max');
+        if (resetCount || !Number(count.value)) count.value = '10';
+      }
+      if (isNotebook) {
+        hint.textContent = 'Notebook source: written blank-answer pages, one per page — ' +
+          'compare with the expected answer and mark yourself in the review.';
+      } else if (isQuizOnly) {
+        hint.textContent = info.available + ' saved quiz questions. Multiple choice, ' +
+          'Written and Mixed use them as authored (True / False and Matching need flashcards).';
+      } else if (info.available < 2) {
+        hint.textContent = 'This set has ' + info.available + ' card, so every question ' +
+          'becomes Written — choice questions need other cards for wrong answers.';
+      } else if (info.available < 4) {
+        hint.textContent = info.available + ' cards in this set. Multiple choice will ' +
+          'offer ' + info.available + ' options (wrong answers come from the other cards).';
+      } else {
+        hint.textContent = info.available + ' cards in this set. Wrong answers are ' +
+          'picked from the other cards; Matching groups up to 5 pairs at a time.';
+      }
+    }
+    source.onchange = () => refreshSetup(true);
+    mode.onchange = () => refreshSetup(false);
+    noLimit.onchange = () => refreshSetup(false);
+    refreshSetup(true);
     const row = el('div', 'row-gap');
-    const startBtn = el('button', 'pill-btn solid big', 'Start exam');
+    const startBtn = el('button', 'pill-btn solid big', 'Start test');
     startBtn.disabled = !source.options.length;
     const newSet = el('button', 'pill-btn', '＋ New quiz set');
     newSet.onclick = () => quizSetModal();
-    const delSet = el('button', 'pill-btn danger', 'Delete selected set');
+    const delSet = el('button', 'pill-btn danger', 'Delete selected quiz set');
     delSet.onclick = async () => {
-      if (!source.value.startsWith('set:')) { toast('Select a saved set first'); return; }
+      if (!source.value.startsWith('set:')) { toast('Select a saved quiz set first'); return; }
       if (!window.confirm('Delete this quiz set?')) return;
       try {
         orgResult(await Organizer.deleteQuizSet(source.value.slice(4)));
@@ -2983,7 +3111,9 @@
       const list = el('ul', 'exam-history');
       attempts.slice(0, 6).forEach((a) => {
         list.appendChild(el('li', null, a.title + ' — ' + a.correct + '/' + a.total +
-          ' (' + a.percent + '%) · ' + Study.formatClock(a.durationSec) +
+          ' (' + a.percent + '%)' +
+          (a.mode ? ' · ' + (MOCK_MODE_LABELS[a.mode] || a.mode) : '') +
+          ' · ' + Study.formatClock(a.durationSec) +
           (a.autoSubmitted ? ' · auto-submitted' : '') + ' · ' +
           new Date(a.createdAt).toLocaleDateString('en-GB')));
       });
@@ -2993,25 +3123,43 @@
     modal.actions.appendChild(close);
     startBtn.onclick = async () => {
       try {
-        const built = await buildExam(source.value, sets);
+        const opts = {
+          mode: mode.value, direction: direction.value,
+          count: Math.max(1, Math.floor(Number(count.value) || 1)),
+          shuffle: shuffle.checked,
+        };
+        const built = await buildExam(source.value, sets, fcSets, opts);
         if (!built.questions.length) { toast('That source has no questions yet'); return; }
-        if (shuffle.checked) {
-          for (let i = built.questions.length - 1; i > 0; i--) {
-            const j = Math.floor(Math.random() * (i + 1));
-            [built.questions[i], built.questions[j]] = [built.questions[j], built.questions[i]];
-          }
-        }
-        runExam(built, Math.max(1, Math.min(180, Number(minutes.value) || 30)) * 60);
+        const totalSec = noLimit.checked
+          ? null
+          : Math.max(1, Math.min(180, Number(minutes.value) || 15)) * 60;
+        runExam(built, totalSec);
       } catch (e) { toast(e.message); }
     };
   }
-  async function buildExam(value, sets) {
+  async function buildExam(value, sets, fcSets, opts) {
+    opts = opts || {};
+    if (value.startsWith('fc:')) {
+      const set = (fcSets || []).find((s) => s.id === value.slice(3));
+      if (!set) throw new Error('Flashcard set not found');
+      return {
+        title: set.title, source: 'flashcard-set',
+        mode: opts.mode, direction: opts.direction,
+        questions: (set.cards || []).length
+          ? Study.buildMockTest(set.cards, opts)
+          : Study.buildMockTestFromQuiz(set.quiz, opts),
+      };
+    }
     if (value.startsWith('set:')) {
       const set = sets.find((s) => s.id === value.slice(4));
       if (!set) throw new Error('Quiz set not found');
-      const questions = (set.quiz || []).length
-        ? Study.questionsFromQuiz(set.quiz) : Study.questionsFromCards(set.cards);
-      return { title: set.title, source: 'quiz-set', questions };
+      const questions = (set.cards || []).length
+        ? Study.buildMockTest(set.cards, opts)
+        : Study.buildMockTestFromQuiz(set.quiz, opts);
+      return {
+        title: set.title, source: 'quiz-set',
+        mode: opts.mode, direction: opts.direction, questions,
+      };
     }
     const [, bcId, nbId] = value.split(':');
     let nb;
@@ -3022,9 +3170,17 @@
       nb = await Store.getNotebook(bcId, nbId);
       if (nb && nb.error) throw new Error(nb.error);
     }
+    let questions = Study.questionsFromNotebook(nb);
+    if (opts.shuffle) {
+      for (let i = questions.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [questions[i], questions[j]] = [questions[j], questions[i]];
+      }
+    }
+    if (opts.count) questions = questions.slice(0, opts.count);
     return {
       title: (nb.meta && nb.meta.title) || 'Notebook',
-      source: 'notebook', questions: Study.questionsFromNotebook(nb),
+      source: 'notebook', mode: 'written', direction: opts.direction, questions,
     };
   }
   function quizSetModal() {
@@ -3051,46 +3207,74 @@
   function runExam(built, totalSec) {
     const exam = {
       title: built.title, source: built.source, questions: built.questions,
-      answers: built.questions.map(() => null), selfMarks: built.questions.map(() => null),
-      idx: 0, totalSec, endsAt: Date.now() + totalSec * 1000, timer: null,
+      mode: built.mode || 'mixed', direction: built.direction || 'term-meaning',
+      answers: built.questions.map((q) => (q.kind === 'matching'
+        ? q.pairs.map(() => null) : null)),
+      selfMarks: built.questions.map(() => null),
+      idx: 0, totalSec: totalSec || null, startedAt: Date.now(),
+      endsAt: totalSec ? Date.now() + totalSec * 1000 : null, timer: null,
       submitted: false, autoSubmitted: false, saved: false,
     };
- const modal = openModal('Mock exam —'+ exam.title,
-      exam.questions.length + ' questions · ' + Study.formatClock(totalSec) +
-      ' · answers auto-submit at time up', true);
+    const itemTotal = Study.examItemCount(exam.questions);
+    const modal = openModal('Mock test — ' + exam.title,
+      itemTotal + ' questions · ' + (MOCK_MODE_LABELS[exam.mode] || exam.mode) +
+      ' · ' + (totalSec
+        ? Study.formatClock(totalSec) + ' · auto-submits at time up'
+        : 'no time limit'), true);
     modal.box.classList.add('exam-modal');
-    state.modalLocked = true; // backdrop/Esc cannot abandon a running exam
+    state.modalLocked = true; // backdrop/Esc cannot abandon a running test
     const head = el('div', 'exam-head');
-    const clock = el('span', 'exam-clock', Study.formatClock(totalSec));
+    const clock = el('span', 'exam-clock',
+      Study.formatClock(totalSec || 0));
+    clock.title = totalSec ? 'Time left' : 'Time spent (no limit)';
     const progress = el('span', 'muted', '');
     head.append(clock, progress);
     const nav = el('div', 'exam-nav');
     const stage = el('div', 'exam-stage');
     modal.body.append(head, nav, stage);
-    const abandon = el('button', 'pill-btn danger', 'Abandon exam');
-    const submit = el('button', 'pill-btn solid', 'Submit exam');
+    const abandon = el('button', 'pill-btn danger', 'Abandon test');
+    const submit = el('button', 'pill-btn solid', 'Submit test');
     modal.actions.append(abandon, submit);
 
+    function questionAnswered(q, answer) {
+      if (q.kind === 'matching') {
+        return Array.isArray(answer) && answer.every((a) => a !== null);
+      }
+      return answer !== null && String(answer).trim() !== '';
+    }
     function answeredCount() {
-      return exam.answers.filter((a) => a !== null && String(a).trim() !== '').length;
+      return exam.questions.reduce((n, q, i) => {
+        if (q.kind === 'matching') {
+          return n + (exam.answers[i] || []).filter((a) => a !== null).length;
+        }
+        return n + (questionAnswered(q, exam.answers[i]) ? 1 : 0);
+      }, 0);
     }
     function renderNav() {
       nav.innerHTML = '';
       exam.questions.forEach((q, i) => {
         const b = el('button', 'exam-dot' + (i === exam.idx ? ' current' : '') +
-          (exam.answers[i] !== null && String(exam.answers[i]).trim() !== '' ? ' answered' : ''), String(i + 1));
+          (questionAnswered(q, exam.answers[i]) ? ' answered' : ''), String(i + 1));
+        b.title = (MOCK_MODE_LABELS[q.mode] || q.mode || 'Question') +
+          (q.kind === 'matching' ? ' · ' + q.pairs.length + ' pairs' : '');
         b.onclick = () => { exam.idx = i; renderQuestion(); };
         nav.appendChild(b);
       });
-      progress.textContent = answeredCount() + ' / ' + exam.questions.length + ' answered';
+      progress.textContent = answeredCount() + ' / ' + itemTotal + ' answered';
     }
     function renderQuestion() {
       renderNav();
       stage.innerHTML = '';
       const q = exam.questions[exam.idx];
-      stage.appendChild(el('p', 'muted small', 'Question ' + (exam.idx + 1) + ' / ' + exam.questions.length));
-      stage.appendChild(el('p', 'exam-question', q.question));
+      stage.appendChild(el('p', 'muted small',
+        'Question ' + (exam.idx + 1) + ' / ' + exam.questions.length +
+        ' · ' + (MOCK_MODE_LABELS[q.mode] || 'Written')));
       if (q.kind === 'choice') {
+        stage.appendChild(el('p', 'muted small exam-instruction',
+          q.mode === 'truefalse'
+            ? 'Is this pairing true or false?'
+            : 'Choose the correct answer.'));
+        stage.appendChild(el('p', 'exam-question', q.question));
         const choices = el('div', 'exam-choices');
         q.choices.forEach((choice, i) => {
           const b = el('button', 'choice exam-choice' + (exam.answers[exam.idx] === i ? ' selected' : ''),
@@ -3099,11 +3283,73 @@
           choices.appendChild(b);
         });
         stage.appendChild(choices);
+      } else if (q.kind === 'matching') {
+        stage.appendChild(el('p', 'exam-question', q.question));
+        stage.appendChild(el('p', 'muted small exam-instruction',
+          'Pick the matching answer for each prompt — each answer is used once.'));
+        const list = el('div', 'exam-matching');
+        const selects = [];
+        q.pairs.forEach((pair, j) => {
+          const rowEl = el('div', 'exam-matching-row');
+          rowEl.appendChild(el('span', 'exam-matching-prompt', pair.prompt));
+          const select = el('select', 'exam-matching-select');
+          select.setAttribute('aria-label', 'Answer for ' + pair.prompt);
+          const blank = el('option', null, 'Choose…');
+          blank.value = '';
+          select.appendChild(blank);
+          q.choices.forEach((choice, i) => {
+            const o = el('option', null, String.fromCharCode(65 + i) + '. ' + choice);
+            o.value = String(i);
+            select.appendChild(o);
+          });
+          select.value = exam.answers[exam.idx][j] === null
+            ? '' : String(exam.answers[exam.idx][j]);
+          select.onchange = () => {
+            exam.answers[exam.idx][j] = select.value === ''
+              ? null : Number(select.value);
+            refreshMatchingOptions();
+            renderNav();
+          };
+          selects.push(select);
+          rowEl.appendChild(select);
+          list.appendChild(rowEl);
+        });
+        function refreshMatchingOptions() {
+          const used = new Set(exam.answers[exam.idx].filter((a) => a !== null));
+          selects.forEach((select, j) => {
+            [...select.options].forEach((o) => {
+              o.disabled = o.value !== '' && used.has(Number(o.value)) &&
+                exam.answers[exam.idx][j] !== Number(o.value);
+            });
+          });
+        }
+        refreshMatchingOptions();
+        stage.appendChild(list);
       } else {
-        const area = el('textarea'); area.rows = 9; area.className = 'exam-answer';
-        area.placeholder = 'Write your answer here (blank answer page)…';
+        stage.appendChild(el('p', 'muted small exam-instruction',
+          q.kind === 'blank'
+            ? 'Write what you remember.'
+            : 'Type the answer.'));
+        stage.appendChild(el('p', 'exam-question', q.question));
+        const area = el(q.kind === 'blank' ? 'textarea' : 'input',
+          'exam-answer' + (q.kind === 'written' ? ' exam-written-input' : ''));
+        if (q.kind === 'blank') area.rows = 9;
+        else area.type = 'text';
+        area.placeholder = q.kind === 'blank'
+          ? 'Write your answer here (blank answer page)…'
+          : 'Type your answer…';
+        area.setAttribute('aria-label', 'Your answer');
         area.value = exam.answers[exam.idx] || '';
         area.oninput = () => { exam.answers[exam.idx] = area.value; renderNav(); };
+        if (q.kind === 'written') {
+          area.addEventListener('keydown', (e) => {
+            if (e.key !== 'Enter') return;
+            e.preventDefault();
+            if (exam.idx < exam.questions.length - 1) {
+              exam.idx++; renderQuestion();
+            }
+          });
+        }
         stage.appendChild(area);
       }
       const row = el('div', 'row-gap exam-pager');
@@ -3119,25 +3365,30 @@
       if (exam.submitted) return;
       exam.submitted = true;
       exam.autoSubmitted = !!auto;
+      exam.durationSec = Math.max(0, Math.round((Date.now() - exam.startedAt) / 1000));
       clearInterval(exam.timer);
       state.modalLocked = false;
-      if (auto) toast('Time up — exam auto-submitted');
+      if (auto) toast('Time up — test auto-submitted');
       renderReview(modal, exam);
     }
     exam.timer = setInterval(() => {
-      const left = Math.ceil((exam.endsAt - Date.now()) / 1000);
-      clock.textContent = Study.formatClock(left);
-      clock.classList.toggle('exam-clock-low', left <= 60);
-      if (left <= 0) finish(true);
+      if (exam.endsAt) {
+        const left = Math.ceil((exam.endsAt - Date.now()) / 1000);
+        clock.textContent = Study.formatClock(left);
+        clock.classList.toggle('exam-clock-low', left <= 60);
+        if (left <= 0) finish(true);
+      } else {
+        clock.textContent = Study.formatClock((Date.now() - exam.startedAt) / 1000);
+      }
     }, 250);
     abandon.onclick = () => {
-      if (!window.confirm('Abandon this exam? Your answers will be lost.')) return;
+      if (!window.confirm('Abandon this test? Your answers will be lost.')) return;
       clearInterval(exam.timer);
       state.modalLocked = false;
       closeModal();
     };
     submit.onclick = () => {
-      const left = exam.questions.length - answeredCount();
+      const left = itemTotal - answeredCount();
       if (left > 0 && !window.confirm(left + ' question(s) unanswered. Submit anyway?')) return;
       finish(false);
     };
@@ -3145,42 +3396,87 @@
   }
   function renderReview(modal, exam) {
     const hasBlank = exam.questions.some((q) => q.kind === 'blank');
+    const hasWritten = exam.questions.some((q) => q.kind === 'written');
+    let wrongOnly = true;
     modal.body.innerHTML = '';
     modal.actions.innerHTML = '';
     const scoreBox = el('div', 'exam-score-box');
+    const filterRow = el('div', 'row-gap exam-review-filter');
     const list = el('div', 'exam-review');
-    modal.body.append(scoreBox, list);
+    modal.body.append(scoreBox, filterRow, list);
+    function answerText(r) {
+      if (!r.answered) return '(blank)';
+      if (r.kind === 'choice') {
+        return String.fromCharCode(65 + r.answer) + '. ' + r.choices[r.answer];
+      }
+      return String(r.answer);
+    }
+    function correctText(r) {
+      if (r.kind === 'choice') {
+        return String.fromCharCode(65 + r.answerIndex) + '. ' + r.choices[r.answerIndex];
+      }
+      return r.expected || '';
+    }
     function paint() {
       const result = Study.scoreExam(exam.questions, exam.answers, exam.selfMarks);
+      const wrong = result.review.filter((r) => !r.correct);
       scoreBox.innerHTML = '';
       scoreBox.appendChild(el('h3', null,
- (exam.autoSubmitted ?'Auto-submitted ·':'Submitted ·') +
+        (exam.autoSubmitted ? 'Auto-submitted · ' : 'Submitted · ') +
         'Score ' + result.correct + ' / ' + result.total + ' (' + result.percent + '%)'));
-      if (hasBlank) {
-        scoreBox.appendChild(el('p', 'muted small',
-          'Blank-answer questions: compare with the expected answer, then mark yourself right or wrong.'));
-      }
-      list.innerHTML = '';
+      const byMode = {};
       result.review.forEach((r) => {
+        const key = r.mode || 'written';
+        byMode[key] = byMode[key] || { correct: 0, total: 0 };
+        byMode[key].total++;
+        if (r.correct) byMode[key].correct++;
+      });
+      const modeKeys = Object.keys(byMode);
+      if (modeKeys.length > 1 || exam.mode === 'mixed') {
+        scoreBox.appendChild(el('p', 'muted small', modeKeys.map((key) =>
+          (MOCK_MODE_LABELS[key] || key) + ' ' + byMode[key].correct + '/' + byMode[key].total
+        ).join(' · ')));
+      }
+      if (hasBlank || hasWritten) {
+        scoreBox.appendChild(el('p', 'muted small',
+          hasBlank
+            ? 'Blank-answer questions: compare with the expected answer, then mark yourself right or wrong.'
+            : 'Written answers are checked automatically — if yours means the same, mark it right yourself.'));
+      }
+      filterRow.innerHTML = '';
+      const wrongBtn = el('button', 'pill-btn' + (wrongOnly ? ' solid' : ''),
+        'Wrong answers (' + wrong.length + ')');
+      wrongBtn.onclick = () => { wrongOnly = true; paint(); };
+      const allBtn = el('button', 'pill-btn' + (!wrongOnly ? ' solid' : ''),
+        'All questions (' + result.total + ')');
+      allBtn.onclick = () => { wrongOnly = false; paint(); };
+      filterRow.append(wrongBtn, allBtn);
+      list.innerHTML = '';
+      const shown = wrongOnly ? wrong : result.review;
+      if (!shown.length) {
+        list.appendChild(el('p', 'exam-all-correct',
+          '✓ Nothing wrong — every answer was correct.'));
+      }
+      shown.forEach((r) => {
         const item = el('div', 'exam-review-item ' + (r.correct ? 'ok' : 'bad'));
-        item.appendChild(el('p', 'exam-question',
- (r.index + 1) +'.'+ r.question + (r.correct ?'':'')));
-        if (r.kind === 'choice') {
-          item.appendChild(el('p', 'muted small', 'Your answer: ' +
-            (r.answered ? String.fromCharCode(65 + r.answer) + '. ' + r.choices[r.answer] : '(blank)') +
-            ' · Correct: ' + String.fromCharCode(65 + r.answerIndex) + '. ' + r.choices[r.answerIndex]));
-        } else {
-          item.appendChild(el('p', 'muted small', 'Your answer: ' + (r.answer || '(blank)')));
-          if (r.expected) item.appendChild(el('p', 'exam-expected', 'Expected: ' + r.expected));
-          const row = el('div', 'row-gap');
- const right = el('button','pill-btn'+ (exam.selfMarks[r.index] === true ?'solid':''),'I got it right');
-          right.onclick = () => { exam.selfMarks[r.index] = true; paint(); };
- const wrong = el('button','pill-btn'+ (exam.selfMarks[r.index] === false ?'solid':''),'I got it wrong');
-          wrong.onclick = () => { exam.selfMarks[r.index] = false; paint(); };
-          row.append(right, wrong);
-          item.appendChild(row);
+        item.appendChild(el('p', 'muted small exam-review-mode',
+          (MOCK_MODE_LABELS[r.mode] || r.mode || '') +
+          (r.correct ? ' · ✓ Correct' : ' · ✗ Wrong')));
+        item.appendChild(el('p', 'exam-question', r.question));
+        item.appendChild(el('p', 'muted small', 'Your answer: ' + answerText(r)));
+        if (correctText(r)) {
+          item.appendChild(el('p', 'exam-expected', 'Correct answer: ' + correctText(r)));
         }
         if (r.explanation) item.appendChild(el('p', 'muted small', r.explanation));
+        if (r.kind === 'blank' || r.kind === 'written') {
+          const row = el('div', 'row-gap');
+          const right = el('button', 'pill-btn' + (exam.selfMarks[r.index] === true ? ' solid' : ''), 'I got it right');
+          right.onclick = () => { exam.selfMarks[r.index] = true; paint(); };
+          const wrongMark = el('button', 'pill-btn' + (exam.selfMarks[r.index] === false ? ' solid' : ''), 'I got it wrong');
+          wrongMark.onclick = () => { exam.selfMarks[r.index] = false; paint(); };
+          row.append(right, wrongMark);
+          item.appendChild(row);
+        }
         list.appendChild(item);
       });
       return result;
@@ -3193,23 +3489,26 @@
       try {
         orgResult(await Organizer.saveExamAttempt({
           title: exam.title, source: exam.source,
+          mode: exam.mode, direction: exam.direction,
+          timeLimitSec: exam.totalSec,
           correct: result.correct, total: result.total,
-          durationSec: exam.totalSec - Math.max(0, Math.ceil((exam.endsAt - Date.now()) / 1000)),
+          durationSec: exam.durationSec || 0,
           autoSubmitted: exam.autoSubmitted,
           review: result.review.map((r) => ({
             question: r.question, correct: r.correct, answered: r.answered,
+            mode: r.mode, expected: correctText(r), answer: answerText(r),
           })),
         }));
         exam.saved = true;
- save.textContent ='Saved';
- toast('Exam result saved ');
+        save.textContent = 'Saved';
+        toast('Test result saved');
       } catch (e) { toast(e.message); }
     };
-    const again = el('button', 'pill-btn', 'New exam');
+    const again = el('button', 'pill-btn', 'New test');
     again.onclick = () => examSetupModal();
     const close = el('button', 'pill-btn', 'Close'); close.onclick = closeModal;
     modal.actions.append(save, again, close);
-    if (!hasBlank) save.click(); // choice exams save their score right away
+    if (!hasBlank && !hasWritten) save.click(); // auto-graded tests save right away
   }
 
   /* ----- auto table of contents ----- */
@@ -9570,6 +9869,7 @@
     } catch (e) { /* older backend: default timer settings */ }
     showView('home');
     setStatus('Ready');
+    checkFlashcardDueReminder();
     maybePromptProfile();
     maybeShowMorningQuote();
   }
