@@ -1,6 +1,6 @@
 {
   "name": "mac-notes",
-  "version": "1.7.2",
+  "version": "1.7.3",
   "description": "Local-first note-taking app for macOS and Windows",
   "main": "main.js",
   "scripts": {

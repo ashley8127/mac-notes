@@ -3792,6 +3792,24 @@ function coffeeChecks() {
         'bad session entry: ' + JSON.stringify(entry));
       return 'sessions validated; focus segment logged';
     });
+    check('study: running timer state persists across restart (1.7.3)', () => {
+      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'macnotes-qa-timer-'));
+      const start = Date.now() - 90 * 60 * 1000;
+      org.saveTimerState(tmp, { running: true, phase: 'focus',
+        elapsedSec: 0, unloggedSec: 0, segmentStartMs: start, cycle: 0,
+        done: false, category: 'OOP', savedAt: Date.now() });
+      const got = org.getTimerState(tmp);
+      assert(got && got.running && got.segmentStartMs === start &&
+        got.category === 'OOP', 'timer state lost: ' + JSON.stringify(got));
+      // Other study writes must not wipe the live timer.
+      org.logStudySession(tmp, { mode: 'stopwatch', seconds: 60 });
+      org.saveStudyPrefs(tmp, { category: 'OOP' });
+      assert(org.getTimerState(tmp).segmentStartMs === start,
+        'study write wiped timer state');
+      org.saveTimerState(tmp, null);
+      assert(org.getTimerState(tmp) === null, 'timer state not cleared');
+      return 'segment start survives restart + study writes, clears on null';
+    });
     check('study: stats aggregate library + sessions + streak + flashcards', () => {
       // Library: 1 bookcase, 1 notebook, 2 pages; stamp one page edited
       // today (Sun Dec 13) and one yesterday via savePage updatedAt.
@@ -5184,7 +5202,7 @@ async function updaterChecks() {
 
   check('music: bundled yt-dlp packaging wiring (0.9)', () => {
     const pkg = JSON.parse(readRepo('package.json'));
-    assert(pkg.version === '1.7.2', 'package.json version not 1.7.2: ' + pkg.version);
+    assert(pkg.version === '1.7.3', 'package.json version not 1.7.3: ' + pkg.version);
     const extraMac = (pkg.build && pkg.build.mac && pkg.build.mac.extraResources) || [];
     const extraWin = (pkg.build && pkg.build.win && pkg.build.win.extraResources) || [];
     assert(extraMac.some((e) => e.from === 'build-resources/bin-mac/yt-dlp' &&

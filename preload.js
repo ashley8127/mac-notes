@@ -97,6 +97,8 @@ contextBridge.exposeInMainWorld('macNotes', {
     deleteExam: (id) => ipcRenderer.invoke('organizer:delete-exam', id),
     getStudyStats: () => ipcRenderer.invoke('organizer:get-study-stats'),
     logStudySession: (session) => ipcRenderer.invoke('organizer:log-study-session', session),
+    saveTimerState: (timer) => ipcRenderer.invoke('organizer:save-timer-state', timer),
+    getTimerState: () => ipcRenderer.invoke('organizer:get-timer-state'),
     saveStudyPrefs: (prefs) => ipcRenderer.invoke('organizer:save-study-prefs', prefs),
     renameStudyCategory: (oldName, newName) => ipcRenderer.invoke('organizer:rename-study-category', oldName, newName),
     deleteStudyCategory: (name) => ipcRenderer.invoke('organizer:delete-study-category', name),

@@ -94,6 +94,8 @@
     deleteExam: (id) => opt(orgBridge, 'deleteExam', [id]),
     getStudyStats: () => opt(orgBridge, 'getStudyStats', []),
     logStudySession: (session) => opt(orgBridge, 'logStudySession', [session]),
+    saveTimerState: (timer) => opt(orgBridge, 'saveTimerState', [timer]),
+    getTimerState: () => opt(orgBridge, 'getTimerState', []),
     saveStudyPrefs: (prefs) => opt(orgBridge, 'saveStudyPrefs', [prefs]),
     renameStudyCategory: (oldName, newName) => opt(orgBridge, 'renameStudyCategory', [oldName, newName]),
     deleteStudyCategory: (name) => opt(orgBridge, 'deleteStudyCategory', [name]),

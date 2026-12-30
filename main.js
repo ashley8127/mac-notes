@@ -834,6 +834,8 @@ function registerIpc() {
   ipcMain.handle('organizer:delete-exam', safe((e, id) => org().deleteExam(baseDir, id)));
   ipcMain.handle('organizer:get-study-stats', safe(() => org().getStudyStats(baseDir)));
   ipcMain.handle('organizer:log-study-session', safe((e, session) => org().logStudySession(baseDir, session)));
+  ipcMain.handle('organizer:save-timer-state', safe((e, timer) => org().saveTimerState(baseDir, timer)));
+  ipcMain.handle('organizer:get-timer-state', safe(() => org().getTimerState(baseDir)));
   ipcMain.handle('organizer:save-study-prefs', safe((e, prefs) => org().saveStudyPrefs(baseDir, prefs)));
   ipcMain.handle('organizer:rename-study-category', safe((e, oldName, newName) =>
     org().renameStudyCategory(baseDir, oldName, newName)));

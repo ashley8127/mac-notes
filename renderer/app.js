@@ -1406,6 +1406,65 @@
       t.elapsedSec += seg; t.unloggedSec += seg; t.segmentStartMs = null;
     }
   }
+  /* Persist the live timer (1.7.3) so update/restart/crash never
+     loses an unlogged segment: wall-clock segment start + folded
+     elapsed/unlogged + category, with a heartbeat while running. */
+  let lastTimerPersistMs = 0;
+  function persistTimer() {
+    lastTimerPersistMs = Date.now();
+    const t = state.timer;
+    const snapshot = (t.running || t.elapsedSec > 0 || t.unloggedSec > 0)
+      ? { running: t.running, phase: t.phase, elapsedSec: t.elapsedSec,
+          unloggedSec: t.unloggedSec, segmentStartMs: t.segmentStartMs,
+          cycle: t.cycle, done: t.done,
+          category: state.studyPrefs.category || '',
+          savedAt: lastTimerPersistMs }
+      : null;
+    try {
+      return Promise.resolve(Organizer.saveTimerState(snapshot))
+        .catch(() => {});
+    } catch (e) { return Promise.resolve(); }
+  }
+  async function restoreTimer() {
+    let saved = null;
+    try { saved = await Organizer.getTimerState(); } catch (e) { return; }
+    if (!saved) return;
+    const t = state.timer, now = Date.now();
+    t.phase = saved.phase === 'break' ? 'break' : 'focus';
+    t.elapsedSec = Number(saved.elapsedSec) || 0;
+    t.unloggedSec = Number(saved.unloggedSec) || 0;
+    t.cycle = Number(saved.cycle) || 0;
+    t.done = !!saved.done;
+    if (saved.category) {
+      state.studyPrefs.category = saved.category;
+      renderCategoryOptions();
+    }
+    if (saved.running && saved.segmentStartMs) {
+      const gapMs = now - (Number(saved.savedAt) || saved.segmentStartMs);
+      if (gapMs <= 30 * 60 * 1000) {
+        // Quick relaunch (update/restart): keep counting, downtime
+        // included, exactly as if the app had stayed open.
+        t.segmentStartMs = saved.segmentStartMs;
+        setTimerRunning(true);
+        toast('Timer restored — still counting');
+      } else {
+        // Long absence: credit only up to the last heartbeat, pause.
+        const seg = Math.max(0,
+          ((Number(saved.savedAt) || saved.segmentStartMs) -
+            saved.segmentStartMs) / 1000);
+        t.elapsedSec += seg; t.unloggedSec += seg;
+        t.segmentStartMs = null;
+        setTimerRunning(false);
+        toast('Timer restored — paused where it left off');
+      }
+    } else {
+      t.segmentStartMs = null;
+      setTimerRunning(false);
+      if (t.elapsedSec > 0) toast('Timer restored — paused where it left off');
+    }
+    persistTimer();
+    renderTimer();
+  }
   async function logTimerSegment(completed) {
     const t = state.timer;
     const sec = Math.round(t.unloggedSec);
@@ -1441,6 +1500,7 @@
     renderTimer();
   }
   function tickTimer() {
+    if (Date.now() - lastTimerPersistMs >= 10000) persistTimer();
     const target = timerTargetSec();
     if (target != null && timerElapsedSec() >= target) { completeTimerPhase(); return; }
     renderTimer();
@@ -1468,6 +1528,7 @@
       try { await Organizer.notify('CozyInk study timer', 'Time is up — nice work!'); }
       catch (e) { /* toast already shown */ }
     }
+    await persistTimer();
     t.completing = false;
     if (!$('zone-coffee').classList.contains('hidden')) refreshCoffeeStats();
   }
@@ -1476,13 +1537,16 @@
     if (t.running) {
       foldTimerSegment();
       setTimerRunning(false);
+      await persistTimer();
       await logTimerSegment(false);
+      await persistTimer();
       if (!$('zone-coffee').classList.contains('hidden')) refreshCoffeeStats();
       return;
     }
     if (t.done) { t.done = false; t.elapsedSec = 0; t.cycle = 0; t.phase = 'focus'; }
     t.segmentStartMs = Date.now();
     setTimerRunning(true);
+    persistTimer();
   }
   async function resetTimer() {
     const t = state.timer;
@@ -1490,6 +1554,7 @@
     setTimerRunning(false);
     await logTimerSegment(false);
     t.elapsedSec = 0; t.cycle = 0; t.phase = 'focus'; t.done = false;
+    await persistTimer();
     renderTimer();
     if (!$('zone-coffee').classList.contains('hidden')) refreshCoffeeStats();
   }
@@ -1598,6 +1663,7 @@
     if (t.done) { t.done = false; t.elapsedSec = 0; t.cycle = 0; t.phase = 'focus'; }
     t.segmentStartMs = Date.now();
     setTimerRunning(true);
+    persistTimer();
     toast('Timer started — ' + (name || 'Uncategorized'));
   }
   function renderSubjectList() {
@@ -10712,6 +10778,7 @@
         applyStudyPrefsToInputs(); renderTimer();
       }
     } catch (e) { /* older backend: default timer settings */ }
+    await restoreTimer();
     showView('home');
     setStatus('Ready');
     checkFlashcardDueReminder();

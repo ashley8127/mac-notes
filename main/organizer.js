@@ -614,6 +614,45 @@ function normalizeStudyPrefs(prefs, now) {
   };
 }
 
+/* Running/paused timer state, persisted so an update, restart or
+   crash never loses an unlogged segment (1.7.3: updating mid-session
+   dropped 1h30). segmentStartMs is the wall-clock start of the live
+   segment; elapsedSec/unloggedSec are the already-folded part;
+   savedAt is the last heartbeat, used on restore to tell a quick
+   relaunch (keep counting) from a long absence (credit only up to
+   the heartbeat, then pause). */
+function cleanTimerState(timer) {
+  if (!timer || typeof timer !== 'object') return null;
+  const num = (v, max) => {
+    const n = Number(v);
+    return isFinite(n) && n >= 0 ? Math.min(n, max) : 0;
+  };
+  const segmentStartMs = Number(timer.segmentStartMs);
+  const savedAt = Number(timer.savedAt);
+  const state = {
+    running: !!timer.running,
+    phase: timer.phase === 'break' ? 'break' : 'focus',
+    elapsedSec: num(timer.elapsedSec, 24 * 3600),
+    unloggedSec: num(timer.unloggedSec, 12 * 3600),
+    segmentStartMs: isFinite(segmentStartMs) && segmentStartMs > 0
+      ? Math.min(segmentStartMs, Date.now()) : null,
+    cycle: Math.min(999, Math.max(0, Math.round(Number(timer.cycle)) || 0)),
+    done: !!timer.done,
+    category: cleanStudyCategory(timer.category),
+    savedAt: isFinite(savedAt) && savedAt > 0 ? savedAt : null,
+  };
+  if (state.running && !state.segmentStartMs) state.running = false;
+  if (!state.running && !state.elapsedSec && !state.unloggedSec) return null;
+  return state;
+}
+function saveTimerState(baseDir, timer) {
+  const study = readStudy(baseDir);
+  study.timer = cleanTimerState(timer);
+  writeStudy(baseDir, study);
+  return study.timer;
+}
+function getTimerState(baseDir) { return readStudy(baseDir).timer; }
+
 function readStudy(baseDir) {
   const data = readJson(studyFile(baseDir), null) || {};
   return {
@@ -622,6 +661,7 @@ function readStudy(baseDir) {
     prefs: normalizeStudyPrefs(data.prefs),
     sets: Array.isArray(data.sets) ? data.sets : [],
     attempts: Array.isArray(data.attempts) ? data.attempts : [],
+    timer: cleanTimerState(data.timer),
   };
 }
 
@@ -1281,7 +1321,7 @@ module.exports = {
   listReminders, addReminder, toggleReminder, deleteReminder, markReminderNotified,
   getPinboard, savePinboard, addPinNote, addPinPicture, updatePinNote, deletePinNote,
   listExams, addExam, deleteExam, daysUntil, nearestExam,
-  getStudyPrefs, saveStudyPrefs, logStudySession, recordFlashcardSet, getStudyStats,
+  getStudyPrefs, saveStudyPrefs, logStudySession, saveTimerState, getTimerState, recordFlashcardSet, getStudyStats,
   renameStudyCategory, deleteStudyCategory, updateStudySubject, subjectLeaderboard,
   cleanStudyCategory, studyWeekKey,
   PIN_NOTE_MIN_W, PIN_NOTE_MAX_W, PIN_NOTE_MIN_H, PIN_NOTE_MAX_H,
