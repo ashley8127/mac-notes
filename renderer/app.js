@@ -88,6 +88,7 @@
     selectedText: null, // {t, page, slot} while a text box is selected
     textEditing: false, // frame + format bar show only while editing (1.5)
     selectedCode: null, // {c, page, slot} while a code box is selected
+    codeSession: null, // interactive run {id,c,page,slot,transcript,draft}
     pageHistories: new Map(), // unified undo per page id (page-history.js)
     textClipboard: null, // copied text-box snapshot for Cmd+V paste
     /* 1.7 Issues 5-6: selected image/sticker (text/code keep their
@@ -7027,57 +7028,106 @@
     // finished output is (one step per run).
     if (commit !== false) commitPageHistory(page, slot);
     markDirty();
+    const toolbarRun = $('code-run-btn');
+    if (toolbarRun) {
+      toolbarRun.textContent = state.codeSession ? '■ Stop' : '▶ Run';
+    }
+  }
+  /* Interactive run (1.7.1): the Output area is a small terminal.
+     Program output streams in as printed (prompts included); when
+     the program waits for input() / cin / Scanner / prompt(), the
+     user types a line under the output and presses Enter. */
+  function codeSessionEls(sess) {
+    const box = document.querySelector(
+      '.code-box[data-id="' + sess.c.id + '"]');
+    return { box,
+      body: box && box.querySelector('.code-output-body'),
+      term: box && box.querySelector('.code-term-input') };
+  }
+  function paintCodeTranscript(sess) {
+    const { body } = codeSessionEls(sess);
+    if (body) {
+      body.textContent = sess.transcript;
+      body.scrollTop = body.scrollHeight;
+    }
+    sess.c.output = sess.transcript;
+  }
+  function appendCodeTranscript(sess, text) {
+    sess.transcript += text;
+    paintCodeTranscript(sess);
+  }
+  async function sendCodeInput(sess, line) {
+    appendCodeTranscript(sess, line + '\n');
+    sess.draft = '';
+    try { await window.macNotes.code.input(sess.id, line + '\n'); } catch (e) { /* done */ }
+    const { term } = codeSessionEls(sess);
+    if (term) focusEditorNoScroll(term);
+  }
+  async function stopCodeSession() {
+    const sess = state.codeSession;
+    if (!sess) return;
+    try { await window.macNotes.code.stop(sess.id); } catch (e) { /* done */ }
   }
   async function runSelectedCode() {
     const sel = state.selectedCode;
-    if (!sel || !window.MacNotesCodeBox || state.codeRunning) return;
-    state.codeRunning = true;
+    if (!sel || !window.MacNotesCodeBox) return;
+    if (state.codeSession) { stopCodeSession(); return; }
     const { c, page, slot } = sel;
     const { input } = selectedCodeEls();
     if (input) c.code = input.value;
     cbNormalize(c);
-    const runBtn = $('code-run-btn');
-    if (runBtn) { runBtn.disabled = true; runBtn.textContent = 'Running…'; }
-    document.querySelectorAll('.code-box-run').forEach((b) => {
-      b.disabled = true; b.textContent = 'Running…';
-    });
-    setCodeOutput(c, page, slot, 'ok', 'Running…', false);
-    try {
-      let res;
-      if (c.language === 'javascript') {
-        res = await window.MacNotesCodeBox.runJavaScript(c.code, 3000);
-      } else if (c.language === 'html') {
-        res = { ok: true, preview: 'preview-html', output: '' };
-      } else if (c.language === 'css') {
-        res = { ok: true, preview: 'preview-css', output: '' };
-      } else if (window.macNotes && window.macNotes.code) {
-        res = await window.macNotes.code.run(
-          { language: c.language, code: c.code });
-      } else {
-        res = { ok: false, output: '',
-          error: 'Running ' + window.MacNotesCodeBox.languageOf(c.language).label +
-            ' needs the CozyInk app.' };
-      }
-      if (res.preview) {
-        setCodeOutput(c, page, slot, res.preview, '');
-      } else {
-        const text = [res.output, res.error].filter(Boolean).join('\n') ||
-          (res.ok ? '(no output)' : 'Something went wrong.');
-        setCodeOutput(c, page, slot, res.ok ? 'ok' : 'error', text);
-      }
-    } catch (e) {
+    if (c.language === 'html' || c.language === 'css') {
+      setCodeOutput(c, page, slot,
+        c.language === 'html' ? 'preview-html' : 'preview-css', '');
+      return;
+    }
+    if (!window.macNotes || !window.macNotes.code ||
+        !window.macNotes.code.start) {
       setCodeOutput(c, page, slot, 'error',
-        'Could not run this ' +
-        window.MacNotesCodeBox.languageOf(c.language).label +
-        ' code. Check the language picker on the code box, then try again.');
-    } finally {
+        'Running ' + window.MacNotesCodeBox.languageOf(c.language).label +
+        ' needs the CozyInk app.');
+      return;
+    }
+    const sess = { id: 'code-' + Date.now().toString(36) + '-' +
+        Math.random().toString(36).slice(2, 8),
+      c, page, slot, transcript: '', draft: '', finished: false };
+    state.codeSession = sess;
+    state.codeRunning = true;
+    setCodeOutput(c, page, slot, 'running', '', false);
+    const finish = (res) => {
+      if (sess.finished) return;
+      sess.finished = true;
+      state.codeSession = null;
       state.codeRunning = false;
-      if (runBtn) { runBtn.disabled = false; runBtn.textContent = '▶ Run'; }
-      document.querySelectorAll('.code-box-run').forEach((b) => {
-        b.disabled = false; b.textContent = '▶ Run';
-      });
+      const text = sess.transcript.replace(/\n$/, '');
+      const err = res && res.error && !res.stopped ? res.error : '';
+      const stopped = res && res.stopped;
+      const finalText = [text, stopped ? 'Stopped.' : err]
+        .filter(Boolean).join('\n') ||
+        (res && res.ok ? '(no output)' : 'Something went wrong.');
+      setCodeOutput(c, page, slot,
+        res && res.ok ? 'ok' : (stopped ? 'ok' : 'error'), finalText);
       const els = selectedCodeEls();
-      if (els.input) focusEditorNoScroll(els.input);
+      if (els.input && state.selectedCode && state.selectedCode.c === c) {
+        focusEditorNoScroll(els.input);
+      }
+    };
+    sess.finish = finish;
+    try {
+      const started = await window.macNotes.code.start(
+        { language: c.language, code: c.code, sessionId: sess.id },
+        (event) => {
+          if (!event || event.sessionId !== sess.id) return;
+          if (event.type === 'output') appendCodeTranscript(sess, event.text);
+          else if (event.type === 'done') finish(event.result);
+        });
+      if (!started || !started.ok) { finish(started); return; }
+      const { term } = codeSessionEls(sess);
+      if (term) focusEditorNoScroll(term);
+    } catch (e) {
+      finish({ ok: false, error: 'Could not run this ' +
+        window.MacNotesCodeBox.languageOf(c.language).label +
+        ' code. Check the language picker on the code box, then try again.' });
     }
   }
   async function copySelectedCode() {
@@ -7258,11 +7308,22 @@
     boxRun.type = 'button';
     boxRun.title = 'Run this code';
     boxRun.setAttribute('aria-label', 'Run this code');
-    boxRun.disabled = !!state.codeRunning;
-    if (state.codeRunning) boxRun.textContent = 'Running…';
+    const thisRunning = state.codeSession && state.codeSession.c === c;
+    if (thisRunning) {
+      boxRun.textContent = '■ Stop';
+      boxRun.title = 'Stop this program';
+      boxRun.setAttribute('aria-label', 'Stop this program');
+    } else if (state.codeRunning) {
+      boxRun.disabled = true;
+      boxRun.textContent = 'Running…';
+    }
     boxRun.addEventListener('pointerdown', (e) => e.stopPropagation());
     boxRun.addEventListener('click', (e) => {
       e.stopPropagation();
+      if (state.codeSession && state.codeSession.c === c) {
+        stopCodeSession();
+        return;
+      }
       c.code = input.value;
       selectCodeBox(c, page, slot);
       runSelectedCode();
@@ -7274,7 +7335,8 @@
     if (c.outputKind) {
       const out = el('div', 'code-output' +
         (c.outputKind === 'error' ? ' error' : ''));
-      out.appendChild(el('div', 'code-output-head', 'Output' +
+      out.appendChild(el('div', 'code-output-head',
+        (c.outputKind === 'running' ? 'Output · Running…' : 'Output') +
         (CB ? ' · ' + CB.languageOf(c.language).label : '')));
       if (c.outputKind === 'preview-html' || c.outputKind === 'preview-css') {
         const frame = document.createElement('iframe');
@@ -7287,7 +7349,51 @@
             '<button>Button</button><ul><li>One</li><li>Two</li></ul>';
         out.appendChild(frame);
       } else {
-        out.appendChild(el('pre', 'code-output-body', c.output || ''));
+        const sess = state.codeSession && state.codeSession.c === c
+          ? state.codeSession : null;
+        out.appendChild(el('pre', 'code-output-body',
+          sess ? sess.transcript : (c.output || '')));
+        if (sess) {
+          const row = el('div', 'code-term-row');
+          row.appendChild(el('span', 'code-term-prompt', '›'));
+          const term = el('input', 'code-term-input');
+          term.type = 'text';
+          term.value = sess.draft || '';
+          term.placeholder = 'Type input here, press Enter';
+          term.setAttribute('aria-label', 'Program input');
+          term.spellcheck = false;
+          term.addEventListener('pointerdown', (e) => e.stopPropagation());
+          term.addEventListener('input', () => { sess.draft = term.value; });
+          term.addEventListener('keydown', (e) => {
+            e.stopPropagation();
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              const line = term.value;
+              term.value = '';
+              sendCodeInput(sess, line);
+            } else if ((e.ctrlKey || e.metaKey) &&
+                (e.key === 'd' || e.key === 'D')) {
+              e.preventDefault();
+              if (window.macNotes && window.macNotes.code) {
+                window.macNotes.code.endInput(sess.id);
+              }
+            }
+          });
+          const endBtn = el('button', 'code-term-end', 'End input');
+          endBtn.type = 'button';
+          endBtn.title = 'Tell the program there is no more input (Ctrl+D)';
+          endBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
+          endBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            if (window.macNotes && window.macNotes.code) {
+              window.macNotes.code.endInput(sess.id);
+            }
+            focusEditorNoScroll(term);
+          });
+          row.appendChild(term);
+          row.appendChild(endBtn);
+          out.appendChild(row);
+        }
       }
       box.appendChild(out);
     }

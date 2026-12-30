@@ -669,6 +669,16 @@ html[data-theme="dark"] .pill-btn.active{color:#2A1830}
   overflow:auto;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
   font-size:12.5px;line-height:1.5;color:var(--text)}
 .code-output.error .code-output-body{color:var(--danger)}
+.code-term-row{display:flex;align-items:center;gap:6px;margin-top:6px;
+  border-top:1.5px dashed var(--border);padding-top:7px}
+.code-term-prompt{font-weight:900;color:var(--accent-strong)}
+.code-term-input{flex:1;min-width:0;border:1.5px solid var(--border);
+  border-radius:8px;background:var(--bg);color:var(--text);padding:6px 9px;
+  font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px}
+.code-term-input:focus{outline:2px solid var(--accent);outline-offset:1px}
+.code-term-end{border:1.5px solid var(--border);border-radius:999px;
+  background:var(--card);color:var(--muted);font-size:11px;font-weight:800;
+  padding:5px 10px;cursor:pointer;flex:0 0 auto}
 .code-preview{width:100%;height:200px;border:1.5px solid var(--border);
   border-radius:9px;background:#fff}
 .code-box .code-drag{position:absolute;top:-13px;left:50%;transform:translateX(-50%);z-index:6;

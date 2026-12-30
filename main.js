@@ -1036,6 +1036,11 @@ function registerIpc() {
   ipcMain.handle('ai:advisor', safe((e, input) => aiStreamCall(e, input, (clean, opts) => Ai.adviseStudy(baseDir, clean, opts))));
 
   ipcMain.handle('code:run', safe((e, input) => CodeRunner.runCode(baseDir, input)));
+  ipcMain.handle('code:start', safe((e, input) => CodeRunner.startSession(baseDir, input,
+    (event) => { try { e.sender.send('code:event', { streamId: input && input.streamId, event }); } catch (err) { /* window gone */ } })));
+  ipcMain.handle('code:input', safe((e, input) => CodeRunner.writeSession(input && input.sessionId, input && input.text)));
+  ipcMain.handle('code:end-input', safe((e, input) => CodeRunner.endSessionInput(input && input.sessionId)));
+  ipcMain.handle('code:stop', safe((e, input) => CodeRunner.stopSession(input && input.sessionId)));
   ipcMain.handle('dialog:open-pdf', safe(async () => {
     const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
       filters: [{ name: 'PDF', extensions: ['pdf'] }, { name: 'All Files', extensions: ['*'] }],

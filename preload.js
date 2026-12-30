@@ -183,6 +183,13 @@ contextBridge.exposeInMainWorld('macNotes', {
   },
   code: {
     run: (input) => ipcRenderer.invoke('code:run', input),
+    // Interactive session (1.7.1): start streams output events and
+    // resolves once running; input writes a line to stdin.
+    start: (input, onEvent) => invokeStreaming('code:start', 'code:event', input,
+      typeof onEvent === 'function' ? (p) => onEvent(p.event) : null),
+    input: (sessionId, text) => ipcRenderer.invoke('code:input', { sessionId, text }),
+    endInput: (sessionId) => ipcRenderer.invoke('code:end-input', { sessionId }),
+    stop: (sessionId) => ipcRenderer.invoke('code:stop', { sessionId }),
   },
   dialog: {
     openPdf: () => ipcRenderer.invoke('dialog:open-pdf'),
