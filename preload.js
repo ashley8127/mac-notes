@@ -185,8 +185,30 @@ contextBridge.exposeInMainWorld('macNotes', {
     run: (input) => ipcRenderer.invoke('code:run', input),
     // Interactive session (1.7.1): start streams output events and
     // resolves once running; input writes a line to stdin.
-    start: (input, onEvent) => invokeStreaming('code:start', 'code:event', input,
-      typeof onEvent === 'function' ? (p) => onEvent(p.event) : null),
+    // NOTE: not invokeStreaming — that removes its listener when the
+    // invoke resolves, but code:start resolves as soon as the program
+    // is running, long before output/done events. Keep listening
+    // until the done event (or a failed start).
+    start: (input, onEvent) => {
+      const streamId = 'code-' + (++streamSeq).toString(36) + '-' +
+        Date.now().toString(36);
+      const listener = (e, payload) => {
+        if (!payload || payload.streamId !== streamId) return;
+        if (typeof onEvent === 'function') onEvent(payload.event);
+        if (payload.event && payload.event.type === 'done') {
+          ipcRenderer.removeListener('code:event', listener);
+        }
+      };
+      ipcRenderer.on('code:event', listener);
+      return ipcRenderer.invoke('code:start', { ...(input || {}), streamId })
+        .then((res) => {
+          if (!res || !res.ok) ipcRenderer.removeListener('code:event', listener);
+          return res;
+        }, (err) => {
+          ipcRenderer.removeListener('code:event', listener);
+          throw err;
+        });
+    },
     input: (sessionId, text) => ipcRenderer.invoke('code:input', { sessionId, text }),
     endInput: (sessionId) => ipcRenderer.invoke('code:end-input', { sessionId }),
     stop: (sessionId) => ipcRenderer.invoke('code:stop', { sessionId }),

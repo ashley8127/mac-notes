@@ -62,6 +62,7 @@
     c.y = clamp(c.y, 0, (pageH || PAGE_H) - 30, 60);
     if (typeof c.code !== 'string') c.code = c.code == null ? '' : String(c.code);
     if (typeof c.output !== 'string') c.output = '';
+    if (c.outputKind === 'running') c.outputKind = 'ok'; // live state is not persisted
     if (!['', 'ok', 'error', 'running', 'preview-html', 'preview-css'].includes(c.outputKind)) {
       c.outputKind = c.output ? 'ok' : '';
     }

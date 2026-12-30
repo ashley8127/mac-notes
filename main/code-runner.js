@@ -339,8 +339,10 @@ function spawnSession(id, cmd, args, opts, onEvent) {
     return { ok: false, output: '', error: 'Could not start ' + opts.label +
       ' on this computer. It may not be installed — install it, then press Run again.' };
   }
+  const pending = sessions.get(id);
   const s = { id, child, stdout: '', stderr: '', capped: false,
-    timedOut: false, stopped: false, done: false, dir: opts.dir,
+    timedOut: false, stopped: !!(pending && pending.stopped),
+    done: false, dir: opts.dir,
     label: opts.label, languageLabel: opts.languageLabel };
   sessions.set(id, s);
   const finish = (code, spawnError) => {
@@ -353,6 +355,9 @@ function spawnSession(id, cmd, args, opts, onEvent) {
     if (s.stopped) {
       res = { ok: false, stopped: true, output: s.stdout.replace(/\n$/, ''),
         error: 'Stopped.' };
+    } else if (s.capped) {
+      res = { ok: false, capped: true, output: s.stdout.replace(/\n$/, ''),
+        error: '… (output truncated — the program printed too much)' };
     } else if (s.timedOut) {
       res = { ok: false, timedOut: true, output: s.stdout.replace(/\n$/, ''),
         error: 'Timed out after ' + Math.round(SESSION_TIMEOUT_MS / 1000) +
@@ -369,16 +374,31 @@ function spawnSession(id, cmd, args, opts, onEvent) {
     try { child.kill('SIGKILL'); } catch (e) { /* gone */ }
   }, SESSION_TIMEOUT_MS);
   if (child.stdout) child.stdout.on('data', (chunk) => {
-    const text = chunk.toString('utf8');
-    s.stdout += text;
-    if (s.stdout.length + s.stderr.length > OUTPUT_CAP && !s.capped) {
-      s.capped = true;
-      try { child.kill('SIGKILL'); } catch (e) { /* gone */ }
+    let text = chunk.toString('utf8');
+    const room = OUTPUT_CAP - s.stdout.length - s.stderr.length;
+    if (text.length > room) {
+      text = text.slice(0, Math.max(0, room));
+      if (!s.capped) {
+        s.capped = true;
+        try { child.kill('SIGKILL'); } catch (e) { /* gone */ }
+      }
     }
+    if (!text) return;
+    s.stdout += text;
     try { onEvent({ type: 'output', sessionId: id, text }); } catch (e) { /* noop */ }
   });
   if (child.stderr) child.stderr.on('data', (chunk) => {
-    s.stderr += chunk.toString('utf8');
+    // Cap stderr too: an endless stderr loop must not grow the
+    // string until the main process dies.
+    const room = OUTPUT_CAP - s.stdout.length - s.stderr.length;
+    if (room <= 0) {
+      if (!s.capped) {
+        s.capped = true;
+        try { child.kill('SIGKILL'); } catch (e) { /* gone */ }
+      }
+      return;
+    }
+    s.stderr += chunk.toString('utf8').slice(0, room);
   });
   child.on('error', (e) => finish(null, e));
   child.on('close', (code) => finish(code, null));
@@ -386,7 +406,14 @@ function spawnSession(id, cmd, args, opts, onEvent) {
   if (opts.feedStdin != null && child.stdin) {
     // SQL: the code itself arrives on stdin, then EOF.
     child.stdin.end(opts.feedStdin);
+  } else if (child.stdin && pending) {
+    // Lines typed while compiling were queued, not lost.
+    for (const line of pending.queue || []) {
+      try { child.stdin.write(line); } catch (e) { /* gone */ }
+    }
+    if (pending.endInput) { try { child.stdin.end(); } catch (e) { /* gone */ } }
   }
+  if (s.stopped) { try { child.kill('SIGKILL'); } catch (e) { /* gone */ } }
   return { ok: true, sessionId: id };
 }
 
@@ -410,9 +437,24 @@ async function startSession(baseDir, input, onEvent) {
   fs.mkdirSync(tmpRoot, { recursive: true });
   const dir = fs.mkdtempSync(path.join(tmpRoot, 'code-' +
     crypto.randomBytes(4).toString('hex') + '-'));
+  // Register before compiling so Stop / typed lines / End input
+  // during compilation are queued instead of silently lost.
+  const pending = { id, pending: true, queue: [], stopped: false,
+    endInput: false, done: false };
+  sessions.set(id, pending);
   const fail = (res) => {
+    if (sessions.get(id) === pending) sessions.delete(id);
     try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) { /* noop */ }
     return res;
+  };
+  const stoppedWhileCompiling = () => {
+    if (!pending.stopped) return null;
+    sessions.delete(id);
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) { /* noop */ }
+    try { onEvent({ type: 'done', sessionId: id,
+      result: { ok: false, stopped: true, output: '', error: 'Stopped.' } }); }
+    catch (e) { /* noop */ }
+    return { ok: true, sessionId: id };
   };
   const compile = async (cmd, args, label, languageLabel) => {
     const built = await runProcess(cmd, args,
@@ -451,6 +493,8 @@ async function startSession(baseDir, input, onEvent) {
     const err = await compile(compiler, ['-std=c++17', '-O0', '-o', bin, src],
       'the C++ compiler', 'C++');
     if (err) return fail(err);
+    const stoppedCpp = stoppedWhileCompiling();
+    if (stoppedCpp) return stoppedCpp;
     return spawnSession(id, bin, [],
       { cwd: dir, dir, label: 'your C++ program', languageLabel: 'C++' }, onEvent);
   }
@@ -466,6 +510,8 @@ async function startSession(baseDir, input, onEvent) {
     fs.writeFileSync(src, source);
     const err = await compile(javac, [src], 'the Java compiler (javac)', 'Java');
     if (err) return fail(err);
+    const stoppedJava = stoppedWhileCompiling();
+    if (stoppedJava) return stoppedJava;
     return spawnSession(id, java, ['-cp', dir, className],
       { cwd: dir, dir, label: 'your Java program', languageLabel: 'Java' }, onEvent);
   }
@@ -488,20 +534,24 @@ async function startSession(baseDir, input, onEvent) {
 
 function writeSession(id, text) {
   const s = sessions.get(String(id || ''));
-  if (!s || s.done || !s.child.stdin || s.child.stdin.destroyed) return false;
+  if (!s || s.done) return false;
+  if (s.pending) { s.queue.push(String(text == null ? '' : text)); return true; }
+  if (!s.child.stdin || s.child.stdin.destroyed) return false;
   try { s.child.stdin.write(String(text == null ? '' : text)); return true; }
   catch (e) { return false; }
 }
 function endSessionInput(id) {
   const s = sessions.get(String(id || ''));
-  if (!s || s.done || !s.child.stdin) return false;
+  if (!s || s.done) return false;
+  if (s.pending) { s.endInput = true; return true; }
+  if (!s.child.stdin) return false;
   try { s.child.stdin.end(); return true; } catch (e) { return false; }
 }
 function stopSession(id) {
   const s = sessions.get(String(id || ''));
   if (!s || s.done) return false;
   s.stopped = true;
-  try { s.child.kill('SIGKILL'); } catch (e) { /* gone */ }
+  if (s.child) { try { s.child.kill('SIGKILL'); } catch (e) { /* gone */ } }
   return true;
 }
 

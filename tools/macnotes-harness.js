@@ -974,9 +974,9 @@ function ipcChecks() {
   let m;
   while ((m = areaRe.exec(preloadSrc)) !== null) {
     const area = m[1]; const body = m[2];
-    const methRe = /(\w+):\s*\([^)]*\)\s*=>\s*(?:ipcRenderer\.invoke|invokeStreaming)\('([^']+)'/g;
+    const methRe = /(\w+):\s*\([^)]*\)\s*=>\s*(?:ipcRenderer\.invoke|invokeStreaming)\('([^']+)'|(\w+):\s*\([^)]*\)\s*=>\s*\{[\s\S]*?ipcRenderer\.invoke\('([^']+)'/g;
     let mm;
-    while ((mm = methRe.exec(body)) !== null) exposed[`${area}.${mm[1]}`] = mm[2];
+    while ((mm = methRe.exec(body)) !== null) exposed[`${area}.${mm[1] || mm[3]}`] = mm[2] || mm[4];
   }
   const handled = new Set([...mainSrc.matchAll(/ipcMain\.handle\('([^']+)'/g)].map((x) => x[1]));
 
@@ -5184,7 +5184,7 @@ async function updaterChecks() {
 
   check('music: bundled yt-dlp packaging wiring (0.9)', () => {
     const pkg = JSON.parse(readRepo('package.json'));
-    assert(pkg.version === '1.7.0', 'package.json version not 1.7.0: ' + pkg.version);
+    assert(pkg.version === '1.7.2', 'package.json version not 1.7.2: ' + pkg.version);
     const extraMac = (pkg.build && pkg.build.mac && pkg.build.mac.extraResources) || [];
     const extraWin = (pkg.build && pkg.build.win && pkg.build.win.extraResources) || [];
     assert(extraMac.some((e) => e.from === 'build-resources/bin-mac/yt-dlp' &&
@@ -8549,7 +8549,7 @@ async function codeBoxChecks() {
       'js prompt() session wrong: ' + JSON.stringify(js));
     assert(app.includes('code-term-input') && app.includes('sendCodeInput') &&
       app.includes('Type input here, press Enter') &&
-      readRepo('preload.js').includes("invokeStreaming('code:start'") &&
+      readRepo('preload.js').includes("ipcRenderer.invoke('code:start'") &&
       readRepo('main.js').includes("ipcMain.handle('code:start'") &&
       readRepo('main.js').includes("ipcMain.handle('code:input'"),
       'interactive terminal wiring missing');

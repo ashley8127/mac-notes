@@ -7093,7 +7093,7 @@
       c, page, slot, transcript: '', draft: '', finished: false };
     state.codeSession = sess;
     state.codeRunning = true;
-    setCodeOutput(c, page, slot, 'running', '', false);
+    setCodeOutput(c, page, slot, 'ok', '', false);
     const finish = (res) => {
       if (sess.finished) return;
       sess.finished = true;
@@ -7336,7 +7336,7 @@
       const out = el('div', 'code-output' +
         (c.outputKind === 'error' ? ' error' : ''));
       out.appendChild(el('div', 'code-output-head',
-        (c.outputKind === 'running' ? 'Output · Running…' : 'Output') +
+        ((state.codeSession && state.codeSession.c === c) ? 'Output · Running…' : 'Output') +
         (CB ? ' · ' + CB.languageOf(c.language).label : '')));
       if (c.outputKind === 'preview-html' || c.outputKind === 'preview-css') {
         const frame = document.createElement('iframe');
