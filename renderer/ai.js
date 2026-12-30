@@ -668,6 +668,186 @@
     if (!updated) return { error: 'Could not delete the card on this computer — storage may be full.' };
     return { set: updated, index: index };
   }
+  /* ---------------- pronunciation (speech) + export ----------------
+     Issue 3 (1.7): a speaker button speaks the card's term with the
+     built-in speechSynthesis — no network, no key. The language is
+     guessed from the term itself (English vocabulary is the common
+     case; Vietnamese / CJK / other scripts pick their own voice),
+     any previous utterance is stopped first, and a computer with
+     no speech support simply reports false so the UI can say so.
+     Issue 4 (1.7): a set exports as Quizlet-importable text
+     (term<TAB>definition, one card per line) or Anki-importable
+     TSV (Front/Back, quoted when a field holds a tab, quote or
+     newline). Pronunciation and example ride along on the
+     definition side so the term stays clean for Quizlet/Anki
+     text-to-speech. The builders are pure so tests can pin the
+     exact bytes. */
+  function flashcardTermText(card) {
+    if (!card) return '';
+    var fields = flashcardCardFields(card);
+    return String(fields.front || '').trim();
+  }
+  function flashcardSpeechText(card) {
+    return flashcardTermText(card)
+      .replace(/[*_`#]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+  function detectSpeechLang(text) {
+    var t = String(text || '');
+    if (/[\u3040-\u30FF]/.test(t)) return 'ja-JP'; // kana
+    if (/[\uAC00-\uD7AF]/.test(t)) return 'ko-KR'; // hangul
+    if (/[\u4E00-\u9FFF]/.test(t)) return 'zh-CN'; // han
+    if (/[\u0400-\u04FF]/.test(t)) return 'ru-RU'; // cyrillic
+    if (/[\u0600-\u06FF]/.test(t)) return 'ar-SA'; // arabic
+    if (/[\u0590-\u05FF]/.test(t)) return 'he-IL'; // hebrew
+    if (/[\u0E00-\u0E7F]/.test(t)) return 'th-TH'; // thai
+    if (/[\u0900-\u097F]/.test(t)) return 'hi-IN'; // devanagari
+    /* Vietnamese: the stacked-diacritic letters and đ/ơ/ư/ă do not
+       occur in English/French/German vocabulary. */
+    if (/[\u0102\u0103\u0110\u0111\u01A0\u01A1\u01AF\u01B0\u1EA0-\u1EF9]/.test(t)) {
+      return 'vi-VN';
+    }
+    return 'en-US';
+  }
+  function pickSpeechVoice(voices, lang) {
+    if (!Array.isArray(voices) || !voices.length) return null;
+    var want = String(lang || '').toLowerCase().replace(/_/g, '-');
+    var base = want.split('-')[0];
+    var best = null;
+    var bestScore = -1;
+    voices.forEach(function (v) {
+      if (!v) return;
+      var vlang = String(v.lang || '').toLowerCase().replace(/_/g, '-');
+      var score = -1;
+      if (vlang === want) score = 4;
+      else if (vlang.split('-')[0] === base) score = 3;
+      else if (v.default) score = 1;
+      else return;
+      if (v.default) score += 0.5;
+      if (v.localService) score += 0.25;
+      if (score > bestScore) { bestScore = score; best = v; }
+    });
+    return best;
+  }
+  /* Speak a card's term. opts may inject {synth, Utterance} (tests);
+     by default the window's speechSynthesis is used. Returns true
+     when speech started, false when unavailable / nothing to say. */
+  function speakFlashcardTerm(card, opts) {
+    opts = opts || {};
+    var text = typeof card === 'string'
+      ? card.replace(/[*_`#]+/g, ' ').replace(/\s+/g, ' ').trim()
+      : flashcardSpeechText(card);
+    if (!text) return false;
+    var synth = opts.synth ||
+      (typeof window !== 'undefined' ? window.speechSynthesis : null);
+    var Utterance = opts.Utterance ||
+      (typeof window !== 'undefined' ? window.SpeechSynthesisUtterance : null);
+    if (!synth || typeof synth.speak !== 'function' || !Utterance) return false;
+    try {
+      if (typeof synth.cancel === 'function') synth.cancel(); // stop previous
+      var utter = new Utterance(text);
+      utter.lang = detectSpeechLang(text);
+      utter.rate = 0.95;
+      var voices = [];
+      try {
+        voices = typeof synth.getVoices === 'function' ? synth.getVoices() : [];
+      } catch (e) { voices = []; }
+      var voice = pickSpeechVoice(voices, utter.lang);
+      if (voice) utter.voice = voice;
+      synth.speak(utter);
+      return true;
+    } catch (e) { return false; }
+  }
+  function flashcardExportFields(card) {
+    var fields = flashcardCardFields(card || {});
+    return {
+      term: String(fields.front || '').trim(),
+      definition: String(fields.back || '').trim(),
+      pronunciation: String(fields.pronunciation || '').trim(),
+      example: String(fields.example || '').trim(),
+    };
+  }
+  function flashcardExportRows(cards) {
+    return (Array.isArray(cards) ? cards : [])
+      .map(flashcardExportFields)
+      .filter(function (r) {
+        return r.term || r.definition || r.pronunciation || r.example;
+      });
+  }
+  function flattenExportField(v) {
+    return String(v || '').replace(/[\t\r\n]+/g, ' ')
+      .replace(/ {2,}/g, ' ').trim();
+  }
+  function ankiExportField(v) {
+    var text = String(v || '');
+    if (/[\t\r\n"]/.test(text)) {
+      return '"' + text.replace(/"/g, '""') + '"';
+    }
+    return text;
+  }
+  /* format: 'quizlet' | 'anki'. Accepts a set ({cards}) or cards. */
+  function buildFlashcardExport(setOrCards, format) {
+    var cards = Array.isArray(setOrCards)
+      ? setOrCards : (setOrCards && setOrCards.cards) || [];
+    var rows = flashcardExportRows(cards);
+    if (format === 'anki') {
+      var lines = ['#separator:tab', '#html:false'];
+      rows.forEach(function (r) {
+        var back = [r.pronunciation, r.definition,
+          r.example ? 'Example: ' + r.example : '']
+          .filter(Boolean).join('\n');
+        lines.push(ankiExportField(r.term) + '\t' + ankiExportField(back));
+      });
+      return lines.join('\n') + '\n';
+    }
+    /* Quizlet: term<TAB>definition, one card per line — tabs and
+       newlines inside a field flatten to spaces so the row count
+       Quizlet sees is the card count. */
+    return rows.map(function (r) {
+      var head = [r.pronunciation, r.definition].filter(Boolean).join(' ');
+      var definition = head +
+        (r.example ? (head ? ' \u2014 ' : '') + 'Example: ' + r.example : '');
+      return flattenExportField(r.term) + '\t' + flattenExportField(definition);
+    }).join('\n') + (rows.length ? '\n' : '');
+  }
+  function flashcardExportFilename(title, format) {
+    var slug = String(title || '')
+      .replace(/[\\\/:*?"<>|#%{}^~\[\]`;@&=+$,]+/g, '-')
+      .replace(/\s+/g, '-')
+      .replace(/-{2,}/g, '-')
+      .replace(/^[.-]+|[.-]+$/g, '')
+      .slice(0, 80)
+      .replace(/[.-]+$/, '');
+    if (!slug) slug = 'flashcards';
+    return slug + (format === 'anki' ? '-anki.tsv' : '-quizlet.txt');
+  }
+  /* Same download shape as the mind-map PNG export: an <a download>
+     click, Blob URL when available, data URI otherwise. */
+  function downloadTextFile(name, text) {
+    var a = document.createElement('a');
+    a.download = name;
+    var url = null;
+    try {
+      url = URL.createObjectURL(
+        new Blob([text], { type: 'text/plain;charset=utf-8' }));
+      a.href = url;
+    } catch (e) {
+      a.href = 'data:text/plain;charset=utf-8,' + encodeURIComponent(text);
+    }
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    if (url) setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+  }
+  function downloadFlashcardExport(set, format) {
+    var cards = (set && set.cards) || [];
+    var count = flashcardExportRows(cards).length;
+    if (!count) return null;
+    var name = flashcardExportFilename(set && set.title, format);
+    downloadTextFile(name, buildFlashcardExport(set, format));
+    return { filename: name, count: count, format: format };
+  }
   function createFlashcardFolder(name) {
     var folders = listFlashcardFolders();
     if (folders.length >= FLASHCARD_FOLDER_CAP) return null;
@@ -955,6 +1135,87 @@
   function el(tag, cls, text) { return deps.el(tag, cls, text); }
   function notebook() { return deps.getNotebook(); }
   function notebookTitle(nb) { return (nb && nb.meta && nb.meta.title) || 'Notebook'; }
+
+  /* Speaker button for one card (Issue 3). A real <button> placed
+     BESIDE the flip card / list row (never nested inside another
+     button), and its click never flips or jumps the study card. */
+  function flashcardSpeakerButton(card, cls) {
+    var term = flashcardSpeechText(card);
+    var btn = el('button', 'study-speak-btn' + (cls ? ' ' + cls : ''));
+    btn.type = 'button';
+    btn.title = 'Listen to pronunciation' + (term ? ': ' + term : '');
+    btn.setAttribute('aria-label', btn.title);
+    if (typeof window !== 'undefined' && typeof window.MNIcon === 'function') {
+      btn.innerHTML = window.MNIcon('volume');
+    } else {
+      btn.classList.add('study-speak-text');
+      btn.textContent = 'Listen';
+    }
+    btn.onclick = function (e) {
+      if (e) { e.preventDefault(); e.stopPropagation(); }
+      if (!speakFlashcardTerm(card) && deps && deps.toast) {
+        deps.toast('Pronunciation is not available on this computer');
+      }
+    };
+    return btn;
+  }
+
+  /* Export chooser for one set (Issue 4): the owner picks Quizlet
+     or Anki, the file downloads straight away. Layered over the
+     Flashcard sets page with {stack:true} like the mock-exam save. */
+  function showFlashcardExport(set) {
+    var count = flashcardExportRows((set && set.cards) || []).length;
+    if (!count) {
+      if (deps && deps.toast) deps.toast('This set has no cards to export');
+      return;
+    }
+    var modal = deps.openModal('Export flashcards',
+      '“' + set.title + '” · ' + count +
+      (count === 1 ? ' card' : ' cards') + ' — pick where it is going.',
+      false, { stack: true });
+    var list = el('div', 'study-export-list');
+    [
+      { format: 'quizlet', label: 'Quizlet (.txt)',
+        hint: 'Term, tab, definition — one card per line. In Quizlet: ' +
+          'Create set → Import → paste or upload, tab between term ' +
+          'and definition, new line between cards.' },
+      { format: 'anki', label: 'Anki (.tsv)',
+        hint: 'Front and Back fields for Anki: File → Import, fields ' +
+          'separated by tab. Line breaks inside a card are kept.' },
+    ].forEach(function (opt) {
+      var btn = el('button', 'choice study-export-choice');
+      btn.type = 'button';
+      btn.appendChild(el('b', null, opt.label));
+      btn.appendChild(el('small', 'muted', opt.hint));
+      btn.onclick = function () {
+        var out = downloadFlashcardExport(set, opt.format);
+        deps.closeModal();
+        if (out && deps.toast) {
+          deps.toast('Exported ' + out.count +
+            (out.count === 1 ? ' card' : ' cards') + ' for ' +
+            (opt.format === 'anki' ? 'Anki' : 'Quizlet') +
+            ' (' + out.filename + ')');
+        }
+      };
+      list.appendChild(btn);
+    });
+    modal.body.appendChild(list);
+    modal.body.appendChild(el('p', 'muted small',
+      'Pronunciation and example are included on the definition ' +
+      'side, so the term stays clean.'));
+    var cancel = el('button', 'pill-btn', 'Cancel');
+    cancel.type = 'button';
+    cancel.onclick = function () { deps.closeModal(); };
+    if (modal.actions) modal.actions.appendChild(cancel);
+  }
+  function flashcardExportButton(set, cls) {
+    var btn = el('button', 'pill-btn' + (cls ? ' ' + cls : ''), 'Export');
+    btn.type = 'button';
+    btn.title = 'Export this set for Quizlet or Anki';
+    btn.disabled = !flashcardExportRows((set && set.cards) || []).length;
+    btn.onclick = function () { showFlashcardExport(set); };
+    return btn;
+  }
 
   async function copyText(text, label) {
     try {
@@ -1506,10 +1767,15 @@
       var list = el('div', 'study-card-list');
       cards.forEach(function (c, i) {
         var known = c.known === true;
-        var row = el('button', 'study-card-row' + (known ? ' known' : '') +
+        /* Row is a div holding two sibling buttons — view this card,
+           and listen to it (Issue 3) — never a button in a button.
+           The jump handler lives on the row so a tap anywhere but
+           the speaker still jumps, exactly as before. */
+        var row = el('div', 'study-card-row' + (known ? ' known' : '') +
           (i === currentOrig ? ' current' : ''));
-        row.type = 'button';
-        row.title = (known ? 'Known' : 'Still learning') + ' · ' +
+        var main = el('button', 'study-card-row-main');
+        main.type = 'button';
+        main.title = (known ? 'Known' : 'Still learning') + ' · ' +
           dueLabelFor(c) + ' — tap to view this card';
         var tick = el('span', 'study-known-tick', known ? '✓' : '○');
         tick.setAttribute('aria-hidden', 'true');
@@ -1518,10 +1784,14 @@
           firstLine(c.word || c.front) || 'Card ' + (i + 1)));
         var backText = firstLine(c.meaning || c.back);
         if (backText) text.appendChild(el('small', 'muted', backText));
-        row.append(tick, text,
+        main.append(tick, text,
           el('span', 'study-card-state', known ? 'Known' : 'Still learning'),
           el('span', 'study-due-state' + (isCardDue(c) ? ' due' : ''),
             dueLabelFor(c)));
+        row.appendChild(main);
+        if (flashcardSpeechText(c)) {
+          row.appendChild(flashcardSpeakerButton(c, 'study-speak-row'));
+        }
         row.onclick = function () {
           if (unknownOnly && known) unknownOnly = false;
           if (dueOnly && !isCardDue(c)) dueOnly = false;
@@ -1640,7 +1910,15 @@
         flip.classList.toggle('flipped', flipped);
         if (flipped && deps.onActivity) deps.onActivity('flashcard', 1);
       };
-      stage.appendChild(flip);
+      /* Speaker sits on the card's corner, outside the flip button
+         itself, so listening never flips the card (Issue 3). */
+      var flipWrap = el('div', 'ai-flip-wrap');
+      flipWrap.appendChild(flip);
+      if (flashcardSpeechText(card)) {
+        flipWrap.appendChild(
+          flashcardSpeakerButton(card, 'study-speak-card'));
+      }
+      stage.appendChild(flipWrap);
 
       var markRow = el('div', 'row-gap ai-actions study-mark-row');
       var still = el('button', 'pill-btn study-mark-btn study-mark-still' +
@@ -2096,6 +2374,7 @@
           };
           row.appendChild(studyUnknown);
         }
+        row.appendChild(flashcardExportButton(set));
         var editCards = el('button', 'pill-btn', 'Edit cards');
         editCards.title = 'Add, edit or delete cards in this set';
         editCards.onclick = function () { renderEditSet(set.id, folderId); };
@@ -2399,6 +2678,7 @@
         renderEditSet(set.id, folderId,
           { fromStudy: true, unknownOnly: !!unknownOnly, dueOnly: dueOnly });
       };
+      head.appendChild(flashcardExportButton(set, 'study-page-export'));
       head.appendChild(editCards);
       modal.body.appendChild(head);
       var stage = el('div', 'study-page-wrap');
@@ -3943,6 +4223,12 @@
       scheduleCardSrs: scheduleCardSrs,
       isCardDue: isCardDue,
       dueLabelFor: dueLabelFor,
+      flashcardSpeechText: flashcardSpeechText,
+      detectSpeechLang: detectSpeechLang,
+      pickSpeechVoice: pickSpeechVoice,
+      speakFlashcardTerm: speakFlashcardTerm,
+      buildFlashcardExport: buildFlashcardExport,
+      flashcardExportFilename: flashcardExportFilename,
       FLASHCARD_CARD_CAP: FLASHCARD_CARD_CAP,
       FLASHCARD_STORAGE_KEY: FLASHCARD_STORAGE_KEY,
       layoutMindMap: layoutMindMap,
