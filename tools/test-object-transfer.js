@@ -302,6 +302,113 @@ check('page-history meta: export/import, amend and cap keep alignment', () => {
   assert.strictEqual(hist.nextMeta().txId, 'tx-4');
 });
 
+/* ---- reviewer blockers (1.7 Issue 6 fixes) ---- */
+
+check('blocker 2: cut -> undo cut -> paste never duplicates the id', () => {
+  const pages = [emptyPage('p1'), emptyPage('p2')];
+  const img = { id: 'i1', x: 80, y: 80, w: 200, h: 100 };
+  pages[0].images.push(img);
+  const histories = seededHistories(pages);
+  const clip = OT.clipboardSnapshot('image', img, 'cut',
+    { idx: 0, pageId: 'p1' });
+  OT.removeObject(pages[0], 'image', 'i1');
+  histories[0].push(PH.snapshotPage(pages[0]),
+    { meta: { txId: 'tx-cut', pageIds: ['p1'] } });
+  // Undo the cut: the original object exists again on page 1.
+  PH.applySnapshot(pages[0], histories[0].undo());
+  assert.strictEqual(pages[0].images.length, 1, 'undo restored source');
+  // Paste (app passes every page): fresh id, no duplicate anywhere.
+  const pasted = OT.pasteSnapshot(pages[1], clip, 397, 500,
+    'fresh-after-undo', 794, 1123, pages);
+  assert.strictEqual(pasted.id, 'fresh-after-undo',
+    'paste after undo-cut gets a fresh id');
+  const ids = pages.flatMap((pg) => pg.images.map((o) => o.id));
+  assert.strictEqual(new Set(ids).size, ids.length, 'ids unique: ' + ids);
+  // Same-page variant: cut, undo, paste back onto the source page.
+  const clip2 = OT.clipboardSnapshot('image', pages[0].images[0], 'cut',
+    { idx: 0, pageId: 'p1' });
+  const samePage = OT.pasteSnapshot(pages[0], clip2, 397, 500,
+    'fresh-same-page', 794, 1123, pages);
+  assert.strictEqual(samePage.id, 'fresh-same-page');
+  // A still-current cut (source gone) still keeps its id.
+  const pages2 = [emptyPage('p1'), emptyPage('p2')];
+  const clip3 = OT.clipboardSnapshot('image', img, 'cut',
+    { idx: 0, pageId: 'p1' });
+  assert.strictEqual(OT.pasteSnapshot(pages2[1], clip3, 397, 500,
+    'unused', 794, 1123, pages2).id, 'i1', 'live cut keeps id');
+  // App wiring: downgrade to copy when the cut is no longer current.
+  const app = fs.readFileSync(path.join(root, 'renderer', 'app.js'), 'utf8');
+  assert.ok(app.includes("if (!cutCurrent) { clip.mode = 'copy';"),
+    'app downgrades stale cut clipboard to copy');
+  assert.ok(app.includes('state.currentNb.pages);'),
+    'app passes all pages to pasteSnapshot');
+});
+
+check('blocker 3: no-move click / no-op drop leaves object untouched', () => {
+  assert.strictEqual(OT.isDragMoved(0, 0), false);
+  assert.strictEqual(OT.isDragMoved(3, 2), false, 'under threshold');
+  assert.strictEqual(OT.isDragMoved(4, 0), false, 'at threshold');
+  assert.strictEqual(OT.isDragMoved(5, 0), true, 'past threshold');
+  assert.strictEqual(OT.isDragMoved(0, -9), true);
+  // Oversized / partly off-page object dropped back at its origin:
+  // no shrink, no snap, changed=false (so app commits nothing).
+  const pages = [emptyPage('p1')];
+  const big = { id: 'i1', x: 700, y: 1000, w: 900, h: 600 };
+  pages[0].images.push(big);
+  const res = OT.moveObject(pages, 0, 0, 'image', 'i1', 700, 1000,
+    794, HEIGHTS);
+  assert.strictEqual(res.changed, false, 'no-op drop unchanged');
+  assert.deepStrictEqual(
+    { x: big.x, y: big.y, w: big.w, h: big.h },
+    { x: 700, y: 1000, w: 900, h: 600 }, 'not fitted/clamped/shrunk');
+  // App wiring: ghost hidden + drop gated until threshold passes.
+  const app = fs.readFileSync(path.join(root, 'renderer', 'app.js'), 'utf8');
+  for (const needle of ['isDragMoved(', 'if (!commitDrop || !moved) return;',
+      "ghost.style.display = 'none'", 'ghostPlacement(',
+      "ghost.style.transformOrigin = 'center'"]) {
+    assert.ok(app.includes(needle), 'app.js missing: ' + needle);
+  }
+});
+
+check('blocker 3: rotated sticker ghost centre matches the original', () => {
+  // Sticker 84x84 at page (300,400), zoom 2, wrap at client
+  // (100,200); grabbed at page point (330,430) => grab offset
+  // (30,30) from obj.x/y (not from the rotated bounding rect).
+  const at = OT.ghostPlacement(84, 84, 760, 1060, 30, 30, 2);
+  // Ghost centre must equal the original centre in client coords:
+  // (100 + (300+42)*2, 200 + (400+42)*2) = (784, 1084) — no jump.
+  assert.deepStrictEqual(
+    { cx: at.left + 42, cy: at.top + 42 }, { cx: 784, cy: 1084 });
+  // Moving the pointer by (+20,+10) client px moves centre equally.
+  const moved = OT.ghostPlacement(84, 84, 780, 1070, 30, 30, 2);
+  assert.deepStrictEqual(
+    { cx: moved.left + 42, cy: moved.top + 42 }, { cx: 804, cy: 1094 });
+  const app = fs.readFileSync(path.join(root, 'renderer', 'app.js'), 'utf8');
+  assert.ok(app.includes(
+    'const grabDX = (e.clientX - wrapRect.left) / state.zoom - (obj.x || 0);'),
+    'grab offset from page geometry + obj.x');
+  assert.ok(!app.includes('rect.width / state.zoom'),
+    'ghost size no longer from bounding rect');
+});
+
+check('blocker 1: unmounted page history/render/select never use active sheet', () => {
+  const app = fs.readFileSync(path.join(root, 'renderer', 'app.js'), 'utf8');
+  assert.ok(app.includes('function mountedSlotForIdx(idx)'),
+    'mountedSlotForIdx exists');
+  assert.ok(app.includes(
+    'const slot = mountedSlotForIdx(idx); // null when unmounted'),
+    'historyEntryForPage slot is null when unmounted');
+  assert.ok(!app.includes(
+    'const slot = sh ? sh.key : slotOfIdx(idx);\n    return { idx, page, slot'),
+    'no active-sheet fallback in historyEntryForPage');
+  assert.ok(app.includes('slot = mountedSlotForIdx(idx);\n    const eng'),
+    'restorePageSnapshot revalidates slot before render/select');
+  assert.ok(app.includes('slot = mountedSlotForIdx(pageIdx);\n      if (!slot) return;'),
+    'renderOverlay refuses unmounted/wrong slot');
+  assert.ok(app.includes('if (obj && land.slot)'),
+    'cross-page undo reselect only when landing page mounted');
+});
+
 /* ---- wiring (static, like the other tool tests) ---- */
 
 check('wiring: floating bar, drop/paste targets, drag, cut/paste', () => {

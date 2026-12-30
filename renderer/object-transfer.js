@@ -171,9 +171,19 @@
       ? pageHeights[idx] : pageHeights) || PAGE_H;
     const before = { x: obj.x, y: obj.y };
     if (fromIdx === toIdx) {
+      // Probe the clamped landing on a clone first: a no-op drop
+      // (click, or dragged back to the origin) must leave the
+      // object completely untouched — no fit/shrink, no snap.
+      if (x === before.x && y === before.y) {
+        return { object: obj, fromIdx, toIdx, changed: false };
+      }
+      const probe = cloneObject(obj);
+      const at = clampPlacement(kind, probe, x, y, pageW, heightOf(toIdx));
+      if (at.x === before.x && at.y === before.y) {
+        return { object: obj, fromIdx, toIdx, changed: false };
+      }
       placeObject(kind, obj, x, y, pageW, heightOf(toIdx));
-      return { object: obj, fromIdx, toIdx,
-        changed: obj.x !== before.x || obj.y !== before.y };
+      return { object: obj, fromIdx, toIdx, changed: true };
     }
     removeObject(from, kind, id);
     insertObject(to, kind, obj, x, y, pageW, heightOf(toIdx));
@@ -199,14 +209,46 @@
      The first paste of a cut keeps the original id (it is the same
      object arriving); copies and repeat pastes get the caller's
      fresh id so a page never holds two objects with one id. */
-  function pasteSnapshot(page, snapshot, cx, cy, newId, pageW, pageH) {
+  function pasteSnapshot(page, snapshot, cx, cy, newId, pageW, pageH,
+      existingPages) {
     if (!page || !snapshot || !fieldOf(snapshot.kind)) return null;
     const obj = cloneObject(snapshot.object);
-    const keepId = snapshot.mode === 'cut' && !snapshot.pasteCount;
+    // Keep the cut id only while no object with that id exists
+    // again (cut undone => the original is back; pasting with the
+    // same id would duplicate it). Callers pass every page.
+    const pages = Array.isArray(existingPages) && existingPages.length
+      ? existingPages : [page];
+    const idTaken = pages.some((pg) =>
+      pg && findObject(pg, snapshot.kind, obj.id));
+    const keepId = snapshot.mode === 'cut' && !snapshot.pasteCount &&
+      !idTaken;
     if (!keepId && newId) obj.id = newId;
     const at = centeredPlacement(snapshot.kind, obj, cx, cy, pageW, pageH);
     insertObject(page, snapshot.kind, obj, at.x, at.y, pageW, pageH);
     return obj;
+  }
+
+  /* A press only becomes a drag past this many screen px; below
+     it the gesture is a click (selection only, object untouched). */
+  const DRAG_THRESHOLD_PX = 4;
+  function isDragMoved(dx, dy, threshold) {
+    const t = threshold == null ? DRAG_THRESHOLD_PX : threshold;
+    return Math.hypot(Number(dx) || 0, Number(dy) || 0) > t;
+  }
+
+  /* Body-level drag ghost placement. The ghost keeps the object's
+     own w/h (never its rotated bounding box) and transforms about
+     its centre (scale(zoom) rotate(...), matching a sticker's
+     transform-origin:center), so left/top place its centre at the
+     pointer minus the grab offset from the object's centre:
+       centre = pointer - (grab - size/2) * zoom
+       left   = centre - size/2                                  */
+  function ghostPlacement(w, h, clientX, clientY, grabDX, grabDY, zoom) {
+    const z = Number(zoom) || 1;
+    return {
+      left: clientX - (grabDX - w / 2) * z - w / 2,
+      top: clientY - (grabDY - h / 2) * z - h / 2,
+    };
   }
 
   /* Autoscroll speed (px/frame) for a drag pointer near the top or
@@ -240,6 +282,7 @@
     fitObjectToPage, clampPlacement, centeredPlacement, placeObject,
     removeObject, insertObject, moveObject,
     clipboardSnapshot, pasteSnapshot,
+    DRAG_THRESHOLD_PX, isDragMoved, ghostPlacement,
     autoscrollVelocity, autoscrollVelocityX,
   };
 });

@@ -4133,9 +4133,11 @@
   function capturePageSnapshot(page, slot) {
     if (!page) return null;
     const idx = state.currentNb ? state.currentNb.pages.indexOf(page) : -1;
-    if (!slot && idx >= 0) {
-      const sh = sheetForIdx(idx);
-      slot = sh ? sh.key : (state.spread ? slotOfIdx(idx) : null);
+    if (idx >= 0) {
+      // Only a sheet really showing this page may supply strokes /
+      // overlay text; a stale or fallback slot reads another page.
+      const mounted = mountedSlotForIdx(idx);
+      if (slot !== mounted) slot = mounted;
     }
     let strokes;
     if (slot) {
@@ -4205,8 +4207,7 @@
   function historyEntryForPage(page) {
     const idx = state.currentNb ? state.currentNb.pages.indexOf(page) : -1;
     if (idx < 0 || !page) return null;
-    const sh = sheetForIdx(idx);
-    const slot = sh ? sh.key : slotOfIdx(idx);
+    const slot = mountedSlotForIdx(idx); // null when unmounted
     return { idx, page, slot, hist: seedPageHistory(page, slot) };
   }
   /* Focus an editor without scrolling the page (1.5 Issue 6). */
@@ -4232,8 +4233,11 @@
       state.selectedObject = null;
     }
     window.PageHistory.applySnapshot(page, snap);
+    // Render/select only when a sheet really shows this page; an
+    // unmounted page is restored in data only and painted on mount.
+    slot = mountedSlotForIdx(idx);
     const eng = slot ? engineForSlot(slot) : null;
-    if (eng && slotIdx(slot) === idx) eng.loadStrokes(page.strokes || []);
+    if (eng) eng.loadStrokes(page.strokes || []);
     if (slot) renderOverlay(page, slot);
     syncTextFormatBar(); syncCodeFormatBar();
     if (editTextId) {
@@ -4286,9 +4290,8 @@
     const idx = state.currentPageIdx;
     const page = state.currentNb.pages[idx];
     if (!page) return false;
-    const sh = sheetForIdx(idx);
-    const slot = sh ? sh.key : slotOfIdx(idx);
-    const eng = engineForSlot(slot);
+    const slot = mountedSlotForIdx(idx);
+    const eng = slot ? engineForSlot(slot) : null;
     if (eng && eng._erasing) eng.endEraseGesture(); // commits via onCommit
     const hist = seedPageHistory(page, slot); // syncs any uncommitted edit
     if (!hist) return false;
@@ -4325,7 +4328,9 @@
         if (land && meta.kind && meta.objectId && window.ObjectTransfer) {
           const obj = window.ObjectTransfer.findObject(
             land.page, meta.kind, meta.objectId);
-          if (obj) selectTransferredObject(meta.kind, obj, land.page, land.slot);
+          if (obj && land.slot) {
+            selectTransferredObject(meta.kind, obj, land.page, land.slot);
+          }
         }
         return true;
       }
@@ -4390,6 +4395,20 @@
   function sheetForIdx(idx) {
     if (state.spread) return fixedSheet(slotOfIdx(idx));
     return columnSheets.find((sh) => sh.idx === idx) || null;
+  }
+  /* Slot whose sheet actually shows page idx, or null when that
+     page is not mounted (column: scrolled away/recycled; spread:
+     not one of the two visible pages). Unlike slotOfIdx this never
+     falls back to the active sheet, so history restore / render /
+     select for an unmounted page cannot paint onto the wrong page. */
+  function mountedSlotForIdx(idx) {
+    if (!state.currentNb || idx < 0) return null;
+    if (state.spread) {
+      const hit = visiblePages().find((v) => v.idx === idx);
+      return hit ? hit.slot : null;
+    }
+    const sh = columnSheets.find((x) => x.idx === idx);
+    return sh ? sh.key : null;
   }
   function slotOfIdx(idx) {
     if (!state.currentNb) return 'l';
@@ -5905,12 +5924,14 @@
   function renderOverlay(page, slot) {
     if (!page) return;
     const pageIdx = state.currentNb ? state.currentNb.pages.indexOf(page) : -1;
-    if (!slot) {
-      // In the column an unmounted page has no overlay yet; it is
-      // rendered when its sheet mounts. Never paint it onto the
-      // active page's sheet.
-      if (!state.spread && pageIdx >= 0 && !sheetForIdx(pageIdx)) return;
-      slot = slotOfIdx(pageIdx >= 0 ? pageIdx : state.currentPageIdx);
+    if (pageIdx >= 0) {
+      // An unmounted page has no overlay yet; it is rendered when
+      // its sheet mounts. Never paint it onto another page's sheet,
+      // whatever slot the caller guessed.
+      slot = mountedSlotForIdx(pageIdx);
+      if (!slot) return;
+    } else if (!slot) {
+      slot = slotOfIdx(state.currentPageIdx);
     }
     const ov = slotEls(slot).overlay; ov.innerHTML = '';
     (page.texts || []).forEach((t) => ov.appendChild(makeTextBox(t, page, slot)));
@@ -5923,10 +5944,12 @@
     }
   }
   function collectOverlayIntoPage(page, slot) {
-    if (!slot) {
-      const pageIdx = state.currentNb ? state.currentNb.pages.indexOf(page) : -1;
-      if (!state.spread && pageIdx >= 0 && !sheetForIdx(pageIdx)) return;
-      slot = slotOfIdx(pageIdx >= 0 ? pageIdx : state.currentPageIdx);
+    const pageIdx = state.currentNb ? state.currentNb.pages.indexOf(page) : -1;
+    if (pageIdx >= 0) {
+      slot = mountedSlotForIdx(pageIdx);
+      if (!slot) return;
+    } else if (!slot) {
+      slot = slotOfIdx(state.currentPageIdx);
     }
     const ov = slotEls(slot).overlay;
     (page.texts || []).forEach((t) => {
@@ -6043,9 +6066,9 @@
     clearSelectedObject();
     const idx = state.currentNb ? state.currentNb.pages.indexOf(page) : -1;
     if (idx >= 0 && idx !== state.currentPageIdx) setActivePage(idx);
+    if (idx >= 0) slot = mountedSlotForIdx(idx);
     state.selectedObject = { kind, obj, page, slot };
-    const sh = idx >= 0 ? sheetForIdx(idx) : null;
-    const overlay = sh ? sh.overlay : (slot ? slotEls(slot).overlay : null);
+    const overlay = slot ? slotEls(slot).overlay : null;
     const box = overlay
       ? overlay.querySelector('[data-id="' + obj.id + '"]') : null;
     if (box) box.classList.add('selected');
@@ -6187,19 +6210,36 @@
         }
       }
     }
+    // Cut undone (or otherwise no longer current): the source
+    // object exists again, so this paste is a copy — fresh id,
+    // never a duplicate of the restored original.
+    if (clip.mode === 'cut' && !meta) {
+      const sourcePage = clip.sourcePageId
+        ? state.currentNb.pages.find((pg) => pg.id === clip.sourcePageId)
+        : null;
+      const restored = sourcePage && window.ObjectTransfer.findObject(
+        sourcePage, clip.kind, clip.object.id);
+      const cutCurrent = sourcePage && !restored &&
+        clip.txId && (() => {
+          const e = historyEntryForPage(sourcePage);
+          const m = e && e.hist ? e.hist.currentMeta() : null;
+          return m && m.txId === clip.txId;
+        })();
+      if (!cutCurrent) { clip.mode = 'copy'; clip.txId = null; }
+    }
     seedPageHistory(page); // pre-paste state
     const obj = window.ObjectTransfer.pasteSnapshot(page, clip,
       target.x + cascade, target.y + cascade,
-      crypto.randomUUID(), PAGE_W, pageHOf(page));
+      crypto.randomUUID(), PAGE_W, pageHOf(page),
+      state.currentNb.pages);
     if (!obj) return null;
     setActivePage(target.idx);
     setTool(clip.kind === 'text' ? 'text'
       : clip.kind === 'code' ? 'code' : 'image');
     renderOverlay(page);
-    const sh = sheetForIdx(target.idx);
-    selectTransferredObject(clip.kind, obj, page,
-      sh ? sh.key : slotOfIdx(target.idx), true);
-    commitPageHistory(page, sh ? sh.key : undefined,
+    const slot = mountedSlotForIdx(target.idx);
+    if (slot) selectTransferredObject(clip.kind, obj, page, slot, true);
+    commitPageHistory(page, slot || undefined,
       meta ? { meta } : undefined);
     if (meta && sourceEntry) {
       sourceEntry.hist.setCurrentMeta(meta);
@@ -6333,32 +6373,42 @@
     e.stopPropagation();
     const sourceIdx = state.currentNb.pages.indexOf(page);
     if (sourceIdx < 0) return false;
+    slot = mountedSlotForIdx(sourceIdx) || slot;
     collectOverlayIntoPage(page, slot);
     if (kind === 'image' || kind === 'sticker') {
       selectObject(kind, obj, page, slot);
     }
-    const rect = boxEl.getBoundingClientRect();
-    const grabDX = (e.clientX - rect.left) / state.zoom;
-    const grabDY = (e.clientY - rect.top) / state.zoom;
+    // Grab offset from page geometry + obj.x/y, NOT the box's
+    // bounding rect: a rotated sticker's rect is its rotated
+    // bounding box, so rect-derived offsets/size make it jump.
+    const wrapRect = slotEls(slot).wrap.getBoundingClientRect();
+    const grabDX = (e.clientX - wrapRect.left) / state.zoom - (obj.x || 0);
+    const grabDY = (e.clientY - wrapRect.top) / state.zoom - (obj.y || 0);
+    const ghostW = obj.w || boxEl.offsetWidth;
+    const ghostH = obj.h || boxEl.offsetHeight;
     const ghost = boxEl.cloneNode(true);
     ghost.classList.remove('selected', 'editing');
     ghost.classList.add('object-drag-ghost');
-    ghost.style.left = rect.left + 'px';
-    ghost.style.top = rect.top + 'px';
-    ghost.style.width = (rect.width / state.zoom) + 'px';
-    ghost.style.height = (rect.height / state.zoom) + 'px';
+    ghost.style.width = ghostW + 'px';
+    ghost.style.height = ghostH + 'px';
     ghost.style.margin = '0';
+    // Match the source box: stickers rotate about their centre.
+    // Origin centre + scale/rotate keeps the ghost centred on the
+    // grabbed point exactly where the original sits.
+    ghost.style.transformOrigin = 'center';
     const rotate = kind === 'sticker' && obj.rotation
       ? ' rotate(' + obj.rotation + 'deg)' : '';
     ghost.style.transform = 'scale(' + state.zoom + ')' + rotate;
+    ghost.style.display = 'none'; // shown once the drag threshold passes
     const ghostInput = ghost.querySelector('.code-input');
     const liveInput = boxEl.querySelector('.code-input');
     if (ghostInput && liveInput) ghostInput.value = liveInput.value;
     document.body.appendChild(ghost);
-    boxEl.classList.add('object-drag-source');
     try { boxEl.setPointerCapture(e.pointerId); } catch (err) { /* noop */ }
     state.objectDragging = { kind, id: obj.id, sourceIdx };
     const stage = $('stage');
+    const startPt = { x: e.clientX, y: e.clientY };
+    let moved = false; // past the drag threshold: a real drag
     let last = { x: e.clientX, y: e.clientY };
     let finished = false;
     let raf = 0;
@@ -6368,8 +6418,17 @@
     };
     const update = (clientX, clientY) => {
       last = { x: clientX, y: clientY };
-      ghost.style.left = (clientX - grabDX * state.zoom) + 'px';
-      ghost.style.top = (clientY - grabDY * state.zoom) + 'px';
+      if (!moved) {
+        if (!window.ObjectTransfer.isDragMoved(
+            clientX - startPt.x, clientY - startPt.y)) return null;
+        moved = true;
+        ghost.style.display = '';
+        boxEl.classList.add('object-drag-source');
+      }
+      const at = window.ObjectTransfer.ghostPlacement(
+        ghostW, ghostH, clientX, clientY, grabDX, grabDY, state.zoom);
+      ghost.style.left = at.left + 'px';
+      ghost.style.top = at.top + 'px';
       const target = targetFromClientPoint(clientX, clientY);
       clearHighlight();
       if (target && target.idx !== sourceIdx) {
@@ -6380,6 +6439,7 @@
     };
     const autoscroll = () => {
       if (finished) return;
+      if (!moved) { raf = requestAnimationFrame(autoscroll); return; }
       const r = stage.getBoundingClientRect();
       const vy = window.ObjectTransfer.autoscrollVelocity(
         last.y, r.top, r.bottom);
@@ -6403,7 +6463,9 @@
       state.objectDragging = null;
       clearHighlight();
       if (opts.onFinish) opts.onFinish();
-      if (!commitDrop) return;
+      // No-move click (or cancel): selection only — no fit/clamp,
+      // no reposition, no history commit, object untouched.
+      if (!commitDrop || !moved) return;
       const r = stage.getBoundingClientRect();
       if (last.x < r.left || last.x > r.right ||
           last.y < r.top || last.y > r.bottom) return; // dropped outside
@@ -6420,23 +6482,21 @@
       const result = window.ObjectTransfer.moveObject(
         state.currentNb.pages, sourceIdx, target.idx, kind, obj.id,
         target.x - grabDX, target.y - grabDY, PAGE_W, heights);
-      if (!result || !result.changed) {
-        renderOverlay(sourcePage);
-        return;
-      }
+      if (!result || !result.changed) return; // no-op drop: untouched
       renderOverlay(sourcePage);
       if (target.idx !== sourceIdx) renderOverlay(targetPage);
       setActivePage(target.idx);
-      const targetSheet = sheetForIdx(target.idx);
-      selectTransferredObject(kind, result.object, targetPage,
-        targetSheet ? targetSheet.key : slotOfIdx(target.idx), false);
+      const targetSlot = mountedSlotForIdx(target.idx);
+      if (targetSlot) {
+        selectTransferredObject(kind, result.object, targetPage,
+          targetSlot, false);
+      }
       if (target.idx !== sourceIdx) {
         const meta = crossPageMeta('move', kind, obj.id,
           sourcePage, targetPage);
-        const sourceSheet = sheetForIdx(sourceIdx);
         commitCrossPageHistory([
-          { page: sourcePage, slot: sourceSheet ? sourceSheet.key : undefined },
-          { page: targetPage, slot: targetSheet ? targetSheet.key : undefined },
+          { page: sourcePage, slot: mountedSlotForIdx(sourceIdx) || undefined },
+          { page: targetPage, slot: targetSlot || undefined },
         ], meta);
         markDirty(sourceIdx);
         markDirty(target.idx);
@@ -6445,8 +6505,7 @@
         toast(objectKindLabel(kind) + ' moved to page ' +
           (target.idx + 1));
       } else {
-        commitPageHistory(sourcePage,
-          targetSheet ? targetSheet.key : undefined);
+        commitPageHistory(sourcePage, targetSlot || undefined);
         markDirty(sourceIdx);
         refreshThumb(sourceIdx);
       }
