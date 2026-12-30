@@ -490,7 +490,10 @@ check('app.js wiring: unified undo + no-scroll text editing', () => {
   assert(app.includes('state.textEditing = true'));
   assert(app.includes('clickScroll'));
   assert(app.includes('focusEditorNoScroll(content)'));
-  assert(app.includes('focusEditorNoScroll(box)'));
+  // New-box focus goes through insertTextBoxAt (1.7) with the same
+  // no-scroll focus on the box content.
+  assert(app.includes('function insertTextBoxAt'));
+  assert(app.includes('if (content) focusEditorNoScroll(content);'));
   assert(!/content\.focus\(\)|box\.focus\(\)/.test(app),
     'plain text-box .focus() (scrolls page) remains');
   // Format bar gated on editing, not mere selection.

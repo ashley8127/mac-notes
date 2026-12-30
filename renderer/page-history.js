@@ -29,6 +29,14 @@
  * exportState emits the tokenized stack plus the side store
  * (`blobs`) so an exported history is small too. importState
  * accepts that format and the old plain-stack format alike.
+ *
+ * A push may carry opts.meta (plain JSON): a tag stored beside the
+ * snapshot. Cross-page object moves (1.7 Issue 6) push the same
+ * transaction meta into BOTH pages' histories, so app.js can undo
+ * or redo the pair as one step from either page. currentMeta() /
+ * nextMeta() expose the tags around the cursor; setCurrentMeta()
+ * retags the current entry (a cut becomes a cut+paste transaction
+ * once the paste lands). Metas ride along in export/import.
  */
 (function (root, factory) {
   const api = factory();
@@ -264,12 +272,14 @@
       this._store = new InternStore();
       this.stack = [];
       this._keys = []; // JSON of each tokenized stack entry
+      this._metas = []; // optional per-entry tag (opts.meta on push)
       this.index = 0;
       this._coalesceKey = null;
       this._coalesceAt = 0;
       const entry = this._tokenize(initial);
       this.stack.push(entry.snap);
       this._keys.push(entry.key);
+      this._metas.push(null);
       this._retain(entry.ids);
       this._store.prune();
     }
@@ -281,6 +291,19 @@
     current() {
       return transformSnapshot(this.stack[this.index], 'detokenize',
         { store: this._store });
+    }
+    /* Tag of the entry the cursor sits on (the step undo would
+       take back), and of the next entry (the step redo would
+       re-apply). Null when untagged / at the ends. */
+    currentMeta() { return clone(this._metas[this.index] || null); }
+    nextMeta() {
+      return this.index + 1 < this._metas.length
+        ? clone(this._metas[this.index + 1] || null) : null;
+    }
+    /* Retag the current entry without touching its snapshot. */
+    setCurrentMeta(meta) {
+      this._metas[this.index] = meta ? clone(meta) : null;
+      return this.currentMeta();
     }
 
     _tokenize(snap) {
@@ -331,11 +354,15 @@
         if (next.key === this._keys[this.index - 1]) {
           this._releaseSnap(this.stack.pop());
           this._keys.pop();
+          this._metas.pop();
           this.index = this.stack.length - 1;
         } else {
           this._releaseSnap(this.stack[this.index]);
           this.stack[this.index] = next.snap;
           this._keys[this.index] = next.key;
+          if (options.meta !== undefined) {
+            this._metas[this.index] = options.meta ? clone(options.meta) : null;
+          }
           this._retain(next.ids);
         }
       } else {
@@ -344,12 +371,15 @@
         }
         this.stack.length = this.index + 1;
         this._keys.length = this.index + 1;
+        this._metas.length = this.index + 1;
         this.stack.push(next.snap);
         this._keys.push(next.key);
+        this._metas.push(options.meta ? clone(options.meta) : null);
         this._retain(next.ids);
         if (this.stack.length > this.cap) {
           this._releaseSnap(this.stack.shift());
           this._keys.shift();
+          this._metas.shift();
         }
         this.index = this.stack.length - 1;
       }
@@ -396,6 +426,7 @@
       this.stack.forEach((entry) => this._releaseSnap(entry));
       this.stack = [next.snap];
       this._keys = [next.key];
+      this._metas = [null];
       this._retain(next.ids);
       this._store.prune();
       this.index = 0;
@@ -411,6 +442,7 @@
       return {
         stack: this.stack.map((entry) =>
           transformSnapshot(entry, 'clone', {})),
+        metas: this._metas.map((meta) => clone(meta || null)),
         index: this.index,
         blobs,
       };
@@ -430,14 +462,18 @@
       const offset = Math.max(0, state.stack.length - this.cap);
       const stack = [];
       const keys = [];
+      const metas = [];
       try {
-        state.stack.slice(offset).forEach((entry) => {
+        state.stack.slice(offset).forEach((entry, i) => {
           const ids = [];
           const tokenized = transformSnapshot(entry, 'import',
             { store, blobs, collect: ids });
           ids.forEach((id) => store.retain(id));
           stack.push(tokenized);
           keys.push(JSON.stringify(tokenized));
+          const meta = Array.isArray(state.metas)
+            ? state.metas[offset + i] : null;
+          metas.push(meta && typeof meta === 'object' ? clone(meta) : null);
         });
       } catch (e) {
         return false;
@@ -446,6 +482,7 @@
       this._store = store;
       this.stack = stack;
       this._keys = keys;
+      this._metas = metas;
       this.index = Math.max(0, Math.min(stack.length - 1,
         (Number(state.index) || 0) - offset));
       this._coalesceKey = null;

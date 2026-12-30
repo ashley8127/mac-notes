@@ -2218,3 +2218,43 @@ html[data-theme="dark"] .nb-cluster .pill-btn.active{color:#2A1830}
 .corner-next{right:0;background:linear-gradient(to top left,var(--card-pink2) 0 49%,rgba(90,50,70,.18) 50%,transparent 52%)}
 .corner-prev{left:0;background:linear-gradient(to top right,var(--card-pink2) 0 49%,rgba(90,50,70,.18) 50%,transparent 52%)}
 .tool-btn:disabled{opacity:.38;cursor:default}
+
+/* ---- 1.7 Issues 5-6: floating insert bar + cross-page objects ---- */
+/* The bar is positioned against .nb-body (outside the scrolling
+   stage), so it follows the viewport while the joined page column
+   scrolls underneath it. */
+.nb-body{position:relative}
+.floating-insert{position:absolute;top:10px;right:16px;z-index:35;
+  display:flex;align-items:center;gap:3px;padding:5px;
+  background:var(--card);border:1px solid var(--border);
+  border-radius:16px;box-shadow:var(--shadow)}
+.floating-insert.hidden{display:none}
+.floating-insert-label{font-size:10px;font-weight:800;letter-spacing:.06em;
+  text-transform:uppercase;color:var(--muted);padding:0 4px 0 7px}
+.floating-insert .tool-btn{min-width:44px}
+@media(max-width:900px){
+  .floating-insert{right:8px;top:6px}
+  .floating-insert-label{display:none}
+  .floating-insert .tool-btn{min-width:38px}
+}
+/* Selected image/sticker (cut/copy/drag target): a clear outline so
+   Cmd+X has a visible subject, like text/code selection. */
+.img-box.selected,.sticker-box.selected{
+  outline:2px solid var(--accent);outline-offset:2px;border-radius:6px}
+.img-box,.sticker-box{touch-action:none}
+.img-box.selected .box-del,.sticker-box.selected .box-del,
+.img-box.selected .handle,.sticker-box.selected .handle{display:inline-flex}
+.sticker-box.selected .handle{display:flex}
+/* Cross-page drag: the grabbed object travels as a body-level ghost
+   (the page wrap clips overflow, so the original cannot cross the
+   gap), the original dims, and the page under the pointer lights
+   up as the drop target. */
+.object-drag-ghost{position:fixed;z-index:200;pointer-events:none;
+  transform-origin:top left;opacity:.92;filter:drop-shadow(0 14px 28px rgba(90,50,70,.35))}
+.object-drag-ghost .box-del,.object-drag-ghost .handle,
+.object-drag-ghost .text-drag,.object-drag-ghost .text-resize,
+.object-drag-ghost .code-drag,.object-drag-ghost .code-resize{display:none!important}
+.object-drag-source{opacity:.35}
+#page-wrap.object-drop-target,#page-wrap-r.object-drop-target,
+.page-wrap.object-drop-target{
+  box-shadow:0 0 0 3px var(--accent),0 18px 46px rgba(90,50,70,.3)}
