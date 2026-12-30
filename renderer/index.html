@@ -506,6 +506,18 @@
         </section>
       </div>
     </div>
+    <!-- Floating insert bar (1.7 Issue 5): stays in the viewport
+         while the page column scrolls underneath, so image / text
+         / code / sticker insert at the page you are looking at
+         without scrolling back to the top toolbar. Shown only in
+         single-page continuous scroll (visibility synced by the app). -->
+    <div id="floating-insert" class="floating-insert hidden" role="toolbar" aria-label="Insert at the current view">
+      <span class="floating-insert-label">Insert</span>
+      <button id="float-insert-text" class="tool-btn" title="Insert a text box at the current view">T<span>Text</span></button>
+      <button id="float-insert-code" class="tool-btn" title="Insert a code box at the current view">&lt;/&gt;<span>Code</span></button>
+      <button id="float-insert-image" class="tool-btn" title="Insert an image at the current view"><span class="mn-ic" data-icon="image"></span><span>Image</span></button>
+      <button id="float-insert-sticker" class="tool-btn" title="Insert a sticker at the current view"><span class="mn-ic" data-icon="sakura"></span><span>Sticker</span></button>
+    </div>
   </div>
 </div>
 
@@ -611,6 +623,7 @@
 <script src="room-life.js"></script>
 <script src="study-helpers.js"></script>
 <script src="page-history.js"></script>
+<script src="object-transfer.js"></script>
 <script src="mindmap-board.js"></script>
 <script src="text-box.js"></script>
 <script src="code-box.js"></script>

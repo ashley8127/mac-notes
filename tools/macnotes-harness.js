@@ -8284,6 +8284,84 @@ function textBoxChecks() {
 }
 
 
+
+// --------------------------------- floating insert + cross-page objects (1.7)
+function objectTransferChecks() {
+  const OT = require(path.join(repoRoot, 'renderer', 'object-transfer.js'));
+  const PH = require(path.join(repoRoot, 'renderer', 'page-history.js'));
+  const empty = (id) => ({ id, strokes: [], texts: [], codeBoxes: [],
+    images: [], stickers: [] });
+  check('1.7 insert/move: placement clamps, aspect locked, kinds cross pages', () => {
+    const img = { id: 'i1', x: 0, y: 0, w: 600, h: 600 };
+    const at = OT.centeredPlacement('image', img, 790, 400, 794, 420);
+    assert(img.w === 420 && img.h === 420, 'huge image not fitted');
+    assert(at.x + img.w <= 794 && at.y + img.h <= 420, 'drop not clamped');
+    const pages = [empty('p1'), empty('p2')];
+    pages[0].texts.push({ id: 't1', x: 0, y: 0, w: 300, text: 'hi' });
+    pages[0].codeBoxes.push({ id: 'c1', x: 0, y: 0, w: 440, code: 'x=1' });
+    pages[0].stickers.push({ id: 's1', x: 0, y: 0, w: 84, h: 84 });
+    for (const [kind, id] of [['text', 't1'], ['code', 'c1'],
+        ['sticker', 's1']]) {
+      const res = OT.moveObject(pages, 0, 1, kind, id, 100, 900, 794,
+        [1123, 1123]);
+      assert(res && res.changed && OT.findObject(pages[1], kind, id),
+        kind + ' did not cross pages');
+      assert(!OT.findObject(pages[0], kind, id), kind + ' left behind');
+    }
+    assert(OT.autoscrollVelocity(500, 100, 900) === 0 &&
+      OT.autoscrollVelocity(120, 100, 900) < 0 &&
+      OT.autoscrollVelocity(880, 100, 900) > 0, 'autoscroll edges wrong');
+    return 'centred/clamped placement, fitted aspect, text/code/sticker move, edge autoscroll';
+  });
+  check('1.7 undo: move + cut/paste transaction restores both pages', () => {
+    const pages = [empty('p1'), empty('p2')];
+    pages[0].images.push({ id: 'i1', x: 80, y: 80, w: 200, h: 100 });
+    const histories = pages.map((pg) =>
+      new PH.PageHistory(PH.snapshotPage(pg)));
+    const meta = { txId: 'tx', phase: 'move', kind: 'image',
+      objectId: 'i1', pageIds: ['p1', 'p2'],
+      fromPageId: 'p1', toPageId: 'p2' };
+    OT.moveObject(pages, 0, 1, 'image', 'i1', 300, 900, 794, [1123, 1123]);
+    histories.forEach((hist, i) =>
+      hist.push(PH.snapshotPage(pages[i]), { meta }));
+    histories.forEach((hist, i) =>
+      PH.applySnapshot(pages[i], hist.undo()));
+    assert(pages[0].images.length === 1 && pages[1].images.length === 0,
+      'undo did not restore both pages');
+    histories.forEach((hist, i) =>
+      PH.applySnapshot(pages[i], hist.redo()));
+    assert(pages[0].images.length === 0 && pages[1].images.length === 1,
+      'redo did not re-move');
+    const clip = OT.clipboardSnapshot('image', pages[1].images[0], 'cut',
+      { idx: 1, pageId: 'p2' });
+    const pasted = OT.pasteSnapshot(pages[0], clip, 397, 400, 'new', 794, 1123);
+    assert(pasted.id === 'i1', 'cut paste must keep the object id');
+    return 'linked histories undo/redo the pair; cut paste keeps id';
+  });
+  check('1.7 wiring: floating bar + visible/drop targets + drag + Cmd+X/V', () => {
+    const html = readRepo('renderer/index.html');
+    const app = readRepo('renderer/app.js');
+    const css = readRepo('renderer/styles.css');
+    for (const needle of ['id="floating-insert"', 'id="float-insert-text"',
+        'id="float-insert-code"', 'id="float-insert-image"',
+        'id="float-insert-sticker"', 'src="object-transfer.js"']) {
+      assert(html.includes(needle), 'index.html missing: ' + needle);
+    }
+    for (const needle of ['wireFloatingInsert', 'visibleInsertTarget',
+        'targetFromClientPoint(e.clientX, e.clientY)',
+        'insertPastedImage(blob, visibleInsertTarget())',
+        'startObjectDrag', 'autoscrollVelocity',
+        'copyOrCutSelectedObject', 'pasteObjectClipboard',
+        'commitCrossPageHistory', 'focusInEditableText(e)']) {
+      assert(app.includes(needle), 'app.js missing: ' + needle);
+    }
+    assert(css.includes('.floating-insert{position:absolute') &&
+      css.includes('.object-drag-ghost') &&
+      css.includes('.object-drop-target'), 'styles.css missing 1.7 rules');
+    return 'floating insert, drop/paste at view, ghost drag, cut/paste wired';
+  });
+}
+
 // ------------------------------------------------- code boxes (1.1)
 async function codeBoxChecks() {
   const CB = require(path.join(repoRoot, 'renderer', 'code-box.js'));
@@ -8573,6 +8651,7 @@ async function main() {
   studyChecks();
   rankBackupQuoteChecks();
   textBoxChecks();
+  objectTransferChecks();
   await codeBoxChecks();
   toolSizeChecks();
 

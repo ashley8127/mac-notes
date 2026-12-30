@@ -90,6 +90,14 @@
     selectedCode: null, // {c, page, slot} while a code box is selected
     pageHistories: new Map(), // unified undo per page id (page-history.js)
     textClipboard: null, // copied text-box snapshot for Cmd+V paste
+    /* 1.7 Issues 5-6: selected image/sticker (text/code keep their
+       own selection above) and the internal object clipboard for
+       Cmd+X/C/V across pages. objectClipboard claims the system
+       clipboard with a marker (see claimObjectClipboard) so a later
+       external copy/paste-image wins over the stale object. */
+    selectedObject: null, // {kind:'image'|'sticker', obj, page, slot}
+    objectClipboard: null, // ObjectTransfer snapshot + marker fields
+    objectDragging: null, // {kind, id, sourceIdx} during a cross-page drag
   };
 
   /* Page sheets: 'l'/'r' are the fixed spread sheets; in single-page
@@ -434,6 +442,7 @@
   /* ---------------- views ---------------- */
   function showView(name) {
     state.view = name;
+    syncFloatingInsertBar();
     $('view-home').classList.toggle('hidden', name !== 'home');
     $('view-notebook').classList.toggle('hidden', name !== 'notebook');
     $('view-whiteboard').classList.toggle('hidden', name !== 'whiteboard');
@@ -4175,6 +4184,31 @@
     const hist = page && state.pageHistories.get(pageHistoryKey(page));
     if (hist) hist.amendCurrent(capturePageSnapshot(page, slot));
   }
+  /* Cross-page transaction tag (1.7 Issue 6): a drag-move or a
+     cut+paste pushes the SAME meta into both pages' histories, so
+     undo/redo from either page restores both pages as one step —
+     the object is never duplicated on one page and missing from
+     the other. Entries must be seeded BEFORE the mutation. */
+  function crossPageMeta(phase, kind, objectId, fromPage, toPage) {
+    return {
+      txId: crypto.randomUUID(), phase, kind, objectId,
+      pageIds: Array.from(new Set(
+        [fromPage && fromPage.id, toPage && toPage.id].filter(Boolean))),
+      fromPageId: fromPage && fromPage.id,
+      toPageId: toPage && toPage.id,
+    };
+  }
+  function commitCrossPageHistory(entries, meta) {
+    entries.forEach(({ page, slot }) =>
+      commitPageHistory(page, slot, { meta }));
+  }
+  function historyEntryForPage(page) {
+    const idx = state.currentNb ? state.currentNb.pages.indexOf(page) : -1;
+    if (idx < 0 || !page) return null;
+    const sh = sheetForIdx(idx);
+    const slot = sh ? sh.key : slotOfIdx(idx);
+    return { idx, page, slot, hist: seedPageHistory(page, slot) };
+  }
   /* Focus an editor without scrolling the page (1.5 Issue 6). */
   function focusEditorNoScroll(el) {
     if (!el) return;
@@ -4194,6 +4228,9 @@
       ? state.selectedCode.c.id : null;
     state.selectedText = null; state.textEditing = false;
     state.selectedCode = null;
+    if (state.selectedObject && state.selectedObject.page === page) {
+      state.selectedObject = null;
+    }
     window.PageHistory.applySnapshot(page, snap);
     const eng = slot ? engineForSlot(slot) : null;
     if (eng && slotIdx(slot) === idx) eng.loadStrokes(page.strokes || []);
@@ -4237,7 +4274,11 @@
   }
   /* Undo/redo the ACTIVE page (spread right page and column pages
      included). Open gestures are closed first so they become their
-     own step, then exactly that step is undone. */
+     own step, then exactly that step is undone. A cross-page
+     transaction (drag-move / cut+paste, tagged in both histories)
+     undoes/redoes BOTH pages together from either side; if the
+     other page has a newer edit on top, that edit must be undone
+     first — restoring the pair over it would silently revert it. */
   function pageUndoRedo(action) {
     if (state.view !== 'notebook' || !state.currentNb ||
         !window.PageHistory) return false;
@@ -4251,6 +4292,44 @@
     if (eng && eng._erasing) eng.endEraseGesture(); // commits via onCommit
     const hist = seedPageHistory(page, slot); // syncs any uncommitted edit
     if (!hist) return false;
+    const meta = action === 'redo' ? hist.nextMeta() : hist.currentMeta();
+    if (meta && meta.txId && Array.isArray(meta.pageIds) &&
+        meta.pageIds.length > 1) {
+      const entries = meta.pageIds.map((id) => {
+        const pg = state.currentNb.pages.find((x) => x.id === id);
+        return pg ? historyEntryForPage(pg) : null;
+      });
+      if (entries.every(Boolean)) {
+        const aligned = entries.every((entry) => {
+          const m = action === 'redo'
+            ? entry.hist.nextMeta() : entry.hist.currentMeta();
+          return m && m.txId === meta.txId;
+        });
+        if (!aligned) {
+          const other = entries.find((entry) => entry.idx !== idx);
+          toast((action === 'redo' ? 'Redo' : 'Undo') +
+            ' the newer change on page ' +
+            ((other ? other.idx : idx) + 1) + ' first, then this move.');
+          return false;
+        }
+        const snaps = entries.map((entry) =>
+          action === 'redo' ? entry.hist.redo() : entry.hist.undo());
+        if (snaps.some((snap) => !snap)) return false;
+        entries.forEach((entry, i) =>
+          restorePageSnapshot(entry.page, entry.idx, entry.slot, snaps[i]));
+        entries.forEach((entry) => refreshThumb(entry.idx));
+        // Reselect the moved object where it landed (source on
+        // undo, target on redo) so the result is visible.
+        const landId = action === 'redo' ? meta.toPageId : meta.fromPageId;
+        const land = entries.find((entry) => entry.page.id === landId);
+        if (land && meta.kind && meta.objectId && window.ObjectTransfer) {
+          const obj = window.ObjectTransfer.findObject(
+            land.page, meta.kind, meta.objectId);
+          if (obj) selectTransferredObject(meta.kind, obj, land.page, land.slot);
+        }
+        return true;
+      }
+    }
     const snap = action === 'redo' ? hist.redo() : hist.undo();
     if (!snap) return false;
     restorePageSnapshot(page, idx, slot, snap);
@@ -4814,6 +4893,9 @@
     }
     const needed = new Set([state.currentPageIdx]);
     for (let i = range.start; i <= range.end; i++) needed.add(i);
+    // Never recycle the sheet an object is being dragged from: its
+    // overlay (and selection) must survive the autoscroll.
+    if (state.objectDragging) needed.add(state.objectDragging.sourceIdx);
     columnSheets.forEach((sh) => {
       if (sh.idx < 0 || needed.has(sh.idx)) return;
       // Never recycle a sheet mid-gesture: its ink is still landing.
@@ -4873,6 +4955,7 @@
     const stage = $('stage');
     stage.classList.toggle('spread', state.spread);
     stage.classList.toggle('continuous', !state.spread);
+    syncFloatingInsertBar();
     // A replaced notebook/pages array (open, insert, delete,
     // reload) invalidates mounted column sheets: drop them without
     // syncing old ink into the new pages.
@@ -5855,6 +5938,534 @@
       if (input) c.code = input.value;
     });
   }
+  /* ---- 1.7 Issues 5-6: insert at the visible view, move objects
+     across pages ----
+     The floating insert bar, clipboard image paste, Finder
+     drag-drop and object cut/paste all aim at a *target*
+     {idx, x, y}: the page and page-coordinate point currently in
+     the viewport (or under the drop pointer). Objects (text, code,
+     image, sticker) drag as a body-level ghost with stage
+     autoscroll near the viewport edge, and land on whichever page
+     is under the pointer — data only moves on drop, so a cancelled
+     drag or a sheet recycled mid-drag can never strand an object
+     between pages. Pure placement/move maths: object-transfer.js. */
+  function syncFloatingInsertBar() {
+    const bar = $('floating-insert');
+    if (!bar) return;
+    const show = state.view === 'notebook' && !state.spread &&
+      !!state.currentNb && !state.reading.on && !state.presenting;
+    bar.classList.toggle('hidden', !show);
+  }
+  /* Page + point at the centre of what the user is looking at. In
+     the column that is the viewport centre mapped through the
+     column layout (not merely the active page's middle), so an
+     insert lands where the eye is even mid-page. */
+  function visibleInsertTarget() {
+    if (!state.currentNb || !state.currentNb.pages.length) return null;
+    if (state.spread || !column.layout || !window.PageGeometry) {
+      const page = currentPage();
+      return { idx: state.currentPageIdx, x: PAGE_W / 2,
+        y: pageHOf(page) / 2 };
+    }
+    const stage = $('stage');
+    const centreY = stage.scrollTop - columnTop() + stage.clientHeight / 2;
+    const under = window.PageGeometry.pageUnderPoint(column.layout, centreY);
+    if (!under) {
+      const page = currentPage();
+      return { idx: state.currentPageIdx, x: PAGE_W / 2,
+        y: pageHOf(page) / 2 };
+    }
+    return { idx: under.idx, x: PAGE_W / 2, y: under.pageY };
+  }
+  function normalizeInsertTarget(target) {
+    if (target && state.currentNb &&
+        state.currentNb.pages[target.idx] &&
+        isFinite(target.x) && isFinite(target.y)) {
+      return { idx: target.idx, x: target.x, y: target.y };
+    }
+    return visibleInsertTarget();
+  }
+  /* Page + point under a client-space pointer (drop point, drag
+     pointer). Column: x from the column's left edge, y through the
+     layout (a pointer in the gap between pages clamps to the nearer
+     page edge). Spread: the nearer of the two sheets. */
+  function targetFromClientPoint(clientX, clientY) {
+    if (!state.currentNb || !state.currentNb.pages.length) return null;
+    if (!state.spread && column.layout && window.PageGeometry) {
+      const colRect = columnEl().getBoundingClientRect();
+      const under = window.PageGeometry.pageUnderPoint(
+        column.layout, clientY - colRect.top);
+      if (under) {
+        return { idx: under.idx,
+          x: (clientX - colRect.left) / state.zoom, y: under.pageY };
+      }
+    }
+    let best = null;
+    visiblePages().forEach(({ idx, slot }) => {
+      const rect = slotEls(slot).wrap.getBoundingClientRect();
+      const dx = clientX < rect.left ? rect.left - clientX
+        : clientX > rect.right ? clientX - rect.right : 0;
+      const dy = clientY < rect.top ? rect.top - clientY
+        : clientY > rect.bottom ? clientY - rect.bottom : 0;
+      const dist = dx * dx + dy * dy;
+      if (!best || dist < best.dist) {
+        best = { dist, idx,
+          x: (clientX - rect.left) / state.zoom,
+          y: (clientY - rect.top) / state.zoom };
+      }
+    });
+    return best ? { idx: best.idx, x: best.x, y: best.y } : visibleInsertTarget();
+  }
+  /* Centre an object on a target point, clamped fully onto the
+     target page (aspect locked for image/sticker). */
+  function placementAtTarget(kind, obj, target, page) {
+    if (window.ObjectTransfer) {
+      return window.ObjectTransfer.centeredPlacement(
+        kind, obj, target.x, target.y, PAGE_W, pageHOf(page));
+    }
+    return { x: Math.max(0, Math.min(PAGE_W - (obj.w || 300),
+        target.x - (obj.w || 300) / 2)),
+      y: Math.max(0, Math.min(pageHOf(page) - 40, target.y - 40)) };
+  }
+  function objectKindLabel(kind) {
+    return window.ObjectTransfer && window.ObjectTransfer.KINDS[kind]
+      ? window.ObjectTransfer.KINDS[kind].label : 'Object';
+  }
+  function clearSelectedObject() {
+    if (!state.selectedObject) return;
+    state.selectedObject = null;
+    document.querySelectorAll('.img-box.selected,.sticker-box.selected')
+      .forEach((b) => b.classList.remove('selected'));
+  }
+  function selectObject(kind, obj, page, slot) {
+    if (state.selectedText) deselectTextBox();
+    if (state.selectedCode) deselectCodeBox();
+    clearSelectedObject();
+    const idx = state.currentNb ? state.currentNb.pages.indexOf(page) : -1;
+    if (idx >= 0 && idx !== state.currentPageIdx) setActivePage(idx);
+    state.selectedObject = { kind, obj, page, slot };
+    const sh = idx >= 0 ? sheetForIdx(idx) : null;
+    const overlay = sh ? sh.overlay : (slot ? slotEls(slot).overlay : null);
+    const box = overlay
+      ? overlay.querySelector('[data-id="' + obj.id + '"]') : null;
+    if (box) box.classList.add('selected');
+  }
+  function selectTransferredObject(kind, obj, page, slot, focus) {
+    if (kind === 'text') {
+      clearSelectedObject();
+      selectTextBox(obj, page, slot);
+      if (focus) {
+        state.textEditing = true;
+        const { box, content } = selectedTextEls();
+        if (box) box.classList.add('editing');
+        if (content) focusEditorNoScroll(content);
+        syncTextFormatBar();
+      }
+    } else if (kind === 'code') {
+      clearSelectedObject();
+      selectCodeBox(obj, page, slot);
+      if (focus) {
+        const { input } = selectedCodeEls();
+        if (input) focusEditorNoScroll(input);
+      }
+    } else {
+      selectObject(kind, obj, page, slot);
+    }
+  }
+  function currentSelectedObject() {
+    if (state.selectedText) {
+      return { kind: 'text', obj: state.selectedText.t,
+        page: state.selectedText.page, slot: state.selectedText.slot };
+    }
+    if (state.selectedCode) {
+      return { kind: 'code', obj: state.selectedCode.c,
+        page: state.selectedCode.page, slot: state.selectedCode.slot };
+    }
+    return state.selectedObject;
+  }
+  /* Claim the system clipboard for the internal object clipboard
+     with a marker string. That is what lets paste tell "the object
+     I cut" apart from a newer external copy: if the clipboard no
+     longer holds the marker, the external content (image or text)
+     wins and the stale object clipboard is dropped. */
+  function claimObjectClipboard(clip) {
+    const marker = 'CozyInk object:' + clip.markerId;
+    const write = window.macNotes && window.macNotes.share &&
+        window.macNotes.share.copyText
+      ? window.macNotes.share.copyText(marker)
+      : (navigator.clipboard && navigator.clipboard.writeText
+        ? navigator.clipboard.writeText(marker) : null);
+    if (write && write.then) {
+      write.then(() => {
+        if (state.objectClipboard === clip) clip.markerClaimed = true;
+      }).catch(() => { /* unclaimed: keydown paste still works */ });
+    }
+  }
+  function setObjectClipboard(snapshot) {
+    snapshot.markerId = crypto.randomUUID();
+    snapshot.markerClaimed = false;
+    state.objectClipboard = snapshot;
+    if (snapshot.kind === 'text') {
+      state.textClipboard = Object.assign({}, snapshot.object);
+    }
+    claimObjectClipboard(snapshot);
+    return snapshot;
+  }
+  /* Cmd+X / Cmd+C on the selected object (any kind). Cut removes
+     it as one undoable step tagged with a transaction id, so the
+     matching paste can later link both pages into one undo. */
+  function copyOrCutSelectedObject(mode) {
+    const sel = currentSelectedObject();
+    if (!sel || state.view !== 'notebook' || !window.ObjectTransfer) {
+      return false;
+    }
+    const { kind, obj, page, slot } = sel;
+    const idx = state.currentNb.pages.indexOf(page);
+    if (idx < 0) return false;
+    collectOverlayIntoPage(page, slot); // sync in-progress typing
+    const snapshot = window.ObjectTransfer.clipboardSnapshot(
+      kind, obj, mode, { idx, pageId: page.id });
+    if (!snapshot) return false;
+    if (mode === 'cut') {
+      seedPageHistory(page, slot); // pre-cut state, before removal
+      window.ObjectTransfer.removeObject(page, kind, obj.id);
+      if (kind === 'text') {
+        state.selectedText = null; state.textEditing = false;
+        syncTextFormatBar();
+      } else if (kind === 'code') {
+        state.selectedCode = null;
+        syncCodeFormatBar(); syncTextFormatBar();
+      } else {
+        clearSelectedObject();
+      }
+      renderOverlay(page);
+      const meta = crossPageMeta('cut', kind, obj.id, page, page);
+      snapshot.txId = meta.txId;
+      commitPageHistory(page, slot, { meta });
+      markDirty(idx);
+      refreshThumb(idx);
+    }
+    setObjectClipboard(snapshot);
+    toast(objectKindLabel(kind) + (mode === 'cut' ? ' cut' : ' copied') +
+      ' — paste it on any page with ' +
+      (window.macNotes && window.macNotes.platform === 'win32'
+        ? 'Ctrl+V' : 'Cmd+V'));
+    return true;
+  }
+  /* Cmd+V: paste the cut/copied object centred on the current
+     visible page/position. A cut+paste pair links into one
+     cross-page undo transaction; repeat pastes cascade as copies. */
+  function pasteObjectClipboard(target) {
+    const clip = state.objectClipboard;
+    if (!clip || state.view !== 'notebook' || !window.ObjectTransfer) {
+      return null;
+    }
+    target = normalizeInsertTarget(target);
+    if (!target) return null;
+    const page = state.currentNb.pages[target.idx];
+    const cascade = (clip.pasteCount || 0) * 18;
+    // Link to the cut only while the source page's newest history
+    // step is still that cut; a newer edit there keeps the two
+    // steps separate instead of reverting the edit on undo.
+    let meta = null;
+    let sourceEntry = null;
+    if (clip.mode === 'cut' && clip.txId && clip.sourcePageId) {
+      const sourcePage = state.currentNb.pages
+        .find((pg) => pg.id === clip.sourcePageId);
+      if (sourcePage && sourcePage !== page) {
+        sourceEntry = historyEntryForPage(sourcePage);
+        const cutMeta = sourceEntry && sourceEntry.hist
+          ? sourceEntry.hist.currentMeta() : null;
+        if (cutMeta && cutMeta.txId === clip.txId) {
+          meta = Object.assign({}, cutMeta, {
+            phase: 'cut-paste',
+            pageIds: [sourcePage.id, page.id],
+            toPageId: page.id,
+          });
+        } else {
+          sourceEntry = null;
+        }
+      }
+    }
+    seedPageHistory(page); // pre-paste state
+    const obj = window.ObjectTransfer.pasteSnapshot(page, clip,
+      target.x + cascade, target.y + cascade,
+      crypto.randomUUID(), PAGE_W, pageHOf(page));
+    if (!obj) return null;
+    setActivePage(target.idx);
+    setTool(clip.kind === 'text' ? 'text'
+      : clip.kind === 'code' ? 'code' : 'image');
+    renderOverlay(page);
+    const sh = sheetForIdx(target.idx);
+    selectTransferredObject(clip.kind, obj, page,
+      sh ? sh.key : slotOfIdx(target.idx), true);
+    commitPageHistory(page, sh ? sh.key : undefined,
+      meta ? { meta } : undefined);
+    if (meta && sourceEntry) {
+      sourceEntry.hist.setCurrentMeta(meta);
+      markDirty(sourceEntry.idx);
+      refreshThumb(sourceEntry.idx);
+    }
+    markDirty(target.idx);
+    refreshThumb(target.idx);
+    clip.pasteCount = (clip.pasteCount || 0) + 1;
+    clip.mode = 'copy'; // further pastes are copies, not the move
+    clip.txId = null;
+    clip.object = window.ObjectTransfer.cloneObject(obj);
+    if (clip.kind === 'text') {
+      state.textClipboard = Object.assign({}, obj);
+    }
+    toast(objectKindLabel(clip.kind) + ' pasted on page ' +
+      (target.idx + 1));
+    return obj;
+  }
+  /* Insert a text/code box at a target. anchor 'point' treats the
+     target as the top-left (page click); otherwise the box is
+     centred on the target (floating bar / paste position). */
+  function insertTextBoxAt(target, opts) {
+    opts = opts || {};
+    target = normalizeInsertTarget(target);
+    if (!target) return null;
+    const page = state.currentNb.pages[target.idx];
+    if (state.selectedText) deselectTextBox();
+    if (state.selectedCode) deselectCodeBox();
+    clearSelectedObject();
+    setTool('text');
+    const w = Math.round(Math.min(opts.width || 300, PAGE_W - 16));
+    const provisional = { w, text: '', fontSize: 17, lineSpacing: 1.45 };
+    const at = window.ObjectTransfer
+      ? window.ObjectTransfer.clampPlacement('text', provisional,
+          opts.anchor === 'point' ? target.x : target.x - w / 2,
+          opts.anchor === 'point' ? target.y : target.y - 24,
+          PAGE_W, pageHOf(page))
+      : { x: Math.max(8, target.x - w / 2), y: Math.max(8, target.y - 24) };
+    page.texts = page.texts || [];
+    const t = window.MacNotesTextBox
+      ? window.MacNotesTextBox.defaults(at.x, at.y, state.color, pageHOf(page))
+      : { x: at.x, y: at.y, w, text: '', fontSize: 17, color: state.color };
+    t.id = crypto.randomUUID();
+    t.w = w;
+    page.texts.push(t);
+    setActivePage(target.idx);
+    renderOverlay(page);
+    const sh = sheetForIdx(target.idx);
+    const slot = sh ? sh.key : slotOfIdx(target.idx);
+    state.textEditing = true;
+    selectTextBox(t, page, slot);
+    const { content } = selectedTextEls();
+    if (content) focusEditorNoScroll(content);
+    commitPageHistory(page, slot);
+    markDirty(target.idx);
+    return t;
+  }
+  function insertCodeBoxAt(target, opts) {
+    opts = opts || {};
+    target = normalizeInsertTarget(target);
+    if (!target) return null;
+    const page = state.currentNb.pages[target.idx];
+    if (state.selectedText) deselectTextBox();
+    if (state.selectedCode) deselectCodeBox();
+    clearSelectedObject();
+    setTool('code');
+    const w = Math.round(Math.min(opts.width || 440, PAGE_W - 16));
+    const provisional = { w, code: '', fontSize: 13 };
+    const at = window.ObjectTransfer
+      ? window.ObjectTransfer.clampPlacement('code', provisional,
+          opts.anchor === 'point' ? target.x : target.x - w / 2,
+          opts.anchor === 'point' ? target.y : target.y - 50,
+          PAGE_W, pageHOf(page))
+      : { x: Math.max(8, target.x - w / 2), y: Math.max(8, target.y - 50) };
+    page.codeBoxes = page.codeBoxes || [];
+    const c = window.MacNotesCodeBox
+      ? window.MacNotesCodeBox.defaults(at.x, at.y, pageHOf(page))
+      : { x: at.x, y: at.y, w, code: '', language: 'cpp', fontSize: 13 };
+    c.id = crypto.randomUUID();
+    c.w = w;
+    page.codeBoxes.push(c);
+    setActivePage(target.idx);
+    renderOverlay(page);
+    const sh = sheetForIdx(target.idx);
+    const slot = sh ? sh.key : slotOfIdx(target.idx);
+    selectCodeBox(c, page, slot);
+    const { input } = selectedCodeEls();
+    if (input) focusEditorNoScroll(input);
+    commitPageHistory(page, slot);
+    markDirty(target.idx);
+    return c;
+  }
+  /* Floating insert bar: every button inserts at the page/position
+     in view right now (captured before any dialog opens, so
+     scrolling behind a picker cannot retarget the insert). */
+  function wireFloatingInsert() {
+    const bar = $('floating-insert');
+    if (!bar) return;
+    bar.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('button')) e.preventDefault();
+    });
+    $('float-insert-text').onclick = () =>
+      insertTextBoxAt(visibleInsertTarget());
+    $('float-insert-code').onclick = () =>
+      insertCodeBoxAt(visibleInsertTarget());
+    $('float-insert-image').onclick = async () => {
+      const target = visibleInsertTarget();
+      setTool('image');
+      const res = await window.macNotes.dialog.openImage();
+      if (res && !res.canceled) {
+        await insertImageOnPage(res.name, res.dataBase64, target);
+      }
+    };
+    $('float-insert-sticker').onclick = () =>
+      stickerModal(visibleInsertTarget());
+    syncFloatingInsertBar();
+  }
+  /* Drag one overlay object, across pages if the pointer crosses
+     into another page. The stage autoscrolls while the pointer is
+     held near its top/bottom (or side) edge, so a page several
+     screens away is reachable in one drag. Data moves only on
+     drop; Escape / pointercancel / dropping outside the stage
+     cancels and leaves both pages untouched. */
+  function startObjectDrag(e, kind, obj, page, slot, boxEl, opts) {
+    opts = opts || {};
+    if (!window.ObjectTransfer || !state.currentNb) return false;
+    if (e.pointerType === 'mouse' && e.button !== 0) return false;
+    if (penHoverDown(e)) return false;
+    e.preventDefault();
+    e.stopPropagation();
+    const sourceIdx = state.currentNb.pages.indexOf(page);
+    if (sourceIdx < 0) return false;
+    collectOverlayIntoPage(page, slot);
+    if (kind === 'image' || kind === 'sticker') {
+      selectObject(kind, obj, page, slot);
+    }
+    const rect = boxEl.getBoundingClientRect();
+    const grabDX = (e.clientX - rect.left) / state.zoom;
+    const grabDY = (e.clientY - rect.top) / state.zoom;
+    const ghost = boxEl.cloneNode(true);
+    ghost.classList.remove('selected', 'editing');
+    ghost.classList.add('object-drag-ghost');
+    ghost.style.left = rect.left + 'px';
+    ghost.style.top = rect.top + 'px';
+    ghost.style.width = (rect.width / state.zoom) + 'px';
+    ghost.style.height = (rect.height / state.zoom) + 'px';
+    ghost.style.margin = '0';
+    const rotate = kind === 'sticker' && obj.rotation
+      ? ' rotate(' + obj.rotation + 'deg)' : '';
+    ghost.style.transform = 'scale(' + state.zoom + ')' + rotate;
+    const ghostInput = ghost.querySelector('.code-input');
+    const liveInput = boxEl.querySelector('.code-input');
+    if (ghostInput && liveInput) ghostInput.value = liveInput.value;
+    document.body.appendChild(ghost);
+    boxEl.classList.add('object-drag-source');
+    try { boxEl.setPointerCapture(e.pointerId); } catch (err) { /* noop */ }
+    state.objectDragging = { kind, id: obj.id, sourceIdx };
+    const stage = $('stage');
+    let last = { x: e.clientX, y: e.clientY };
+    let finished = false;
+    let raf = 0;
+    const clearHighlight = () => {
+      document.querySelectorAll('.object-drop-target')
+        .forEach((n) => n.classList.remove('object-drop-target'));
+    };
+    const update = (clientX, clientY) => {
+      last = { x: clientX, y: clientY };
+      ghost.style.left = (clientX - grabDX * state.zoom) + 'px';
+      ghost.style.top = (clientY - grabDY * state.zoom) + 'px';
+      const target = targetFromClientPoint(clientX, clientY);
+      clearHighlight();
+      if (target && target.idx !== sourceIdx) {
+        const sh = sheetForIdx(target.idx);
+        if (sh) sh.wrap.classList.add('object-drop-target');
+      }
+      return target;
+    };
+    const autoscroll = () => {
+      if (finished) return;
+      const r = stage.getBoundingClientRect();
+      const vy = window.ObjectTransfer.autoscrollVelocity(
+        last.y, r.top, r.bottom);
+      const vx = window.ObjectTransfer.autoscrollVelocityX(
+        last.x, r.left, r.right);
+      if (vy) stage.scrollTop += vy;
+      if (vx) stage.scrollLeft += vx;
+      if (vy || vx) update(last.x, last.y);
+      raf = requestAnimationFrame(autoscroll);
+    };
+    const finish = (commitDrop) => {
+      if (finished) return;
+      finished = true;
+      cancelAnimationFrame(raf);
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', cancel);
+      window.removeEventListener('keydown', keydown, true);
+      ghost.remove();
+      boxEl.classList.remove('object-drag-source');
+      state.objectDragging = null;
+      clearHighlight();
+      if (opts.onFinish) opts.onFinish();
+      if (!commitDrop) return;
+      const r = stage.getBoundingClientRect();
+      if (last.x < r.left || last.x > r.right ||
+          last.y < r.top || last.y > r.bottom) return; // dropped outside
+      const target = targetFromClientPoint(last.x, last.y);
+      if (!target) return;
+      const sourcePage = state.currentNb.pages[sourceIdx];
+      const targetPage = state.currentNb.pages[target.idx];
+      if (!sourcePage || !targetPage) return;
+      // Seed both histories and sync mounted overlays BEFORE the
+      // move, so each page's undo step starts from its true state.
+      seedPageHistory(sourcePage);
+      if (target.idx !== sourceIdx) seedPageHistory(targetPage);
+      const heights = state.currentNb.pages.map((pg) => pageHOf(pg));
+      const result = window.ObjectTransfer.moveObject(
+        state.currentNb.pages, sourceIdx, target.idx, kind, obj.id,
+        target.x - grabDX, target.y - grabDY, PAGE_W, heights);
+      if (!result || !result.changed) {
+        renderOverlay(sourcePage);
+        return;
+      }
+      renderOverlay(sourcePage);
+      if (target.idx !== sourceIdx) renderOverlay(targetPage);
+      setActivePage(target.idx);
+      const targetSheet = sheetForIdx(target.idx);
+      selectTransferredObject(kind, result.object, targetPage,
+        targetSheet ? targetSheet.key : slotOfIdx(target.idx), false);
+      if (target.idx !== sourceIdx) {
+        const meta = crossPageMeta('move', kind, obj.id,
+          sourcePage, targetPage);
+        const sourceSheet = sheetForIdx(sourceIdx);
+        commitCrossPageHistory([
+          { page: sourcePage, slot: sourceSheet ? sourceSheet.key : undefined },
+          { page: targetPage, slot: targetSheet ? targetSheet.key : undefined },
+        ], meta);
+        markDirty(sourceIdx);
+        markDirty(target.idx);
+        refreshThumb(sourceIdx);
+        refreshThumb(target.idx);
+        toast(objectKindLabel(kind) + ' moved to page ' +
+          (target.idx + 1));
+      } else {
+        commitPageHistory(sourcePage,
+          targetSheet ? targetSheet.key : undefined);
+        markDirty(sourceIdx);
+        refreshThumb(sourceIdx);
+      }
+    };
+    const move = (ev) => { ev.preventDefault(); update(ev.clientX, ev.clientY); };
+    const up = (ev) => { update(ev.clientX, ev.clientY); finish(true); };
+    const cancel = () => finish(false);
+    const keydown = (ev) => {
+      if (ev.key === 'Escape') { ev.preventDefault(); finish(false); }
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', cancel);
+    window.addEventListener('keydown', keydown, true);
+    update(e.clientX, e.clientY);
+    raf = requestAnimationFrame(autoscroll);
+    return true;
+  }
+
   /* ---- text boxes: selection + zoom-row formatting cluster ---- */
   function tbNormalize(t, page) {
     return window.MacNotesTextBox
@@ -5921,6 +6532,7 @@
     if (btn) { btn.classList.remove('active'); btn.setAttribute('aria-expanded', 'false'); }
   }
   function selectTextBox(t, page, slot) {
+    clearSelectedObject();
     if (state.selectedCode) deselectCodeBox();
     if (state.selectedText && state.selectedText.t !== t) deselectTextBox();
     const idx = state.currentNb ? state.currentNb.pages.indexOf(page) : -1;
@@ -6010,16 +6622,13 @@
     return placeTextBoxCopy(cloneTextBox(sel.t), sel.page, sel.slot);
   }
   function copySelectedText() {
-    const sel = state.selectedText;
-    if (!sel) return false;
-    const { content } = selectedTextEls();
-    if (content) sel.t.text = content.innerText;
-    // Snapshot (not a reference): later edits to the source, or
-    // navigating to another page, must not change what pastes.
-    state.textClipboard = tbNormalize(Object.assign({}, sel.t));
-    return true;
+    if (!state.selectedText) return false;
+    return copyOrCutSelectedObject('copy');
   }
   function pasteTextBox() {
+    if (state.objectClipboard) {
+      return pasteObjectClipboard(visibleInsertTarget());
+    }
     const page = currentPage();
     if (!page || !state.textClipboard || state.view !== 'notebook') return null;
     const copy = cloneTextBox(state.textClipboard);
@@ -6087,7 +6696,7 @@
       if (!state.selectedText || state.view !== 'notebook') return;
       if (!e.target.closest('#text-format-group')) closeTextSpacing();
       if (e.target.closest('#text-format-group,#color-swatches,' +
-          '#page-zoom-group,#tool-buttons,.text-box,#stage')) return;
+          '#page-zoom-group,#tool-buttons,#floating-insert,.text-box,#stage')) return;
       deselectTextBox();
     });
     document.addEventListener('keydown', (e) => {
@@ -6100,20 +6709,33 @@
         duplicateSelectedText();
         return;
       }
-      if (mod && !e.altKey && !e.shiftKey && (key === 'c' || key === 'v') &&
+      if (mod && !e.altKey && !e.shiftKey &&
+          (key === 'x' || key === 'c' || key === 'v') &&
           !focusInEditableText(e)) {
-        // Box-level copy/paste only outside editable text, so normal
-        // text copy/paste inside a box or field is never hijacked.
-        // Copy needs a selected box; paste needs a copied box and
-        // lands on the current page (that is how it crosses pages,
-        // since changing page deselects).
-        if (key === 'c' && state.selectedText && copySelectedText()) {
+        // Object-level cut/copy/paste (text, code, image, sticker)
+        // only outside editable text, so normal text cut/copy/paste
+        // inside a box or field is never hijacked. Paste lands
+        // centred on the current visible page/position. When the
+        // object clipboard claimed the system clipboard with its
+        // marker, the paste *event* decides instead (a newer
+        // external image/text copy must win), so keydown only
+        // handles paste for an unclaimed clipboard.
+        if (key === 'x' && copyOrCutSelectedObject('cut')) {
           e.preventDefault();
-        } else if (key === 'v' && state.textClipboard && pasteTextBox()) {
+        } else if (key === 'c' && copyOrCutSelectedObject('copy')) {
+          e.preventDefault();
+        } else if (key === 'v' && state.objectClipboard &&
+            !state.objectClipboard.markerClaimed &&
+            pasteObjectClipboard(visibleInsertTarget())) {
+          e.preventDefault();
+        } else if (key === 'v' && !state.objectClipboard &&
+            state.textClipboard && pasteTextBox()) {
           e.preventDefault();
         }
         return;
       }
+      if (e.key === 'Escape' && state.selectedObject &&
+          !state.selectedText) { clearSelectedObject(); return; }
       if (e.key !== 'Escape' || !state.selectedText) return;
       if (!$('text-spacing-popover').classList.contains('hidden')) { closeTextSpacing(); return; }
       const { content } = selectedTextEls();
@@ -6194,31 +6816,22 @@
     });
     box.appendChild(content);
     const drag = el('span', 'text-drag', '⠿');
-    drag.title = 'Drag to move';
+    drag.title = 'Drag to move — drag to another page to move it there';
     drag.addEventListener('pointerdown', (e) => {
-      e.preventDefault(); e.stopPropagation();
+      selectTextBox(t, page, slot);
+      // Focus out of the editor: the drag handle selects the BOX,
+      // so Cmd+X/C after grabbing it act on the box, not its text.
       if (document.activeElement === content) content.blur();
       state.textEditing = true; // frame shows while dragging
-      selectTextBox(t, page, slot);
-      const startX = e.clientX, startY = e.clientY, ox = t.x, oy = t.y;
-      const move = (ev) => {
-        t.x = Math.max(0, Math.min(PAGE_W - t.w, ox + (ev.clientX - startX) / state.zoom));
-        t.y = Math.max(0, Math.min(slotPageH(slot) - 40, oy + (ev.clientY - startY) / state.zoom));
-        box.style.left = t.x + 'px'; box.style.top = t.y + 'px';
-      };
-      const up = () => {
-        window.removeEventListener('pointermove', move);
-        window.removeEventListener('pointerup', up);
-        window.removeEventListener('pointercancel', up);
-        state.textEditing = false;
-        box.classList.remove('editing');
-        syncTextFormatBar();
-        commitPageHistory(page, slot); // no-op drag pushes nothing
-        markDirty();
-      };
-      window.addEventListener('pointermove', move);
-      window.addEventListener('pointerup', up);
-      window.addEventListener('pointercancel', up);
+      box.classList.add('editing');
+      syncTextFormatBar();
+      startObjectDrag(e, 'text', t, page, slot, box, {
+        onFinish: () => {
+          state.textEditing = false;
+          box.classList.remove('editing');
+          syncTextFormatBar();
+        },
+      });
     });
     box.appendChild(drag);
     const resize = el('span', 'text-resize', '⤡');
@@ -6293,6 +6906,7 @@
     $('code-size-label').textContent = c.fontSize;
   }
   function selectCodeBox(c, page, slot) {
+    clearSelectedObject();
     if (state.selectedText) deselectTextBox();
     if (state.selectedCode && state.selectedCode.c !== c) deselectCodeBox();
     const idx = state.currentNb ? state.currentNb.pages.indexOf(page) : -1;
@@ -6447,7 +7061,7 @@
     document.addEventListener('pointerdown', (e) => {
       if (!state.selectedCode || state.view !== 'notebook') return;
       if (e.target.closest('#code-format-group,#page-zoom-group,' +
-          '#tool-buttons,.code-box,#stage')) return;
+          '#tool-buttons,#floating-insert,.code-box,#stage')) return;
       deselectCodeBox();
     });
     document.addEventListener('keydown', (e) => {
@@ -6619,27 +7233,11 @@
       box.appendChild(out);
     }
     const drag = el('span', 'code-drag', '⠿');
-    drag.title = 'Drag to move';
+    drag.title = 'Drag to move — drag to another page to move it there';
     drag.addEventListener('pointerdown', (e) => {
-      e.preventDefault(); e.stopPropagation();
       selectCodeBox(c, page, slot);
       if (document.activeElement === input) input.blur();
-      const startX = e.clientX, startY = e.clientY, ox = c.x, oy = c.y;
-      const move = (ev) => {
-        c.x = Math.max(0, Math.min(PAGE_W - c.w, ox + (ev.clientX - startX) / state.zoom));
-        c.y = Math.max(0, Math.min(slotPageH(slot) - 40, oy + (ev.clientY - startY) / state.zoom));
-        box.style.left = c.x + 'px'; box.style.top = c.y + 'px';
-      };
-      const up = () => {
-        window.removeEventListener('pointermove', move);
-        window.removeEventListener('pointerup', up);
-        window.removeEventListener('pointercancel', up);
-        commitPageHistory(page, slot);
-        markDirty();
-      };
-      window.addEventListener('pointermove', move);
-      window.addEventListener('pointerup', up);
-      window.addEventListener('pointercancel', up);
+      startObjectDrag(e, 'code', c, page, slot, box);
     });
     box.appendChild(drag);
     const resize = el('span', 'code-resize', '⤡');
@@ -6684,6 +7282,9 @@
   }
   function makeImageBox(page, img, slot) {
     const box = el('div', 'img-box');
+    if (state.selectedObject && state.selectedObject.obj === img) {
+      box.classList.add('selected');
+    }
     box.style.left = img.x + 'px'; box.style.top = img.y + 'px';
     box.style.width = img.w + 'px'; box.style.height = img.h + 'px';
     box.dataset.id = img.id;
@@ -6715,8 +7316,12 @@
     }
     box.appendChild(tag);
     const del = el('button', 'box-del', '×');
+    del.title = 'Delete image';
     del.onclick = (e) => {
       e.stopPropagation();
+      if (state.selectedObject && state.selectedObject.obj === img) {
+        clearSelectedObject();
+      }
       page.images = page.images.filter((x) => x.id !== img.id);
       renderOverlay(page, slot);
       commitPageHistory(page, slot);
@@ -6726,9 +7331,10 @@
     const resize = el('span', 'handle resize', '⤡'); resize.title = 'Drag to resize';
     box.appendChild(resize);
     makeDraggable(box, img, (e) => e.target.closest('.handle,.box-del'),
-      null, page, slot);
+      null, page, slot, 'image');
     resize.addEventListener('pointerdown', (e) => {
       e.preventDefault(); e.stopPropagation();
+      selectObject('image', img, page, slot);
       const startX = e.clientX, ow = img.w, oh = img.h;
       const move = (ev) => {
         // Aspect ratio locked: h always follows w at ow:oh (the old
@@ -6767,6 +7373,9 @@
   }
   function makeStickerBox(page, st, slot) {
     const box = el('div', 'sticker-box');
+    if (state.selectedObject && state.selectedObject.obj === st) {
+      box.classList.add('selected');
+    }
     box.dataset.id = st.id;
     const place = () => {
       box.style.left = st.x + 'px'; box.style.top = st.y + 'px';
@@ -6788,8 +7397,12 @@
       box.appendChild(emoji);
     }
     const del = el('button', 'box-del', '×');
+    del.title = 'Delete sticker';
     del.onclick = (e) => {
       e.stopPropagation();
+      if (state.selectedObject && state.selectedObject.obj === st) {
+        clearSelectedObject();
+      }
       page.stickers = (page.stickers || []).filter((x) => x.id !== st.id);
       renderOverlay(page, slot);
       commitPageHistory(page, slot);
@@ -6800,9 +7413,10 @@
     const resize = el('span', 'handle resize', '⤡'); resize.title = 'Drag to resize';
     box.append(rotate, resize);
     makeDraggable(box, st, (e) => e.target.closest('.handle,.box-del'),
-      place, page, slot);
+      place, page, slot, 'sticker');
     rotate.addEventListener('pointerdown', (e) => {
       e.preventDefault(); e.stopPropagation();
+      selectObject('sticker', st, page, slot);
       const r = slotEls(slot || 'l').wrap.getBoundingClientRect();
       const cx = r.left + (st.x + st.w / 2) * state.zoom;
       const cy = r.top + (st.y + st.h / 2) * state.zoom;
@@ -6823,6 +7437,7 @@
     });
     resize.addEventListener('pointerdown', (e) => {
       e.preventDefault(); e.stopPropagation();
+      selectObject('sticker', st, page, slot);
       const startX = e.clientX, startY = e.clientY, ow = st.w, oh = st.h;
       const move = (ev) => {
         st.w = Math.max(28, ow + (ev.clientX - startX) / state.zoom);
@@ -6846,43 +7461,43 @@
     });
     return box;
   }
-  function makeDraggable(boxEl, obj, ignore, onPlace, page, slot) {
+  function makeDraggable(boxEl, obj, ignore, onPlace, page, slot, kind) {
     boxEl.addEventListener('pointerdown', (e) => {
       if (e.target.classList.contains('box-del') || (ignore && ignore(e))) return;
-      e.preventDefault();
-      const startX = e.clientX, startY = e.clientY, ox = obj.x, oy = obj.y;
-      const move = (ev) => {
-        obj.x = Math.max(0, Math.min(PAGE_W - 30, ox + (ev.clientX - startX) / state.zoom));
-        const ov = boxEl.closest('.sheet-overlay,#overlay,#overlay-r');
-        const dragSlot = (ov && ov.dataset.slot) || 'l';
-        obj.y = Math.max(0, Math.min(slotPageH(dragSlot) - 30, oy + (ev.clientY - startY) / state.zoom));
-        if (onPlace) onPlace();
-        else { boxEl.style.left = obj.x + 'px'; boxEl.style.top = obj.y + 'px'; }
-      };
-      const up = () => {
-        window.removeEventListener('pointermove', move);
-        window.removeEventListener('pointerup', up);
-        window.removeEventListener('pointercancel', up);
-        commitPageHistory(page, slot);
-        markDirty();
-      };
-      window.addEventListener('pointermove', move);
-      window.addEventListener('pointerup', up);
-      window.addEventListener('pointercancel', up);
+      startObjectDrag(e, kind || 'image', obj, page, slot, boxEl);
     });
   }
-  function stickerModal() {
-    const page = currentPage(); if (!page) return;
-    const modal = openModal('Stickers & washi tape', 'Click to stick one on the page — drag to move, ↻ to rotate, ⤡ to resize.');
+  /* Place a sticker/washi centred on an insert target (the visible
+     view when the picker opened), selected for drag/cut. */
+  function placeStickerAt(sticker, target) {
+    target = normalizeInsertTarget(target);
+    if (!target) return null;
+    const page = state.currentNb.pages[target.idx];
+    const at = placementAtTarget('sticker', sticker, target, page);
+    sticker.x = at.x; sticker.y = at.y;
+    page.stickers = page.stickers || [];
+    page.stickers.push(sticker);
+    setActivePage(target.idx);
+    setTool('image'); // overlay interactive: drag to move
+    renderOverlay(page);
+    const sh = sheetForIdx(target.idx);
+    selectObject('sticker', sticker, page, sh ? sh.key : slotOfIdx(target.idx));
+    commitPageHistory(page, sh ? sh.key : undefined);
+    markDirty(target.idx);
+    refreshThumb(target.idx);
+    return sticker;
+  }
+  function stickerModal(target) {
+    target = normalizeInsertTarget(target);
+    if (!target) return;
+    const modal = openModal('Stickers & washi tape', 'Click to stick one on the page at your current view — drag to move, ↻ to rotate, ⤡ to resize.');
     const grid = el('div', 'sticker-grid');
     STICKERS.forEach((emoji) => {
       const b = el('button', null, emoji);
       b.onclick = () => {
-        page.stickers = page.stickers || [];
-        page.stickers.push({ id: crypto.randomUUID(), kind: 'sticker', content: emoji,
-          x: PAGE_W / 2 - 40, y: 240, w: 84, h: 84, rotation: 0, color: null });
-        closeModal(); renderOverlay(page);
-        commitPageHistory(page); markDirty();
+        closeModal();
+        placeStickerAt({ id: crypto.randomUUID(), kind: 'sticker', content: emoji,
+          x: 0, y: 0, w: 84, h: 84, rotation: 0, color: null }, target);
       };
       grid.appendChild(b);
     });
@@ -6893,11 +7508,9 @@
       b.style.background = washiBackground(w);
       b.title = 'Washi tape ' + w.pattern;
       b.onclick = () => {
-        page.stickers = page.stickers || [];
-        page.stickers.push({ id: crypto.randomUUID(), kind: 'washi', content: w.pattern, pattern: w.pattern,
-          x: PAGE_W / 2 - 110, y: 200, w: 220, h: 46, rotation: -4, color: w.color });
-        closeModal(); renderOverlay(page);
-        commitPageHistory(page); markDirty();
+        closeModal();
+        placeStickerAt({ id: crypto.randomUUID(), kind: 'washi', content: w.pattern, pattern: w.pattern,
+          x: 0, y: 0, w: 220, h: 46, rotation: -4, color: w.color }, target);
       };
       washiRow.appendChild(b);
     });
@@ -6906,7 +7519,7 @@
     // Custom sticker library (saved in settings, rides in backups).
     const mineHead = el('div', 'row-gap');
     const createBtn = el('button', 'pill-btn solid', '＋ Create sticker from a picture');
-    createBtn.onclick = () => stickerCreatorModal();
+    createBtn.onclick = () => stickerCreatorModal(target);
     mineHead.appendChild(createBtn);
     modal.body.appendChild(field('My stickers', mineHead));
     if (!state.customStickers.length) {
@@ -6926,11 +7539,11 @@
           e.stopPropagation();
           state.customStickers = state.customStickers.filter((x) => x.id !== sticker.id);
           await saveCustomStickers();
-          stickerModal(); // re-render the library
+          stickerModal(target); // re-render the library
           toast('Sticker deleted');
         };
         b.appendChild(del);
-        b.onclick = () => { closeModal(); placeCustomSticker(sticker); };
+        b.onclick = () => { closeModal(); placeCustomSticker(sticker, target); };
         mine.appendChild(b);
       });
       modal.body.appendChild(mine);
@@ -6952,20 +7565,18 @@
       catch (err) { toast('Couldn’t save the sticker library (storage full?)'); }
     }
   }
-  function placeCustomSticker(sticker) {
-    const page = currentPage(); if (!page) return;
+  function placeCustomSticker(sticker, target) {
+    target = normalizeInsertTarget(target);
+    if (!target) return;
     const img = new Image();
     img.onload = () => {
       const aspect = img.naturalWidth / Math.max(1, img.naturalHeight);
       const fit = window.InkReading
         ? InkReading.fitWithin(img.naturalWidth, img.naturalHeight, 190, 190, { upscale: true })
         : { w: 150, h: 150 };
-      page.stickers = page.stickers || [];
-      page.stickers.push({ id: crypto.randomUUID(), kind: 'sticker', content: sticker.dataUrl,
+      placeStickerAt({ id: crypto.randomUUID(), kind: 'sticker', content: sticker.dataUrl,
         name: sticker.name, custom: true, aspect,
-        x: PAGE_W / 2 - fit.w / 2, y: 250, w: fit.w, h: fit.h, rotation: 0, color: null });
-      renderOverlay(page);
-      commitPageHistory(page); markDirty();
+        x: 0, y: 0, w: fit.w, h: fit.h, rotation: 0, color: null }, target);
       toast('Sticker placed — drag to move, ↻ rotate, ⤡ resize');
     };
     img.onerror = () => toast('That sticker picture could not be loaded');
@@ -6974,7 +7585,7 @@
   /* Create a sticker: upload (or paste) a picture, crop with the
      sliders, optionally remove the background (edge flood-fill), then
      save it to the library and/or place it straight away. */
-  function stickerCreatorModal() {
+  function stickerCreatorModal(target) {
     const modal = openModal('Create a sticker',
       'Pick a picture — or press Cmd+V to paste one. Crop it, remove the background if you like, then save it to My stickers.', true);
     let source = null; // canvas with the decoded picture
@@ -7086,8 +7697,8 @@
       await saveCustomStickers();
       cleanup(); closeModal();
  toast('Saved to My stickers');
-      if (place) placeCustomSticker(sticker);
-      else stickerModal();
+      if (place) placeCustomSticker(sticker, target);
+      else stickerModal(target);
     }
     modal.body.appendChild(field('Picture', fileInput));
     modal.body.appendChild(field('Preview', previewWrap));
@@ -7096,7 +7707,7 @@
     modal.body.appendChild(tolWrap);
     modal.body.appendChild(field('Name', nameInput));
     const cancel = el('button', 'pill-btn', 'Cancel');
-    cancel.onclick = () => { cleanup(); stickerModal(); };
+    cancel.onclick = () => { cleanup(); stickerModal(target); };
     const saveBtn = el('button', 'pill-btn', 'Save to My stickers');
     saveBtn.onclick = () => save(false);
     const savePlace = el('button', 'pill-btn solid', 'Save & place on page');
@@ -7360,26 +7971,34 @@
     out.getContext('2d').drawImage(full, rect.x, rect.y, rect.w, rect.h, 0, 0, outFit.w, outFit.h);
     return { dataUrl: out.toDataURL('image/png'), srcW: rect.w, srcH: rect.h, trimmed };
   }
-  async function insertPastedImage(blob) {
-    const page = currentPage(); if (!page) return;
+  async function insertPastedImage(blob, target) {
+    target = normalizeInsertTarget(target);
+    if (!target) return;
+    const page = state.currentNb.pages[target.idx];
     try {
       const processed = await processImageBlob(blob, { trim: true });
       // Natural size + original aspect, fitted to the page; small
       // pastes (icons, snippets) do not blow up to full width.
       // Insert-from-file uses this exact helper, so both agree.
+      // Centred on the visible position captured at paste time and
+      // clamped fully onto that page.
       const size = window.InkReading
         ? InkReading.insertedImageSize(processed.srcW, processed.srcH, PAGE_W, pageHOf(page))
         : { w: 420, h: 300 };
-      const w = size.w, h = size.h;
-      const place = window.InkReading
-        ? InkReading.centeredPlacement(w, h, PAGE_W, pageHOf(page)) : { x: 90, y: 160 };
+      const img = { id: crypto.randomUUID(), x: 0, y: 0,
+        w: size.w, h: size.h, dataUrl: processed.dataUrl, pasted: true };
+      const place = placementAtTarget('image', img, target, page);
+      img.x = place.x; img.y = place.y;
       page.images = page.images || [];
-      page.images.push({ id: crypto.randomUUID(), x: place.x, y: place.y, w, h,
-        dataUrl: processed.dataUrl, pasted: true });
-      renderOverlay(page);
-      commitPageHistory(page);
+      page.images.push(img);
+      setActivePage(target.idx);
       setTool('image'); // overlay interactive: drag to move, ⤡ to resize
-      markDirty();
+      renderOverlay(page);
+      const sh = sheetForIdx(target.idx);
+      selectObject('image', img, page, sh ? sh.key : slotOfIdx(target.idx));
+      commitPageHistory(page, sh ? sh.key : undefined);
+      markDirty(target.idx);
+      refreshThumb(target.idx);
       toast(processed.trimmed
         ? 'Pasted image — borders trimmed, fitted to the page. Drag to move it.'
         : 'Pasted image — fitted to the page. Drag to move it.');
@@ -7388,38 +8007,88 @@
     }
   }
   function wirePaste() {
+    // Capture phase: the object-clipboard marker and pasted images
+    // must be claimed before a text/code box's own paste handler
+    // can insert the marker (or nothing) as plain text. Plain-text
+    // paste into editable text is left completely alone.
     document.addEventListener('paste', (e) => {
-      const items = (e.clipboardData && e.clipboardData.items) || [];
+      const data = e.clipboardData || window.clipboardData;
+      const text = data && data.getData ? data.getData('text/plain') : '';
+      const items = (data && data.items) || [];
       let blob = null;
       for (const item of items) {
         if (item.type && item.type.indexOf('image/') === 0) { blob = item.getAsFile(); break; }
       }
-      if (!blob) return; // plain text paste: leave it alone
-      if (state._stickerCreatorPaste && state._stickerCreatorPaste(blob)) {
+      const clip = state.objectClipboard;
+      if (clip && text === 'CozyInk object:' + clip.markerId) {
         e.preventDefault();
+        e.stopPropagation();
+        if (state.view === 'notebook' && !state.reading.on &&
+            !$('modal-root').firstChild) {
+          pasteObjectClipboard(visibleInsertTarget());
+        }
         return;
       }
-      if (state.view !== 'notebook' || state.reading.on) return;
-      if (e.target.closest && e.target.closest('input,textarea,select,[contenteditable="true"]')) return;
-      if ($('modal-root').firstChild) return;
-      e.preventDefault();
-      insertPastedImage(blob);
-    });
+      if (blob) {
+        if (state._stickerCreatorPaste && state._stickerCreatorPaste(blob)) {
+          e.preventDefault();
+          e.stopPropagation();
+          return;
+        }
+        if (state.view !== 'notebook' || state.reading.on) return;
+        if (e.target.closest && e.target.closest('input,textarea,select,[contenteditable="true"]')) return;
+        if ($('modal-root').firstChild) return;
+        e.preventDefault();
+        e.stopPropagation();
+        insertPastedImage(blob, visibleInsertTarget());
+        return;
+      }
+      if (clip && clip.markerClaimed) {
+        // The system clipboard changed since the cut/copy: whatever
+        // was copied externally wins, the object is stale.
+        state.objectClipboard = null;
+        if (clip.kind === 'text') state.textClipboard = null;
+        return;
+      }
+      if (clip && state.view === 'notebook' && !state.reading.on &&
+          !$('modal-root').firstChild &&
+          !(e.target.closest &&
+            e.target.closest('input,textarea,select,[contenteditable="true"]'))) {
+        e.preventDefault();
+        e.stopPropagation();
+        pasteObjectClipboard(visibleInsertTarget());
+      }
+      // Plain text paste: leave it alone.
+    }, true);
   }
-  async function insertImageOnPage(name, dataBase64) {
-    const page = currentPage(); if (!page) return;
+  async function insertImageOnPage(name, dataBase64, target) {
+    target = normalizeInsertTarget(target);
+    if (!target) return null;
+    const page = state.currentNb.pages[target.idx];
     page.images = page.images || [];
     const dataUrl = 'data:' + mimeFromName(name) + ';base64,' + dataBase64;
+    // Original aspect ratio at natural size, fitted inside the
+    // target page when huge — never squeezed (insertedSizeFor).
     const size = await insertedSizeFor(dataUrl, PAGE_W, pageHOf(page));
+    const img = { id: crypto.randomUUID(), x: 0, y: 0,
+      w: size.w, h: size.h };
+    const place = placementAtTarget('image', img, target, page);
+    img.x = place.x; img.y = place.y;
     try {
-      const rel = await Store.saveAsset(state.currentBc, state.currentNb.meta.id, name, dataBase64);
-      page.images.push({ id: crypto.randomUUID(), x: 80, y: 80, w: size.w, h: size.h, src: rel });
+      img.src = await Store.saveAsset(state.currentBc, state.currentNb.meta.id, name, dataBase64);
     } catch (e) {
-      page.images.push({ id: crypto.randomUUID(), x: 80, y: 80, w: size.w, h: size.h,
-        dataUrl });
+      img.dataUrl = dataUrl;
     }
+    page.images.push(img);
+    setActivePage(target.idx);
+    setTool('image');
     renderOverlay(page);
-    commitPageHistory(page); markDirty();
+    const sh = sheetForIdx(target.idx);
+    selectObject('image', img, page, sh ? sh.key : slotOfIdx(target.idx));
+    commitPageHistory(page, sh ? sh.key : undefined);
+    markDirty(target.idx);
+    refreshThumb(target.idx);
+    return img;
   }
   /* One click with the Text/Code tool places a box on the sheet
      under the pointer and starts typing; clicking an existing box
@@ -7428,6 +8097,7 @@
     const els = slotEls(slot);
     if (!state.currentNb) return;
     if (e.target.closest('.text-box,.code-box')) return;
+    if (!e.target.closest('.img-box,.sticker-box')) clearSelectedObject();
     // Clicking the page outside a selected box deselects it
     // (zoom row returns to normal); the next click places a
     // new box.
@@ -7440,53 +8110,31 @@
     const idx = slotIdx(slot);
     const page = state.currentNb.pages[idx]; if (!page) return;
     e.preventDefault();
-    setActivePage(idx);
     const r = els.wrap.getBoundingClientRect();
-    let x = (e.clientX - r.left) / state.zoom;
+    let x = Math.max(8, (e.clientX - r.left) / state.zoom);
     const y = Math.max(8, Math.min(slotPageH(slot) - 60, (e.clientY - r.top) / state.zoom));
-    x = Math.max(8, x);
     if (state.tool === 'code') {
       let cw = Math.min(440, PAGE_W - 8 - x);
       if (cw < 220) { x = PAGE_W - 228; cw = 220; }
-      page.codeBoxes = page.codeBoxes || [];
-      const c = window.MacNotesCodeBox
-        ? window.MacNotesCodeBox.defaults(x, y, slotPageH(slot))
-        : { x, y, w: 440, code: '', language: 'cpp', fontSize: 13 };
-      c.id = crypto.randomUUID(); c.w = Math.round(cw);
-      page.codeBoxes.push(c);
-      renderOverlay(page, slot);
-      selectCodeBox(c, page, slot);
-      const input = els.overlay
-        .querySelector('.code-box[data-id="' + c.id + '"] .code-input');
-      if (input) focusEditorNoScroll(input);
-      commitPageHistory(page, slot);
-      markDirty();
+      insertCodeBoxAt({ idx, x, y }, { anchor: 'point', width: cw });
       return;
     }
     let w = Math.min(300, PAGE_W - 8 - x);
     if (w < 140) { x = PAGE_W - 148; w = 140; }
-    page.texts = page.texts || [];
-    const t = window.MacNotesTextBox
-      ? window.MacNotesTextBox.defaults(x, y, state.color, slotPageH(slot))
-      : { x, y, w: 300, text: '', fontSize: 17, color: state.color };
-    t.id = crypto.randomUUID(); t.w = Math.round(w);
-    page.texts.push(t);
-    renderOverlay(page, slot);
-    state.textEditing = true;
-    selectTextBox(t, page, slot);
-    const box = els.overlay.querySelector('[data-id="' + t.id + '"] .text-content');
-    if (box) focusEditorNoScroll(box);
-    commitPageHistory(page, slot);
-    markDirty();
+    insertTextBoxAt({ idx, x, y }, { anchor: 'point', width: w });
   }
   function wireToolbar() {
+    wireFloatingInsert();
     document.querySelectorAll('#tool-buttons [data-tool]').forEach((b) => {
       b.onclick = async () => {
         const tool = b.dataset.tool;
         if (tool === 'image') {
+          const target = visibleInsertTarget();
           setTool('image');
           const res = await window.macNotes.dialog.openImage();
-          if (res && !res.canceled) await insertImageOnPage(res.name, res.dataBase64);
+          if (res && !res.canceled) {
+            await insertImageOnPage(res.name, res.dataBase64, target);
+          }
           return;
         }
         setTool(tool);
@@ -7604,7 +8252,7 @@
     });
     $('stage').addEventListener('pointerdown', (e) => {
       if (e.target === $('stage') || e.target === $('page-row')) {
-        deselectTextBox(); deselectCodeBox();
+        deselectTextBox(); deselectCodeBox(); clearSelectedObject();
       }
     });
     // Click page edges to flip (only with pen-like tools, near the very edge).
@@ -7617,7 +8265,7 @@
     $('btn-page-prev').onclick = () => navPage(-1);
     $('btn-page-next').onclick = () => navPage(1);
     $('btn-overview').onclick = overviewModal;
-    $('btn-sticker').onclick = stickerModal;
+    $('btn-sticker').onclick = () => stickerModal(visibleInsertTarget());
     $('btn-page-template').onclick = pageTemplateModal;
     $('btn-versions').onclick = versionsModal;
     $('btn-export-png').onclick = exportCurrentPagePng;
@@ -7679,23 +8327,53 @@
         await selectPage(state.currentPageIdx, true);
       } catch (e) { toast(e.message); }
     };
-    // Drag & drop onto the page: image -> insert, PDF -> add pages.
+    // Drag & drop from Finder onto the page (or the floating bar):
+    // image files insert centred on the drop point, on the page
+    // under it; PDFs add pages as before. The target is captured
+    // at drop time, before any async file reading.
     const stage = $('stage');
-    stage.addEventListener('dragover', (e) => { e.preventDefault(); stage.classList.add('drop-hl'); });
-    stage.addEventListener('dragleave', () => stage.classList.remove('drop-hl'));
-    stage.addEventListener('drop', async (e) => {
+    const onDragOver = (e) => {
+      if (!e.dataTransfer || !Array.from(e.dataTransfer.types || [])
+          .includes('Files')) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'copy';
+      stage.classList.add('drop-hl');
+    };
+    const onDrop = async (e) => {
       e.preventDefault(); stage.classList.remove('drop-hl');
+      if (state.view !== 'notebook' || !state.currentNb) return;
+      const dropTarget = targetFromClientPoint(e.clientX, e.clientY) ||
+        visibleInsertTarget();
+      let imageCount = 0;
       for (const file of e.dataTransfer.files) {
         if (/\.pdf$/i.test(file.name) || file.type === 'application/pdf') {
           try {
             const n = await addPdfPagesToNotebook(state.currentBc, state.currentNb.meta.id, file.name, await fileToBase64(file));
             state.currentNb = await Store.getNotebook(state.currentBc, state.currentNb.meta.id);
             renderPageList(); toast('Added ' + n + ' PDF ' + (n === 1 ? 'page' : 'pages'));
-          } catch (e) { toast('Couldn’t import PDF: ' + e.message); }
-        } else if (/^image\//.test(file.type)) {
-          await insertImageOnPage(file.name, await fileToBase64(file));
+          } catch (err) { toast('Couldn’t import PDF: ' + err.message); }
+        } else if (/^image\//.test(file.type) ||
+            /\.(png|jpe?g|webp|gif)$/i.test(file.name)) {
+          const cascade = imageCount * 24;
+          imageCount++;
+          await insertImageOnPage(file.name, await fileToBase64(file), {
+            idx: dropTarget.idx,
+            x: dropTarget.x + cascade,
+            y: dropTarget.y + cascade,
+          });
         }
       }
+      if (imageCount) {
+        toast(imageCount === 1 ? 'Image inserted at the drop point'
+          : imageCount + ' images inserted at the drop point');
+      }
+    };
+    [stage, $('floating-insert')].forEach((node) => {
+      if (!node) return;
+      node.addEventListener('dragover', onDragOver);
+      node.addEventListener('dragleave', () =>
+        stage.classList.remove('drop-hl'));
+      node.addEventListener('drop', onDrop);
     });
   }
 
@@ -8192,6 +8870,7 @@
     if (!state.currentNb || state.reading.on) return;
     await saveCurrentPage();
     state.reading.on = true;
+    syncFloatingInsertBar();
     state.reading.idx = state.currentPageIdx;
     state.reading.muted = readingMuted();
     state.reading.wasFullscreen = false;
@@ -8215,6 +8894,7 @@
   async function closeReading() {
     if (!state.reading.on) return;
     state.reading.on = false;
+    syncFloatingInsertBar();
     state.reading.flipping = false;
     $('reading-mode').classList.add('hidden');
     $('reading-leaf').classList.add('hidden');
