@@ -127,7 +127,7 @@
     return pages.map(function (page, i) {
       var head = toc.filter(function (e) { return e.pageIdx === i; })[0];
       return {
-        kind: 'blank',
+        kind: 'blank', mode: 'written',
         question: 'Write what you remember about: ' + (head ? head.text : 'Page ' + (i + 1)),
         choices: [], answerIndex: -1,
         expected: truncate(pageText(page), 1200),
@@ -140,7 +140,7 @@
       .filter(function (c) { return c && cleanText(c.front); })
       .map(function (c) {
         return {
-          kind: 'blank', question: String(c.front), choices: [], answerIndex: -1,
+          kind: 'blank', mode: 'written', question: String(c.front), choices: [], answerIndex: -1,
           expected: String(c.back || ''), explanation: '',
         };
       });
@@ -150,37 +150,286 @@
       .filter(function (q) { return q && cleanText(q.question) && Array.isArray(q.choices) && q.choices.length >= 2; })
       .map(function (q) {
         return {
-          kind: 'choice', question: String(q.question),
+          kind: 'choice', mode: 'multiple', question: String(q.question),
           choices: q.choices.map(String),
           answerIndex: Number.isInteger(q.answerIndex) ? q.answerIndex : -1,
           expected: '', explanation: String(q.explanation || ''),
         };
       });
   }
-  /* answers[i]: choice index (number) for 'choice', text for 'blank'.
-     selfMarks[i]: true/false for blank questions during review.
-     Blank questions only count correct once self-marked right. */
+  /* ---------------- Quizlet-style mock test ----------------
+     Modes: multiple / truefalse / matching / written / mixed.
+     Direction: 'term-meaning' (prompt is the term/front) or
+     'meaning-term' (prompt is the meaning/back). Distractors always
+     come from other cards in the same set; a set too small for a
+     mode falls back to Written for those cards instead of failing
+     (one card can only be written; two cards give 2-option choice).
+     Matching is one question holding up to 5 pairs, scored per pair.
+     rand is injectable for deterministic tests. */
+  var MOCK_MODES = ['multiple', 'truefalse', 'matching', 'written', 'mixed'];
+  function shuffleCopy(arr, rand) {
+    var out = (arr || []).slice();
+    rand = typeof rand === 'function' ? rand : Math.random;
+    for (var i = out.length - 1; i > 0; i--) {
+      var j = Math.floor(rand() * (i + 1));
+      var t = out[i]; out[i] = out[j]; out[j] = t;
+    }
+    return out;
+  }
+  function normalizeAnswerText(v) {
+    return String(v == null ? '' : v).toLowerCase()
+      .normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^\p{L}\p{N}]+/gu, ' ').trim().replace(/\s+/g, ' ');
+  }
+  function cardTermMeaning(card) {
+    card = card || {};
+    return {
+      term: String(card.word || card.front || '').trim(),
+      meaning: String(card.meaning || card.back || '').trim(),
+    };
+  }
+  function writtenAnswerCorrect(answer, expected) {
+    var got = normalizeAnswerText(answer);
+    if (!got) return false;
+    var full = String(expected || '');
+    var candidates = [full, full.split('\n')[0]]
+      .concat(full.split(/\s*[/;]\s*/));
+    return candidates.some(function (c) {
+      return normalizeAnswerText(c) === got;
+    });
+  }
+  function buildMockTest(cards, opts) {
+    opts = opts || {};
+    var rand = typeof opts.rand === 'function' ? opts.rand : Math.random;
+    var mode = MOCK_MODES.indexOf(opts.mode) >= 0 ? opts.mode : 'mixed';
+    var reverse = opts.direction === 'meaning-term';
+    var usable = (Array.isArray(cards) ? cards : []).map(function (c, i) {
+      var tm = cardTermMeaning(c);
+      return { cardIndex: i, prompt: reverse ? tm.meaning : tm.term,
+        answer: reverse ? tm.term : tm.meaning };
+    }).filter(function (c) { return cleanText(c.prompt) && cleanText(c.answer); });
+    if (!usable.length) return [];
+    var count = Math.floor(Number(opts.count));
+    if (!isFinite(count) || count <= 0) count = usable.length;
+    count = Math.min(count, usable.length);
+    var selected = (opts.shuffle === false ? usable.slice()
+      : shuffleCopy(usable, rand)).slice(0, count);
+    function distractorsFor(card) {
+      var seen = {};
+      seen[normalizeAnswerText(card.answer)] = true;
+      var pool = [];
+      usable.forEach(function (other) {
+        var key = normalizeAnswerText(other.answer);
+        if (other.cardIndex === card.cardIndex || seen[key]) return;
+        seen[key] = true;
+        pool.push(other.answer);
+      });
+      return shuffleCopy(pool, rand);
+    }
+    function written(card) {
+      return { kind: 'written', mode: 'written', question: card.prompt,
+        choices: [], answerIndex: -1, expected: card.answer,
+        explanation: '', cardIndex: card.cardIndex };
+    }
+    function multiple(card) {
+      var wrong = distractorsFor(card).slice(0, 3);
+      if (!wrong.length) return written(card);
+      var choices = shuffleCopy([card.answer].concat(wrong), rand);
+      return { kind: 'choice', mode: 'multiple', question: card.prompt,
+        choices: choices, answerIndex: choices.indexOf(card.answer),
+        expected: card.answer, explanation: '', cardIndex: card.cardIndex };
+    }
+    function trueFalse(card) {
+      var wrong = distractorsFor(card);
+      if (!wrong.length) return written(card);
+      var isTrue = rand() < 0.5;
+      var shown = isTrue ? card.answer : wrong[0];
+      return { kind: 'choice', mode: 'truefalse',
+        question: card.prompt + ' — ' + shown,
+        choices: ['True', 'False'], answerIndex: isTrue ? 0 : 1,
+        expected: card.answer,
+        explanation: 'Correct pairing: ' + card.prompt + ' — ' + card.answer,
+        cardIndex: card.cardIndex };
+    }
+    function matching(chunk) {
+      if (chunk.length < 2) return written(chunk[0]);
+      return { kind: 'matching', mode: 'matching',
+        question: 'Match each prompt with its answer.',
+        choices: shuffleCopy(chunk.map(function (c) { return c.answer; }), rand),
+        answerIndex: -1, expected: '', explanation: '',
+        pairs: chunk.map(function (c) {
+          return { prompt: c.prompt, expected: c.answer, cardIndex: c.cardIndex };
+        }) };
+    }
+    var questions = [];
+    if (mode === 'matching') {
+      for (var i = 0; i < selected.length; i += 5) {
+        questions.push(matching(selected.slice(i, i + 5)));
+      }
+      return questions;
+    }
+    if (mode !== 'mixed') {
+      var make = mode === 'multiple' ? multiple
+        : mode === 'truefalse' ? trueFalse : written;
+      return selected.map(make);
+    }
+    /* Mixed rotates through every mode; matching consumes a chunk
+       of up to 4 cards (counted in the question count) so the total
+       number of scored items still equals the chosen count. */
+    var cycle = ['multiple', 'truefalse', 'written', 'matching'];
+    var step = Math.floor(rand() * cycle.length);
+    for (var k = 0; k < selected.length;) {
+      var nextMode = cycle[step % cycle.length]; step++;
+      if (nextMode === 'matching' && selected.length - k >= 2) {
+        var size = Math.min(4, selected.length - k);
+        if (selected.length - k - size === 1) size -= 1;
+        questions.push(matching(selected.slice(k, k + size)));
+        k += size;
+      } else if (nextMode === 'multiple') { questions.push(multiple(selected[k])); k++; }
+      else if (nextMode === 'truefalse') { questions.push(trueFalse(selected[k])); k++; }
+      else { questions.push(written(selected[k])); k++; }
+    }
+    return questions;
+  }
+  /* Saved quiz questions (no cards): Multiple choice as authored,
+     Written asks for the correct choice text, Mixed alternates.
+     True/False and Matching need card pairs, so they fall back to
+     the authored multiple-choice questions. */
+  function buildMockTestFromQuiz(quiz, opts) {
+    opts = opts || {};
+    var rand = typeof opts.rand === 'function' ? opts.rand : Math.random;
+    var all = questionsFromQuiz(quiz);
+    var count = Math.floor(Number(opts.count));
+    if (!isFinite(count) || count <= 0) count = all.length;
+    var picked = (opts.shuffle === false ? all.slice()
+      : shuffleCopy(all, rand)).slice(0, Math.min(count, all.length));
+    return picked.map(function (q, i) {
+      var writtenMode = opts.mode === 'written' ||
+        (opts.mode === 'mixed' && i % 2 === 1);
+      if (!writtenMode) return q;
+      return { kind: 'written', mode: 'written', question: q.question,
+        choices: [], answerIndex: -1,
+        expected: q.choices[q.answerIndex] || '',
+        explanation: q.explanation || '' };
+    });
+  }
+  function examItemCount(questions) {
+    return (Array.isArray(questions) ? questions : []).reduce(function (n, q) {
+      return n + (q && q.kind === 'matching' && Array.isArray(q.pairs)
+        ? q.pairs.length : 1);
+    }, 0);
+  }
+
+  /* ---------------- spaced repetition (flashcard sets) ----------------
+     Level 0 is new / still learning. Know advances the interval
+     1 day -> 3 days -> 7 days -> stays 7 days; Still learning
+     resets to level 0 and comes back in 1 day. Old cards with no
+     schedule migrate: known cards are due in 7 days (level 3),
+     still-learning cards are due now. */
+  var SRS_INTERVAL_DAYS = [1, 3, 7];
+  var DAY_MS = 24 * 60 * 60 * 1000;
+  function normalizeSrs(raw, known, now) {
+    var at = isFinite(Number(now)) ? Number(now) : Date.now();
+    if (raw && isFinite(Number(raw.dueAt)) && Number(raw.dueAt) > 0) {
+      var level = Math.max(0, Math.min(3, Math.floor(Number(raw.level)) || 0));
+      return { level: level, dueAt: Number(raw.dueAt),
+        intervalDays: Math.max(0, Math.floor(Number(raw.intervalDays)) || 0),
+        lastReviewedAt: isFinite(Number(raw.lastReviewedAt)) &&
+          Number(raw.lastReviewedAt) > 0 ? Number(raw.lastReviewedAt) : null };
+    }
+    return known === true
+      ? { level: 3, dueAt: at + 7 * DAY_MS, intervalDays: 7, lastReviewedAt: null }
+      : { level: 0, dueAt: at, intervalDays: 0, lastReviewedAt: null };
+  }
+  function scheduleSrs(card, known, now) {
+    var at = isFinite(Number(now)) ? Number(now) : Date.now();
+    var current = normalizeSrs(card && card.srs, card && card.known, at);
+    if (!known) {
+      return { level: 0, dueAt: at + DAY_MS, intervalDays: 1, lastReviewedAt: at };
+    }
+    var interval = SRS_INTERVAL_DAYS[Math.min(current.level, 2)];
+    return { level: Math.min(current.level + 1, 3),
+      dueAt: at + interval * DAY_MS, intervalDays: interval, lastReviewedAt: at };
+  }
+  function isCardDue(card, now) {
+    var at = isFinite(Number(now)) ? Number(now) : Date.now();
+    return normalizeSrs(card && card.srs, card && card.known, at).dueAt <= at;
+  }
+  function dueCards(cards, now) {
+    var at = isFinite(Number(now)) ? Number(now) : Date.now();
+    return (Array.isArray(cards) ? cards : [])
+      .map(function (card, i) { return { card: card, index: i }; })
+      .filter(function (x) { return isCardDue(x.card, at); })
+      .sort(function (a, b) {
+        return normalizeSrs(a.card.srs, a.card.known, at).dueAt -
+          normalizeSrs(b.card.srs, b.card.known, at).dueAt;
+      });
+  }
+  function flashcardDueSummary(sets, now) {
+    var at = isFinite(Number(now)) ? Number(now) : Date.now();
+    var due = 0, total = 0, nextDueAt = null;
+    (Array.isArray(sets) ? sets : []).forEach(function (set) {
+      ((set && set.cards) || []).forEach(function (card) {
+        total++;
+        var dueAt = normalizeSrs(card && card.srs, card && card.known, at).dueAt;
+        if (dueAt <= at) due++;
+        else if (nextDueAt == null || dueAt < nextDueAt) nextDueAt = dueAt;
+      });
+    });
+    return { due: due, total: total, nextDueAt: nextDueAt };
+  }
+
+  /* answers[i]: choice index for 'choice', text for 'written'/'blank',
+     array of choice indexes (one per pair) for 'matching'.
+     selfMarks[i]: true/false override for written/blank in review;
+     blank questions only count correct once self-marked right,
+     written questions auto-grade (case/punctuation-insensitive)
+     unless the owner overrides the mark. Matching scores per pair,
+     so total can exceed questions.length. */
   function scoreExam(questions, answers, selfMarks) {
     var qs = Array.isArray(questions) ? questions : [];
-    var review = qs.map(function (q, i) {
+    var review = [];
+    qs.forEach(function (q, i) {
       var answer = answers ? answers[i] : null;
+      if (q.kind === 'matching' && Array.isArray(q.pairs)) {
+        q.pairs.forEach(function (pair, j) {
+          var picked = Array.isArray(answer) ? answer[j] : null;
+          var pickedText = typeof picked === 'number' && q.choices[picked] != null
+            ? q.choices[picked] : null;
+          review.push({
+            index: i, subIndex: j, question: pair.prompt,
+            kind: 'matching', mode: 'matching', choices: q.choices || [],
+            answerIndex: -1, answer: pickedText,
+            expected: pair.expected || '', explanation: '',
+            answered: pickedText != null,
+            correct: pickedText != null &&
+              normalizeAnswerText(pickedText) === normalizeAnswerText(pair.expected),
+          });
+        });
+        return;
+      }
       var correct = false;
       if (q.kind === 'choice') correct = answer === q.answerIndex;
-      else correct = !!(selfMarks && selfMarks[i] === true);
+      else if (q.kind === 'written') {
+        correct = selfMarks && typeof selfMarks[i] === 'boolean'
+          ? selfMarks[i] : writtenAnswerCorrect(answer, q.expected);
+      } else correct = !!(selfMarks && selfMarks[i] === true);
       var answered = q.kind === 'choice'
         ? (typeof answer === 'number' && answer >= 0)
         : !!cleanText(answer);
-      return {
-        index: i, question: q.question, kind: q.kind, choices: q.choices || [],
+      review.push({
+        index: i, question: q.question, kind: q.kind,
+        mode: q.mode || (q.kind === 'choice' ? 'multiple' : 'written'),
+        choices: q.choices || [],
         answerIndex: q.answerIndex, answer: answer == null ? null : answer,
         expected: q.expected || '', explanation: q.explanation || '',
         answered: answered, correct: correct,
-      };
+      });
     });
     var correctCount = review.filter(function (r) { return r.correct; }).length;
     return {
-      correct: correctCount, total: qs.length,
-      percent: qs.length ? Math.round((correctCount / qs.length) * 100) : 0,
+      correct: correctCount, total: review.length,
+      percent: review.length ? Math.round((correctCount / review.length) * 100) : 0,
       answered: review.filter(function (r) { return r.answered; }).length,
       review: review,
     };
@@ -317,6 +566,14 @@
     questionsFromNotebook: questionsFromNotebook,
     questionsFromCards: questionsFromCards,
     questionsFromQuiz: questionsFromQuiz,
+    buildMockTest: buildMockTest, buildMockTestFromQuiz: buildMockTestFromQuiz,
+    examItemCount: examItemCount, MOCK_MODES: MOCK_MODES,
+    normalizeAnswerText: normalizeAnswerText,
+    writtenAnswerCorrect: writtenAnswerCorrect,
+    cardTermMeaning: cardTermMeaning,
+    SRS_INTERVAL_DAYS: SRS_INTERVAL_DAYS, normalizeSrs: normalizeSrs,
+    scheduleSrs: scheduleSrs, isCardDue: isCardDue, dueCards: dueCards,
+    flashcardDueSummary: flashcardDueSummary,
     scoreExam: scoreExam, formatClock: formatClock,
     parseQuizSetText: parseQuizSetText,
     timeToMinutes: timeToMinutes, minutesToTime: minutesToTime, movedBlock: movedBlock,
