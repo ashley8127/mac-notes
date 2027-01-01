@@ -1005,9 +1005,19 @@ html[data-theme="dark"] .pin-draw-tools .pill-btn.active{color:#2A1830}
 .profile-settings-row{padding-top:2px}
 
 /* ---------- in-app updater (Settings) ---------- */
-/* Quiet launch check: an available update is only this dot on the
-   Settings button — no popup. Absolute so the uniform top-bar
-   sizing (132x38) is untouched. */
+/* Launch check: an available update shows this banner (summary +
+   Update now) plus the dot on Settings. Dismissing with Later hides
+   the banner for that version; the dot stays until updated. */
+.update-banner{position:fixed;top:76px;left:50%;transform:translateX(-50%);z-index:190;
+  display:flex;gap:10px;align-items:center;max-width:min(680px,92vw);
+  background:var(--card);color:var(--text);border:1.5px solid var(--accent);
+  border-radius:16px;padding:10px 12px 10px 16px;box-shadow:var(--shadow);font-size:13.5px}
+.update-banner.hidden{display:none}
+.update-banner-text{display:flex;flex-direction:column;gap:2px;min-width:0}
+.update-banner-text b{color:var(--accent-strong)}
+#update-banner-summary{color:var(--muted);overflow-wrap:anywhere}
+.update-banner-progress{font-weight:700;color:var(--accent-strong)}
+.update-banner .pill-btn{flex:0 0 auto}
 #btn-settings{position:relative}
 .settings-update-dot{position:absolute;top:5px;right:7px;width:10px;height:10px;border-radius:50%;
   background:var(--danger);border:2px solid var(--card);box-shadow:var(--shadow-sm)}

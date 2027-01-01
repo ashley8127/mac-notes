@@ -9798,8 +9798,8 @@
      The check/download/swap all happen in the main process
      (main/updater.js); this section only renders state. The repo
      is public, so no GitHub token is needed. A quiet launch check
-     in main puts a dot on the Settings button when an update is
-     waiting; no popup. */
+     in main shows an update banner (version summary + Update now)
+     plus a dot on the Settings button when an update is waiting. */
   function updaterBridge() {
     return (window.macNotes && window.macNotes.updater) || null;
   }
@@ -9819,6 +9819,45 @@
     btn.title = available
       ? 'CozyInk ' + displayVersion(check.latestVersion) + ' is available — open Settings to update'
       : 'Backup & settings';
+    renderUpdateBanner();
+  }
+  function updateSummary(check) {
+    const notes = String((check && check.notes) || '')
+      .replace(/[#>*`]/g, '').split('\n').map((l) => l.trim()).filter(Boolean);
+    const first = notes.find((l) => !/^cozyink\b/i.test(l)) || notes[0] || '';
+    return first.length > 140 ? first.slice(0, 137) + '…' : first;
+  }
+  function renderUpdateBanner() {
+    const banner = $('update-banner');
+    if (!banner) return;
+    const check = state.updater.lastCheck;
+    const available = !!(check && check.status === 'update-available' &&
+      (check.asset || check.delta));
+    let dismissed = null;
+    try { dismissed = localStorage.getItem('cozyink-update-dismissed'); } catch (e) {}
+    const show = available && (state.updater.installing ||
+      dismissed !== check.latestVersion);
+    banner.classList.toggle('hidden', !show);
+    if (!show) return;
+    $('update-banner-title').textContent =
+      'CozyInk ' + displayVersion(check.latestVersion) + ' is available';
+    const size = check.delta
+      ? formatBytes(check.delta.size + check.delta.manifestSize)
+      : formatBytes(check.asset.size);
+    const summary = updateSummary(check);
+    $('update-banner-summary').textContent =
+      (summary ? summary + ' · ' : '') + 'Download ' + size +
+      ' — your notebooks, settings and music are kept.';
+    const btn = $('update-banner-btn');
+    const later = $('update-banner-later');
+    btn.disabled = state.updater.installing;
+    btn.textContent = state.updater.installing ? 'Updating…' : 'Update now';
+    later.disabled = state.updater.installing;
+    btn.onclick = () => runUpdaterInstall();
+    later.onclick = () => {
+      try { localStorage.setItem('cozyink-update-dismissed', check.latestVersion); } catch (e) {}
+      renderUpdateBanner();
+    };
   }
   function applyUpdaterState(s) {
     if (!s || typeof s !== 'object') return;
@@ -9835,8 +9874,16 @@
     if (typeof bridge.onProgress === 'function') bridge.onProgress(renderUpdaterProgress);
   }
   function renderUpdaterProgress(p) {
+    if (!p) return;
+    const bannerProgress = $('update-banner-progress');
+    if (bannerProgress) {
+      bannerProgress.classList.remove('hidden');
+      bannerProgress.textContent = p.stage === 'downloading'
+        ? 'Downloading… ' + (typeof p.percent === 'number' ? p.percent : 0) + '%'
+        : (p.message || 'Working…');
+    }
     const wrap = $('updater-progress');
-    if (!wrap || !p) return;
+    if (!wrap) return;
     const bar = $('updater-progress-bar');
     const label = $('updater-progress-label');
     wrap.classList.remove('hidden');
@@ -9947,6 +9994,7 @@
     if (!bridge || state.updater.installing) return;
     state.updater.installing = true;
     state.modalLocked = true; // keep the progress dialog on screen
+    renderUpdateBanner();
     renderUpdaterSection();
     renderUpdaterProgress({ stage: 'downloading', received: 0, total: null, percent: 0 });
     try {
@@ -9967,6 +10015,7 @@
           status: 'error',
           message: (res && (res.message || res.error)) || 'The update could not be installed.',
         };
+        toast(state.updater.lastCheck.message);
       }
       renderSettingsBadge();
       renderUpdaterSection();
