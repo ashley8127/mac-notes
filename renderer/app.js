@@ -10007,6 +10007,8 @@
       state.modalLocked = false;
       const progress = $('updater-progress');
       if (progress) progress.classList.add('hidden');
+      const bannerProgress = $('update-banner-progress');
+      if (bannerProgress) bannerProgress.classList.add('hidden');
       if (res && res.status === 'up-to-date') {
         state.updater.lastCheck = res;
         toast('You are already on the latest version');
@@ -10024,7 +10026,11 @@
       state.modalLocked = false;
       const progress = $('updater-progress');
       if (progress) progress.classList.add('hidden');
+      const bannerProgress = $('update-banner-progress');
+      if (bannerProgress) bannerProgress.classList.add('hidden');
       state.updater.lastCheck = { status: 'error', message: e.message };
+      toast(e.message || 'The update could not be installed.');
+      renderSettingsBadge();
       renderUpdaterSection();
     }
   }
