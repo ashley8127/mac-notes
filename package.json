@@ -15,7 +15,8 @@
   },
   "devDependencies": {
     "electron": "^33.2.1",
-    "electron-builder": "^25.1.8"
+    "electron-builder": "^25.1.8",
+    "resedit": "^1.7.0"
   },
   "build": {
     "appId": "com.ashley8127.macnotes",

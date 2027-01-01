@@ -69,6 +69,14 @@ async function buildBundles() {
   // the Linux makensis from tools/cozyink-installer.nsi.
   run('npx', ['electron-builder', '--win', '--x64', '--publish=never',
     '-c.win.target=dir']);
+  // package.json keeps win.signAndEditExecutable=false because
+  // electron-builder's exe editor (rcedit) needs Wine on Linux, which
+  // left the stock Electron icon/version strings in CozyInk.exe (the
+  // NSIS shortcuts use CozyInk.exe icon 0). Embed build/icon.ico +
+  // version strings with the pure-JS resedit instead, before makensis
+  // packs win-unpacked into the installer.
+  run('node', ['tools/embed-win-icon.js',
+    path.join(dist, 'win-unpacked', 'CozyInk.exe')]);
   run('makensis', ['-DVERSION=' + version,
     '-DAPPDIR=' + path.join(dist, 'win-unpacked'),
     '-DOUTFILE=' + path.join(dist, 'CozyInk-' + version + '-win-x64.exe'),
