@@ -254,12 +254,33 @@ function startDriveWatcher() {
    Releases, downloads + verifies the zip, swaps the .app bundle
    with a backup, strips quarantine and relaunches. The repo is
    public, so checks/downloads are unauthenticated — no GitHub
-   token is needed or sent. A quiet check runs shortly after
-   launch: an available update only puts a dot on the Settings
-   button — no popup, and any failure (no network) stays silent. */
+   token is needed or sent. A check runs shortly after launch: an
+   available update shows an in-app banner (summary + Update now),
+   a system notification and a dot on Settings; any failure (no
+   network) stays silent. */
 let lastUpdateCheck = null; // full result incl. asset URL (main only)
 let updateCheckPromise = null;
 let updateInstalling = false;
+let updateNotifiedVersion = null;
+function notifyUpdateAvailable(check) {
+  if (!check || check.status !== 'update-available' ||
+      updateNotifiedVersion === check.latestVersion ||
+      !Notification.isSupported()) return;
+  updateNotifiedVersion = check.latestVersion;
+  const summary = String(check.notes || '').split('\n')
+    .map((l) => l.replace(/[#>*`]/g, '').trim()).filter(Boolean)[0] || '';
+  const n = new Notification({
+    title: 'CozyInk ' + Updater.displayVersion(check.latestVersion) + ' is available',
+    body: summary || 'Open CozyInk and press Update now.',
+  });
+  n.on('click', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show(); mainWindow.focus();
+    }
+  });
+  n.show();
+}
 
 function publicUpdateCheck(check) {
   if (!check) return null;
@@ -322,6 +343,7 @@ function runUpdateCheck(quiet) {
         token: null, currentVersion: app.getVersion(), arch: process.arch,
       });
       lastUpdateCheck = check;
+      if (quiet) notifyUpdateAvailable(check);
     } catch (err) {
       if (quiet) return null; // no network: stay silent
       lastUpdateCheck = {

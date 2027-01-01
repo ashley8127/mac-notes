@@ -8378,6 +8378,23 @@ function objectTransferChecks() {
       css.includes('.object-drop-target'), 'styles.css missing 1.7 rules');
     return 'floating insert, drop/paste at view, ghost drag, cut/paste wired';
   });
+  check('1.7.4 update banner: launch summary + Update now + Later', () => {
+    const html = readRepo('renderer/index.html');
+    const app = readRepo('renderer/app.js');
+    const main = readRepo('main.js');
+    for (const needle of ['id="update-banner"', 'id="update-banner-btn"',
+        'Update now', 'id="update-banner-later"']) {
+      assert(html.includes(needle), 'index.html missing: ' + needle);
+    }
+    for (const needle of ['renderUpdateBanner', 'updateSummary(check)',
+        'cozyink-update-dismissed', 'btn.onclick = () => runUpdaterInstall()']) {
+      assert(app.includes(needle), 'app.js missing: ' + needle);
+    }
+    assert(main.includes('notifyUpdateAvailable(check)') &&
+      main.includes('scheduleQuietUpdateCheck'),
+      'main.js missing launch check + notification');
+    return 'banner, summary, Update now/Later, launch notification wired';
+  });
 }
 
 // ------------------------------------------------- code boxes (1.1)
